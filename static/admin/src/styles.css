@@ -1166,3 +1166,6 @@ code {
   color: var(--c-danger-text);
   font-weight: 600;
 }
+.savebar ~ .toasts {
+  bottom: 76px;
+}

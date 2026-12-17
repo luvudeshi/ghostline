@@ -282,7 +282,7 @@ export default function App() {
           <div className="savebar__inner">
             <span className="savebar__msg">
               <strong>Unsaved changes</strong>
-              {showErrors && errorCount > 0 && <span className="savebar__err"> · {errorCount} field{errorCount === 1 ? '' : 's'} need attention</span>}
+              {showErrors && errorCount > 0 && <span className="savebar__err"> · {errorCount === 1 ? '1 field needs' : `${errorCount} fields need`} attention</span>}
               {serverErrors._form && <span className="savebar__err"> · {serverErrors._form}</span>}
             </span>
             <button type="button" className="btn btn--subtle" onClick={discard} disabled={saving}>
