@@ -42,8 +42,9 @@ function Axis({ lo, hi, pct }) {
   );
 }
 
-function AxisLabels({ lo, hi, pct, step = 10 }) {
-  const labels = TICKS(lo, hi).filter((v) => v % step === 0);
+function AxisLabels({ lo, hi, pct, step = 10, value = null }) {
+  // Labels give way to the value tag under the index, so they never collide.
+  const labels = TICKS(lo, hi).filter((v) => v % step === 0 && (value == null || Math.abs(v - value) > 3));
   return (
     <div className="axis-labels" aria-hidden="true">
       {labels.map((v) => (
@@ -51,6 +52,11 @@ function AxisLabels({ lo, hi, pct, step = 10 }) {
           {v}
         </span>
       ))}
+      {value != null && (
+        <span className="axis-labels__value" style={{ left: `${pct(value)}%` }} data-gl-numeric>
+          {value}%
+        </span>
+      )}
     </div>
   );
 }
@@ -124,14 +130,22 @@ export function ThresholdControl({ id, value, limits, onChange, savedValue, desc
             <span className="thr__pointer" />
           </span>
         </div>
-        <AxisLabels lo={lo} hi={hi} pct={pct} />
+        <AxisLabels lo={lo} hi={hi} pct={pct} value={t} />
       </div>
 
       <ul className="examples" aria-label="Example fixes at this setting">
-        {EXAMPLE_FIXES.map((f) => {
+        {EXAMPLE_FIXES.map((f, i) => {
           const ok = f.certainty >= t;
+          const prevOk = i > 0 && EXAMPLE_FIXES[i - 1].certainty >= t;
+          const cut = valid && !ok && (i === 0 || prevOk);
           return (
-            <li key={f.id} className={`examples__row ${ok ? 'is-pass' : 'is-review'}`}>
+            <React.Fragment key={f.id}>
+              {cut && (
+                <li className="examples__cut" aria-hidden="true">
+                  Your bar, {t}%
+                </li>
+              )}
+            <li className={`examples__row ${ok ? 'is-pass' : 'is-review'}`}>
               <Glyph key={ok ? 'p' : 'r'} tone={ok ? 'pass' : 'review'} className="examples__glyph" />
               <span className="examples__text">{f.text}</span>
               <span className="examples__certainty" data-gl-numeric>
@@ -139,6 +153,7 @@ export function ThresholdControl({ id, value, limits, onChange, savedValue, desc
               </span>
               <span className="examples__outcome">{ok ? 'Verified' : 'Needs review'}</span>
             </li>
+            </React.Fragment>
           );
         })}
       </ul>
