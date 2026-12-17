@@ -446,6 +446,11 @@ const handlers = {
         ...toWire(i, new Set()),
         projectKey: i.issueKey.split('-')[0],
         defectLabel: i.defectLabel,
+        // The three answers, like a real uncertain verdict: the place is in doubt when a photo check says so.
+        samePlace: (i.flags || []).some((f) => ['gps_mismatch', 'low_alignment'].includes(f.code)) ? 'uncertain' : 'yes',
+        defectResolved: 'uncertain',
+        claimSupported: i.n === 187 ? 'yes' : null,
+        resolutionComment: i.n === 187 ? 'Replaced the tap cartridge and dried the worktop.' : null,
         // Region boxes in the analysed image space (generated photos are 960x720), so the review compare can draw marks.
         defectBox: { x1: 300, y1: 190, x2: 660, y2: 520 },
         beforeSize: { width: 960, height: 720 },
