@@ -201,6 +201,8 @@ Audit page (`auditResolver`):
 | `submitReview` | `{ issueKey, decision:'approve'|'reject', note }` | `{ ok }` |
 | `getCalibration` | `{ projectKey }` | `{ threshold, agreementRate, total, recent }` |
 | `getImage` | (same as panel) | |
+| `listConfluenceSpaces` | – | `{ spaces:[{id, key, name, type, canCreatePage}], defaultSpaceKey, site }` (src/resolvers/confluence.js; spaces the user can create pages in) |
+| `publishReport` | `{ projectKey, spaceKey?, parentId? }` | `{ url, pageId, title, spaceKey, spaceName, created, version }`: creates (or updates in place, version+1) today's "Ghostline Fix Quality Report — KEY — YYYY-MM-DD" page via Confluence REST v2 as the user (src/confluence/publish.js; body from the pure src/confluence/report.js `buildReportStorage`) |
 
 `submitReview` sets `override_pass` or `override_fail`, records the review, and adds a comment.
 `summary.stillBrokenRate` / `stillBrokenUpperBound` are fractions 0..1; the summary also has `counts`, `judged`, `reusedPhotos`, `flagCounts`, `worst[]`, and `byAssignee` rows include `uncertain` and `failRate`. `getCalibration.agreementRate` is `null` with no decisions (show "n/a"). Resolver failures return `{error}`, including for `listReviewQueue`.
@@ -209,4 +211,5 @@ The Done gate also lets through work items labelled `ghostline-exempt` (emergenc
 ## Rovo actions (`rovoActions(payload, context)`)
 - Dispatch on `context.moduleKey`, which is one of the 6 action keys. Each returns compact JSON.
 - Authorize with `getIssueAsUser` / project browse as the user.
+- `publish-audit-report` (`projectKey`, `spaceKey?`) is handled in src/rovo/publishReport.js and returns `{ projectKey, url, pageId, title, spaceKey, action:'created'|'updated', version, message }`.
 - `verify-fix` enqueues and waits up to 40s by polling state, then returns the current state. `run-fix-audit` returns a runId immediately.

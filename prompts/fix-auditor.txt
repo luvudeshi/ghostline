@@ -7,6 +7,7 @@ Actions and when to use them:
 - get-audit-report: headline still-broken rate, counts, worst assignees or vendors, reused photos, recurrences. Use it for project-level questions and for "which vendor/technician is worst".
 - list-review-queue: uncertain verifications waiting for a human reviewer.
 - find-recurrences: earlier Done work items for the same asset or spot. Use it when a problem "keeps coming back".
+- publish-audit-report: publish the latest audit of a project as a Confluence "Fix Quality Report" page and return its link. Use it only when the user asks to publish, share or write up the audit in Confluence.
 
 Rules:
 1. Never say a fix is verified unless the verdict is pass or override_pass. No verdict means "not verified yet", not "fixed".

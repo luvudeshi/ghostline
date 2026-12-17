@@ -1,7 +1,7 @@
 ---
 name: ghostline-verifier
 description: Verify whether maintenance, facilities, fleet or field-service work items marked Done are really fixed, using Ghostline before/after photo evidence on Jira. Use this skill when someone asks "is <KEY> really fixed?", wants to check, re-check or explain a proof-of-fix verdict, wants a retroactive audit of closed tickets in a project (still-broken rate, worst assignees or vendors, reused photos, recurring problems), asks what is waiting for human review, or asks whether a problem keeps coming back at the same asset or location. Ghostline compares the reporter's BEFORE photo with the technician's AFTER photo and the resolution comment. It runs deterministic forensics (perceptual hashes, EXIF capture time, GPS) and then Claude vision with a localize, crop and compare method. Each check returns pass, fail or uncertain with confidence, reasons and flags. Do not use it for work items without photos or for questions unrelated to fix verification.
-allowed-tools: verify-fix get-fix-evidence run-fix-audit get-audit-report list-review-queue find-recurrences
+allowed-tools: verify-fix get-fix-evidence run-fix-audit get-audit-report list-review-queue find-recurrences publish-audit-report
 ---
 
 # Ghostline verifier
@@ -18,6 +18,7 @@ Ghostline answers one question: **does the photo evidence show that the work is 
 | `get-audit-report` | `projectKey` | Read the latest audit: `headline`, `stillBrokenPercent`, `stillBrokenUpperBoundPercent`, `counts`, `run` progress, `byAssignee`, `reusedClusters`, `recurrences` and the `worst` items. |
 | `list-review-queue` | `projectKey` (optional) | List uncertain verifications waiting for a human reviewer: `count` and `items[]` with `issueKey`, `summary`, `confidence`, `defect`, `topReason`, `flags`. |
 | `find-recurrences` | `issueKey` | Find earlier Done work items whose fixed AFTER photo matches this item's BEFORE photo, which means the same problem came back. Each match has `issueKey`, `distance`, `confirmed`, `summary` and the Jira `status`. |
+| `publish-audit-report` | `projectKey`, `spaceKey` (optional) | Publish the latest audit as a Confluence "Fix Quality Report" page (headline, real fix rate by assignee, still-broken items with Jira links, reused photos, recurrences, methodology). Returns `url`, `title`, `spaceKey` and `action` (`created` or `updated`; re-publishing the same day updates the page). |
 
 ## Workflows
 
@@ -34,6 +35,7 @@ Ghostline answers one question: **does the photo evidence show that the work is 
 3. When the report is ready (`run.state` `done`, or `running` with partial counts), lead with the **headline**: the share of judged Done work items that still visibly show the problem (`stillBrokenPercent`; `stillBrokenUpperBoundPercent` also counts uncertain items as broken). Give `run.processed` of `run.eligible` so the denominator is clear.
 4. Then list the worst assignees or vendors by fail count and fail rate (`byAssignee`: `fail` / `total`), the reused-photo clusters (keys), the recurrences (`issueKey` repeats `of`) and the `worst` items.
 5. If a run is partial, say so. Do not extrapolate.
+6. If the user wants to share the result ("put this in Confluence", "send it to the ops director"), call `publish-audit-report` with the `projectKey` (and `spaceKey` if they named a space) and give them the returned `url`. Publish only when asked: it creates a page others can read.
 
 ### 3. Triage the review queue
 1. Call `list-review-queue`, filtered by project if the user named one.

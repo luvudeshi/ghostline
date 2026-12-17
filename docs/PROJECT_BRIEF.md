@@ -169,4 +169,5 @@ Function-level interfaces are in [docs/INTERNAL_API.md](INTERNAL_API.md). Shared
 
 ## 7. Decision log
 - Dec 17: chose the Specialized Industries category, the name Ghostline, and the Anthropic API for vision (Forge LLM is text-only). Default models: `claude-opus-5-5` (live), `claude-sonnet-5-5` (audit), overridable with Forge variables `GHOSTLINE_MODEL_LIVE` / `GHOSTLINE_MODEL_AUDIT`. Primary bonus is MCP. No Marketplace listing. TWG is stretch only.
+- Dec 17: audit can be published as a Confluence "Fix Quality Report" page (REST v2 as the user; scopes `read:space:confluence`, `read:page:confluence`, `write:page:confluence`; UI button + `publish-audit-report` action). Calling Confluence from this Jira app needs Confluence connected as an *optional* product: `app.compatibility: {jira: {required: true}, confluence: {required: false}}` (teammate-owned `app.*`, not yet added) and a site admin connecting Ghostline to Confluence; until then the feature returns a clear `{error}`.
 - Add new decisions here in PRs, with a date.

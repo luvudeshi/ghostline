@@ -8,7 +8,7 @@ license: MIT
 
 Ghostline is a Forge app for Jira. It verifies "proof of fix". It compares the reporter's BEFORE photo with the technician's AFTER photo and the resolution comment. First it runs deterministic forensics: perceptual hashes, EXIF capture time and GPS. Then it uses Claude vision with a **localize → crop → compare** method. The result is `pass`, `fail` or `uncertain`, with confidence, reasons and flags.
 
-The app exposes six tools through Atlassian's remote MCP gateway. Every call runs **as the signed-in Atlassian user**, so you only see work items that user can see.
+The app exposes its tools through Atlassian's remote MCP gateway. Every call runs **as the signed-in Atlassian user**, so you only see work items that user can see.
 
 ## Setup
 
@@ -20,7 +20,7 @@ The app exposes six tools through Atlassian's remote MCP gateway. Every call run
    ```
    `<APP_ID>` is the UUID part of the app id (`ari:cloud:ecosystem::app/<APP_ID>`). Any MCP client that supports streamable HTTP and OAuth works the same way.
 4. **Authenticate.** In Claude Code, run `/mcp`, select `ghostline` and complete the Atlassian OAuth flow in the browser. Choose the site where Ghostline is installed.
-5. **Check it.** `/mcp` should list the six tools below. Some clients show them with a server prefix (e.g. `mcp__ghostline__get-fix-evidence`).
+5. **Check it.** `/mcp` should list the tools below. Some clients show them with a server prefix (e.g. `mcp__ghostline__get-fix-evidence`).
 
 ## Tool reference
 
@@ -32,6 +32,7 @@ The app exposes six tools through Atlassian's remote MCP gateway. Every call run
 | `get-audit-report` | `projectKey` (string, required) | `run` (`id`, `state`, `days`, `total`, `eligible`, `processed`), a ready-made `headline`, `stillBrokenPercent`, `stillBrokenUpperBoundPercent` (uncertain counted as broken), `counts{pass,fail,uncertain,skipped}`, `reusedPhotos`, `byAssignee[{name,total,fail}]`, `reusedClusters[[keys]]`, `recurrences[{issueKey, of}]` and `worst[]`. |
 | `list-review-queue` | `projectKey` (string, optional) | Uncertain verifications: `count` and `items[{issueKey, summary, confidence, defect, topReason, flags[codes]}]`. |
 | `find-recurrences` | `issueKey` (string, required) | Earlier Done work items whose verified AFTER photo resembles this item's BEFORE photo: `recurrences[{issueKey, distance, confirmed, summary, status}]` and a `message`. Lower distance means more similar; only items the caller can see are returned. |
+| `publish-audit-report` | `projectKey` (string, required), `spaceKey` (string, optional) | Publishes the latest audit as a Confluence "Fix Quality Report" page as the signed-in user: `url`, `pageId`, `title`, `spaceKey`, `action` (`created`/`updated`), `version`, `message`. Without `spaceKey` it uses the first space the user can create pages in. Re-publishing on the same day updates the same page. Needs Ghostline connected to Confluence on the site. |
 
 Errors come back as `{ "error": "..." }`, for example when there is no access, the work item is not found or has no photos, or no audit has run yet. Report the error. Do not retry in a loop.
 
@@ -51,6 +52,9 @@ Errors come back as `{ "error": "..." }`, for example when there is no access, t
 
 **"The roof over bay 4 is leaking again (FAC-88). Has this been 'fixed' before?"**
 `find-recurrences {issueKey: "FAC-88"}`, then `get-fix-evidence` on each earlier key to see how it was closed.
+
+**"Write up the FAC audit for the ops director in Confluence."**
+`get-audit-report {projectKey: "FAC"}` to check a finished run exists, then `publish-audit-report {projectKey: "FAC", spaceKey: "OPS"}` and share the returned `url`. Only publish when the user asks for it.
 
 ## Interpreting results
 
