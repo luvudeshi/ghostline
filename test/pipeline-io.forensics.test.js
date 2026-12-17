@@ -1,0 +1,122 @@
+import { describe, it, expect } from 'vitest';
+import { runForensics, hasHardFlag } from '../src/pipeline/forensics.js';
+import { FLAGS } from '../src/contracts.js';
+
+const BEFORE_HASH = '0f0f0f0f0f0f0f0f';
+const FAR_HASH = 'f0f0f0f0f0f0f0f0'; // 64 bits away
+const flip = (hex, nBits) => {
+  // Flip the lowest nBits of the hash.
+  let v = BigInt(`0x${hex}`) ^ ((1n << BigInt(nBits)) - 1n);
+  return v.toString(16).padStart(16, '0');
+};
+
+const photo = (over = {}) => ({
+  attachmentId: '1',
+  filename: 'p.jpg',
+  mimeType: 'image/jpeg',
+  created: '2026-12-01T10:00:00.000Z',
+  authorAccountId: 'u1',
+  capturedAt: '2026-12-01T09:55:00.000Z',
+  gps: { lat: 40.7128, lon: -74.006 },
+  dhash: BEFORE_HASH,
+  analysedSize: { width: 1568, height: 1176 },
+  ...over,
+});
+
+const before = photo();
+const goodAfter = photo({ attachmentId: '2', capturedAt: '2026-12-02T15:00:00.000Z', dhash: FAR_HASH, gps: { lat: 40.7129, lon: -74.0061 } });
+const issueCreated = '2026-12-01T10:00:00.000Z';
+const codes = (flags) => flags.map((f) => f.code);
+
+describe('runForensics', () => {
+  it('raises nothing for a clean, plausible pair', () => {
+    expect(runForensics({ before, after: goodAfter, issueCreated, otherPhotos: [] })).toEqual([]);
+  });
+
+  it('flags an after photo identical to before (within DHASH_IDENTICAL) as hard', () => {
+    const flags = runForensics({ before, after: { ...goodAfter, dhash: flip(BEFORE_HASH, 4) }, issueCreated });
+    expect(codes(flags)).toEqual([FLAGS.AFTER_IDENTICAL_TO_BEFORE.code]);
+    expect(flags[0].hard).toBe(true);
+    expect(flags[0].detail).toMatch(/distance 4\/64/);
+    // 5 bits away is no longer "identical".
+    expect(runForensics({ before, after: { ...goodAfter, dhash: flip(BEFORE_HASH, 5) }, issueCreated })).toEqual([]);
+  });
+
+  it('flags reuse from another issue with the closest issue key in the detail', () => {
+    const otherPhotos = [
+      { issueKey: 'FAC-9', attachmentId: '900', dhash: flip(FAR_HASH, 8) },
+      { issueKey: 'FAC-3', attachmentId: '300', dhash: flip(FAR_HASH, 2) },
+      { issueKey: 'FAC-7', attachmentId: '700', dhash: BEFORE_HASH },
+    ];
+    const flags = runForensics({ before, after: goodAfter, issueCreated, otherPhotos });
+    expect(codes(flags)).toEqual([FLAGS.AFTER_REUSED_FROM_OTHER_ISSUE.code]);
+    expect(flags[0].hard).toBe(true);
+    expect(flags[0].detail).toMatch(/FAC-3/);
+    expect(flags[0].detail).toMatch(/also similar to FAC-9/);
+    expect(flags[0].detail).not.toMatch(/FAC-7/);
+  });
+
+  it('ignores the after photo itself and photos beyond DHASH_REUSED', () => {
+    const otherPhotos = [
+      { issueKey: 'FAC-1', attachmentId: '2', dhash: FAR_HASH }, // same attachment id as after
+      { issueKey: 'FAC-2', attachmentId: '22', dhash: flip(FAR_HASH, 9) },
+      { issueKey: 'FAC-3', attachmentId: '23', dhash: 'garbage' },
+    ];
+    expect(runForensics({ before, after: goodAfter, issueCreated, otherPhotos })).toEqual([]);
+  });
+
+  it('flags an after photo captured more than 1h before the ticket', () => {
+    const after = { ...goodAfter, capturedAt: '2026-12-01T08:30:00.000Z' };
+    const flags = runForensics({ before: { ...before, capturedAt: null }, after, issueCreated });
+    expect(codes(flags)).toEqual([FLAGS.AFTER_CAPTURED_BEFORE_TICKET.code]);
+    expect(flags[0].detail).toMatch(/90 min before the ticket/);
+    // 59 minutes earlier is tolerated (clock skew / photo taken while filing).
+    const ok = { ...goodAfter, capturedAt: '2026-12-01T09:01:00.000Z' };
+    expect(runForensics({ before: { ...before, capturedAt: null }, after: ok, issueCreated })).toEqual([]);
+  });
+
+  it('flags an after photo taken before the before photo', () => {
+    const after = { ...goodAfter, capturedAt: '2026-12-01T09:50:00.000Z' };
+    const flags = runForensics({ before, after, issueCreated });
+    expect(codes(flags)).toEqual([FLAGS.AFTER_CAPTURED_BEFORE_BEFORE.code]);
+    expect(hasHardFlag(flags)).toBe(true);
+  });
+
+  it('flags a GPS mismatch beyond GPS_MAX_METERS as soft', () => {
+    const after = { ...goodAfter, gps: { lat: 40.72, lon: -74.006 } }; // ~800 m north
+    const flags = runForensics({ before, after, issueCreated });
+    expect(codes(flags)).toEqual([FLAGS.GPS_MISMATCH.code]);
+    expect(flags[0].hard).toBe(false);
+    expect(flags[0].detail).toMatch(/\d+ m from the before photo/);
+    expect(hasHardFlag(flags)).toBe(false);
+  });
+
+  it('flags missing EXIF on the after photo as soft and skips time/GPS checks', () => {
+    const after = { ...goodAfter, capturedAt: null, gps: null };
+    const flags = runForensics({ before, after, issueCreated });
+    expect(codes(flags)).toEqual([FLAGS.NO_EXIF.code]);
+    expect(flags[0].hard).toBe(false);
+  });
+
+  it('combines several flags and tolerates missing before / hashes / dates', () => {
+    const after = { ...goodAfter, dhash: BEFORE_HASH, capturedAt: '2026-11-01T00:00:00.000Z', gps: { lat: 41, lon: -74 } };
+    const flags = runForensics({ before, after, issueCreated });
+    expect(codes(flags)).toEqual([
+      FLAGS.AFTER_IDENTICAL_TO_BEFORE.code,
+      FLAGS.AFTER_CAPTURED_BEFORE_TICKET.code,
+      FLAGS.AFTER_CAPTURED_BEFORE_BEFORE.code,
+      FLAGS.GPS_MISMATCH.code,
+    ]);
+    expect(flags.find((f) => f.code === FLAGS.GPS_MISMATCH.code).detail).toMatch(/km/);
+    expect(runForensics({ before: null, after: { ...goodAfter, dhash: null }, issueCreated: 'not a date' })).toEqual([]);
+    expect(runForensics({ before, after: null, issueCreated })).toEqual([]);
+    expect(runForensics()).toEqual([]);
+  });
+
+  it('honours threshold overrides', () => {
+    const after = { ...goodAfter, dhash: flip(BEFORE_HASH, 6) };
+    expect(runForensics({ before, after, issueCreated, thresholds: { DHASH_IDENTICAL: 6 } }).map((f) => f.code)).toEqual([
+      FLAGS.AFTER_IDENTICAL_TO_BEFORE.code,
+    ]);
+  });
+});
