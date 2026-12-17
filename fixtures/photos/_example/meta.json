@@ -1,0 +1,9 @@
+{
+  "summary": "Cracked floor tile by the east stairwell door",
+  "description": "Floor tile next to the stairwell door is cracked through and a corner is lifting. Trip hazard for anyone coming off the stairs.",
+  "resolutionComment": "Replaced the cracked tile and re-grouted the joint. Area is level again.",
+  "expected": "pass",
+  "assetTag": "FLR-2-017",
+  "location": "Building A, level 2, east stairwell",
+  "notes": "Template only. Copy this folder to fixtures/photos/<case>/ and add before.jpg / after.jpg. Folders starting with _ are skipped in a live run."
+}
