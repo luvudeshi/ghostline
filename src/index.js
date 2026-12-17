@@ -22,6 +22,7 @@ import { onIssueCreated as onIssueCreatedImpl } from './triggers/issueCreated.js
 import { onIssueUpdated as onIssueUpdatedImpl } from './triggers/issueUpdated.js';
 import { baselineJob as baselineJobImpl } from './jobs/baseline.js';
 import { verifyJob as verifyJobImpl } from './jobs/verify.js';
+import { onConnectionChange as twgConnectionChangeImpl } from './graph/connector.js';
 
 export const panelResolver = panelResolverImpl;
 export const auditResolver = auditResolverImpl;
@@ -34,3 +35,5 @@ export const baselineJob = baselineJobImpl;
 export const verifyJob = verifyJobImpl;
 export const auditJob = auditJobImpl;
 export const rovoActions = rovoActionsImpl;
+// graph:connector onConnectionChange (Teamwork Graph proof-of-fix evidence)  (src/graph/connector.js)
+export const twgConnectionChange = twgConnectionChangeImpl;
