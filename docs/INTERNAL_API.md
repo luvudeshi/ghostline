@@ -155,13 +155,28 @@ Backward-compatible additions (implemented):
 
 ## src/pipeline/recurrence.js
 ```js
-findRecurrenceCandidates({ projectKey, beforeHash, excludeIssueKey }) -> Promise<{issueKey, attachmentId, distance}[]>  // KVS index, role 'after', status pass/override_pass, distance <= DHASH_RECURRENCE_CANDIDATE
+findRecurrenceCandidates({ projectKey, beforeHash, excludeIssueKey, maxDistance?, index?, requireDone? = true, reportedAt? })
+  -> Promise<{issueKey, attachmentId, distance, status, resolved?}[]>  // KVS index, role 'after', distance <= maxDistance
 ```
+- Sources (`RECURRENCE_SOURCE_STATUSES`): AFTER photos of work items closed as Done whatever the verdict: `pass`, `override_pass`, `closed` (indexed on close, no verdict) count as Done; `fail`, `uncertain`, `override_fail` only when Jira says the earlier work item is in the Done category (`keepDone`, ≤ `MAX_DONE_LOOKUPS` lookups). AFTER photos uploaded after the new work item was reported (`reportedAt`, looked up from `excludeIssueKey` when omitted) are skipped.
+- `confirmRecurrences(candidates, confirm?)`: distance ≤ `DHASH_REUSED` counts outright (`method:'hash'`); looser ones only with a Claude same-place "yes" (`modelSamePlaceConfirmer`, ≥70 confidence, ≤3 checks; `method:'model'`).
+
+## src/jobs/recurrenceSweep.js
+```js
+indexClosedIssue({ issueKey, issue?, state? }) -> { issueKey, indexed:[{role, attachmentId, status}], skipped?, errors? }   // never throws
+indexClosedIssueWithin(ms, args)                                                                                         // same, time-boxed
+sweepRecurrences({ projectKey, deadline?, announce? = true }) -> { projectKey, checked, linked:[{issueKey, of, distance, method}], truncated?, error? }
+```
+- Index on close: download + dHash only. Called by the issue-updated trigger when a Done transition queues no verification (already decided / photo already judged) and by `sampleClose` (the app's own transition never reaches the trigger). Photos already in the index keep their status; a new AFTER entry gets the live verdict status when that verdict judged this photo, else `closed`.
+- Sweep: run once per finished audit run (`runAuditBatch`, KVS marker `once:recsweep:<runId>`). OPEN work items with an indexed BEFORE photo and a baseline are re-checked against the index; new recurrences (earlier work item Done and resolved before this one was created; confirmed as above) are appended to `recurrenceOf`, linked 'Relates' (unless a Jira link exists), announced once in a comment, and logged with the existing ones in `reclinks:<projectKey>`; `getAuditReport` merges that log into `summary.recurrences` (`source:'sweep'`).
 
 ## src/store/kvs.js (@forge/kvs)
 ```js
 indexPhoto({ projectKey, issueKey, attachmentId, role: 'before'|'after', dhash, status }) -> Promise<void>  // key: hash:<project>:<issue>:<attId>
 listPhotoIndex(projectKey) -> Promise<{issueKey, attachmentId, role, dhash, status}[]>
+getIndexedPhoto(projectKey, issueKey, attachmentId) -> entry | null
+listRecurrenceLinks(projectKey) / recordRecurrenceLinks(projectKey, [{issueKey, of, distance, method}])   // key: reclinks:<project>
+claimOnce(name) -> boolean   // key: once:<name>; false when already claimed
 setJob(issueKey, { kind, state: 'queued'|'running'|'done'|'error', error?, at, stage?, partial?, startedAt? }) / getJob(issueKey)
 ```
 - Live verify jobs write `stage` + `partial` (see `verifyFix` `onProgress`) as each step finishes, and `startedAt`; writes are chained and any stage update after `done`/`error` is dropped, so the final state is always last. `done` is written as soon as the verdict is stored (`setState`), before the visible effects (evidence card, comment, labels, Teamwork Graph), so the panel shows the verdict without waiting for them; usage `latencyMs` is time to the stored verdict. An inline baseline (`runBaseline({ ..., recordJob: false })`) keeps the job record `{ kind:'verify', stage:'baseline' }`.
