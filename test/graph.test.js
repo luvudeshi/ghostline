@@ -8,7 +8,7 @@ vi.mock('@forge/kvs', () => ({
     delete: vi.fn(async (k) => void store.delete(k)),
   },
 }));
-vi.mock('@forge/teamwork-graph', () => ({ graph: { setObjects: vi.fn() } }));
+vi.mock('@forge/teamwork-graph', () => ({ graph: { setObjects: vi.fn(), deleteObjectsByExternalId: vi.fn(async () => ({ success: true })) } }));
 vi.mock('../src/pipeline/jira.js', () => ({
   getIssue: vi.fn(),
   getState: vi.fn(),
@@ -25,11 +25,26 @@ import {
   evidenceObjectId,
   publishEvidence,
   sendObjects,
+  rejectedId,
+  resolveBaseUrl,
+  isSecurityRestricted,
+  ISSUE_FIELDS,
   _resetBaseUrlCache,
 } from '../src/graph/publish.js';
-import { backfillJql, backfillEvidence, graphStatus, handlePublishEvidenceToGraph } from '../src/graph/backfill.js';
+import {
+  backfillJql,
+  backfillEvidence,
+  graphStatus,
+  handlePublishEvidenceToGraph,
+  handleGetGraphStatus,
+  searchWithState,
+  REDACTED_ERROR,
+} from '../src/graph/backfill.js';
 import { onConnectionChange } from '../src/graph/connector.js';
-import { CONNECTION_KEY } from '../src/graph/connection.js';
+import { CONNECTION_KEY, STATS_KEY } from '../src/graph/connection.js';
+
+/** Real @forge/teamwork-graph 5.5 RejectedObject shape. */
+const rejectedObj = (id, message) => ({ key: { entityType: 'atlassian:document', entityId: { id } }, errors: [{ message, key: 'url' }] });
 
 const issue = {
   id: '10042',
@@ -114,6 +129,14 @@ describe('buildEvidenceObject', () => {
     const long = { ...issue, fields: { ...issue.fields, summary: 'x'.repeat(600) } };
     expect(buildEvidenceObject({ issue: long, state: mkState(), baseUrl: 'https://x' }).displayName.length).toBeLessThanOrEqual(255);
   });
+
+  it('never builds an object for a work item under an issue-security level', () => {
+    const secret = { ...issue, fields: { ...issue.fields, security: { id: '10000', name: 'Board only' } } };
+    expect(isSecurityRestricted(secret)).toBe(true);
+    expect(isSecurityRestricted(issue)).toBe(false);
+    expect(buildEvidenceObject({ issue: secret, state: mkState(), baseUrl: 'https://acme.atlassian.net' })).toBeNull();
+    expect(ISSUE_FIELDS).toContain('security');
+  });
 });
 
 describe('buildEvidenceText', () => {
@@ -146,6 +169,25 @@ describe('helpers', () => {
     expect(baseUrlFromSelf('nope')).toBeNull();
     expect(baseUrlFromSelf(undefined)).toBeNull();
   });
+  it('rejects api.atlassian.com gateway self links (they are not browsable)', () => {
+    expect(baseUrlFromSelf('https://api.atlassian.com/ex/jira/0b3a-cloud/rest/api/3/issue/10042')).toBeNull();
+  });
+  it('prefers context siteUrl, then serverInfo, then a browsable self link', async () => {
+    const gateway = { ...issue, self: 'https://api.atlassian.com/ex/jira/0b3a-cloud/rest/api/3/issue/10042' };
+    expect(await resolveBaseUrl(gateway, { siteUrl: 'https://ctx.atlassian.net/' })).toBe('https://ctx.atlassian.net');
+    requestJiraRaw.mockResolvedValueOnce({ ok: true, json: async () => ({ baseUrl: 'https://acme.atlassian.net' }) });
+    expect(await resolveBaseUrl(gateway)).toBe('https://acme.atlassian.net');
+    _resetBaseUrlCache();
+    requestJiraRaw.mockResolvedValueOnce({ ok: false, status: 500 });
+    expect(await resolveBaseUrl(gateway)).toBeNull();
+    expect(await resolveBaseUrl(issue)).toBe('https://acme.atlassian.net');
+    expect(requestJiraRaw).toHaveBeenCalledTimes(2); // serverInfo failures are not retried for every issue
+  });
+  it('reads the id of a rejected object from the real SDK shape', () => {
+    expect(rejectedId(rejectedObj('ghostline-evidence-1', 'bad url'))).toBe('ghostline-evidence-1');
+    expect(rejectedId({ entityId: { id: 'x' } })).toBe('x');
+    expect(rejectedId({})).toBe('?');
+  });
   it('falls back to the key for the object id', () => {
     expect(evidenceObjectId({ key: 'FAC-1' })).toBe('ghostline-evidence-FAC-1');
   });
@@ -160,7 +202,7 @@ describe('sendObjects', () => {
   it('chunks by 100 and counts accepted / rejected', async () => {
     graph.setObjects.mockImplementation(async ({ objects }) => ({
       success: true,
-      results: { accepted: objects.slice(1).map((o) => ({ entityId: { id: o.id } })), rejected: [{ entityId: { id: objects[0].id }, errors: [{ message: 'bad' }] }] },
+      results: { accepted: objects.slice(1).map((o) => ({ entityType: 'atlassian:document', entityId: { id: o.id } })), rejected: [rejectedObj(objects[0].id, 'bad')] },
     }));
     const objs = Array.from({ length: 150 }, (_, i) => ({ id: `o${i}` }));
     const r = await sendObjects(objs, 'conn-1');
@@ -169,10 +211,27 @@ describe('sendObjects', () => {
     expect(graph.setObjects.mock.calls[0][0].connectionId).toBe('conn-1');
     expect(r.accepted).toBe(148);
     expect(r.rejected).toEqual([{ id: 'o0', error: 'bad' }, { id: 'o100', error: 'bad' }]);
+    expect(r.unsent).toBe(0);
   });
   it('never throws when the SDK throws', async () => {
     graph.setObjects.mockRejectedValue(new Error('boom'));
-    expect(await sendObjects([{ id: 'a' }], 'c')).toEqual({ accepted: 0, rejected: [], errors: ['boom'] });
+    expect(await sendObjects([{ id: 'a' }], 'c')).toEqual({ accepted: 0, rejected: [], errors: ['boom'], unsent: 0 });
+  });
+  it('passes operationType and stops before the deadline instead of overrunning it', async () => {
+    graph.setObjects.mockResolvedValue({ success: true, results: { accepted: [] } });
+    const objs = Array.from({ length: 250 }, (_, i) => ({ id: `o${i}` }));
+    const late = await sendObjects(objs, 'c', { deadline: Date.now() + 500, operationType: 'BACKFILL' });
+    expect(graph.setObjects).not.toHaveBeenCalled();
+    expect(late.unsent).toBe(250);
+    await sendObjects(objs.slice(0, 1), 'c', { operationType: 'BACKFILL' });
+    expect(graph.setObjects.mock.calls[0][0].operationType).toBe('BACKFILL');
+  });
+  it('caps a hanging setObjects call at the remaining budget', async () => {
+    graph.setObjects.mockImplementation(() => new Promise(() => {}));
+    const t0 = Date.now();
+    const r = await sendObjects([{ id: 'a' }], 'c', { deadline: Date.now() + 2300 });
+    expect(Date.now() - t0).toBeLessThan(4000);
+    expect(r.errors[0]).toMatch(/timed out/);
   });
 });
 
@@ -206,6 +265,31 @@ describe('publishEvidence', () => {
     expect(store.get('twg:stats').lastError).toContain('forbidden');
     getIssue.mockRejectedValue(new Error('jira down'));
     expect(await publishEvidence('FAC-12', mkState())).toEqual({ error: 'jira down' });
+  });
+
+  it('skips (and removes) evidence for work items under issue security', async () => {
+    store.set(CONNECTION_KEY, { connectionId: 'conn-1' });
+    getIssue.mockResolvedValue({ ...issue, fields: { ...issue.fields, security: { id: '1', name: 'Legal' } } });
+    expect(await publishEvidence('FAC-12', mkState())).toEqual({ skipped: 'issue-security' });
+    expect(graph.setObjects).not.toHaveBeenCalled();
+    expect(graph.deleteObjectsByExternalId).toHaveBeenCalledWith({ objectType: 'atlassian:document', externalIds: ['ghostline-evidence-10042'], connectionId: 'conn-1' });
+  });
+
+  it('uses the serverInfo site URL when self is an api.atlassian.com gateway link', async () => {
+    store.set(CONNECTION_KEY, { connectionId: 'conn-1' });
+    getIssue.mockResolvedValue({ ...issue, self: 'https://api.atlassian.com/ex/jira/0b3a-cloud/rest/api/3/issue/10042' });
+    requestJiraRaw.mockResolvedValue({ ok: true, json: async () => ({ baseUrl: 'https://acme.atlassian.net' }) });
+    graph.setObjects.mockResolvedValue({ success: true, results: { accepted: [{}] } });
+    expect((await publishEvidence('FAC-12', mkState())).ok).toBe(true);
+    expect(graph.setObjects.mock.calls[0][0].objects[0].url).toBe('https://acme.atlassian.net/browse/FAC-12');
+    expect(graph.setObjects.mock.calls[0][0].operationType).toBe('NORMAL');
+  });
+
+  it('honours timeoutMs and returns {error} instead of hanging', async () => {
+    store.set(CONNECTION_KEY, { connectionId: 'conn-1' });
+    getIssue.mockImplementation(() => new Promise(() => {}));
+    const r = await publishEvidence('FAC-12', mkState(), { timeoutMs: 50 });
+    expect(r.error).toMatch(/timed out/);
   });
 
   it('falls back to serverInfo for the site URL', async () => {
@@ -245,6 +329,33 @@ describe('backfillEvidence', () => {
     expect(store.get('twg:stats').lastBackfill.published).toBe(1);
   });
 
+  it('reports truncated when the search stops with more pages left', async () => {
+    store.set(CONNECTION_KEY, { connectionId: 'conn-1' });
+    requestJiraRaw.mockImplementation(async (path) =>
+      String(path).includes('serverInfo')
+        ? { ok: true, json: async () => ({ baseUrl: 'https://acme.atlassian.net' }) }
+        : { ok: true, json: async () => ({ issues: [{ ...issue, properties: { ghostline: mkState() } }], nextPageToken: 'p2', isLast: false }) },
+    );
+    graph.setObjects.mockResolvedValue({ success: true, results: { accepted: [{}], rejected: [] } });
+    const r = await backfillEvidence({ projectKey: 'FAC', max: 1 });
+    expect(r).toMatchObject({ total: 1, published: 1, truncated: true });
+    expect(graph.setObjects.mock.calls[0][0].operationType).toBe('BACKFILL');
+    expect(store.get(STATS_KEY).lastBackfill.truncated).toBe(true);
+  });
+
+  it('searchWithState returns more=false on the last page', async () => {
+    requestJiraRaw.mockResolvedValue(searchResponse([issue]));
+    expect(await searchWithState('x')).toEqual({ issues: [issue], more: false });
+  });
+
+  it('skips restricted work items during backfill', async () => {
+    store.set(CONNECTION_KEY, { connectionId: 'conn-1' });
+    requestJiraRaw.mockResolvedValue(searchResponse([{ ...issue, fields: { ...issue.fields, security: { id: '1' } }, properties: { ghostline: mkState() } }]));
+    const r = await backfillEvidence({ projectKey: 'FAC' });
+    expect(r).toMatchObject({ total: 1, published: 0, restricted: 1 });
+    expect(graph.setObjects).not.toHaveBeenCalled();
+  });
+
   it('turns search errors into {error}', async () => {
     store.set(CONNECTION_KEY, { connectionId: 'conn-1' });
     requestJiraRaw.mockResolvedValue({ ok: false, status: 400, text: async () => 'bad jql' });
@@ -259,27 +370,81 @@ describe('backfillEvidence', () => {
   });
 });
 
+describe('getGraphStatus permissions', () => {
+  beforeEach(() => {
+    store.set(CONNECTION_KEY, { connectionId: 'conn-1', name: 'Ghostline' });
+    store.set(STATS_KEY, {
+      lastPublishedAt: '2026-12-02T00:00:00Z',
+      lastIssueKey: 'HR-7',
+      lastError: 'HR-7: rejected: bad url',
+      lastErrorAt: '2026-12-03T00:00:00Z',
+      lastErrorIssueKey: 'HR-7',
+      lastErrorProjectKey: 'HR',
+      lastBackfill: { projectKey: 'HR', total: 3, published: 3 },
+    });
+  });
+
+  it('shows everything to Jira admins', async () => {
+    const s = await handleGetGraphStatus({}, async (scope, perms) => perms.includes('ADMINISTER'));
+    expect(s).toMatchObject({ lastIssueKey: 'HR-7', lastError: 'HR-7: rejected: bad url' });
+  });
+
+  it('hides keys and error text from projects the caller cannot browse', async () => {
+    const s = await handleGetGraphStatus({}, async () => false);
+    expect(s.connected).toBe(true);
+    expect(s.lastIssueKey).toBeNull();
+    expect(s.lastError).toBe(REDACTED_ERROR);
+    expect(s.lastBackfill).toMatchObject({ projectKey: null, published: 3 });
+    expect(s).not.toHaveProperty('lastErrorIssueKey');
+  });
+
+  it('keeps details the caller can browse, and treats permission errors as no access', async () => {
+    const s = await handleGetGraphStatus({}, async (scope) => (scope.issueKey === 'HR-7' ? true : Promise.reject(new Error('x'))));
+    expect(s.lastIssueKey).toBe('HR-7');
+    expect(s.lastError).toContain('bad url');
+    expect(s.lastBackfill.projectKey).toBeNull();
+  });
+});
+
 describe('onConnectionChange', () => {
   it('stores the connection on CREATED and backfills', async () => {
     requestJiraRaw.mockResolvedValue({ ok: true, json: async () => ({ issues: [], isLast: true }) });
     const r = await onConnectionChange({ action: 'CREATED', name: 'Ghostline evidence', connectionId: 'conn-9' });
     expect(r.success).toBe(true);
     expect(r.message).toMatch(/published 0 of 0/);
+    expect(r.message).not.toMatch(/Publish to Teamwork Graph/);
     expect(store.get(CONNECTION_KEY)).toMatchObject({ connectionId: 'conn-9', name: 'Ghostline evidence' });
     expect((await graphStatus()).connected).toBe(true);
   });
 
-  it('clears the connection on DELETED', async () => {
+  it('clears the connection and its stale stats on DELETED', async () => {
     store.set(CONNECTION_KEY, { connectionId: 'conn-9' });
+    store.set(STATS_KEY, { lastError: 'old', lastPublishedAt: '2026-01-01T00:00:00Z' });
     expect((await onConnectionChange({ action: 'DELETED', connectionId: 'conn-9' })).success).toBe(true);
     expect(store.has(CONNECTION_KEY)).toBe(false);
+    expect(store.has(STATS_KEY)).toBe(false);
   });
 
-  it('keeps a different active connection on DELETED of an old one', async () => {
+  it('keeps a different active connection (and its stats) on DELETED of an old one', async () => {
     store.set(CONNECTION_KEY, { connectionId: 'conn-new' });
+    store.set(STATS_KEY, { lastPublishedAt: '2026-01-01T00:00:00Z' });
     await onConnectionChange({ action: 'DELETED', connectionId: 'conn-old' });
     expect(store.get(CONNECTION_KEY).connectionId).toBe('conn-new');
+    expect(store.has(STATS_KEY)).toBe(true);
   });
+
+  it('mentions the real audit-page button when the initial backfill is truncated', async () => {
+    requestJiraRaw.mockImplementation(async (path) =>
+      String(path).includes('serverInfo')
+        ? { ok: true, json: async () => ({ baseUrl: 'https://acme.atlassian.net' }) }
+        : { ok: true, json: async () => ({ issues: [{ ...issue, properties: { ghostline: mkState() } }], nextPageToken: 'n', isLast: false }) },
+    );
+    graph.setObjects.mockResolvedValue({ success: true, results: { accepted: [{}] } });
+    const r = await onConnectionChange({ action: 'CREATED', connectionId: 'conn-9' });
+    // 1 page per call; loop keeps paging until the budget's search share or BACKFILL_MAX ends it.
+    expect(r.success).toBe(true);
+    expect(r.message).toMatch(/Publish <project> verdicts/);
+  }, 60000);
 
   it('rejects unknown actions and missing ids without throwing', async () => {
     expect((await onConnectionChange({ action: 'WAT' })).success).toBe(false);
