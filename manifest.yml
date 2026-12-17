@@ -228,6 +228,25 @@ modules:
     - key: main
       engine: mysql
 
+  # ---------- Teamwork Graph connector (src/graph/) ----------
+  # Publishes each Ghostline verdict as an atlassian:document associated to its work item.
+  # Icons are inline SVG data URIs (the repo is private, so there is no public https URL to point at).
+  graph:connector:
+    - key: ghostline-evidence-connector
+      name: Ghostline proof-of-fix evidence
+      icons:
+        light: data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgd2lkdGg9IjI0IiBoZWlnaHQ9IjI0IiBmaWxsPSJub25lIj48cGF0aCBkPSJNNSAyMFYxMGE3IDcgMCAwIDEgMTQgMHYxMGwtMi4zMy0xLjZMMTQuMzMgMjAgMTIgMTguNCA5LjY3IDIwbC0yLjM0LTEuNkw1IDIwWiIgc3Ryb2tlPSIjMEM2NkU0IiBzdHJva2Utd2lkdGg9IjEuNiIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIgb3BhY2l0eT0iMC41NSIvPjxjaXJjbGUgY3g9IjkuNSIgY3k9IjEwIiByPSIxLjEiIGZpbGw9IiMwQzY2RTQiIG9wYWNpdHk9IjAuNTUiLz48Y2lyY2xlIGN4PSIxNC41IiBjeT0iMTAiIHI9IjEuMSIgZmlsbD0iIzBDNjZFNCIgb3BhY2l0eT0iMC41NSIvPjxjaXJjbGUgY3g9IjE3LjUiIGN5PSIxNy41IiByPSI0LjUiIGZpbGw9IiMxRjg0NUEiLz48cGF0aCBkPSJtMTUuNCAxNy42IDEuNSAxLjUgMi44LTMiIHN0cm9rZT0iI2ZmZiIgc3Ryb2tlLXdpZHRoPSIxLjYiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIvPjwvc3ZnPg==
+        dark: data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgd2lkdGg9IjI0IiBoZWlnaHQ9IjI0IiBmaWxsPSJub25lIj48cGF0aCBkPSJNNSAyMFYxMGE3IDcgMCAwIDEgMTQgMHYxMGwtMi4zMy0xLjZMMTQuMzMgMjAgMTIgMTguNCA5LjY3IDIwbC0yLjM0LTEuNkw1IDIwWiIgc3Ryb2tlPSIjNTc5REZGIiBzdHJva2Utd2lkdGg9IjEuNiIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIgb3BhY2l0eT0iMC41NSIvPjxjaXJjbGUgY3g9IjkuNSIgY3k9IjEwIiByPSIxLjEiIGZpbGw9IiM1NzlERkYiIG9wYWNpdHk9IjAuNTUiLz48Y2lyY2xlIGN4PSIxNC41IiBjeT0iMTAiIHI9IjEuMSIgZmlsbD0iIzU3OURGRiIgb3BhY2l0eT0iMC41NSIvPjxjaXJjbGUgY3g9IjE3LjUiIGN5PSIxNy41IiByPSI0LjUiIGZpbGw9IiM0QkNFOTciLz48cGF0aCBkPSJtMTUuNCAxNy42IDEuNSAxLjUgMi44LTMiIHN0cm9rZT0iIzFEMjEyNSIgc3Ryb2tlLXdpZHRoPSIxLjYiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIvPjwvc3ZnPg==
+      objectTypes:
+        - atlassian:document
+      capabilities:
+        replicatesPermissions: false
+        syncFidelity: upsert
+        supportsIncrementalSync: true
+      datasource:
+        onConnectionChange:
+          function: twg-connection-change
+
   # ---------- Functions ----------
   function:
     - key: panel-resolver
@@ -255,6 +274,8 @@ modules:
       timeoutSeconds: 900
     - key: rovo-actions
       handler: index.rovoActions
+    - key: twg-connection-change
+      handler: index.twgConnectionChange
 
 resources:
   - key: panel
@@ -273,6 +294,9 @@ permissions:
     - read:jira-user
     - manage:jira-configuration
     - storage:app
+    - read:object:jira
+    - write:object:jira
+    - delete:object:jira
   external:
     fetch:
       backend:
