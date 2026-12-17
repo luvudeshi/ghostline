@@ -13,7 +13,7 @@ import {
   listAuditItems,
   getAuditItem,
 } from '../store/sql.js';
-import { updateIssuePhotoStatus, getJob } from '../store/kvs.js';
+import { updateIssuePhotoStatus, getJob, listRecurrenceLinks } from '../store/kvs.js';
 import { isStaleVerifying } from '../jobs/status.js';
 import { publishEvidence } from '../graph/publish.js';
 import { handleGetGraphStatus, handlePublishEvidenceToGraph } from '../graph/backfill.js';
@@ -169,12 +169,37 @@ export function summarizeAudit(items) {
   };
 }
 
+/**
+ * Pure: the audit items' recurrences plus the links the post-audit recurrence sweep recorded for
+ * open work items (jobs/recurrenceSweep.js), one entry per (issueKey, of) pair.
+ */
+export function mergeRecurrences(recurrences = [], links = []) {
+  const out = [...recurrences];
+  const seen = new Set(out.map((r) => `${r.issueKey}>${r.of}`));
+  for (const l of links || []) {
+    if (!l?.issueKey || !l?.of || seen.has(`${l.issueKey}>${l.of}`)) continue;
+    seen.add(`${l.issueKey}>${l.of}`);
+    out.push({ issueKey: l.issueKey, of: l.of, ...(l.distance != null ? { distance: l.distance } : {}), source: 'sweep' });
+  }
+  return out;
+}
+
+async function recordedRecurrenceLinks(projectKey) {
+  try {
+    return await listRecurrenceLinks(projectKey);
+  } catch {
+    return [];
+  }
+}
+
 export async function buildAuditReport(projectKey) {
   await ensureSchema();
   const run = await getLatestAuditRun(projectKey);
   if (!run) return { run: null, items: [], summary: summarizeAudit([]) };
-  const items = dedupeItems(await listAuditItems(run.id)).map(normalizeItem);
-  return { run, items, summary: summarizeAudit(items) };
+  const [rows, links] = await Promise.all([listAuditItems(run.id), recordedRecurrenceLinks(projectKey)]);
+  const items = dedupeItems(rows).map(normalizeItem);
+  const summary = summarizeAudit(items);
+  return { run, items, summary: { ...summary, recurrences: mergeRecurrences(summary.recurrences, links) } };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -323,7 +348,51 @@ export async function handleStartAudit(req) {
 
 export async function handleGetAuditReport(req) {
   const key = await assertProjectAccess(req.payload?.projectKey);
-  return buildAuditReport(key);
+  const report = await buildAuditReport(key);
+  if (!report.run || !report.items.length) return report;
+  const closed = await resolvedDates(key, report.run);
+  return { ...report, items: report.items.map((it) => ({ ...it, resolvedAt: closed.get(it.issueKey) ?? null })) };
+}
+
+/** runId -> { at, final, map } (warm-container cache): a finished run's closed dates are read once. */
+const resolvedCache = new Map();
+const RESOLVED_TTL_MS = 60 * 1000;
+const RESOLVED_LOOKUP_MS = 5000;
+const DAY_MS = 86400000;
+
+/**
+ * issueKey -> Jira resolution date (ISO) for the work items an audit run covered, so the audit page can say
+ * "Done 41 days ago". One JQL over the run's window (widened by the run's age, since `resolved >= -Nd` is
+ * relative to now). Best effort: a slow or failing search yields an empty map and the page simply omits dates.
+ */
+export async function resolvedDates(projectKey, run) {
+  const hit = resolvedCache.get(run.id);
+  if (hit && (hit.final || Date.now() - hit.at < RESOLVED_TTL_MS)) return hit.map;
+  const started = Date.parse(run.startedAt ?? '');
+  const age = Number.isFinite(started) ? Math.max(0, Math.ceil((Date.now() - started) / DAY_MS)) : 0;
+  const days = Math.min(normalizeDays(run.days ?? 180) + age + 1, 3650);
+  const jql = `project = "${assertProjectKey(projectKey)}" AND resolved >= -${days}d ORDER BY resolved DESC`;
+  let timer;
+  try {
+    const issues = await Promise.race([
+      searchJql(jql, ['resolutiondate'], 1000),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('timed out')), RESOLVED_LOOKUP_MS);
+      }),
+    ]);
+    const map = new Map();
+    for (const i of Array.isArray(issues) ? issues : []) if (i?.key && i.fields?.resolutiondate) map.set(i.key, i.fields.resolutiondate);
+    if (map.size) {
+      if (resolvedCache.size > 50) resolvedCache.delete(resolvedCache.keys().next().value);
+      resolvedCache.set(run.id, { at: Date.now(), final: run.state === 'done' || run.state === 'error', map });
+    }
+    return map;
+  } catch (e) {
+    console.warn(`[ghostline] could not read closed dates for ${projectKey}:`, e?.message ?? e);
+    return new Map();
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /**

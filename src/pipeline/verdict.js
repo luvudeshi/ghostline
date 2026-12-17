@@ -22,20 +22,32 @@ export const HARD_FLAG_CONFIDENCE = 95;
 export const MAX_SOFT_FLAGS_FOR_PASS = 1;
 
 const FLAG_TEXT = {
-  after_identical_to_before: 'The after photo is the same image as the before photo',
-  after_reused_from_other_issue: 'The after photo was reused from another work item',
+  after_identical_to_before: 'The after photo is the same picture as the before photo',
+  after_reused_from_other_issue: 'The after photo is already attached to another work item',
   after_similar_to_other_issue: 'The after photo closely resembles a photo on another work item',
-  after_captured_before_ticket: 'The after photo was taken before this work item was created',
-  after_captured_before_before: 'The after photo was taken before the before photo',
+  after_captured_before_ticket: 'The after photo was taken before this work item was reported',
+  after_captured_before_before: 'The after photo was taken earlier than the before photo',
   gps_mismatch: 'The after photo was taken far from where the before photo was taken',
-  no_exif: 'The after photo has no camera metadata (capture time / location cannot be checked)',
+  no_exif: "The after photo has no capture time or location, so Ghostline can't date it",
   low_alignment: 'The after photo was taken from a noticeably different angle than the before photo',
 };
+
+/** Reason shown when the visual check could not run (design system, panel errors table). */
+export const VISUAL_CHECK_UNAVAILABLE = 'The visual check is unavailable right now, so a reviewer will decide';
+
+/** Certainty in words first, the number second (design system microcopy rule 5): "fairly sure, 81%". */
+export function certaintyText(pct) {
+  return `${certaintyWord(pct)}, ${pct}%`;
+}
+
+function certaintyWord(pct) {
+  return pct >= 85 ? 'sure' : pct >= 60 ? 'fairly sure' : 'unsure';
+}
 
 /** Human-readable sentence for a forensic flag, including its detail when present. */
 export function describeFlag(flag) {
   if (!flag) return '';
-  const base = FLAG_TEXT[flag.code] || `Forensic check: ${flag.code}`;
+  const base = FLAG_TEXT[flag.code] || `Photo check: ${String(flag.code).replace(/_/g, ' ')}`;
   const detail = typeof flag.detail === 'string' ? flag.detail.trim() : '';
   if (!detail) return base;
   // forensics.js writes complete sentences; use them as-is. Short fragments get the base text.
@@ -100,7 +112,7 @@ export function combine({
     return {
       verdict: VERDICT.UNCERTAIN,
       confidence: 0,
-      reasons: ['AI analysis unavailable', ...softReasons],
+      reasons: [VISUAL_CHECK_UNAVAILABLE, ...softReasons],
     };
   }
 
@@ -116,7 +128,7 @@ export function combine({
     return {
       verdict: VERDICT.FAIL,
       confidence: spC,
-      reasons: [`The after photo does not show the same place or asset (${spC}% confidence)`, ...softReasons],
+      reasons: [`The after photo shows a different place (${certaintyText(spC)})`, ...softReasons],
     };
   }
 
@@ -125,7 +137,7 @@ export function combine({
     return {
       verdict: VERDICT.FAIL,
       confidence: drC,
-      reasons: [`The defect is still visible in the after photo (${drC}% confidence)`, ...softReasons],
+      reasons: [`The reported problem is still visible in the after photo (${certaintyText(drC)})`, ...softReasons],
     };
   }
 
@@ -143,33 +155,33 @@ export function combine({
     softFlags.length <= MAX_SOFT_FLAGS_FOR_PASS
   ) {
     const reasons = [
-      `Same place confirmed (${spC}% confidence)`,
-      `Defect no longer visible (${drC}% confidence)`,
+      `The after photo shows the same place (${certaintyText(spC)})`,
+      `The reported problem is gone (${certaintyText(drC)})`,
     ];
-    if (claimApplicable) reasons.push(`Photo supports the resolution comment (${csC}% confidence)`);
+    if (claimApplicable) reasons.push(`The after photo matches the comment (${certaintyText(csC)})`);
     return { verdict: VERDICT.PASS, confidence: minConf, reasons: [...reasons, ...softReasons] };
   }
 
   // 6. Uncertain: explain exactly what kept it from passing, most important first.
   const reasons = [];
   if (sp === ANSWER.YES && dr === ANSWER.YES && claimApplicable && cs === ANSWER.NO) {
-    reasons.push("photo doesn't support the resolution claim");
+    reasons.push("The after photo doesn't match the comment");
   }
-  if (sp === ANSWER.NO) reasons.push(`The after photo may show a different place (only ${spC}% confidence)`);
-  else if (sp === ANSWER.UNCERTAIN) reasons.push('Could not confirm the after photo shows the same place');
-  if (dr === ANSWER.NO) reasons.push(`The defect may still be visible (only ${drC}% confidence)`);
-  else if (dr === ANSWER.UNCERTAIN) reasons.push('Could not confirm the defect is resolved');
-  if (claimApplicable && cs === ANSWER.UNCERTAIN) reasons.push('Could not confirm the resolution comment from the photo');
-  if (!claimApplicable && cs === ANSWER.NO) reasons.push("photo doesn't support the resolution claim");
+  if (sp === ANSWER.NO) reasons.push(`The after photo may show a different place (${certaintyText(spC)})`);
+  else if (sp === ANSWER.UNCERTAIN) reasons.push("Ghostline can't tell if the after photo shows the same place");
+  if (dr === ANSWER.NO) reasons.push(`The reported problem may still be visible (${certaintyText(drC)})`);
+  else if (dr === ANSWER.UNCERTAIN) reasons.push("Ghostline can't tell if the reported problem is fixed");
+  if (claimApplicable && cs === ANSWER.UNCERTAIN) reasons.push("Ghostline can't tell if the after photo matches the comment");
+  if (!claimApplicable && cs === ANSWER.NO) reasons.push("The after photo doesn't match the comment");
 
   const answered = sp === ANSWER.YES && dr === ANSWER.YES && claimOk;
   if (answered && minConf < thr) {
-    reasons.push(`Confidence ${minConf}% is below this project's pass threshold of ${Math.round(thr)}%`);
+    reasons.push(`Ghostline is ${certaintyWord(minConf)} (${minConf}%), but this project needs ${Math.round(thr)}% to verify a fix`);
   }
   if (softFlags.length > MAX_SOFT_FLAGS_FOR_PASS) {
-    reasons.push(`${softFlags.length} photo metadata warnings need a human look`);
+    reasons.push(`${softFlags.length} photo checks found something a reviewer should look at`);
   }
-  if (!reasons.length) reasons.push('Evidence is inconclusive');
+  if (!reasons.length) reasons.push("The photos don't show clearly whether the problem is fixed");
 
   // Confidence of an uncertain verdict: how sure we are about the answers we did get.
   const known = [];

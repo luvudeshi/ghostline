@@ -17,6 +17,8 @@ import { runVerify } from './verify.js';
 import { withDeadline } from '../pipeline/claude.js';
 import { findRecurrenceCandidates } from '../pipeline/recurrence.js';
 import { getSettings, forensicThresholds } from '../settings.js';
+import { sweepRecurrences } from './recurrenceSweep.js';
+import { claimOnce } from '../store/kvs.js';
 
 export { AUDIT_BATCH_SIZE };
 export const AUDIT_FIELDS = ['attachment', 'reporter', 'created', 'summary', 'assignee'];
@@ -480,7 +482,25 @@ export async function runAuditBatch({ auditRunId, issueKeys, scan } = {}) {
     );
   }
   if (!progress) progress = await refreshRunProgress(auditRunId, eligible);
-  return { processed: results.length, deferred: deferred.length, run: progress };
+  const recurrenceSweep = progress?.state === 'done' ? await sweepAfterRun(auditRunId, deadline) : null;
+  return { processed: results.length, deferred: deferred.length, run: progress, ...(recurrenceSweep ? { recurrenceSweep } : {}) };
+}
+
+/**
+ * Once per finished run: the audit has just hashed the project's closed history into the photo
+ * index, so open work items baselined before that history was indexed are checked again and new
+ * recurrences linked (jobs/recurrenceSweep.js). Never throws.
+ */
+async function sweepAfterRun(auditRunId, deadline) {
+  try {
+    if (!(await claimOnce(`recsweep:${auditRunId}`))) return null;
+    const run = await getAuditRun(auditRunId);
+    if (!run?.projectKey) return null;
+    return await sweepRecurrences({ projectKey: run.projectKey, deadline });
+  } catch (e) {
+    console.warn(`[ghostline] recurrence sweep after audit ${auditRunId} failed:`, e?.message);
+    return null;
+  }
 }
 
 export const auditJob = async (event) => {

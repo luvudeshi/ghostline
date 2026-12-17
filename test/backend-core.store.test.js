@@ -74,7 +74,7 @@ import * as store from '../src/store/sql.js';
 import { computeCalibration, isAgreement, buildRunUpdate, rowToRun, SCHEMA } from '../src/store/sql.js';
 import { indexPhoto, listPhotoIndex, setJob, getJob, updateIssuePhotoStatus, projectOf } from '../src/store/kvs.js';
 import { enqueueBaseline, enqueueVerify, enqueueAuditBatches, issueConcurrency, chunk } from '../src/jobs/enqueue.js';
-import { rankCandidates, confirmRecurrences, findRecurrenceCandidates } from '../src/pipeline/recurrence.js';
+import { rankCandidates, confirmRecurrences, findRecurrenceCandidates, keepDone } from '../src/pipeline/recurrence.js';
 import { QUEUES } from '../src/contracts.js';
 
 beforeEach(() => {
@@ -331,21 +331,38 @@ describe('recurrence', () => {
     { issueKey: 'FAC-1', attachmentId: '1', role: 'after', dhash: '0000000000000003', status: 'pass' }, // d=2
     { issueKey: 'FAC-1', attachmentId: '9', role: 'after', dhash: '000000000000000f', status: 'pass' }, // d=4 same issue
     { issueKey: 'FAC-2', attachmentId: '2', role: 'after', dhash: '0000000000000fff', status: 'override_pass' }, // d=12
-    { issueKey: 'FAC-3', attachmentId: '3', role: 'after', dhash: '0000000000000000', status: 'fail' }, // not fixed
+    { issueKey: 'FAC-3', attachmentId: '3', role: 'after', dhash: '0000000000000000', status: 'fail' }, // Done only if Jira says so
+    { issueKey: 'FAC-6', attachmentId: '7', role: 'after', dhash: '0000000000000001', status: 'closed' }, // d=1, closed as Done (no verdict)
+    { issueKey: 'FAC-7', attachmentId: '8', role: 'after', dhash: '0000000000000000', status: 'baselined' }, // never a source
     { issueKey: 'FAC-4', attachmentId: '4', role: 'before', dhash: '0000000000000000', status: 'pass' }, // before role
     { issueKey: 'FAC-5', attachmentId: '5', role: 'after', dhash: 'ffffffffffffffff', status: 'pass' }, // d=64
     { issueKey: 'FAC-9', attachmentId: '6', role: 'after', dhash: '0000000000000000', status: 'pass' }, // excluded
   ];
 
-  it('ranks fixed after-photos by distance, one per issue', () => {
+  it('ranks after-photos of closed/judged work items by distance, one per issue', () => {
     expect(rankCandidates(index, { beforeHash: H0, excludeIssueKey: 'FAC-9' })).toEqual([
-      { issueKey: 'FAC-1', attachmentId: '1', distance: 2 },
-      { issueKey: 'FAC-2', attachmentId: '2', distance: 12 },
+      { issueKey: 'FAC-3', attachmentId: '3', distance: 0, status: 'fail' },
+      { issueKey: 'FAC-6', attachmentId: '7', distance: 1, status: 'closed' },
+      { issueKey: 'FAC-1', attachmentId: '1', distance: 2, status: 'pass' },
+      { issueKey: 'FAC-2', attachmentId: '2', distance: 12, status: 'override_pass' },
     ]);
+    expect(rankCandidates(index, { beforeHash: H0, excludeIssueKey: 'FAC-9', maxDistance: 1 }).map((c) => c.issueKey)).toEqual(['FAC-3', 'FAC-6']);
+  });
+
+  it('keepDone: pass/override_pass/closed count; fail/uncertain only when Jira says Done', async () => {
+    const cands = rankCandidates(index, { beforeHash: H0, excludeIssueKey: 'FAC-9' });
+    const done = (key) => ({ fields: { status: { statusCategory: { key } }, resolutiondate: key === 'done' ? '2026-11-01T00:00:00Z' : null } });
+    const lookup = vi.fn(async () => done('indeterminate'));
+    expect((await keepDone(cands, { lookup })).map((c) => c.issueKey)).toEqual(['FAC-6', 'FAC-1', 'FAC-2']);
+    expect(lookup).toHaveBeenCalledTimes(1);
+    expect(lookup).toHaveBeenCalledWith('FAC-3');
+    const kept = await keepDone(cands, { lookup: async () => done('done') });
+    expect(kept[0]).toMatchObject({ issueKey: 'FAC-3', resolved: '2026-11-01T00:00:00Z' });
+    expect((await keepDone(cands, { lookup: async () => { throw new Error('403'); } })).map((c) => c.issueKey)).toEqual(['FAC-6', 'FAC-1', 'FAC-2']);
   });
 
   it('accepts near-identical hashes; loose ones need confirmation', async () => {
-    const cands = rankCandidates(index, { beforeHash: H0, excludeIssueKey: 'FAC-9' });
+    const cands = rankCandidates(index, { beforeHash: H0, excludeIssueKey: 'FAC-9' }).filter((c) => ['FAC-1', 'FAC-2'].includes(c.issueKey));
     expect(await confirmRecurrences(cands)).toEqual([{ issueKey: 'FAC-1', distance: 2, attachmentId: '1', method: 'hash' }]);
     const confirm = vi.fn(async () => ({ samePlace: 'yes' }));
     const r = await confirmRecurrences(cands, confirm);
@@ -357,7 +374,8 @@ describe('recurrence', () => {
   it('findRecurrenceCandidates reads the KVS index', async () => {
     for (const p of index) await indexPhoto({ projectKey: 'FAC', ...p });
     const r = await findRecurrenceCandidates({ projectKey: 'FAC', beforeHash: H0, excludeIssueKey: 'FAC-9' });
-    expect(r.map((c) => c.issueKey)).toEqual(['FAC-1', 'FAC-2']);
+    // FAC-3 (fail) is dropped: its Jira lookup does not say Done here.
+    expect(r.map((c) => c.issueKey)).toEqual(['FAC-6', 'FAC-1', 'FAC-2']);
     expect(await findRecurrenceCandidates({ projectKey: 'FAC', beforeHash: null })).toEqual([]);
   });
 });

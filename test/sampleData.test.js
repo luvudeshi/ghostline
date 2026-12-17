@@ -16,6 +16,7 @@ const m = vi.hoisted(() => ({
     adfText: (paras) => ({ type: 'doc', version: 1, content: paras }),
   },
   upload: vi.fn(async (key, filename) => ({ id: '900', filename })),
+  indexClosed: vi.fn(async ({ issueKey }) => ({ issueKey, indexed: [] })),
   kv: new Map(),
 }));
 
@@ -49,6 +50,7 @@ vi.mock('../src/pipeline/attachments.js', () => ({
   toMeta: (a) => ({ id: String(a.id), filename: a.filename }),
 }));
 vi.mock('../src/resolvers/panel.js', async (importOriginal) => ({ ...(await importOriginal()), userHasPermissions: m.perm }));
+vi.mock('../src/jobs/recurrenceSweep.js', () => ({ indexClosedIssueWithin: (ms, args) => m.indexClosed(args, ms) }));
 
 const sd = await import('../src/resolvers/sampleData.js');
 const plan = await import('../static/audit/src/lib/samplePlan.js');
@@ -355,6 +357,8 @@ describe('sampleAttach / sampleComment / sampleClose', () => {
     expect(m.jira.removeLabels).toHaveBeenCalledWith('GHST-1', ['ghostline-exempt']);
     expect(m.jira.addLabels.mock.invocationCallOrder[0]).toBeLessThan(m.app.mock.invocationCallOrder[1]);
     expect(m.app.mock.invocationCallOrder[1]).toBeLessThan(m.jira.removeLabels.mock.invocationCallOrder[0]);
+    // The app's own Done transition never reaches the issue-updated trigger: its photos are indexed here.
+    expect(m.indexClosed).toHaveBeenCalledWith({ issueKey: 'GHST-1' }, expect.any(Number));
   });
 
   it('warns when Done left no resolution (the audit would not see it)', async () => {
@@ -371,6 +375,7 @@ describe('sampleAttach / sampleComment / sampleClose', () => {
     m.user.mockResolvedValueOnce(res(200, { transitions: [] }));
     const r = await sd.SAMPLE_RESOLVERS.sampleClose({ payload: { issueKey: 'GHST-1' } });
     expect(r.error).toMatch(/Could not move GHST-1 to Done: Resolution is required/);
+    expect(m.indexClosed).not.toHaveBeenCalled();
     expect(m.jira.addLabels).not.toHaveBeenCalled();
     expect(m.jira.removeLabels).toHaveBeenCalledWith('GHST-1', ['ghostline-exempt']);
   });

@@ -37,7 +37,7 @@ describe('runForensics', () => {
     const flags = runForensics({ before, after: { ...goodAfter, dhash: flip(BEFORE_HASH, 4) }, issueCreated });
     expect(codes(flags)).toEqual([FLAGS.AFTER_IDENTICAL_TO_BEFORE.code]);
     expect(flags[0].hard).toBe(true);
-    expect(flags[0].detail).toMatch(/distance 4\/64/);
+    expect(flags[0].detail).toBe('The after photo is the same picture as the before photo.');
     // 5 bits away is no longer "identical".
     expect(runForensics({ before, after: { ...goodAfter, dhash: flip(BEFORE_HASH, 5) }, issueCreated })).toEqual([]);
   });
@@ -47,7 +47,9 @@ describe('runForensics', () => {
     const flags = runForensics({ before, after: goodAfter, issueCreated, otherPhotos });
     expect(codes(flags)).toEqual(['after_similar_to_other_issue']);
     expect(flags[0].hard).toBe(false);
-    expect(flags[0].detail).toMatch(/FAC-9.*distance 7\/64/);
+    expect(flags[0].detail).toBe(
+      'The after photo closely resembles a photo on FAC-9. It may be the same thing photographed again for another work item, or a recycled photo.',
+    );
   });
 
   it('flags reuse from another issue with the closest issue key in the detail', () => {
@@ -59,8 +61,7 @@ describe('runForensics', () => {
     const flags = runForensics({ before, after: goodAfter, issueCreated, otherPhotos });
     expect(codes(flags)).toEqual([FLAGS.AFTER_REUSED_FROM_OTHER_ISSUE.code]);
     expect(flags[0].hard).toBe(true);
-    expect(flags[0].detail).toMatch(/FAC-3/);
-    expect(flags[0].detail).toMatch(/also similar to FAC-9/);
+    expect(flags[0].detail).toBe('The after photo is already attached to FAC-3. It also looks like photos on FAC-9.');
     expect(flags[0].detail).not.toMatch(/FAC-7/);
   });
 
@@ -77,7 +78,7 @@ describe('runForensics', () => {
     const after = { ...goodAfter, capturedAt: '2026-12-01T08:30:00.000Z', capturedAtZoned: true };
     const flags = runForensics({ before: { ...before, capturedAt: null }, after, issueCreated });
     expect(codes(flags)).toEqual([FLAGS.AFTER_CAPTURED_BEFORE_TICKET.code]);
-    expect(flags[0].detail).toMatch(/90 min before the ticket/);
+    expect(flags[0].detail).toBe('The after photo was taken 90 min before this work item was reported.');
     // 59 minutes earlier is tolerated (clock skew / photo taken while filing).
     const ok = { ...goodAfter, capturedAt: '2026-12-01T09:01:00.000Z', capturedAtZoned: true };
     expect(runForensics({ before: { ...before, capturedAt: null }, after: ok, issueCreated })).toEqual([]);
@@ -95,7 +96,7 @@ describe('runForensics', () => {
     const flags = runForensics({ before, after, issueCreated });
     expect(codes(flags)).toEqual([FLAGS.GPS_MISMATCH.code]);
     expect(flags[0].hard).toBe(false);
-    expect(flags[0].detail).toMatch(/\d+ m from the before photo/);
+    expect(flags[0].detail).toMatch(/^The after photo was taken \d+ m from the before photo\. Ghostline allows up to \d+ m\.$/);
     expect(hasHardFlag(flags)).toBe(false);
   });
 
@@ -132,7 +133,9 @@ describe('runForensics', () => {
     const low = runForensics({ before, after: goodAfter, issueCreated, alignmentScore: 0.2, captureSource: 'camera' });
     expect(codes(low)).toEqual([FLAGS.LOW_ALIGNMENT.code]);
     expect(low[0].hard).toBe(false);
-    expect(low[0].detail).toMatch(/20%.*35%/);
+    expect(low[0].detail).toBe(
+      'The camera photo lined up with the ghost of the before photo at 20%, below the 35% needed, so it may show a different view.',
+    );
     expect(runForensics({ before, after: goodAfter, issueCreated, alignmentScore: 0.5 })).toEqual([]);
     expect(runForensics({ before, after: goodAfter, issueCreated, alignmentScore: null })).toEqual([]);
     expect(runForensics({ before, after: goodAfter, issueCreated, alignmentScore: 0.5, thresholds: { MIN_ALIGNMENT_SCORE: 0.6 } })[0].code).toBe(

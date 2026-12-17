@@ -11,6 +11,7 @@ import { kvs, WhereConditions } from '@forge/kvs';
 import { getIssue, searchJql, addLabels, removeLabels, adfText } from '../pipeline/jira.js';
 import { uploadAttachment, toMeta } from '../pipeline/attachments.js';
 import { safe, UserError, userHasPermissions, decodeUpload } from './panel.js';
+import { indexClosedIssueWithin } from '../jobs/recurrenceSweep.js';
 
 export const SAMPLE_LABEL = 'ghostline-sample';
 export const SAMPLE_CASE_LABEL_PREFIX = 'ghostline-sample-';
@@ -531,6 +532,9 @@ export async function handleSampleComment(req) {
 export const NO_RESOLUTION_WARNING =
   "Closed, but Jira did not set a resolution, so the audit (which only counts resolved tickets) won't see it. Use the Ghostline demo project, or add a resolution to this workflow's Done transition.";
 
+/** Time sampleClose spends hashing the closed sample's photos (resolver budget 25 s). */
+const SAMPLE_INDEX_MS = 8 * 1000;
+
 /** Done transition (with its screen fields) as `who` (api.asApp() / api.asUser()). */
 async function doneTransition(who, issueKey) {
   const res = await who.requestJira(route`/rest/api/3/issue/${issueKey}/transitions?expand=${'transitions.fields'}`, {
@@ -590,6 +594,7 @@ export async function handleSampleClose(req) {
   const labels = issue.fields?.labels ?? [];
   if (issue.fields?.status?.statusCategory?.key === 'done') {
     if (labels.includes(EXEMPT_LABEL)) await removeLabels(key, [EXEMPT_LABEL]);
+    await indexClosedIssueWithin(SAMPLE_INDEX_MS, { issueKey: key }); // no-op once indexed
     const warning = await resolutionWarning(key);
     return { ok: true, alreadyDone: true, ...(warning ? { warning } : {}) };
   }
@@ -606,6 +611,9 @@ export async function handleSampleClose(req) {
     await removeLabels(key, [EXEMPT_LABEL]).catch((err) => console.warn(`[ghostline] could not remove ${EXEMPT_LABEL} from ${key}:`, err?.message));
   }
   if (!result?.ok) throw new UserError(`Could not move ${key} to Done: ${result?.error || 'unknown error'}`);
+  // The app closed it, so the issue-updated trigger never sees it (ignoreSelf): hash its photos into
+  // the photo index here so a live sample's BEFORE photo is recognised as a recurrence of it.
+  await indexClosedIssueWithin(SAMPLE_INDEX_MS, { issueKey: key });
   const warning = await resolutionWarning(key);
   return warning ? { ok: true, warning } : { ok: true };
 }

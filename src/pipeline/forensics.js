@@ -42,7 +42,7 @@ function fmtDuration(ms) {
   const mins = Math.round(Math.abs(ms) / 60000);
   if (mins < 120) return `${mins} min`;
   const hours = Math.round(mins / 60);
-  if (hours < 72) return `${hours} h`;
+  if (hours < 72) return `${hours} hours`;
   return `${Math.round(hours / 24)} days`;
 }
 
@@ -77,7 +77,7 @@ export function runForensics({
       flags.push(
         flag(
           FLAGS.AFTER_IDENTICAL_TO_BEFORE,
-          `The after photo is visually identical to the before photo (hash distance ${d}/64, limit ${T.DHASH_IDENTICAL}).`,
+          'The after photo is the same picture as the before photo.',
         ),
       );
     }
@@ -98,7 +98,7 @@ export function runForensics({
     if (matches.length) {
       const keys = [...new Set(matches.map((m) => m.issueKey))];
       const best = matches[0];
-      const also = keys.length > 1 ? `; also similar to ${keys.slice(1, 6).join(', ')}` : '';
+      const also = keys.length > 1 ? ` It also looks like photos on ${keys.slice(1, 6).join(', ')}.` : '';
       // Only a near-identical match is proof of a recycled photo. Two genuine photos of the same asset
       // for different tickets (re-shot from the same viewpoint, which the ghost overlay encourages) can
       // land a few bits apart on the coarse 64-bit hash: that is a warning for the model and the
@@ -107,14 +107,14 @@ export function runForensics({
         flags.push(
           flag(
             FLAGS.AFTER_REUSED_FROM_OTHER_ISSUE,
-            `The after photo matches a photo already attached to ${best.issueKey} (attachment ${best.attachmentId}, hash distance ${best.distance}/64)${also}.`,
+            `The after photo is already attached to ${best.issueKey}.${also}`,
           ),
         );
       } else {
         flags.push(
           flag(
             AFTER_SIMILAR_TO_OTHER_ISSUE,
-            `The after photo closely resembles a photo on ${best.issueKey} (attachment ${best.attachmentId}, hash distance ${best.distance}/64)${also}. It may be the same asset photographed again for another ticket, or a recycled photo.`,
+            `The after photo closely resembles a photo on ${best.issueKey}.${also} It may be the same thing photographed again for another work item, or a recycled photo.`,
           ),
         );
       }
@@ -129,7 +129,7 @@ export function runForensics({
     flags.push(
       flag(
         FLAGS.AFTER_CAPTURED_BEFORE_TICKET,
-        `The after photo was taken ${fmtDuration(created - afterTaken)} before the ticket was created (${after.capturedAt} vs ${issueCreated}).`,
+        `The after photo was taken ${fmtDuration(created - afterTaken)} before this work item was reported.`,
       ),
     );
   }
@@ -141,7 +141,7 @@ export function runForensics({
     flags.push(
       flag(
         FLAGS.AFTER_CAPTURED_BEFORE_BEFORE,
-        `The after photo was taken ${fmtDuration(beforeTaken - afterTaken)} before the before photo (${after.capturedAt} vs ${before.capturedAt}).`,
+        `The after photo was taken ${fmtDuration(beforeTaken - afterTaken)} earlier than the before photo.`,
       ),
     );
   }
@@ -152,7 +152,7 @@ export function runForensics({
     if (Number.isFinite(meters) && meters > T.GPS_MAX_METERS) {
       const shown = meters >= 1000 ? `${(meters / 1000).toFixed(1)} km` : `${Math.round(meters)} m`;
       flags.push(
-        flag(FLAGS.GPS_MISMATCH, `The after photo was taken ${shown} from the before photo (limit ${T.GPS_MAX_METERS} m).`),
+        flag(FLAGS.GPS_MISMATCH, `The after photo was taken ${shown} from the before photo. Ghostline allows up to ${T.GPS_MAX_METERS} m.`),
       );
     }
   }
@@ -160,18 +160,18 @@ export function runForensics({
   // 5. No provenance metadata at all on the after photo.
   if (!after.capturedAt && !after.gps) {
     flags.push(
-      flag(FLAGS.NO_EXIF, 'The after photo has no capture time or location metadata (screenshot, edited, or stripped by the uploader).'),
+      flag(FLAGS.NO_EXIF, "The after photo has no capture time or location, so Ghostline can't date it. Screenshots, edited photos and some uploads lose this."),
     );
   }
 
   // 6. Panel capture that was not lined up with the ghost of the before photo.
   const score = alignmentScore == null || alignmentScore === '' ? NaN : Number(alignmentScore);
   if (Number.isFinite(score) && score < T.MIN_ALIGNMENT_SCORE) {
-    const how = captureSource === 'file' ? 'The picked photo' : 'The live capture';
+    const how = captureSource === 'file' ? 'The uploaded photo' : 'The camera photo';
     flags.push(
       flag(
         FLAGS.LOW_ALIGNMENT,
-        `${how} matched the ghost of the before photo at ${Math.round(score * 100)}% (minimum ${Math.round(T.MIN_ALIGNMENT_SCORE * 100)}%), so it may show a different view of the asset.`,
+        `${how} lined up with the ghost of the before photo at ${Math.round(score * 100)}%, below the ${Math.round(T.MIN_ALIGNMENT_SCORE * 100)}% needed, so it may show a different view.`,
       ),
     );
   }
