@@ -48,47 +48,57 @@ export function grayFromRGBA(rgba, w, h) {
   return out;
 }
 
-/** Area-weighted resize (exact box filter for downscaling, nearest-ish for upscaling). */
-export function resizeArea(src, w, h, nw, nh) {
-  const tmp = new Float32Array(nw * h);
-  const sx = w / nw;
-  for (let x = 0; x < nw; x += 1) {
-    const a = x * sx;
-    const b = Math.min(w, a + sx);
-    const i0 = Math.floor(a);
-    for (let y = 0; y < h; y += 1) {
-      const row = y * w;
-      let acc = 0;
-      let wt = 0;
-      for (let i = i0; i < b; i += 1) {
-        const lo = Math.max(a, i);
-        const hi = Math.min(b, i + 1);
-        const k = hi - lo;
-        if (k <= 0) continue;
-        acc += src[row + i] * k;
-        wt += k;
-      }
-      tmp[y * nw + x] = wt > 0 ? acc / wt : src[row + Math.min(w - 1, i0)];
+/** Per output index: the input indices and coverage weights of an area (box) resample from n to nn. */
+function spans(n, nn) {
+  const scale = n / nn;
+  const idx = [];
+  const wts = [];
+  const start = new Uint32Array(nn + 1);
+  for (let o = 0; o < nn; o += 1) {
+    start[o] = idx.length;
+    const a = o * scale;
+    const b = Math.min(n, a + scale);
+    let total = 0;
+    const from = idx.length;
+    for (let i = Math.floor(a); i < b; i += 1) {
+      const k = Math.min(b, i + 1) - Math.max(a, i);
+      if (k <= 1e-9) continue;
+      idx.push(i);
+      wts.push(k);
+      total += k;
     }
+    if (!total) {
+      idx.push(Math.min(n - 1, Math.floor(a)));
+      wts.push(1);
+      total = 1;
+    }
+    for (let k = from; k < wts.length; k += 1) wts[k] /= total;
   }
-  const out = new Float32Array(nw * nh);
-  const sy = h / nh;
-  for (let y = 0; y < nh; y += 1) {
-    const a = y * sy;
-    const b = Math.min(h, a + sy);
-    const j0 = Math.floor(a);
+  start[nn] = idx.length;
+  return { start, idx: Uint32Array.from(idx), wts: Float32Array.from(wts) };
+}
+
+/** Area-weighted resize (exact box filter for downscaling). */
+export function resizeArea(src, w, h, nw, nh) {
+  const sx = spans(w, nw);
+  const tmp = new Float32Array(nw * h);
+  for (let y = 0; y < h; y += 1) {
+    const row = y * w;
+    const orow = y * nw;
     for (let x = 0; x < nw; x += 1) {
       let acc = 0;
-      let wt = 0;
-      for (let j = j0; j < b; j += 1) {
-        const lo = Math.max(a, j);
-        const hi = Math.min(b, j + 1);
-        const k = hi - lo;
-        if (k <= 0) continue;
-        acc += tmp[j * nw + x] * k;
-        wt += k;
-      }
-      out[y * nw + x] = wt > 0 ? acc / wt : tmp[Math.min(h - 1, j0) * nw + x];
+      for (let k = sx.start[x]; k < sx.start[x + 1]; k += 1) acc += src[row + sx.idx[k]] * sx.wts[k];
+      tmp[orow + x] = acc;
+    }
+  }
+  const sy = spans(h, nh);
+  const out = new Float32Array(nw * nh);
+  for (let y = 0; y < nh; y += 1) {
+    const orow = y * nw;
+    for (let k = sy.start[y]; k < sy.start[y + 1]; k += 1) {
+      const wt = sy.wts[k];
+      const irow = sy.idx[k] * nw;
+      for (let x = 0; x < nw; x += 1) out[orow + x] += tmp[irow + x] * wt;
     }
   }
   return out;
@@ -137,11 +147,25 @@ function bandPass(g, w, h) {
  * one unit (the image width) even when rounding made the level a fraction of a pixel off the true aspect.
  */
 function makeLevel(img, edge) {
+  const aspect = img.aspect || img.height / img.width;
   const k = Math.min(1, edge / Math.max(img.width, img.height));
   const w = Math.max(8, Math.round(img.width * k));
   const h = Math.max(8, Math.round(img.height * k));
   const g = w === img.width && h === img.height ? img.data : resizeArea(img.data, img.width, img.height, w, h);
-  return { data: bandPass(g, w, h), w, h, fx: w, fy: (h * img.width) / img.height };
+  return { data: bandPass(g, w, h), w, h, fx: w, fy: h / aspect };
+}
+
+/**
+ * Gray pyramid source: the photo reduced once to the finest working edge, remembering the true aspect, so every
+ * level is resampled from a small image instead of the full photo.
+ */
+function workingCopy(img, edge) {
+  const aspect = img.height / img.width;
+  const k = Math.min(1, edge / Math.max(img.width, img.height));
+  const w = Math.max(8, Math.round(img.width * k));
+  const h = Math.max(8, Math.round(img.height * k));
+  if (w === img.width && h === img.height) return { data: img.data, width: w, height: h, aspect };
+  return { data: resizeArea(img.data, img.width, img.height, w, h), width: w, height: h, aspect };
 }
 
 /* ------------------------------------------------------------------ warping and scoring */
@@ -219,6 +243,67 @@ function nccAt(p, B, A, stride = 1) {
   const den = Math.sqrt(va * vb);
   if (!(den > 1e-9)) return { ncc: 0, overlap };
   return { ncc: Math.max(-1, Math.min(1, (sab - (sa * sb) / n) / den)), overlap };
+}
+
+/**
+ * Local agreement after warping: the overlap is cut into a gx x gy grid and NCC is measured per tile. A real match
+ * agrees almost everywhere (apart from the repaired spot); a coincidental best fit between unrelated photos only
+ * agrees in a few tiles. Tiles that are flat in both photos (bare wall) carry no evidence and are skipped.
+ * @returns {{inliers:number, textured:number, ratio:number}}
+ */
+function tileAgreement(p, B, A, { gx = 5, gy = 4, minNcc = 0.4 } = {}) {
+  const [x0, xi, xj, y0, yi, yj] = pixelMap(p, B, A);
+  const n = gx * gy;
+  const S = new Float64Array(n * 6); // count, sa, sb, saa, sbb, sab
+  const aw = A.w;
+  const ad = A.data;
+  const bd = B.data;
+  let gvb = 0;
+  for (let i = 0; i < bd.length; i += 1) gvb += bd[i] * bd[i];
+  gvb /= bd.length;
+  let gva = 0;
+  for (let i = 0; i < ad.length; i += 1) gva += ad[i] * ad[i];
+  gva /= ad.length;
+  for (let j = 0; j < B.h; j += 1) {
+    const ty = Math.min(gy - 1, ((j * gy) / B.h) | 0);
+    let x = x0 + xj * j;
+    let y = y0 + yj * j;
+    for (let i = 0; i < B.w; i += 1, x += xi, y += yi) {
+      if (x < 0 || y < 0 || x >= A.w - 1 || y >= A.h - 1) continue;
+      const ix = x | 0;
+      const iy = y | 0;
+      const fx = x - ix;
+      const fy = y - iy;
+      const k = iy * aw + ix;
+      const top = ad[k] + (ad[k + 1] - ad[k]) * fx;
+      const bot = ad[k + aw] + (ad[k + aw + 1] - ad[k + aw]) * fx;
+      const a = top + (bot - top) * fy;
+      const b = bd[j * B.w + i];
+      const t = (ty * gx + Math.min(gx - 1, ((i * gx) / B.w) | 0)) * 6;
+      S[t] += 1;
+      S[t + 1] += a;
+      S[t + 2] += b;
+      S[t + 3] += a * a;
+      S[t + 4] += b * b;
+      S[t + 5] += a * b;
+    }
+  }
+  const cell = (B.w * B.h) / n;
+  let textured = 0;
+  let inliers = 0;
+  for (let t = 0; t < n * 6; t += 6) {
+    const c = S[t];
+    if (c < cell * 0.5) continue; // mostly outside the after photo
+    const va = (S[t + 3] - (S[t + 1] * S[t + 1]) / c) / c;
+    const vb = (S[t + 4] - (S[t + 2] * S[t + 2]) / c) / c;
+    // Flat in both photos: no evidence either way.
+    if (va < gva * 0.08 && vb < gvb * 0.08) continue;
+    textured += 1;
+    const den = Math.sqrt(va * vb) * c;
+    const r = den > 1e-9 ? (S[t + 5] - (S[t + 1] * S[t + 2]) / c) / den : 0;
+    if (r >= minNcc) inliers += 1;
+  }
+  return { inliers, textured, ratio: textured ? inliers / textured : 0 };
 }
 
 /** Warp the after level onto the before level's grid (zero outside the after photo). */
@@ -381,22 +466,32 @@ function spectrum(data, w, h, win, N, M) {
  * Phase correlation of the before spectrum with `moving` (same grid). Returns the peak height (0..1) and the
  * shift t in pixels such that before(x) ~ moving(x - t).
  */
-function phaseCorrelate(FB, moving, w, h, win, N, M) {
-  const FA = spectrum(moving, w, h, win, N, M);
-  const re = FA.re;
-  const im = FA.im;
+function lowPass(N, M) {
+  const lp = new Float64Array(N * M);
   for (let k = 0; k < N * M; k += 1) {
-    // FB * conj(FA), normalized; a gentle low-pass keeps noisy high frequencies from splitting the peak.
-    const r = FB.re[k] * re[k] + FB.im[k] * im[k];
-    const i = FB.im[k] * re[k] - FB.re[k] * im[k];
-    const mag = Math.hypot(r, i);
     const fx = k % N;
     const fy = (k / N) | 0;
     const ux = (fx > N / 2 ? fx - N : fx) / N;
     const uy = (fy > M / 2 ? fy - M : fy) / M;
-    const lp = Math.exp(-(ux * ux + uy * uy) / (2 * 0.18 * 0.18));
-    re[k] = mag > 1e-12 ? (r / mag) * lp : 0;
-    im[k] = mag > 1e-12 ? (i / mag) * lp : 0;
+    lp[k] = Math.exp(-(ux * ux + uy * uy) / (2 * 0.18 * 0.18));
+  }
+  return lp;
+}
+
+function phaseCorrelate(FB, moving, w, h, win, N, M, lp) {
+  const FA = spectrum(moving, w, h, win, N, M);
+  const re = FA.re;
+  const im = FA.im;
+  const bre = FB.re;
+  const bim = FB.im;
+  for (let k = 0; k < N * M; k += 1) {
+    // FB * conj(FA), normalized; a gentle low-pass keeps noisy high frequencies from splitting the peak.
+    const r = bre[k] * re[k] + bim[k] * im[k];
+    const i = bim[k] * re[k] - bre[k] * im[k];
+    const mag = Math.sqrt(r * r + i * i);
+    const f = mag > 1e-12 ? lp[k] / mag : 0;
+    re[k] = r * f;
+    im[k] = i * f;
   }
   fft2(re, im, N, M, true);
   let best = -Infinity;
@@ -457,12 +552,17 @@ export function register(before, after, options = {}) {
     return { transform: { ...IDENTITY }, confidence: 0, ncc: 0, identityNcc: 0, overlap: 0, ms: 0 };
   }
 
+  const finest = Math.max(o.coarseEdge, ...o.levels);
+  const b0 = workingCopy(before, finest);
+  const a0 = workingCopy(after, finest);
+
   // 1. Coarse: scale x rotation grid, phase correlation for the shift, NCC to pick among the strongest peaks.
-  const Bc = makeLevel(before, o.coarseEdge);
-  const Ac = makeLevel(after, o.coarseEdge);
+  const Bc = makeLevel(b0, o.coarseEdge);
+  const Ac = makeLevel(a0, o.coarseEdge);
   const N = pow2(Bc.w);
   const M = pow2(Bc.h);
   const win = hann(Bc.w, Bc.h);
+  const lp = lowPass(N, M);
   const FB = spectrum(Bc.data, Bc.w, Bc.h, win, N, M);
   const moving = new Float32Array(Bc.w * Bc.h);
   const found = [];
@@ -472,7 +572,7 @@ export function register(before, after, options = {}) {
     for (const deg of linspace(r0, r1, o.rotationSteps)) {
       const p = { tx: 0, ty: 0, ls, th: (deg * Math.PI) / 180 };
       warpInto(p, Bc, Ac, moving);
-      const pc = phaseCorrelate(FB, moving, Bc.w, Bc.h, win, N, M);
+      const pc = phaseCorrelate(FB, moving, Bc.w, Bc.h, win, N, M, lp);
       const tx = pc.tx / Bc.fx;
       const ty = pc.ty / Bc.fy;
       if (Math.abs(tx) > o.maxShift || Math.abs(ty) > o.maxShift) continue;
@@ -492,20 +592,23 @@ export function register(before, after, options = {}) {
   // 2. Refine on finer levels.
   let p = best.p;
   let fine = { B: Bc, A: Ac };
+  let mid = null;
   for (const edge of o.levels) {
-    const B = makeLevel(before, edge);
-    const A = makeLevel(after, edge);
+    const B = makeLevel(b0, edge);
+    const A = makeLevel(a0, edge);
     if (B.w <= fine.B.w && B.h <= fine.B.h) continue; // the photo is smaller than this level
     const stride = B.w * B.h > 40000 ? 2 : 1;
     p = refine(p, B, A, { stride, shiftPx: 1.5, maxEvals: 110 }).p;
     fine = { B, A };
+    if (!mid) mid = fine;
   }
 
-  // 3. Confidence from the lined-up NCC on a mid level (stable across input sizes).
-  const mid = o.levels[0] && fine.B.w > Bc.w ? { B: makeLevel(before, o.levels[0]), A: makeLevel(after, o.levels[0]) } : fine;
+  // 3. Confidence from the lined-up NCC on the first refinement level (stable across input sizes).
+  if (!mid) mid = fine;
   const reg = nccAt(p, mid.B, mid.A, 1);
   const id = nccAt({ tx: 0, ty: 0, ls: 0, th: 0 }, mid.B, mid.A, 1);
-  const confidence = confidenceFrom(reg.ncc, reg.overlap);
+  const tiles = tileAgreement(p, mid.B, mid.A);
+  const confidence = confidenceFrom(reg.ncc, reg.overlap, tiles);
 
   return {
     transform: { scale: Math.exp(p.ls), rotation: p.th, tx: p.tx, ty: p.ty },
@@ -513,15 +616,26 @@ export function register(before, after, options = {}) {
     ncc: round(reg.ncc, 4),
     identityNcc: round(id.ncc, 4),
     overlap: round(reg.overlap, 4),
+    inliers: round(tiles.ratio, 3),
     ms: Math.round(now() - t0),
   };
 }
 
-/** Map lined-up NCC (band-passed) and overlap to 0..1. Unrelated photos sit near 0.1; matching scenes 0.4+. */
-export function confidenceFrom(ncc, overlap) {
-  const c = (ncc - 0.18) / (0.45 - 0.18);
-  const ov = (overlap - 0.45) / (0.75 - 0.45);
-  return round(clamp01(c) * clamp01(ov), 3);
+/**
+ * Confidence 0..1 from three independent checks, all of which must hold:
+ *  - global NCC of the lined-up band-passed photos (unrelated photos peak around 0.1 to 0.25 after the search),
+ *  - the share of textured tiles that agree locally (a real match agrees nearly everywhere; a coincidental fit
+ *    between unrelated photos in only a few tiles),
+ *  - how much of the before frame the moved after photo still covers.
+ * @param {number} ncc
+ * @param {number} overlap
+ * @param {{ratio:number, textured:number}} [tiles]
+ */
+export function confidenceFrom(ncc, overlap, tiles = { ratio: 1, textured: 20 }) {
+  const c = clamp01((ncc - 0.2) / (0.45 - 0.2));
+  const ov = clamp01((overlap - 0.45) / (0.75 - 0.45));
+  const agree = tiles.textured >= 4 ? clamp01((tiles.ratio - 0.3) / (0.6 - 0.3)) : 0;
+  return round(Math.min(c, agree) * ov, 3);
 }
 
 /** True when the transform moves nothing visibly (under ~half a pixel on a 1000px photo). */

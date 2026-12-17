@@ -140,12 +140,18 @@ describe('register: recovers the camera move', () => {
     expectClose(r.transform, t);
   });
 
-  it('unrelated photos get a low confidence', () => {
-    for (const seed of [11, 23, 99]) {
+  it('unrelated photos get a low confidence: few tiles agree even at the best fit', () => {
+    for (const seed of [11, 23, 99, 14, 19]) {
       const other = render(makeScene(seed), W, H);
       const r = register(before, other);
-      expect(r.confidence).toBeLessThan(0.2);
+      expect(r.inliers).toBeLessThan(0.35);
+      expect(r.confidence).toBeLessThan(0.1);
     }
+    // ...while a real match agrees nearly everywhere
+    const t = { tx: 0.02, ty: 0.01, scale: 1.04, rotation: deg(1) };
+    const match = register(before, render(scene, W, H, t, { hide: { x: 0, y: 0, r: 0.15 } }));
+    expect(match.inliers).toBeGreaterThan(0.8);
+    expect(match.confidence).toBeGreaterThan(0.9);
   });
 
   it('flat or tiny images do not throw and are not trusted', () => {
