@@ -16,8 +16,8 @@ export const SCHEMA = [
     note TEXT,
     defect_label VARCHAR(255),
     reviewer_account_id VARCHAR(128),
-    at VARCHAR(32) NOT NULL,
-    INDEX idx_review_project_at (project_key, at)
+    decided_at VARCHAR(32) NOT NULL,
+    INDEX idx_review_project_at (project_key, decided_at)
   )`,
   `CREATE TABLE IF NOT EXISTS audit_runs (
     id VARCHAR(64) PRIMARY KEY,
@@ -105,7 +105,7 @@ const nowIso = () => new Date().toISOString();
 
 const REVIEW_COLUMNS = `issue_key AS issueKey, project_key AS projectKey, model_verdict AS modelVerdict,
   model_confidence AS modelConfidence, decision, note, defect_label AS defectLabel,
-  reviewer_account_id AS reviewerAccountId, at`;
+  reviewer_account_id AS reviewerAccountId, decided_at AS \`at\``;
 
 /** Insert a reviewer decision. @param {import('../contracts.js').ReviewDecision} d */
 export async function recordReview(d) {
@@ -113,7 +113,7 @@ export async function recordReview(d) {
   const projectKey = d.projectKey || String(d.issueKey).split('-')[0];
   await run(
     `INSERT INTO review_decisions
-      (issue_key, project_key, model_verdict, model_confidence, decision, note, defect_label, reviewer_account_id, at)
+      (issue_key, project_key, model_verdict, model_confidence, decision, note, defect_label, reviewer_account_id, decided_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       d.issueKey,
@@ -134,7 +134,7 @@ export async function recordReview(d) {
 export async function recentReviews(projectKey, n = 6) {
   const limit = Math.max(1, Math.min(toInt(n, 6), 200));
   const rows = await run(
-    `SELECT ${REVIEW_COLUMNS} FROM review_decisions WHERE project_key = ? ORDER BY at DESC, id DESC LIMIT ${limit}`,
+    `SELECT ${REVIEW_COLUMNS} FROM review_decisions WHERE project_key = ? ORDER BY decided_at DESC, id DESC LIMIT ${limit}`,
     [projectKey],
   );
   return rows.map((r) => ({ ...r, modelConfidence: r.modelConfidence == null ? null : Number(r.modelConfidence) }));
@@ -168,7 +168,7 @@ export function computeCalibration(decisions = []) {
 export async function calibration(projectKey) {
   const rows = await run(
     `SELECT model_verdict AS modelVerdict, decision FROM review_decisions
-     WHERE project_key = ? ORDER BY at DESC, id DESC LIMIT ${CALIBRATION_WINDOW}`,
+     WHERE project_key = ? ORDER BY decided_at DESC, id DESC LIMIT ${CALIBRATION_WINDOW}`,
     [projectKey],
   );
   return computeCalibration(rows);
