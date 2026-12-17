@@ -99,7 +99,7 @@ export function FilePicker({ ghost, mode, opacity, defectBox, defectSpace, reaso
           maxHeight={viewport?.maxHeight}
           overlay={
             <div className="gl-drop-hint" aria-hidden="true">
-              {busy ? <SpinnerIcon size={16} /> : <UploadIcon />}
+              {busy ? <SpinnerIcon size={16} /> : viewport?.phone ? null : <UploadIcon />}
               <span>
                 {busy
                   ? 'Reading the photo'
