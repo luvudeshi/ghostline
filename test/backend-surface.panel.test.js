@@ -130,7 +130,7 @@ describe('panel resolver', () => {
 
   it('requestBaseline without photos returns an error', async () => {
     m.jira.getIssue.mockResolvedValue(issueWith([]));
-    expect((await call('requestBaseline')).error).toMatch(/BEFORE photo/);
+    expect((await call('requestBaseline')).error).toBe('Attach a before photo of the problem first.');
   });
 
   it('uploadAfterPhoto validates, uploads as ghostline-after-<ts>, sets verifying and enqueues verify', async () => {
