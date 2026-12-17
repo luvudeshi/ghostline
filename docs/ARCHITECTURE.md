@@ -177,8 +177,8 @@ Every check below runs before any AI call, works without an API key, and gives t
 |---|---|---|
 | dHash(after, before) ≤ 4 | `after_identical_to_before` | yes |
 | dHash(after, any other work item's photo) ≤ 8 | `after_reused_from_other_issue` | yes |
-| EXIF capture time > 1 h before the work item was created | `after_captured_before_ticket` | yes |
-| AFTER captured before BEFORE | `after_captured_before_before` | yes |
+| EXIF capture time > 1 h before the work item was created (+14 h slack when the camera recorded no UTC offset) | `after_captured_before_ticket` | yes |
+| AFTER captured before BEFORE (14 h slack if only one photo records its UTC offset) | `after_captured_before_before` | yes |
 | GPS distance > 75 m | `gps_mismatch` | no |
 | No EXIF on AFTER | `no_exif` | no |
 | Panel ghost-overlay alignment score < 0.35 (NCC, sent with the capture) | `low_alignment` | no |

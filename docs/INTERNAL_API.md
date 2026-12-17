@@ -76,6 +76,7 @@ Rules:
 - After capturedAt earlier than before.capturedAt → `AFTER_CAPTURED_BEFORE_BEFORE`.
 - GPS distance > `GPS_MAX_METERS` → `GPS_MISMATCH`.
 - No EXIF on after → `NO_EXIF`.
+- Time zones: `readExif` also returns `capturedAtZoned` (true when the camera recorded `OffsetTimeOriginal`), copied onto the PhotoRef. A zone-less time is the camera's wall clock read as UTC, so the ticket check allows 1h + 14h for it, and the before/after check allows 14h when exactly one side is zoned. A time-zone gap can never cause a false hard flag.
 - Optional `alignmentScore` (panel ghost-overlay NCC, 0..1) below `MIN_ALIGNMENT_SCORE` (0.35, exported from forensics.js) → `LOW_ALIGNMENT` (soft). `captureSource: 'camera'|'file'` only changes the wording.
 
 ## src/pipeline/claude.js

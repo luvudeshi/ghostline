@@ -81,10 +81,10 @@ const cleanStr = (v) => {
 
 /**
  * @param {Buffer} buffer image bytes (JPEG, HEIC, PNG, WebP, TIFF)
- * @returns {Promise<{capturedAt:string|null, gps:{lat:number,lon:number}|null, make:string|null, model:string|null}>}
+ * @returns {Promise<{capturedAt:string|null, capturedAtZoned:boolean, gps:{lat:number,lon:number}|null, make:string|null, model:string|null}>}
  */
 export async function readExif(buffer) {
-  const empty = { capturedAt: null, gps: null, make: null, model: null };
+  const empty = { capturedAt: null, capturedAtZoned: false, gps: null, make: null, model: null };
   if (!buffer || !buffer.length) return empty;
   let tags;
   try {
@@ -106,12 +106,14 @@ export async function readExif(buffer) {
     return empty;
   }
   if (!tags || typeof tags !== 'object') return empty;
+  const offset = tags.OffsetTimeOriginal ?? tags.OffsetTime;
   const capturedAt =
-    parseExifDate(tags.DateTimeOriginal, tags.OffsetTimeOriginal ?? tags.OffsetTime) ??
-    parseExifDate(tags.CreateDate ?? tags.DateTimeDigitized, tags.OffsetTimeOriginal ?? tags.OffsetTime) ??
-    null;
+    parseExifDate(tags.DateTimeOriginal, offset) ?? parseExifDate(tags.CreateDate ?? tags.DateTimeDigitized, offset) ?? null;
   return {
     capturedAt,
+    // true when the camera recorded its UTC offset, i.e. capturedAt is an exact instant. Without it
+    // capturedAt is the camera's wall clock read as UTC and may be off by up to ±14 h.
+    capturedAtZoned: Boolean(capturedAt && typeof offset === 'string' && OFFSET.test(offset.trim())),
     gps: toGps(tags),
     make: cleanStr(tags.Make),
     model: cleanStr(tags.Model),

@@ -97,11 +97,11 @@ const dms = (deg) => {
 
 describe('readExif', () => {
   it('returns all nulls for an image without EXIF', async () => {
-    expect(await readExif(await plainJpeg())).toEqual({ capturedAt: null, gps: null, make: null, model: null });
+    expect(await readExif(await plainJpeg())).toEqual({ capturedAt: null, capturedAtZoned: false, gps: null, make: null, model: null });
   });
 
   it('returns all nulls for garbage / empty input instead of throwing', async () => {
-    const empty = { capturedAt: null, gps: null, make: null, model: null };
+    const empty = { capturedAt: null, capturedAtZoned: false, gps: null, make: null, model: null };
     expect(await readExif(Buffer.from('definitely not an image'))).toEqual(empty);
     expect(await readExif(Buffer.alloc(0))).toEqual(empty);
     expect(await readExif(null)).toEqual(empty);
@@ -128,6 +128,7 @@ describe('readExif', () => {
     expect(meta.make).toBe('Apple');
     expect(meta.model).toBe('iPhone 17 Pro');
     expect(meta.capturedAt).toBe('2026-12-01T14:30:00.000Z');
+    expect(meta.capturedAtZoned).toBe(true);
     expect(meta.gps.lat).toBeCloseTo(40.7128, 4);
     expect(meta.gps.lon).toBeCloseTo(-74.006, 4);
   });
@@ -144,6 +145,7 @@ describe('readExif', () => {
     });
     const meta = await readExif(insertApp1(await plainJpeg(), payload));
     expect(meta.capturedAt).toBe('2026-06-15T23:59:58.000Z');
+    expect(meta.capturedAtZoned).toBe(false);
     expect(meta.gps).toBeNull();
   });
 });

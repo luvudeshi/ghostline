@@ -9,6 +9,15 @@ import { distanceMeters } from './exif.js';
 const HOUR_MS = 60 * 60 * 1000;
 
 /**
+ * EXIF capture times without a recorded UTC offset are the camera's wall clock read as UTC, so they
+ * can be off by up to 14 h (UTC-12..UTC+14). Comparisons against an exact instant (ticket creation,
+ * or a photo whose offset is known) widen their tolerance by this much, so a time-zone gap can never
+ * produce a false hard flag.
+ */
+export const UNZONED_SLACK_MS = 14 * HOUR_MS;
+const zoned = (ref) => ref?.capturedAtZoned === true;
+
+/**
  * Ghost-overlay alignment score (0..1, normalized cross-correlation computed in the panel) below
  * which the after photo is treated as not lined up with the before photo. Matches the panel's
  * POOR_ALIGNMENT warning level (static/panel/src/lib/vision.js).
@@ -92,7 +101,8 @@ export function runForensics({
   // 3. Capture-time checks (EXIF DateTimeOriginal).
   const afterTaken = time(after.capturedAt);
   const created = time(issueCreated);
-  if (Number.isFinite(afterTaken) && Number.isFinite(created) && created - afterTaken > HOUR_MS) {
+  const ticketSlack = HOUR_MS + (zoned(after) ? 0 : UNZONED_SLACK_MS);
+  if (Number.isFinite(afterTaken) && Number.isFinite(created) && created - afterTaken > ticketSlack) {
     flags.push(
       flag(
         FLAGS.AFTER_CAPTURED_BEFORE_TICKET,
@@ -101,7 +111,10 @@ export function runForensics({
     );
   }
   const beforeTaken = time(before?.capturedAt);
-  if (Number.isFinite(afterTaken) && Number.isFinite(beforeTaken) && afterTaken < beforeTaken) {
+  // Same camera clock convention on both sides (both zoned, or both wall clock at the same site):
+  // compare directly. Mixed: allow the time-zone slack.
+  const pairSlack = zoned(after) === zoned(before) ? 0 : UNZONED_SLACK_MS;
+  if (Number.isFinite(afterTaken) && Number.isFinite(beforeTaken) && beforeTaken - afterTaken > pairSlack) {
     flags.push(
       flag(
         FLAGS.AFTER_CAPTURED_BEFORE_BEFORE,

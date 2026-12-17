@@ -66,12 +66,12 @@ describe('runForensics', () => {
   });
 
   it('flags an after photo captured more than 1h before the ticket', () => {
-    const after = { ...goodAfter, capturedAt: '2026-12-01T08:30:00.000Z' };
+    const after = { ...goodAfter, capturedAt: '2026-12-01T08:30:00.000Z', capturedAtZoned: true };
     const flags = runForensics({ before: { ...before, capturedAt: null }, after, issueCreated });
     expect(codes(flags)).toEqual([FLAGS.AFTER_CAPTURED_BEFORE_TICKET.code]);
     expect(flags[0].detail).toMatch(/90 min before the ticket/);
     // 59 minutes earlier is tolerated (clock skew / photo taken while filing).
-    const ok = { ...goodAfter, capturedAt: '2026-12-01T09:01:00.000Z' };
+    const ok = { ...goodAfter, capturedAt: '2026-12-01T09:01:00.000Z', capturedAtZoned: true };
     expect(runForensics({ before: { ...before, capturedAt: null }, after: ok, issueCreated })).toEqual([]);
   });
 
@@ -130,5 +130,26 @@ describe('runForensics', () => {
     expect(runForensics({ before, after: goodAfter, issueCreated, alignmentScore: 0.5, thresholds: { MIN_ALIGNMENT_SCORE: 0.6 } })[0].code).toBe(
       FLAGS.LOW_ALIGNMENT.code,
     );
+  });
+
+  it('never raises a time hard flag from a time-zone gap when the camera did not record its UTC offset', () => {
+    // Wall-clock EXIF (no offset) read as UTC: a phone in UTC-8 shooting at 09:00 local (17:00Z) looks like 09:00Z,
+    // 7.5 h "before" a ticket created at 16:30Z. That is within the 14 h zone slack, so no flag.
+    const wallClock = { ...goodAfter, capturedAt: '2026-12-01T09:00:00.000Z', capturedAtZoned: false };
+    expect(runForensics({ before: null, after: wallClock, issueCreated: '2026-12-01T16:30:00.000Z' })).toEqual([]);
+    // A genuinely old photo is still caught.
+    const old = { ...goodAfter, capturedAt: '2026-11-20T09:00:00.000Z', capturedAtZoned: false };
+    expect(codes(runForensics({ before: null, after: old, issueCreated: '2026-12-01T16:30:00.000Z' }))).toEqual([
+      FLAGS.AFTER_CAPTURED_BEFORE_TICKET.code,
+    ]);
+    // Mixed conventions (panel capture is exact, before photo is wall clock in UTC+5:30): no false before/after flag.
+    const beforeWall = { ...before, capturedAt: '2026-12-01T10:00:00.000Z', capturedAtZoned: false };
+    const panelShot = { ...goodAfter, capturedAt: '2026-12-01T06:30:00.000Z', capturedAtZoned: true };
+    expect(codes(runForensics({ before: beforeWall, after: panelShot, issueCreated: '2026-12-01T04:00:00.000Z' }))).toEqual([]);
+    // Same convention on both sides compares directly.
+    const afterWall = { ...goodAfter, capturedAt: '2026-12-01T09:50:00.000Z', capturedAtZoned: false };
+    expect(codes(runForensics({ before: beforeWall, after: afterWall, issueCreated: '2026-12-01T04:00:00.000Z' }))).toEqual([
+      FLAGS.AFTER_CAPTURED_BEFORE_BEFORE.code,
+    ]);
   });
 });

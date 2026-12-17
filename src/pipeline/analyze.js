@@ -114,6 +114,7 @@ export async function loadPhoto(meta) {
     created: meta.created || null,
     authorAccountId: meta.authorAccountId || null,
     capturedAt: exif?.capturedAt ?? null,
+    capturedAtZoned: Boolean(exif?.capturedAtZoned),
     gps: exif?.gps ?? null,
     dhash: hash,
     analysedSize: { width: image.width, height: image.height },

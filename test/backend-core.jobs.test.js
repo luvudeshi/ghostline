@@ -125,6 +125,7 @@ describe('helpers', () => {
       created: 'c',
       authorAccountId: REPORTER,
       capturedAt: '2026-12-01T10:00:00.000Z',
+      capturedAtZoned: false,
       gps: null,
       dhash: '0000000000000000',
       analysedSize: { width: 800, height: 600 },
