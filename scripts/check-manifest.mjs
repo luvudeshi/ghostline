@@ -2,6 +2,7 @@
 // and every resource path that should exist has a source app.
 import { readFileSync, existsSync } from 'node:fs';
 import yaml from 'js-yaml';
+import { FullValidationProcessor } from '@forge/manifest';
 
 const m = yaml.load(readFileSync('manifest.yml', 'utf8'));
 const src = readFileSync('src/index.js', 'utf8');
@@ -35,6 +36,19 @@ for (const ref of new Set(refs)) {
   const src = path.replace(/\/build$/, '');
   const candidates = [`${path}/${file}`, `${src}/public/${file}`, `${src}/${file}`];
   if (!candidates.some((c) => existsSync(c))) { console.error(`${ref}: ${file} not found in ${candidates.join(' | ')}`); bad++; }
+}
+// Forge's own schema + validators (the same FullValidationProcessor `forge lint` / `forge deploy` run).
+try {
+  const v = await new FullValidationProcessor({}).process('manifest.yml');
+  for (const e of v.errors || []) {
+    if (e.level === 'warning') { console.warn(`forge manifest warning (line ${e.line}): ${e.message}`); continue; }
+    console.error(`forge manifest error (line ${e.line}): ${e.message}`);
+    bad++;
+  }
+  if (!v.success && !(v.errors || []).some((e) => e.level !== 'warning')) { console.error('forge manifest validation failed'); bad++; }
+} catch (e) {
+  console.error(`forge manifest validation could not run: ${e.message}`);
+  bad++;
 }
 if (bad) process.exit(1);
 console.log('manifest OK');

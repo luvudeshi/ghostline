@@ -314,6 +314,7 @@ modules:
       handler: index.rovoActions
     - key: twg-connection-change
       handler: index.twgConnectionChange
+      timeoutSeconds: 120
 
 resources:
   - key: panel
