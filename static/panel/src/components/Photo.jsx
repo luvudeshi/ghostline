@@ -279,7 +279,7 @@ export function Photo({
   const ruleCls = role === 'before' ? 'gl-rule-before' : `gl-rule-${rule || 'none'}`;
 
   return (
-    <figure className={`gl-photo ${className}`}>
+    <figure className={`gl-photo ${className}`} style={image ? { maxWidth: `${Math.round(maxHeight * aspect)}px` } : undefined}>
       <div className="gl-photo-mat">
         {!attachmentId && !src ? (
           <PhotoPlaceholder aspect={aspect} label={emptyLabel} still />
