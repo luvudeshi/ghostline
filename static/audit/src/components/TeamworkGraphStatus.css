@@ -1,18 +1,17 @@
 .twg {
   display: flex;
   align-items: center;
-  gap: 10px;
-  margin-top: 24px;
-  padding: 8px 12px;
-  border: 1px solid var(--c-border);
-  border-radius: 8px;
-  background: var(--c-sunken);
-  color: var(--c-subtle);
-  font-size: 12px;
-  line-height: 1.45;
+  flex-wrap: wrap;
+  gap: var(--gl-space-2) var(--gl-space-3);
+  margin-top: var(--gl-space-6);
+  padding: var(--gl-space-3) 0 0;
+  border-top: 1px solid var(--gl-rule);
+  color: var(--gl-text-subtle);
+  font: var(--gl-font-caption);
 }
 .twg > span:nth-child(2) {
-  flex: 1;
+  flex: 1 1 24rem;
+  max-width: var(--gl-measure);
 }
 .twg strong {
   color: var(--c-text);

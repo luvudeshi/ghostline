@@ -10,6 +10,7 @@ import { Ruler } from './AssigneeChart.jsx';
 const MIN_T = 55;
 const MAX_T = 90;
 const MIN_DECISIONS = 3;
+const CORRECTIONS_SHOWN = 6;
 const OUTCOME_LABEL = {
   agreed: 'Agreed',
   corrected: 'Corrected',
@@ -28,6 +29,7 @@ export function CalibrationTab({ projectKey, projectName, reloadToken }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
+  const [allCorrections, setAllCorrections] = useState(false);
   const now = useNow();
 
   const load = useCallback(async () => {
@@ -121,7 +123,7 @@ export function CalibrationTab({ projectKey, projectName, reloadToken }) {
             <p className="muted">No decisions yet. Approve or reject a fix in the review queue and it appears here.</p>
           ) : (
             <ul className="corrections">
-              {recent.map((d, i) => {
+              {(allCorrections ? recent : recent.slice(0, CORRECTIONS_SHOWN)).map((d, i) => {
                 const outcome = decisionOutcome(d);
                 const agrees = outcome === 'agreed' || outcome === 'caution-confirmed';
                 const conf = toPercent(d.modelConfidence);
@@ -146,6 +148,11 @@ export function CalibrationTab({ projectKey, projectName, reloadToken }) {
                 );
               })}
             </ul>
+          )}
+          {recent.length > CORRECTIONS_SHOWN && (
+            <button type="button" className="btn btn--subtle corrections__more" onClick={() => setAllCorrections((v) => !v)}>
+              {allCorrections ? 'Show fewer' : `Show all ${recent.length}`}
+            </button>
           )}
         </section>
 

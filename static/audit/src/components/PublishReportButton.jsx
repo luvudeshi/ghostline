@@ -16,8 +16,8 @@ function browserTimeZone() {
 }
 
 function spaceLabel(s) {
-  const kind = s.mine ? ' · your personal space' : '';
-  const unchecked = s.canCreatePage == null ? ' · permission not checked' : '';
+  const kind = s.mine ? ', your personal space' : '';
+  const unchecked = s.canCreatePage == null ? ', permission not checked' : '';
   return `${s.name} (${s.key})${kind}${unchecked}`;
 }
 
@@ -231,9 +231,9 @@ export function PublishReportButton({ projectKey, disabled = false, toast }) {
               {result.created ? 'Published' : 'Updated'} <em>{result.title}</em>
               {result.url && (
                 <>
-                  {' · '}
+                  {'. '}
                   <a href={result.url} onClick={(e) => openUrl(result.url, e)}>
-                    Open in Confluence ↗
+                    Open in Confluence
                   </a>
                 </>
               )}

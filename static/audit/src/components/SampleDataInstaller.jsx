@@ -471,7 +471,7 @@ export function SampleDataInstaller({ projects = [], currentProjectKey, onClose,
                       : `Sample data ready in ${projectKey}`}
               </strong>
               <span className="muted small nowrap">
-                {finishedCases}/{rows.length || '…'} tickets · {formatElapsed(elapsed)}
+                {finishedCases} of {rows.length || '…'} work items, {formatElapsed(elapsed)}
               </span>
             </div>
             <ProgressBar value={pct} indeterminate={phase === 'running' && !rows.length} label="Sample data progress" />
@@ -566,7 +566,7 @@ function ScenarioLegend({ cases }) {
         const m = scenarioMeta(s);
         return (
           <span key={s} className={`pill pill--${m.tone} pill--sm`} title={m.hint}>
-            {m.label} · {n}
+            {m.label} ({n})
           </span>
         );
       })}
