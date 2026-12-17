@@ -187,7 +187,9 @@ async function runFixAudit(payload) {
     message:
       run.state === 'done'
         ? `Found ${run.total} Done work items; ${run.eligible} had a before/after photo pair to audit.`
-        : `Auditing ${run.eligible} of ${run.total} Done work items with before/after photos. Ask for the audit report in a few minutes.`,
+        : run.state === 'queued'
+          ? `Audit started: Ghostline is finding the Done work items in ${projectKey} that have before/after photos. Ask for the audit report in a few minutes.`
+          : `Auditing ${run.eligible} of ${run.total} Done work items with before/after photos. Ask for the audit report in a few minutes.`,
   };
 }
 

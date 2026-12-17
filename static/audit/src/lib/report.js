@@ -164,7 +164,7 @@ export function normalizeItem(raw) {
     assignee: assigneeName(raw.assignee),
     rawVerdict: raw.verdict,
     verdict: normalizeVerdict(raw.verdict),
-    override: isOverride(raw.verdict),
+    override: raw.override === true || isOverride(raw.verdict),
     confidence: toPercent(raw.confidence),
     flags,
     reasons,

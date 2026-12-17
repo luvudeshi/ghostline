@@ -296,12 +296,14 @@ describe('enqueue', () => {
     expect(await getJob('FAC-3')).toMatchObject({ state: 'error' });
   });
 
-  it('audit batches: ≤10 keys per event, deduped', async () => {
-    const keys = Array.from({ length: 23 }, (_, i) => `FAC-${i}`);
+  it('audit batches: one key per event, deduped, ≤50 events per push, run concurrency key', async () => {
+    const keys = Array.from({ length: 73 }, (_, i) => `FAC-${i}`);
     const r = await enqueueAuditBatches('run1', [...keys, 'FAC-0']);
-    expect(r.batches).toBe(3);
-    expect(pushed[0].events.map((e) => e.body.issueKeys.length)).toEqual([10, 10, 3]);
+    expect(r.batches).toBe(73);
+    expect(pushed.map((p) => p.events.length)).toEqual([50, 23]);
+    expect(pushed[0].events.every((e) => e.body.issueKeys.length === 1)).toBe(true);
     expect(pushed[0].events[0].body.auditRunId).toBe('run1');
+    expect(pushed[0].events[0].concurrency).toEqual({ key: 'audit-run1', limit: 4 });
   });
 
   it('helpers', () => {

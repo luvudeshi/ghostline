@@ -302,7 +302,8 @@ export async function recountAuditRun(id) {
     const n = toInt(r.n);
     processed += n;
     recurrences += toInt(r.rec);
-    const key = r.verdict && counts[r.verdict] !== undefined ? r.verdict : 'skipped';
+    const { verdict } = itemVerdict(r.verdict);
+    const key = verdict && counts[verdict] !== undefined ? verdict : 'skipped';
     counts[key] += n;
   }
   return updateAuditRun(id, { processed, counts, recurrences });
@@ -315,13 +316,23 @@ export async function recountAuditRun(id) {
 const ITEM_COLUMNS = `id, run_id AS runId, issue_key AS issueKey, summary, assignee, verdict, confidence, flags, reasons,
   before_id AS beforeId, after_id AS afterId, recurrence_of AS recurrenceOf, created_at AS createdAt`;
 
+/**
+ * Audit items store a reviewer's decision as override_pass / override_fail. Readers get the
+ * pass/fail it amounts to in `verdict` (so every count treats it as decided) plus `override: true`.
+ */
+export function itemVerdict(raw) {
+  if (raw === 'override_pass') return { verdict: 'pass', override: true };
+  if (raw === 'override_fail') return { verdict: 'fail', override: true };
+  return { verdict: raw || null, override: false };
+}
+
 export function rowToItem(r) {
   return {
     runId: r.runId,
     issueKey: r.issueKey,
     summary: r.summary || '',
     assignee: r.assignee || null,
-    verdict: r.verdict || null,
+    ...itemVerdict(r.verdict),
     confidence: r.confidence == null ? null : Number(r.confidence),
     flags: parseJson(r.flags, []),
     reasons: parseJson(r.reasons, []),
