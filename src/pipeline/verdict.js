@@ -37,8 +37,8 @@ export function describeFlag(flag) {
   const base = FLAG_TEXT[flag.code] || `Forensic check: ${flag.code}`;
   const detail = typeof flag.detail === 'string' ? flag.detail.trim() : '';
   if (!detail) return base;
-  // Avoid repeating a detail that already is the whole sentence.
-  if (detail.toLowerCase().startsWith(base.toLowerCase())) return detail;
+  // forensics.js writes complete sentences; use them as-is. Short fragments get the base text.
+  if (/[.!?]$/.test(detail) || detail.toLowerCase().startsWith(base.toLowerCase())) return detail;
   return `${base} (${detail})`;
 }
 
