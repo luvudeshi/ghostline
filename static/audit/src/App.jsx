@@ -114,7 +114,25 @@ export default function App() {
         </div>
       </header>
 
-      <nav className="tabs" role="tablist" aria-label="Ghostline sections">
+      <nav
+        className="tabs"
+        role="tablist"
+        aria-label="Ghostline sections"
+        onKeyDown={(e) => {
+          // WAI-ARIA tabs: arrow keys move between tabs (roving tabindex), Home/End jump to the ends.
+          const i = TABS.findIndex((t) => t.id === tab);
+          const next =
+            e.key === 'ArrowRight' ? (i + 1) % TABS.length
+            : e.key === 'ArrowLeft' ? (i - 1 + TABS.length) % TABS.length
+            : e.key === 'Home' ? 0
+            : e.key === 'End' ? TABS.length - 1
+            : -1;
+          if (next < 0) return;
+          e.preventDefault();
+          selectTab(TABS[next].id);
+          document.getElementById(`tab-${TABS[next].id}`)?.focus();
+        }}
+      >
         {TABS.map((t) => (
           <button
             key={t.id}
@@ -123,6 +141,7 @@ export default function App() {
             role="tab"
             aria-selected={tab === t.id}
             aria-controls={`panel-${t.id}`}
+            tabIndex={tab === t.id ? 0 : -1}
             className={`tab ${tab === t.id ? 'is-on' : ''}`}
             onClick={() => selectTab(t.id)}
           >
