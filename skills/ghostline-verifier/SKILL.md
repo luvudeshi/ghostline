@@ -15,7 +15,7 @@ Every tool returns compact JSON plus `summary` (2 to 5 lines written for humans:
 | Tool | Input | Use it for |
 |---|---|---|
 | `get-fix-evidence` | `issueKey` | Read the stored `status`, `verdict`, `confidence`, the three answers (`samePlace`, `defectResolved`, `claimSupported`), `reasons`, `flags`, `defect`, `review`, `recurrenceOf` and `gateOpen` (whether the Done gate would let the item through). Cheap, so call it first. |
-| `verify-fix` | `issueKey` | Run (or re-run) verification. It waits up to ~40s. If the job is still running it returns `pending: true` with status `verifying`; otherwise the same fields as `get-fix-evidence`. |
+| `verify-fix` | `issueKey`, `force?` | Run (or re-run) verification. It waits up to ~40s. If the job is still running it returns `pending: true` with status `verifying`; otherwise the same fields as `get-fix-evidence`. If the current AFTER photo already has a pass/fail verdict it returns the stored result without re-running (pass `force: true` to re-check). A reviewer's decision on that photo is never re-run. |
 | `run-fix-audit` | `projectKey`, `days` (default 180) | Start a background audit of resolved work items that have photos. It returns a run id at once. |
 | `get-audit-report` | `projectKey` | Read the latest audit: `headline`, `stillBrokenPercent`, `stillBrokenUpperBoundPercent`, `counts`, `run` progress, `byAssignee`, `reusedClusters`, `recurrences` and the `worst` items. |
 | `list-review-queue` | `projectKey` (optional) | List uncertain verifications waiting for a human reviewer: `count` and `items[]` with `issueKey`, `summary`, `confidence`, `defect`, `topReason`, `flags`. |
@@ -55,7 +55,7 @@ Every tool returns compact JSON plus `summary` (2 to 5 lines written for humans:
 ### 4. Investigate recurrences ("This leak keeps coming back")
 1. Call `find-recurrences` with the newer work item's key.
 2. For each match, give the earlier key, the photo distance (lower means more similar) and whether it is `confirmed` (recorded at baseline time) or only a photo-similarity candidate. Call `get-fix-evidence` on the earlier key to see whether it was verified `pass` or `override_pass`.
-3. A recurrence of a verified fix suggests a root-cause or parts problem, not fraud. A recurrence of an unverified or overridden fix suggests the original fix may never have happened. Say which case applies.
+3. Recurrence candidates are earlier fixes that were verified: `pass` (by the model) or `override_pass` (approved by a reviewer). A recurrence of a model `pass` suggests a root-cause or parts problem, not fraud. A recurrence of an `override_pass` fix suggests the reviewer's approval should be revisited. Say which case applies.
 4. Compare the reasons of both items when explaining the pattern.
 
 ## Interpreting results
@@ -70,7 +70,7 @@ Every tool returns compact JSON plus `summary` (2 to 5 lines written for humans:
 - **samePlace**: is the AFTER photo of the same asset or spot as BEFORE?
 - **defectResolved**: judged on zoomed crops of the defect region in both photos, so small defects are not missed.
 - **claimSupported**: does the evidence support the technician's resolution comment?
-Each is `yes`, `no` or `uncertain`. A pass needs all three to be `yes`, a confidence at or above the project's calibrated threshold, and at most one soft flag.
+Each is `yes`, `no` or `uncertain`. A pass needs `samePlace` and `defectResolved` to be `yes` (and `claimSupported` to be `yes` when there is a resolution comment; with no comment it is not assessed), a confidence at or above the project's calibrated threshold, and at most one soft flag.
 
 ### Forensic flags
 These are deterministic checks that run before any AI call. **Hard** flags force `fail` without calling the model.
@@ -78,7 +78,8 @@ These are deterministic checks that run before any AI call. **Hard** flags force
 | Code | Hard | Meaning |
 |---|---|---|
 | `after_identical_to_before` | yes | The AFTER photo is perceptually the same image as BEFORE (dHash distance ≤ 4). Nothing was re-photographed. |
-| `after_reused_from_other_issue` | yes | The AFTER photo matches a photo already attached to another work item (distance ≤ 8). The detail names that key. |
+| `after_reused_from_other_issue` | yes | The AFTER photo is near-identical to a photo already attached to another work item (distance ≤ 4). The detail names that key. |
+| `after_similar_to_other_issue` | no | The AFTER photo closely resembles a photo on another work item (distance 5 to 8): the same asset re-shot for another ticket, or a recycled photo. A reviewer should look. |
 | `after_captured_before_ticket` | yes | EXIF capture time is more than 1 hour before the work item was created (with up to 14 h extra allowance when the camera did not record its time zone), so the photo cannot show the fix. |
 | `after_captured_before_before` | yes | The AFTER photo was taken before the BEFORE photo. |
 | `gps_mismatch` | no | GPS positions of the two photos are more than 75 m apart. |
@@ -88,7 +89,7 @@ These are deterministic checks that run before any AI call. **Hard** flags force
 Hard flags are strong evidence, but they show *what* happened, not *why*. Never call a flag fraud. Say "the photo was reused from FAC-7", not "the technician cheated".
 
 ### Confidence
-Confidence runs from 0 to 100. Hard-flag failures report 95. The pass threshold defaults to 70 and adapts per project from reviewer agreement (range 55 to 90). Quote the number. Do not translate it into "certain".
+Confidence runs from 0 to 100. Hard-flag failures report 95. The pass threshold defaults to 70 and adapts per project from reviewer decisions (range 55 to 90): agreement with the model's pass/fail calls, and whether reviewers approve (lower) or reject (higher) the verdicts it was unsure about. Quote the number. Do not translate it into "certain".
 
 ### When AI is unavailable
 If the reasons include "AI analysis unavailable", only forensics ran. The verdict is `uncertain` unless a hard flag fired. Say so and suggest retrying later.
