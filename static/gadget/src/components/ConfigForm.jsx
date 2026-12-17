@@ -70,9 +70,9 @@ export function ConfigForm({ initial }) {
 
       <fieldset className="field">
         <legend className="field__label">Period</legend>
-        <div className="seg" role="radiogroup" aria-label="Period">
+        <div className="seg-ctl" role="radiogroup" aria-label="Period">
           {WINDOW_OPTIONS.map((d) => (
-            <label key={d} className={`seg__opt ${days === d ? 'is-on' : ''}`}>
+            <label key={d} className={`seg-ctl__opt ${days === d ? 'is-on' : ''}`}>
               <input type="radio" name="days" value={d} checked={days === d} onChange={() => setDays(d)} />
               {d} days
             </label>
@@ -82,11 +82,11 @@ export function ConfigForm({ initial }) {
 
       {saveError && <p className="field__error" role="alert">{saveError}</p>}
       <div className="config__actions">
-        <button type="button" className="btn" onClick={() => view.close().catch(() => {})} disabled={saving}>
-          Cancel
-        </button>
         <button type="submit" className="btn btn--primary" disabled={!projectKey || saving}>
           {saving ? 'Saving…' : 'Save'}
+        </button>
+        <button type="button" className="btn" onClick={() => view.close().catch(() => {})} disabled={saving}>
+          Cancel
         </button>
       </div>
     </form>

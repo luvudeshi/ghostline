@@ -1,10 +1,9 @@
 /*
- * Ghostline dashboard gadget: "Real fix rate".
+ * Ghostline dashboard gadget: "Reported vs verified" (docs/design/DESIGN_SYSTEM.md, sections 8 and 10c).
  * Tokens come from ./styles/ghostline-tokens.css (generated from static/shared). No raw hex values here.
  *
- * One idea carries the gadget: Jira's reported rate is drawn as a blueline ghost (traced, not inked, like the
- * before-photo overlay in the capture screen), the photo-verified rate is inked solid in front of it, and the
- * stretch between them is redlined. Everything else stays quiet.
+ * The one bold thing is the paired bars and "the drop": the verified bar starts level with Jira's reported bar,
+ * then retracts to its true length and uncovers the redline hatch of the gap. Everything else stays quiet.
  */
 
 html,
@@ -27,7 +26,7 @@ ul {
 
 .gadget {
   container: gadget / inline-size;
-  padding: var(--gl-space-3) var(--gl-space-4) var(--gl-space-4);
+  padding: var(--gl-space-3) var(--gl-space-4) var(--gl-space-3);
   min-width: 300px;
 }
 
@@ -41,12 +40,14 @@ ul {
   border: 0;
   background: none;
   color: var(--gl-link);
+  font: inherit;
   font-weight: var(--gl-weight-medium);
   text-decoration: underline;
   text-decoration-thickness: 1px;
   text-underline-offset: 3px;
-  text-decoration-color: color-mix(in srgb, currentColor 40%, transparent);
+  text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
   cursor: pointer;
+  transition: text-decoration-color var(--gl-dur-quick) var(--gl-ease-out);
 }
 .link:hover {
   text-decoration-color: currentColor;
@@ -70,19 +71,7 @@ ul {
 }
 .icon-btn:disabled {
   cursor: default;
-}
-.is-refreshing .icon-btn svg {
-  animation: spin 900ms linear infinite;
-}
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .is-refreshing .icon-btn svg {
-    animation: none;
-  }
+  color: var(--gl-text-disabled);
 }
 
 .btn {
@@ -117,7 +106,7 @@ ul {
   background: var(--gl-ink-fill-pressed);
 }
 
-/* ---------- ghost mark ---------- */
+/* ---------- ghost glyph: two offset rectangles, the back one blueline ---------- */
 .ghost-mark {
   flex: none;
   display: block;
@@ -125,7 +114,7 @@ ul {
 .ghost-mark__before {
   fill: none;
   stroke: var(--gl-blueline-ink);
-  stroke-width: 1.75;
+  stroke-width: 2;
   stroke-dasharray: 3 2.5;
 }
 .ghost-mark__after {
@@ -134,39 +123,33 @@ ul {
 .ghost-mark__tick {
   fill: none;
   stroke: var(--gl-on-ink);
-  stroke-width: 2.4;
-  stroke-linecap: round;
-  stroke-linejoin: round;
+  stroke-width: 2.6;
+  stroke-linecap: square;
 }
 
-/* ---------- view: frame ---------- */
+/* ---------- view frame ---------- */
 .fr {
   display: grid;
   gap: var(--gl-space-4);
-  transition: opacity var(--gl-dur-state) var(--gl-ease-out);
-}
-.fr.is-refreshing .fr__body {
-  opacity: 0.6;
 }
 .fr__head {
   display: flex;
   align-items: center;
   gap: var(--gl-space-2);
-  margin-right: calc(var(--gl-space-2) * -1);
+  margin: calc(var(--gl-space-1) * -1) calc(var(--gl-space-2) * -1) 0 0;
 }
 .fr__scope {
   margin-right: auto;
-  font: var(--gl-font-body);
+  font: var(--gl-font-body-strong);
   color: var(--gl-text-subtle);
-}
-.fr__project {
-  font-weight: var(--gl-weight-semibold);
-  color: var(--gl-text);
 }
 .fr__body {
   display: grid;
   gap: var(--gl-space-5);
   transition: opacity var(--gl-dur-state) var(--gl-ease-out);
+}
+.fr.is-refreshing .fr__body {
+  opacity: 0.55;
 }
 .fr__lead,
 .fr__side {
@@ -181,22 +164,33 @@ ul {
 .fr__foot {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: var(--gl-space-1) var(--gl-space-4);
   padding-top: var(--gl-space-3);
   border-top: 1px solid var(--gl-border);
+}
+.fr__coverage {
   font: var(--gl-font-caption);
   font-weight: var(--gl-weight-regular);
   color: var(--gl-text-subtlest);
+  font-variant-numeric: tabular-nums;
 }
-.fr__foot .link {
-  font: var(--gl-font-caption);
+.wordmark {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  font-family: var(--gl-family-display);
+  font-weight: var(--gl-weight-semibold);
+  font-size: var(--gl-size-16);
+  line-height: var(--gl-leading-16);
+  color: var(--gl-text-subtle);
 }
 
-@container gadget (min-width: 620px) {
+@container gadget (min-width: 600px) {
   .fr__body {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     gap: var(--gl-space-6);
   }
   .fr__side {
@@ -205,247 +199,134 @@ ul {
   }
 }
 
-/* ---------- the contrast: ghost figure vs inked figure ---------- */
-.contrast {
-  --fig-size: clamp(64px, 21cqi, 96px);
+/* ---------- paired bars: reported vs verified ---------- */
+.pair {
   display: grid;
-  gap: var(--gl-space-3);
-}
-@container gadget (min-width: 620px) {
-  .contrast {
-    --fig-size: clamp(72px, 11cqi, 104px);
-  }
-}
-.figs {
-  display: grid;
-  grid-template-columns: max-content minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) auto;
   column-gap: var(--gl-space-3);
   padding-top: var(--gl-space-1);
 }
-.fig {
+.pair__row {
   display: contents;
 }
-.fig__num {
-  font-family: var(--gl-family-display);
-  font-weight: var(--gl-weight-semibold);
-  font-size: var(--fig-size);
-  line-height: 0.86;
-  letter-spacing: -0.01em;
-  font-variant-numeric: tabular-nums lining-nums;
-  white-space: nowrap;
-}
-.fig__pct {
-  font-size: 0.42em;
-  vertical-align: 0.95em;
-  margin-left: 0.04em;
-  letter-spacing: 0;
-}
-.fig__cap {
+.pair__label {
+  grid-column: 1;
   align-self: end;
   font: var(--gl-font-body-strong);
   color: var(--gl-text);
-  padding-bottom: 0.15em;
-  min-width: 0;
 }
-.fig__detail {
-  display: block;
-  font: var(--gl-font-caption);
-  font-weight: var(--gl-weight-regular);
-  color: var(--gl-text-subtlest);
-}
-
-/* reported: traced in blueline, never inked */
-.fig--reported .fig__num {
-  grid-area: 1 / 1;
-  color: color-mix(in srgb, var(--gl-blueline) 22%, transparent);
-  -webkit-text-stroke: 1.5px var(--gl-blueline-ink);
-  paint-order: stroke fill;
-}
-.fig--reported .fig__cap {
-  grid-area: 1 / 2;
-  align-self: start;
-  padding-top: 0.2em;
-  color: var(--gl-blueline-ink);
-}
-/* verified: inked, sitting over the ghost like an after photo over its before */
-.fig--verified .fig__num {
-  grid-area: 2 / 1;
-  margin-top: calc(var(--fig-size) * -0.34);
-  margin-left: calc(var(--fig-size) * 0.42);
-  color: var(--gl-text);
-  position: relative;
-  /* a surface-colored keyline lifts the inked figure off the ghost, like a print laid over tracing paper */
-  -webkit-text-stroke: 5px var(--gl-surface);
-  paint-order: stroke fill;
-}
-.fig--verified .fig__cap {
-  grid-area: 2 / 2;
-}
-.fig--verified .fig__cap--pending {
-  grid-area: 2 / 1 / 3 / 3;
-  margin-top: var(--gl-space-2);
-  font: var(--gl-font-body-strong);
+.pair__value {
+  grid-column: 2;
+  justify-self: end;
+  font-family: var(--gl-family-display);
+  font-weight: var(--gl-weight-semibold);
+  font-size: var(--gl-size-28);
+  line-height: var(--gl-leading-28);
+  letter-spacing: -0.01em;
   color: var(--gl-text-subtle);
 }
-
-/* gauge: one 0-100% scale for both numbers */
-.gauge {
-  position: relative;
-  height: 12px;
-  margin-top: var(--gl-space-1);
-  background: var(--gl-neutral-fill);
-  border-radius: var(--gl-radius-mark);
+.pair__value--verified {
+  color: var(--gl-text);
 }
-.gauge > span {
+.pair__track {
+  grid-column: 1 / -1;
+  position: relative;
+  display: block;
+  height: 12px;
+  margin: var(--gl-space-1) 0 var(--gl-space-4);
+}
+.pair__row:nth-child(2) .pair__track {
+  margin-bottom: var(--gl-space-2);
+}
+.pair__row:nth-child(1) > :not(.pair__track) {
+  grid-row: 1;
+}
+.pair__row:nth-child(1) > .pair__track {
+  grid-row: 2;
+}
+.pair__row:nth-child(2) > :not(.pair__track) {
+  grid-row: 3;
+}
+.pair__row:nth-child(2) > .pair__track {
+  grid-row: 4;
+}
+.ruler {
+  grid-column: 1 / -1;
+  grid-row: 5;
+}
+
+/* mid width: label | bar | value on one line, ruler under the bar column only */
+@container gadget (min-width: 440px) and (max-width: 599px) {
+  .pair {
+    grid-template-columns: max-content minmax(0, 1fr) 4.2ch;
+    row-gap: var(--gl-space-2);
+    align-items: center;
+  }
+  .pair__label {
+    align-self: center;
+  }
+  .pair__track,
+  .pair__row:nth-child(2) .pair__track {
+    grid-column: 2;
+    margin: 0;
+  }
+  .pair__value {
+    grid-column: 3;
+  }
+  .pair .pair__row:nth-child(1) > * {
+    grid-row: 1;
+  }
+  .pair .pair__row:nth-child(2) > * {
+    grid-row: 2;
+  }
+  .ruler {
+    grid-column: 2;
+    grid-row: 3;
+  }
+}
+
+.bar {
   position: absolute;
   inset-block: 0;
   left: 0;
+  border-radius: var(--gl-radius-mark);
   transform-origin: left center;
 }
-.gauge__ghost {
+.bar--reported {
   width: calc(var(--r) * 100%);
-  background: color-mix(in srgb, var(--gl-blueline) 22%, transparent);
-  outline: 1.5px dashed var(--gl-blueline-ink);
-  outline-offset: -1.5px;
+  background: var(--gl-viz-reported);
 }
-.gauge__fill {
-  width: calc(var(--v) * 100%);
-  background: var(--gl-viz-verified);
-}
-.gauge > .gauge__gap {
-  left: calc(var(--v) * 100%);
-  width: calc((var(--r) - var(--v)) * 100%);
-  background: var(--gl-hatch-broken);
-  opacity: 0.8;
-}
-
-.gap {
-  font: var(--gl-font-body);
-  color: var(--gl-text);
-  max-width: var(--gl-measure);
-  text-wrap: pretty;
-}
-.gap__pts {
-  font-weight: var(--gl-weight-semibold);
-  color: var(--gl-fail);
-}
-.gap--clear {
-  color: var(--gl-pass);
-}
-.gap--none {
-  color: var(--gl-text-subtle);
-}
-
-/* what Done is made of */
-.mix {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--gl-space-1) var(--gl-space-4);
-  padding: 0;
-  list-style: none;
-  font: var(--gl-font-caption);
-  font-weight: var(--gl-weight-regular);
-  color: var(--gl-text-subtle);
-}
-.mix__item {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--gl-space-1);
-  white-space: nowrap;
-}
-.mix__item strong {
-  font-weight: var(--gl-weight-semibold);
-  color: var(--gl-text);
-  font-variant-numeric: tabular-nums;
-}
-.mix__sw {
-  width: 8px;
-  height: 8px;
-  margin-right: 2px;
-}
-.mix__item--pass .mix__sw {
-  background: var(--gl-viz-verified);
-}
-.mix__item--fail .mix__sw {
+/* the hatch runs 0 to reported, under the verified fill; only the gap stays visible */
+.bar--gap {
+  width: calc(var(--r) * 100%);
   background: var(--gl-hatch-broken);
   box-shadow: inset 0 0 0 1px var(--gl-viz-broken);
 }
-.mix__item--review .mix__sw {
-  background: var(--gl-stipple-review);
-  box-shadow: inset 0 0 0 1px var(--gl-viz-review);
+.bar--verified {
+  width: calc(var(--v) * 100%);
+  background: var(--gl-viz-verified);
 }
-.mix__item--none .mix__sw {
+.bar--unchecked {
+  width: calc(var(--r) * 100%);
   box-shadow: inset 0 0 0 1px var(--gl-viz-unchecked);
 }
 
-/* ---------- the reveal: the one orchestrated moment ---------- */
-.fr:not(.fr--no-evidence) .fig--reported .fig__num {
-  animation: ghosting calc(var(--gl-dur-moment) * 1.6) var(--gl-ease-in-out) calc(var(--gl-dur-moment) * 0.9) both;
+/* the drop: the one orchestrated moment. Starts level with reported, holds, then retracts to the truth. */
+.bar--verified {
+  animation: drop var(--gl-dur-moment) var(--gl-ease-in-out) calc(var(--gl-dur-moment) * 1.6) both;
 }
-.fr:not(.fr--no-evidence) .fig--reported .fig__cap {
-  animation: appear var(--gl-dur-moment) var(--gl-ease-out) calc(var(--gl-dur-moment) * 0.6) both;
+.pair__value--verified {
+  animation: settle var(--gl-dur-quick) var(--gl-ease-out) calc(var(--gl-dur-moment) * 2.6) both;
 }
-.fig--verified .fig__num,
-.fig--verified .fig__cap {
-  animation: ink-in var(--gl-dur-moment) var(--gl-ease-out) calc(var(--gl-dur-moment) * 2.1) both;
-}
-.fig--verified .fig__cap {
-  animation-delay: calc(var(--gl-dur-moment) * 2.1 + var(--gl-stagger) * 3);
-}
-.gauge__ghost {
-  animation: draw var(--gl-dur-moment) var(--gl-ease-out) calc(var(--gl-dur-moment) * 0.6) both;
-}
-.gauge__fill {
-  animation: draw calc(var(--gl-dur-moment) * 1.6) var(--gl-ease-out) calc(var(--gl-dur-moment) * 2.1) both;
-}
-.gauge__gap {
-  animation: appear var(--gl-dur-moment) var(--gl-ease-out) calc(var(--gl-dur-moment) * 3.3) both;
-}
-.gap {
-  animation: appear var(--gl-dur-moment) var(--gl-ease-out) calc(var(--gl-dur-moment) * 3.5) both;
-}
-
-/* The reported figure starts inked (what Jira claims), then fades to a ghost once the evidence arrives. */
-@keyframes ghosting {
-  0% {
-    opacity: 0;
-    color: var(--gl-text);
-    -webkit-text-stroke-color: transparent;
-  }
-  25% {
-    opacity: 1;
-    color: var(--gl-text);
-    -webkit-text-stroke-color: transparent;
-  }
-  55% {
-    color: var(--gl-text);
-    -webkit-text-stroke-color: transparent;
-  }
-  100% {
-    opacity: 1;
-    color: color-mix(in srgb, var(--gl-blueline) 22%, transparent);
-    -webkit-text-stroke-color: var(--gl-blueline-ink);
-  }
-}
-@keyframes ink-in {
+@keyframes drop {
   from {
-    opacity: 0;
-    transform: translate(-6px, -6px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-@keyframes draw {
-  from {
-    transform: scaleX(0);
+    transform: scaleX(var(--drop));
   }
   to {
     transform: scaleX(1);
   }
 }
-@keyframes appear {
+@keyframes settle {
   from {
     opacity: 0;
   }
@@ -453,16 +334,57 @@ ul {
     opacity: 1;
   }
 }
-@media (prefers-reduced-motion: reduce) {
-  .fr *,
-  .fr *::before,
-  .fr *::after {
-    animation-delay: 0ms !important;
-    animation-duration: 1ms !important;
-  }
+
+/* ruler: minor ticks every 10, a longer tick at 50, labels at 0, 50 and 100 */
+.ruler {
+  position: relative;
+  height: 22px;
+}
+.ruler__ticks {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 5px;
+  border-top: 1px solid var(--gl-viz-grid);
+  border-right: 1px solid var(--gl-viz-grid);
+  background: repeating-linear-gradient(90deg, var(--gl-viz-grid) 0 1px, transparent 1px 10%);
+}
+.ruler__ticks::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 0;
+  width: 1px;
+  height: 8px;
+  background: var(--gl-border-bold);
+}
+.ruler__lbl {
+  position: absolute;
+  top: 7px;
+  font: var(--gl-font-caption);
+  line-height: 1;
+  color: var(--gl-viz-label);
+  font-variant-numeric: tabular-nums;
+}
+.ruler__lbl--mid {
+  transform: translateX(-50%);
+}
+.ruler__lbl--end {
+  transform: translateX(-100%);
 }
 
-/* ---------- trend ---------- */
+/* the sentence under the bars */
+.claim {
+  max-width: var(--gl-measure);
+  font: var(--gl-font-body);
+  color: var(--gl-text-subtle);
+  text-wrap: pretty;
+}
+.claim__lead {
+  font: var(--gl-font-h3);
+  color: var(--gl-text);
+}
+
+/* ---------- by month ---------- */
 .trend {
   display: grid;
   gap: var(--gl-space-2);
@@ -470,86 +392,76 @@ ul {
 .trend__readout {
   min-height: calc(var(--gl-leading-14) + var(--gl-leading-12));
   font: var(--gl-font-body);
-  color: var(--gl-text-subtle);
+  color: var(--gl-text);
+  font-variant-numeric: tabular-nums;
 }
 .trend__month {
   font-weight: var(--gl-weight-semibold);
-  color: var(--gl-text);
-}
-.trend__rate {
-  font-weight: var(--gl-weight-semibold);
-  color: var(--gl-pass);
-  font-variant-numeric: tabular-nums;
 }
 .trend__detail {
   display: block;
   font: var(--gl-font-caption);
   font-weight: var(--gl-weight-regular);
   color: var(--gl-text-subtlest);
-  font-variant-numeric: tabular-nums;
 }
-.trend__plot {
-  position: relative;
-  min-width: 0;
-}
-.trend__svg {
-  display: block;
-  overflow: visible;
-}
-.trend__guide {
-  stroke: var(--gl-border-bold);
-  stroke-width: 1;
-}
-.trend__hatch {
-  stroke: var(--gl-viz-broken);
-  stroke-width: 1.25;
-  opacity: 0.55;
-}
-.trend__reported {
-  stroke: var(--gl-blueline-ink);
-  stroke-width: 1.5;
-  stroke-dasharray: 5 4;
-}
-.trend__replabel {
-  font: var(--gl-font-caption);
-  fill: var(--gl-blueline-ink);
-}
-.trend__verified {
-  fill: none;
-  stroke: var(--gl-viz-verified);
-  stroke-width: 2.25;
-  stroke-linejoin: round;
-  stroke-linecap: round;
-}
-.trend__dot {
-  fill: var(--gl-surface);
-  stroke: var(--gl-viz-verified);
-  stroke-width: 2;
-}
-.trend__dot.is-on {
-  fill: var(--gl-viz-verified);
-}
-.trend__months {
+.months {
+  --col-h: 64px;
   display: grid;
-  margin-top: var(--gl-space-1);
+  grid-template-columns: repeat(var(--n), minmax(0, 1fr));
 }
-.trend__mbtn {
-  height: 28px;
-  padding: 0;
+.month {
+  display: grid;
+  justify-items: center;
+  gap: var(--gl-space-1);
+  padding: var(--gl-space-2) 0 var(--gl-space-1);
   border: 0;
   border-radius: var(--gl-radius-control);
-  background: none;
+  background-color: transparent;
+  /* shared baseline under every column */
+  background-image: linear-gradient(var(--gl-viz-grid), var(--gl-viz-grid));
+  background-repeat: no-repeat;
+  background-size: 100% 1px;
+  background-position: 0 calc(var(--gl-space-2) + var(--col-h));
+  cursor: default;
+  transition: background-color var(--gl-dur-quick) var(--gl-ease-out);
+}
+.month.is-on {
+  background-color: var(--gl-hover);
+}
+.month__col {
+  position: relative;
+  display: block;
+  width: min(24px, 56%);
+  height: var(--col-h);
+}
+.month__col > span {
+  position: absolute;
+  inset: auto 0 0;
+}
+.month__gap {
+  height: calc(var(--r) * 100%);
+  background: var(--gl-hatch-broken);
+  box-shadow: inset 0 0 0 1px var(--gl-viz-broken);
+}
+.month__fill {
+  height: calc(var(--v) * 100%);
+  background: var(--gl-viz-verified);
+}
+.month__none {
+  height: calc(var(--r) * 100%);
+  box-shadow: inset 0 0 0 1px var(--gl-viz-unchecked);
+}
+.month__label {
   font: var(--gl-font-caption);
   font-weight: var(--gl-weight-regular);
   color: var(--gl-text-subtlest);
-  cursor: default;
 }
-.trend__mbtn.is-on {
-  color: var(--gl-text);
+.month.is-on .month__label {
   font-weight: var(--gl-weight-semibold);
+  color: var(--gl-text);
 }
 
-/* ---------- offenders ---------- */
+/* ---------- where the gap is ---------- */
 .off {
   display: grid;
   gap: var(--gl-space-1);
@@ -560,13 +472,16 @@ ul {
   margin: 0 calc(var(--gl-space-2) * -1);
   list-style: none;
 }
+.off__list li + li {
+  border-top: 1px solid var(--gl-rule);
+}
 .off__row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   grid-template-areas:
-    'name rate'
-    'bar count';
-  align-items: center;
+    'name count'
+    'bar bar';
+  align-items: baseline;
   gap: var(--gl-space-1) var(--gl-space-3);
   width: 100%;
   padding: var(--gl-space-2);
@@ -589,41 +504,41 @@ ul {
   text-overflow: ellipsis;
   white-space: nowrap;
   font: var(--gl-font-body);
-  color: var(--gl-text);
+  color: var(--gl-link);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  text-decoration-color: color-mix(in srgb, currentColor 35%, transparent);
 }
 .off__row:hover .off__name {
-  text-decoration: underline;
-  text-underline-offset: 3px;
-  text-decoration-thickness: 1px;
-}
-.off__rate {
-  grid-area: rate;
-  font: var(--gl-font-body-strong);
-  font-variant-numeric: tabular-nums;
-  text-align: right;
+  text-decoration-color: currentColor;
 }
 .off__count {
   grid-area: count;
   font: var(--gl-font-caption);
   font-weight: var(--gl-weight-regular);
-  color: var(--gl-text-subtlest);
-  text-align: right;
-  font-variant-numeric: tabular-nums;
+  color: var(--gl-text-subtle);
 }
 .off__bar {
   grid-area: bar;
   display: flex;
-  height: 4px;
-  background: var(--gl-neutral-fill);
+  height: 12px;
+  box-shadow: inset 0 0 0 1px var(--gl-viz-unchecked);
 }
-.off__seg--pass {
+.seg {
+  display: block;
+  height: 100%;
+}
+.seg--verified {
   background: var(--gl-viz-verified);
 }
-.off__seg--fail {
-  background: var(--gl-viz-broken);
+.seg--broken {
+  background: var(--gl-hatch-broken);
+  box-shadow: inset 0 0 0 1px var(--gl-viz-broken);
 }
-.off__seg--review {
-  background: var(--gl-viz-review);
+.seg--review {
+  background: var(--gl-stipple-review);
+  box-shadow: inset 0 0 0 1px var(--gl-viz-review);
 }
 
 /* ---------- states ---------- */
@@ -631,43 +546,47 @@ ul {
   display: grid;
   justify-items: start;
   gap: var(--gl-space-2);
-  max-width: 46ch;
-  padding: var(--gl-space-2) 0;
+  max-width: 52ch;
+  padding: var(--gl-space-1) 0 var(--gl-space-2);
 }
 .state h2 {
   font: var(--gl-font-h2);
+  color: var(--gl-text);
 }
 .state p {
   color: var(--gl-text-subtle);
   text-wrap: pretty;
 }
 .state .btn {
-  margin-top: var(--gl-space-2);
-}
-.state--error h2 {
-  color: var(--gl-fail);
+  margin-top: var(--gl-space-1);
 }
 
+/* loading: two ruler outlines, no fill, no shimmer */
 .skeleton {
   display: grid;
-  gap: var(--gl-space-3);
+  gap: var(--gl-space-4);
+  padding-top: var(--gl-space-1);
 }
 .sk {
-  background: var(--gl-neutral-fill);
+  display: block;
+  box-shadow: inset 0 0 0 1px var(--gl-border);
 }
 .sk--line {
-  width: 40%;
+  width: 128px;
   height: 12px;
 }
-.sk--fig {
-  width: 132px;
-  height: 64px;
+.sk-pair {
+  display: grid;
+  gap: var(--gl-space-2);
 }
-.sk--gauge {
+.sk-label {
+  display: block;
+  width: 96px;
   height: 12px;
+  margin-top: var(--gl-space-2);
+  background: var(--gl-neutral-fill);
 }
-.sk--text {
-  width: 75%;
+.sk--bar {
   height: 12px;
 }
 
@@ -681,6 +600,9 @@ ul {
   display: flex;
   align-items: flex-start;
   gap: var(--gl-space-2);
+}
+.config__head .ghost-mark {
+  margin-top: 1px;
 }
 .config__head h2 {
   font: var(--gl-font-h3);
@@ -714,7 +636,7 @@ select {
   border-radius: var(--gl-radius-control);
   background: var(--gl-surface);
 }
-.seg {
+.seg-ctl {
   display: inline-flex;
   gap: 2px;
   padding: 2px;
@@ -722,7 +644,7 @@ select {
   background: var(--gl-neutral-fill);
   width: max-content;
 }
-.seg__opt {
+.seg-ctl__opt {
   position: relative;
   padding: var(--gl-space-1) var(--gl-space-3);
   border-radius: calc(var(--gl-radius-control) - 1px);
@@ -731,16 +653,16 @@ select {
   color: var(--gl-text-subtle);
   transition: background-color var(--gl-dur-quick) var(--gl-ease-out);
 }
-.seg__opt input {
+.seg-ctl__opt input {
   position: absolute;
   opacity: 0;
   pointer-events: none;
 }
-.seg__opt:has(input:focus-visible) {
+.seg-ctl__opt:has(input:focus-visible) {
   outline: var(--gl-focus-ring);
   outline-offset: 1px;
 }
-.seg__opt.is-on {
+.seg-ctl__opt.is-on {
   background: var(--gl-surface);
   color: var(--gl-text);
   font-weight: var(--gl-weight-semibold);
@@ -748,6 +670,5 @@ select {
 }
 .config__actions {
   display: flex;
-  justify-content: flex-end;
   gap: var(--gl-space-2);
 }
