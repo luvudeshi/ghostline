@@ -1,0 +1,304 @@
+/**
+ * Local preview stand-in for @forge/bridge (only bundled by `npm run dev:mock`, never in the Forge build).
+ * Simulates the panel resolver contract from docs/INTERNAL_API.md with synthetic photos so every screen can be
+ * exercised outside Jira:  http://localhost:5173/?scenario=baselined   (empty | needs-baseline | baselined |
+ * verifying | pass | fail | uncertain | override_pass | nokey | context)
+ */
+
+const params = new URLSearchParams(window.location.search);
+const scenario = params.get('scenario') || 'baselined';
+const W = 1024;
+const H = 768;
+const DEFECT_BOX = { x1: 560, y1: 380, x2: 760, y2: 560 };
+
+export function drawScene({ leak, shift = 0 }) {
+  const c = document.createElement('canvas');
+  c.width = W;
+  c.height = H;
+  const g = c.getContext('2d');
+  // wall + floor
+  const wall = g.createLinearGradient(0, 0, 0, H);
+  wall.addColorStop(0, '#c9c3b6');
+  wall.addColorStop(0.62, '#b4ad9f');
+  wall.addColorStop(0.62, '#6f6a62');
+  wall.addColorStop(1, '#55514b');
+  g.fillStyle = wall;
+  g.fillRect(0, 0, W, H);
+  g.save();
+  g.translate(shift, 0);
+  // tiles
+  g.strokeStyle = '#a39c8e';
+  g.lineWidth = 2;
+  for (let x = 0; x < W; x += 128) {
+    g.beginPath();
+    g.moveTo(x, 0);
+    g.lineTo(x, H * 0.62);
+    g.stroke();
+  }
+  for (let y = 0; y < H * 0.62; y += 96) {
+    g.beginPath();
+    g.moveTo(0, y);
+    g.lineTo(W, y);
+    g.stroke();
+  }
+  // pump body
+  g.fillStyle = '#2f6f9f';
+  g.fillRect(380, 210, 260, 200);
+  g.fillStyle = '#245677';
+  g.fillRect(400, 230, 220, 40);
+  g.fillStyle = '#1b3f57';
+  g.fillRect(360, 400, 300, 26);
+  // pipes
+  g.fillStyle = '#8c8f93';
+  g.fillRect(100, 290, 280, 46);
+  g.fillRect(640, 290, 280, 46);
+  g.fillRect(860, 120, 46, 216);
+  g.fillStyle = '#6d7075';
+  [180, 300, 700, 820].forEach((x) => g.fillRect(x, 282, 14, 62));
+  // valve wheel
+  g.strokeStyle = '#b8322a';
+  g.lineWidth = 10;
+  g.beginPath();
+  g.arc(883, 110, 40, 0, Math.PI * 2);
+  g.stroke();
+  // label plate
+  g.fillStyle = '#e9e4d8';
+  g.fillRect(450, 300, 120, 50);
+  g.fillStyle = '#333';
+  g.font = 'bold 26px sans-serif';
+  g.fillText('P-3', 482, 335);
+  if (leak) {
+    const pool = g.createRadialGradient(660, 480, 10, 660, 480, 110);
+    pool.addColorStop(0, 'rgba(20,16,10,0.95)');
+    pool.addColorStop(0.7, 'rgba(30,25,15,0.75)');
+    pool.addColorStop(1, 'rgba(30,25,15,0)');
+    g.fillStyle = pool;
+    g.beginPath();
+    g.ellipse(660, 480, 120, 60, 0, 0, Math.PI * 2);
+    g.fill();
+    g.strokeStyle = 'rgba(25,20,12,0.9)';
+    g.lineWidth = 8;
+    g.beginPath();
+    g.moveTo(640, 336);
+    g.bezierCurveTo(650, 380, 640, 410, 655, 450);
+    g.stroke();
+  }
+  g.restore();
+  return c.toDataURL('image/jpeg', 0.9);
+}
+
+const images = {
+  1001: () => drawScene({ leak: true }),
+  1002: () => drawScene({ leak: false, shift: 6 }),
+  1003: () => drawScene({ leak: true, shift: 10 }),
+};
+
+const now = Date.now();
+const iso = (ms) => new Date(now - ms).toISOString();
+const before = {
+  attachmentId: '1001',
+  filename: 'before-pump3.jpg',
+  mimeType: 'image/jpeg',
+  created: iso(86400000),
+  authorAccountId: 'u1',
+  capturedAt: iso(86400000),
+  gps: null,
+  dhash: '0f0f0f0f0f0f0f0f',
+  analysedSize: { width: W, height: H },
+};
+const baseline = {
+  before,
+  defectLabel: 'oil leak under pump 3',
+  defectDescription: 'Dark oil pooling on the floor below the pump outlet flange.',
+  defectBox: DEFECT_BOX,
+  sceneDescription: 'Blue centrifugal pump P-3 on a tiled plant-room wall, red valve wheel top right.',
+  model: 'claude-opus-5-5',
+  createdAt: iso(86000000),
+};
+
+function verdictFor(kind, afterId = kind === 'fail' ? '1003' : '1002') {
+  const after = { ...before, attachmentId: afterId, filename: `ghostline-after-${afterId}.jpg`, created: iso(60000) };
+  const base = {
+    after,
+    afterRegionBox: { x1: 566, y1: 384, x2: 770, y2: 566 },
+    remainingDefectBox: null,
+    resolutionComment: 'Replaced the outlet flange gasket and cleaned up the oil.',
+    model: 'claude-opus-5-5',
+    createdAt: new Date().toISOString(),
+    evidenceAttachmentId: '1001',
+    flags: [],
+  };
+  if (kind === 'pass') {
+    return {
+      ...base,
+      verdict: 'pass',
+      confidence: 91,
+      samePlace: 'yes',
+      defectResolved: 'yes',
+      claimSupported: 'yes',
+      reasons: ['Same pump P-3 and valve from nearly the same angle.', 'No oil visible under the outlet flange.'],
+    };
+  }
+  if (kind === 'fail') {
+    return {
+      ...base,
+      verdict: 'fail',
+      confidence: 88,
+      samePlace: 'yes',
+      defectResolved: 'no',
+      claimSupported: 'no',
+      remainingDefectBox: { x1: 580, y1: 420, x2: 790, y2: 545 },
+      reasons: ['Oil is still pooling below the outlet flange.', 'The photo contradicts "cleaned up the oil".'],
+      flags: [{ code: 'no_exif', hard: false, detail: 'No capture time in the photo' }],
+    };
+  }
+  return {
+    ...base,
+    verdict: 'uncertain',
+    confidence: 54,
+    samePlace: 'yes',
+    defectResolved: 'uncertain',
+    claimSupported: 'uncertain',
+    reasons: ['The floor under the flange is in shadow; the leak cannot be confirmed gone.'],
+    flags: [
+      { code: 'gps_mismatch', hard: false, detail: '140 m apart' },
+      { code: 'low_alignment', hard: false, detail: 'alignment 0.31' },
+    ],
+  };
+}
+
+const sim = {
+  status: 'baselined',
+  baseline,
+  verdict: null,
+  review: null,
+  job: null,
+  photosAfter: null,
+  hasApiKey: scenario !== 'nokey',
+  recurrenceOf: [],
+};
+if (scenario === 'empty') Object.assign(sim, { status: 'none', baseline: null });
+if (scenario === 'needs-baseline') Object.assign(sim, { status: 'none', baseline: null });
+if (['pass', 'fail', 'uncertain'].includes(scenario)) {
+  Object.assign(sim, { status: scenario, verdict: verdictFor(scenario) });
+}
+if (scenario === 'fail') sim.recurrenceOf = [{ issueKey: 'FAC-7', distance: 9 }];
+if (scenario === 'override_pass') {
+  Object.assign(sim, {
+    status: 'override_pass',
+    verdict: verdictFor('uncertain'),
+    review: { reviewerAccountId: 'u2', decision: 'approve', note: 'Checked on site, floor is dry.', at: iso(300000) },
+  });
+}
+if (scenario === 'verifying') {
+  Object.assign(sim, { status: 'verifying', job: { kind: 'verify', state: 'running', at: new Date().toISOString() } });
+  setTimeout(() => Object.assign(sim, { status: 'pass', verdict: verdictFor('pass'), job: { kind: 'verify', state: 'done', at: new Date().toISOString() } }), 9000);
+}
+
+const uploads = new Map();
+let nextId = 2000;
+const delay = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function photos() {
+  if (scenario === 'empty') return { before: null, after: null };
+  const b = { id: '1001', filename: 'before-pump3.jpg', mimeType: 'image/jpeg', size: 1, created: before.created };
+  const afterId = sim.verdict?.after?.attachmentId || sim.photosAfter;
+  return { before: b, after: afterId ? { id: afterId, filename: `ghostline-after-${afterId}.jpg` } : null };
+}
+
+const handlers = {
+  async getState() {
+    return {
+      issueKey: 'FAC-12',
+      state: {
+        status: sim.status,
+        confidence: sim.verdict?.confidence ?? null,
+        baseline: sim.baseline,
+        verdict: sim.verdict,
+        review: sim.review,
+        recurrenceOf: sim.recurrenceOf,
+        updatedAt: new Date().toISOString(),
+      },
+      photos: photos(),
+      job: sim.job,
+      hasApiKey: sim.hasApiKey,
+    };
+  },
+  async getImage({ attachmentId }) {
+    await delay(250);
+    if (uploads.has(attachmentId)) return uploads.get(attachmentId);
+    const make = images[attachmentId];
+    if (!make) return { error: 'Attachment not found or you do not have access to it.' };
+    return { dataUrl: make(), width: W, height: H };
+  },
+  async requestBaseline() {
+    sim.job = { kind: 'baseline', state: 'running', at: new Date().toISOString() };
+    setTimeout(() => Object.assign(sim, { status: 'baselined', baseline, job: { kind: 'baseline', state: 'done', at: new Date().toISOString() } }), 5000);
+    return { queued: true };
+  },
+  async uploadAfterPhoto({ base64, mimeType, alignmentScore }) {
+    if (!base64 || base64.length > 500 * 1024) return { error: 'Photo is too large (max 500 KB). Please retake it.' };
+    await delay(600);
+    const id = String(nextId++);
+    const img = await new Promise((resolve) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.src = `data:${mimeType};base64,${base64}`;
+    });
+    uploads.set(id, { dataUrl: img.src, width: img.naturalWidth, height: img.naturalHeight });
+    console.info('[mock] uploadAfterPhoto', { id, kb: Math.round((base64.length * 3) / 4 / 1024), alignmentScore });
+    Object.assign(sim, { status: 'verifying', photosAfter: id, job: { kind: 'verify', state: 'queued', at: new Date().toISOString() } });
+    setTimeout(() => {
+      const kind = alignmentScore != null && alignmentScore < 0.35 ? 'uncertain' : 'pass';
+      const v = verdictFor(kind, id);
+      v.after.analysedSize = { width: img.naturalWidth, height: img.naturalHeight };
+      v.afterRegionBox = null;
+      Object.assign(sim, { status: kind, verdict: v, job: { kind: 'verify', state: 'done', at: new Date().toISOString() } });
+    }, 10000);
+    return { attachmentId: id, queued: true };
+  },
+  async requestVerify() {
+    Object.assign(sim, { status: 'verifying', job: { kind: 'verify', state: 'queued', at: new Date().toISOString() } });
+    const kind = sim.verdict?.verdict || 'pass';
+    setTimeout(
+      () => Object.assign(sim, { status: kind, verdict: { ...verdictFor(kind), createdAt: new Date().toISOString() }, job: { kind: 'verify', state: 'done', at: new Date().toISOString() } }),
+      7000,
+    );
+    return { queued: true };
+  },
+  async closeAsVerified() {
+    await delay(500);
+    return ['pass', 'override_pass'].includes(sim.status)
+      ? { ok: true }
+      : { ok: false, error: 'This fix has not been verified yet, so it cannot be closed as verified.' };
+  },
+};
+
+export async function invoke(name, payload) {
+  await delay(150);
+  const fn = handlers[name];
+  if (!fn) return { error: `Unknown resolver ${name}` };
+  return fn(payload || {});
+}
+
+export const view = {
+  getContext: async () => ({
+    moduleKey: scenario === 'context' ? 'ghostline-status' : 'ghostline-panel',
+    extension: { issue: { key: 'FAC-12' } },
+  }),
+  theme: { enable: async () => {} },
+};
+
+export const events = {
+  on: async () => ({ unsubscribe() {} }),
+};
+
+export const router = {
+  open: async (loc) => console.info('[mock] router.open', loc),
+  navigate: async (loc) => console.info('[mock] router.navigate', loc),
+};
+
+export function showFlag(opts) {
+  console.info('[mock] flag', opts);
+  return { close: async () => true };
+}

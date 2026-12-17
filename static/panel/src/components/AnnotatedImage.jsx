@@ -3,6 +3,9 @@ import { boxToPercent, normalizeBox } from '../lib/geometry.js';
 import { Button, Skeleton } from './ui.jsx';
 import { ImageIcon } from './Icons.jsx';
 
+/** Max rendered height; width is capped from it so the box keeps the photo's exact aspect ratio. */
+const MAX_H = 460;
+
 const STROKE = {
   danger: 'var(--gl-red)',
   success: 'var(--gl-green)',
@@ -46,7 +49,7 @@ export function AnnotatedImage({ attachmentId, space, boxes = [], badge, caption
       ) : loading || !image ? (
         <Skeleton aspect={aspect} label="Loading photo" />
       ) : (
-        <div className="gl-annotated" style={{ aspectRatio: aspect }}>
+        <div className="gl-annotated" style={{ aspectRatio: aspect, maxWidth: `${Math.round(MAX_H * aspect)}px` }}>
           <img src={image.dataUrl} alt={badge ? `${badge} photo` : 'Photo'} draggable={false} />
           {sp ? (
             <svg

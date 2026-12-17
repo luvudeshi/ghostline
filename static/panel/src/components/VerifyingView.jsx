@@ -37,7 +37,7 @@ export function VerifyingView({ since, previewUrl, afterId, beforeId, timedOut, 
             {beforeId ? <AnnotatedImage attachmentId={beforeId} badge="BEFORE" /> : null}
             {previewUrl ? (
               <figure className="gl-figure">
-                <div className="gl-annotated">
+                <div className="gl-annotated gl-annotated-static">
                   <img src={previewUrl} alt="After photo" />
                   <span className="gl-badge gl-badge-after">AFTER</span>
                 </div>

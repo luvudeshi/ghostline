@@ -2,6 +2,9 @@ import { boxToPercent } from '../../lib/geometry.js';
 import { GOOD_ALIGNMENT, POOR_ALIGNMENT } from '../../lib/vision.js';
 import { GhostIcon } from '../Icons.jsx';
 
+/** Max stage height; width is capped from it so the stage keeps the BEFORE aspect exactly (scoring relies on it). */
+const STAGE_MAX_H = 520;
+
 /**
  * The capture "stage": a base layer (live video or a photo) with the BEFORE photo overlaid as a translucent
  * ghost, or as glowing edges. Everything is `object-fit: cover` in a box with the BEFORE aspect ratio, so the
@@ -11,7 +14,10 @@ export function GhostStage({ aspect, ghost, mode, opacity, defectBox, defectSpac
   const pct = defectBox && defectSpace ? boxToPercent(defectBox, defectSpace) : null;
   const ghostOn = mode !== 'off' && ghost;
   return (
-    <div className="gl-stage" style={{ aspectRatio: aspect || 4 / 3 }}>
+    <div
+      className="gl-stage"
+      style={{ aspectRatio: aspect || 4 / 3, maxWidth: `${Math.round(STAGE_MAX_H * (aspect || 4 / 3))}px` }}
+    >
       {children}
       {ghostOn && mode === 'photo' ? (
         <img className="gl-ghost" src={ghost.dataUrl} alt="" aria-hidden="true" style={{ opacity }} draggable={false} />

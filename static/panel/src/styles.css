@@ -501,7 +501,7 @@ p {
 .gl-annotated {
   position: relative;
   width: 100%;
-  max-height: 460px;
+  margin: 0 auto;
   border-radius: var(--gl-radius);
   overflow: hidden;
   background: #0d1117;
@@ -515,6 +515,18 @@ p {
   object-fit: contain;
   display: block;
   user-select: none;
+}
+.gl-annotated-static img {
+  position: static;
+  height: auto;
+}
+.gl-stage > .gl-badge {
+  top: 16px;
+  left: 34px;
+}
+.gl-stage > .gl-badge-after {
+  left: auto;
+  right: 34px;
 }
 .gl-annotated-svg {
   position: absolute;
@@ -772,7 +784,7 @@ p {
 .gl-stage {
   position: relative;
   width: 100%;
-  max-height: 520px;
+  margin: 0 auto;
   border-radius: 10px;
   overflow: hidden;
   background: #05080c;
@@ -1100,9 +1112,8 @@ p {
   border-radius: var(--gl-radius);
   overflow: hidden;
 }
-.gl-verifying-visual .gl-annotated {
-  max-height: 220px;
-  aspect-ratio: 4 / 3;
+.gl-verifying-visual .gl-pair {
+  align-items: center;
 }
 .gl-scanline {
   position: absolute;
