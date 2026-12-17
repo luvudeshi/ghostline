@@ -16,6 +16,7 @@ vi.mock('@forge/api', () => import('./fakes/forge.js').then((m) => m.forgeApiMod
 vi.mock('@forge/kvs', () => import('./fakes/forge.js').then((m) => m.forgeKvsModule()));
 vi.mock('@forge/sql', () => import('./fakes/forge.js').then((m) => m.forgeSqlModule()));
 vi.mock('@forge/events', () => import('./fakes/forge.js').then((m) => m.forgeEventsModule()));
+vi.mock('@forge/teamwork-graph', () => import('./fakes/forge.js').then((m) => m.forgeTeamworkGraphModule()));
 
 const { world, resetWorld, asUserContext } = await import('./fakes/forge.js');
 const { APP_ACCOUNT_ID } = await import('./fakes/jira.js');
@@ -314,6 +315,23 @@ describe('Ghostline e2e (real handlers, fake Forge + Jira + Claude)', () => {
     expect(after.filter((l) => l.queue)).toEqual([]);
   }, 60000);
 
+  it('2b. Teamwork Graph connected -> a PASS verdict is published as an evidence object', async () => {
+    const connected = await world.withNoUser(() => app.twgConnectionChange({ action: 'CREATED', connectionId: 'conn-e2e', name: 'Ghostline' }));
+    expect(connected.success).toBe(true);
+    const seed = SAFE_SEEDS[9];
+    const issue = await baselinedIssue('TWG', seed);
+    await uploadAfter(issue.key, (await photosFor(seed)).afterFixed);
+    await drain();
+    expect(state(issue.key).status).toBe('pass');
+    const sent = world.graph.calls.filter((c) => c.op === 'setObjects');
+    expect(sent.length).toBeGreaterThan(0);
+    expect(sent.every((c) => c.request.connectionId === 'conn-e2e')).toBe(true);
+    const objects = [...world.graph.objects.values()];
+    const mine = objects.find((o) => JSON.stringify(o).includes(issue.key));
+    expect(mine, JSON.stringify(objects).slice(0, 500)).toBeTruthy();
+    expect(JSON.stringify(mine)).toMatch(/Verified fix/);
+  }, 60000);
+
   it('3. FAIL: defect still visible -> doneGate blocks with an actionable message, ghostline-fail label; a new good photo then passes', async () => {
     const seed = SAFE_SEEDS[2];
     const p = await photosFor(seed);
@@ -591,6 +609,28 @@ describe('Ghostline e2e (real handlers, fake Forge + Jira + Claude)', () => {
     const bad = await rovo('get-fix-evidence', { issueKey: 'not a key' });
     expect(bad.error).toMatch(/Provide a Jira work item key/);
   }, 120000);
+
+  it('7c. Rovo verify-fix enqueues, waits for the verify job and returns the verdict', async () => {
+    const seed = SAFE_SEEDS[28];
+    const p = await photosFor(seed);
+    const issue = await baselinedIssue('RVF', seed);
+    // The technician attached the AFTER photo directly in Jira (not via the panel).
+    world.jira.addAttachment(issue.key, { filename: 'IMG_fixed.jpg', bytes: p.afterFixed, author: TECH });
+    world.jira.events.length = 0;
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const pending = rovo('verify-fix', { issueKey: issue.key });
+      for (let i = 0; i < 200 && !world.queue.length; i++) await new Promise((r) => setImmediate(r));
+      expect(world.queue.map((q) => q.queueKey)).toEqual(['ghostline-verify']);
+      await drain();
+      await vi.advanceTimersByTimeAsync(3000);
+      const res = await pending;
+      expect(res.error).toBeUndefined();
+      expect(res).toMatchObject({ issueKey: issue.key, status: 'pass', verdict: 'pass', pending: false, gateOpen: true });
+    } finally {
+      vi.useRealTimers();
+    }
+  }, 60000);
 
   it('7b. recurrence: a new BEFORE photo matching a verified AFTER photo is linked and found by find-recurrences', async () => {
     const seed = SAFE_SEEDS[26];

@@ -122,6 +122,8 @@ export const world = {
   pushes: [],
   currentUser: null,
   fetchLog: [],
+  /** Teamwork Graph objects sent with graph.setObjects, by object id. */
+  graph: { objects: new Map(), calls: [] },
 };
 
 export function resetWorld() {
@@ -133,6 +135,8 @@ export function resetWorld() {
   world.pushes.length = 0;
   world.currentUser = null;
   world.fetchLog.length = 0;
+  world.graph.objects.clear();
+  world.graph.calls.length = 0;
 }
 
 /** Run `fn` with `accountId` as the invoking user (Forge principal for asUser()). */
@@ -258,4 +262,24 @@ export function forgeEventsModule() {
     }
   }
   return { __esModule: true, Queue, default: { Queue } };
+}
+
+/** @forge/teamwork-graph: records setObjects/deleteObjectsByExternalId (SDK result shape). */
+export function forgeTeamworkGraphModule() {
+  const graph = {
+    async setObjects(request) {
+      world.graph.calls.push({ op: 'setObjects', request: JSON.parse(JSON.stringify(request)) });
+      if (!request?.connectionId) return { success: false, error: 'connectionId is required' };
+      const objects = Array.isArray(request.objects) ? request.objects : [];
+      if (objects.length > 100) return { success: false, error: 'At most 100 objects per call' };
+      for (const o of objects) world.graph.objects.set(o.id, JSON.parse(JSON.stringify(o)));
+      return { success: true, results: { accepted: objects.map((o) => ({ entityType: o.objectType ?? null, entityId: { id: o.id } })), rejected: [] } };
+    },
+    async deleteObjectsByExternalId(request) {
+      world.graph.calls.push({ op: 'deleteObjectsByExternalId', request: JSON.parse(JSON.stringify(request)) });
+      for (const id of request?.externalIds || []) world.graph.objects.delete(id);
+      return { success: true };
+    },
+  };
+  return { __esModule: true, graph, default: { graph } };
 }

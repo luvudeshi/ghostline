@@ -18,6 +18,7 @@
  *   POST /rest/api/3/issueLink
  *   GET  /rest/api/3/mypermissions
  *   GET  /rest/api/3/project/search
+ *   GET  /rest/api/3/serverInfo, /rest/api/3/myself
  *
  * Supported JQL (the shapes src/ builds): project = X, statusCategory = Done, resolved >= -Nd,
  * created >= -Nd, labels = x / labels in (..), ghostlineStatus = x / in (..) (entity property
@@ -150,6 +151,9 @@ export class FakeJira {
         attachment: [],
         comment: { comments: [], maxResults: 0, total: 0, startAt: 0 },
         issuelinks: [],
+        issuetype: { id: '10001', name: 'Task', subtask: false },
+        security: null, // no issue security level (Jira returns null when requested)
+        resolution: status === 'done' ? { id: '10000', name: 'Done' } : null,
       },
     };
     this.issues.set(key, issue);
@@ -323,6 +327,7 @@ export class FakeJira {
     const from = issue.fields.status;
     issue.fields.status = clone(STATUSES[t.to]);
     issue.fields.resolutiondate = t.to === 'done' ? new Date().toISOString() : null;
+    issue.fields.resolution = t.to === 'done' ? { id: '10000', name: 'Done' } : null;
     this.touch(issue);
     this.emit('avi:jira:updated:issue', accountId, {
       issue: this.eventIssue(issue),
@@ -520,6 +525,15 @@ export class FakeJira {
         permissions[perm] = { key: perm, name: perm, type: 'PROJECT', havePermission: this.hasPermission(actor, perm, projectKey) };
       }
       return json(200, { permissions });
+    }
+
+    // ---- site info ----
+    if (p === '/rest/api/3/serverInfo' && method === 'GET') {
+      return json(200, { baseUrl: BASE, version: '1001.0.0', deploymentType: 'Cloud', serverTitle: 'Fake Jira' });
+    }
+    if (p === '/rest/api/3/myself' && method === 'GET') {
+      if (principal === 'app') return json(200, this.userRef(APP_ACCOUNT_ID));
+      return json(200, this.userRef(actor));
     }
 
     // ---- projects ----
