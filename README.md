@@ -20,3 +20,12 @@ Built for Codegeist 2026 · Category: Apps for Specialized Industries · Bonus: 
 **Contributors and agents:** read [AGENTS.md](AGENTS.md) first.
 
 **Privacy note:** Ghostline sends work item photos and text to the Anthropic API (`api.anthropic.com`) for vision analysis. Nothing else leaves Atlassian.
+
+## Publishing audits to Confluence (optional)
+
+The Audit page's **Publish to Confluence** button and the `publish-audit-report` Rovo/MCP action write a "Fix Quality Report" page into a Confluence space **the user picks** (Ghostline never chooses a space: everyone who can view it sees ticket summaries and assignee names). Setup:
+
+1. The manifest declares Jira as required and Confluence as optional (`app.compatibility`). Deploying the Confluence scopes (`read:space:confluence`, `read:page:confluence`, `write:page:confluence`) together with this is **one major version**: after `forge deploy`, run `forge install --upgrade` (or have a site admin approve the update under *Atlassian Administration → Apps*) so the new scopes are consented once. Until then every install keeps running the previous version.
+2. A site admin connects Ghostline to Confluence on the site (*Atlassian Administration → Apps → Ghostline*). Until then the button and action return a clear error and nothing else is affected.
+
+Page dates follow the publisher's browser time zone (Rovo/MCP calls use UTC); publishing again on the same day updates the same page.

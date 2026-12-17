@@ -5,6 +5,14 @@ app:
   runtime:
     name: nodejs24.x
     memoryMB: 1024
+  # Jira is required; Confluence is optional (only for "Publish to Confluence", src/confluence/).
+  # requestConfluence fails until a site admin connects Ghostline to Confluence. Deploying this together
+  # with the Confluence scopes is one major version: admins approve the upgrade once (README.md).
+  compatibility:
+    jira:
+      required: true
+    confluence:
+      required: false
   # app.rovo metadata is rejected by every released schema (@forge/manifest <=13.11.0, CLI 16.2.0):
   # "app should NOT have additional property 'rovo'". Re-enable once the CLI schema supports it (needed from Jan 5 2027).
   # rovo:
@@ -217,7 +225,7 @@ modules:
           title: Confluence space key
           type: string
           required: false
-          description: Confluence space to publish into, e.g. OPS (default is the first space the user can create pages in)
+          description: Confluence space to publish into, e.g. OPS. Ask the user. If omitted, nothing is published and the spaces they can write to are returned.
 
   rovo:skill:
     - key: ghostline-verifier
