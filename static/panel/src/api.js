@@ -1,0 +1,57 @@
+import { invoke } from '@forge/bridge';
+
+/** Error raised for resolver `{ error }` responses and bridge failures, with a user-presentable message. */
+export class ApiError extends Error {
+  constructor(message, { name, cause } = {}) {
+    super(message);
+    this.name = 'ApiError';
+    this.resolver = name;
+    if (cause) this.cause = cause;
+  }
+}
+
+const FRIENDLY = [
+  [/payload.*(too large|exceed)|413/i, 'The photo is too large to send. Try again; it will be compressed further.'],
+  [/timed? ?out|timeout/i, 'Jira took too long to respond. Please try again.'],
+  [/network|failed to fetch/i, 'Network problem talking to Jira. Check your connection and try again.'],
+];
+
+function friendly(message) {
+  for (const [re, text] of FRIENDLY) if (re.test(message)) return text;
+  return message;
+}
+
+/**
+ * Calls a panel resolver. Resolvers return `{ error }` instead of throwing; we turn that into an ApiError
+ * so callers can use try/catch uniformly. Handles the bridge's `{ body }` metadata envelope too.
+ */
+export async function call(name, payload) {
+  let res;
+  try {
+    res = await invoke(name, payload ?? {});
+  } catch (err) {
+    throw new ApiError(friendly(err?.message || `Could not reach Ghostline (${name}).`), { name, cause: err });
+  }
+  if (res && typeof res === 'object' && 'body' in res && Object.keys(res).every((k) => k === 'body' || k === 'metadata')) {
+    res = res.body;
+  }
+  if (res && typeof res === 'object' && res.error) {
+    throw new ApiError(friendly(String(res.error)), { name });
+  }
+  return res;
+}
+
+export const api = {
+  getState: () => call('getState'),
+  getImage: (attachmentId, maxEdge = 1024) => call('getImage', { attachmentId: String(attachmentId), maxEdge }),
+  requestBaseline: () => call('requestBaseline'),
+  uploadAfterPhoto: ({ base64, mimeType, alignmentScore, source }) =>
+    call('uploadAfterPhoto', { base64, mimeType, alignmentScore, source }),
+  requestVerify: (afterAttachmentId) =>
+    call('requestVerify', afterAttachmentId != null ? { afterAttachmentId: String(afterAttachmentId) } : {}),
+  closeAsVerified: async () => {
+    const res = await call('closeAsVerified');
+    if (!res?.ok) throw new ApiError(res?.error || 'Could not close the work item.', { name: 'closeAsVerified' });
+    return res;
+  },
+};

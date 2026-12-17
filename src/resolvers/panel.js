@@ -11,7 +11,7 @@ import {
   uploadAttachment,
 } from '../pipeline/attachments.js';
 import { normalize, toDataUrl } from '../pipeline/image.js';
-import { getJob, setJob } from '../store/kvs.js';
+import { getJob } from '../store/kvs.js';
 import { enqueueBaseline, enqueueVerify } from '../jobs/enqueue.js';
 
 /** Max decoded size of an after photo sent from the browser (invoke payload limit is 500 KB). */
@@ -132,7 +132,7 @@ function extensionFor(mimeType) {
 
 export async function queueVerify(issueKey, opts) {
   await setState(issueKey, { status: STATUS.VERIFYING });
-  await setJob(issueKey, { kind: 'verify', state: 'queued', at: new Date().toISOString() });
+  // enqueueVerify records the KVS job as 'queued' before pushing.
   await enqueueVerify(issueKey, { mode: 'live', ...opts });
 }
 
@@ -166,7 +166,6 @@ export async function handleRequestBaseline(req) {
   const { before } = photosForIssue(issue);
   if (!before) throw new UserError('Attach a BEFORE photo of the problem first.');
   if (jobInFlight(job)) return { queued: true, alreadyQueued: true };
-  await setJob(issueKey, { kind: 'baseline', state: 'queued', at: new Date().toISOString() });
   await enqueueBaseline(issueKey);
   return { queued: true };
 }

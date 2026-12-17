@@ -1,0 +1,143 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { api } from './lib/api.js';
+import { AuditTab } from './components/AuditTab.jsx';
+import { ReviewTab } from './components/ReviewTab.jsx';
+import { CalibrationTab } from './components/CalibrationTab.jsx';
+import { ErrorBanner, GhostMark, Spinner, Toasts } from './components/ui.jsx';
+
+const TABS = [
+  { id: 'audit', label: 'Audit' },
+  { id: 'review', label: 'Review queue' },
+  { id: 'calibration', label: 'Calibration' },
+];
+const STORAGE_KEY = 'ghostline.audit.project';
+
+function readStored() {
+  try {
+    return window.localStorage.getItem(STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+function writeStored(v) {
+  try {
+    window.localStorage.setItem(STORAGE_KEY, v);
+  } catch {
+    /* storage can be blocked in the Jira iframe; the picker still works */
+  }
+}
+
+export default function App() {
+  const [projects, setProjects] = useState(null);
+  const [projectsError, setProjectsError] = useState(null);
+  const [projectKey, setProjectKey] = useState(null);
+  const [tab, setTab] = useState('audit');
+  const [reviewCount, setReviewCount] = useState(null);
+  const [calibrationVisits, setCalibrationVisits] = useState(0);
+  const [toasts, setToasts] = useState([]);
+  const toastId = useRef(0);
+
+  const toast = useCallback((tone, text) => {
+    toastId.current += 1;
+    const id = toastId.current;
+    setToasts((t) => [...t.slice(-3), { id, tone, text }]);
+  }, []);
+  const dismiss = useCallback((id) => setToasts((t) => t.filter((x) => x.id !== id)), []);
+
+  const loadProjects = useCallback(async () => {
+    setProjectsError(null);
+    try {
+      const list = (await api.listProjects()).filter((p) => p && p.key);
+      setProjects(list);
+      const stored = readStored();
+      const pick = list.find((p) => p.key === stored) || list.find((p) => p.key === 'FAC') || list[0];
+      setProjectKey((cur) => cur || pick?.key || null);
+    } catch (e) {
+      setProjectsError(e);
+      setProjects([]);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadProjects();
+  }, [loadProjects]);
+
+  const chooseProject = (key) => {
+    setProjectKey(key);
+    writeStored(key);
+  };
+
+  const selectTab = (id) => {
+    setTab(id);
+    if (id === 'calibration') setCalibrationVisits((n) => n + 1);
+  };
+
+  const project = projects?.find((p) => p.key === projectKey);
+
+  return (
+    <div className="app">
+      <header className="masthead">
+        <div className="brand">
+          <GhostMark />
+          <div>
+            <h1>Ghostline Audit</h1>
+            <p className="brand__tag">Is “Done” really fixed? Proof-of-fix from before and after photos.</p>
+          </div>
+        </div>
+        <div className="project-picker">
+          <label htmlFor="project">Project</label>
+          {projects === null ? (
+            <Spinner label="Loading projects" />
+          ) : (
+            <select id="project" className="select" value={projectKey || ''} onChange={(e) => chooseProject(e.target.value)} disabled={!projects.length}>
+              {!projects.length && <option value="">No projects available</option>}
+              {projects.map((p) => (
+                <option key={p.key} value={p.key}>
+                  {p.name} ({p.key})
+                </option>
+              ))}
+            </select>
+          )}
+        </div>
+      </header>
+
+      <nav className="tabs" role="tablist" aria-label="Ghostline sections">
+        {TABS.map((t) => (
+          <button
+            key={t.id}
+            id={`tab-${t.id}`}
+            type="button"
+            role="tab"
+            aria-selected={tab === t.id}
+            aria-controls={`panel-${t.id}`}
+            className={`tab ${tab === t.id ? 'is-on' : ''}`}
+            onClick={() => selectTab(t.id)}
+          >
+            {t.label}
+            {t.id === 'review' && reviewCount > 0 && <span className="tab__badge">{reviewCount}</span>}
+          </button>
+        ))}
+      </nav>
+
+      <ErrorBanner error={projectsError} onRetry={loadProjects} />
+
+      <main>
+        <section id="panel-audit" role="tabpanel" aria-labelledby="tab-audit" hidden={tab !== 'audit'}>
+          <AuditTab projectKey={projectKey} projectName={project?.name} toast={toast} onOpenReview={() => selectTab('review')} />
+        </section>
+        <section id="panel-review" role="tabpanel" aria-labelledby="tab-review" hidden={tab !== 'review'}>
+          <ReviewTab projectKey={projectKey} projects={projects || []} toast={toast} onCountChange={setReviewCount} />
+        </section>
+        <section id="panel-calibration" role="tabpanel" aria-labelledby="tab-calibration" hidden={tab !== 'calibration'}>
+          {tab === 'calibration' && <CalibrationTab projectKey={projectKey} projectName={project?.name} reloadToken={calibrationVisits} />}
+        </section>
+      </main>
+
+      <footer className="foot muted small">
+        Ghostline never edits closed work items during an audit. Verdicts combine deterministic photo forensics with Claude vision; uncertain calls go
+        to a human.
+      </footer>
+      <Toasts toasts={toasts} onDismiss={dismiss} />
+    </div>
+  );
+}

@@ -190,15 +190,27 @@ function pickVerdict(result, state) {
   return null;
 }
 
-async function recurrenceFor(issueKey, result, state) {
+/**
+ * Earlier Done work item this one repeats: explicit recurrenceOf from the verify pipeline, else the
+ * closest photo-index candidate that was resolved before this issue was created.
+ */
+async function recurrenceFor(issue, result, state) {
+  const issueKey = issue?.key;
   const explicit = result?.recurrenceOf ?? state?.recurrenceOf;
   if (Array.isArray(explicit) && explicit.length > 0) return explicit[0]?.issueKey ?? explicit[0];
   const beforeHash = result?.baseline?.before?.dhash ?? state?.baseline?.before?.dhash;
-  if (!beforeHash) return null;
+  if (!beforeHash || !issueKey) return null;
   const projectKey = issueKey.split('-')[0];
   const candidates = await findRecurrenceCandidates({ projectKey, beforeHash, excludeIssueKey: issueKey });
-  const best = [...(candidates ?? [])].sort((a, b) => a.distance - b.distance)[0];
-  return best?.issueKey ?? null;
+  const created = Date.parse(issue?.fields?.created ?? '');
+  const ranked = [...(candidates ?? [])].sort((a, b) => a.distance - b.distance).slice(0, 3);
+  for (const c of ranked) {
+    if (!Number.isFinite(created)) return c.issueKey;
+    const other = await getIssue(c.issueKey, ['resolutiondate']).catch(() => null);
+    const resolved = Date.parse(other?.fields?.resolutiondate ?? '');
+    if (Number.isFinite(resolved) && resolved < created) return c.issueKey;
+  }
+  return null;
 }
 
 /** Verifies one issue in audit mode and writes its audit_items row. Never throws. */
@@ -209,12 +221,15 @@ export async function auditOne(auditRunId, issueKey) {
     issue = await getIssue(issueKey, AUDIT_FIELDS);
     if (issue) pair = classifyIssue(issue);
     const result = await runVerify({ issueKey, mode: 'audit', auditRunId });
+    // ok:false means the pipeline could not judge this item (no after photo, crash): skip it rather
+    // than counting a synthetic "uncertain" in the still-broken denominator.
+    if (result && result.ok === false) throw new Error(result.error || result.skipped || 'verification failed');
     const state = pickVerdict(result, null) ? null : await getState(issueKey);
     const verdict = pickVerdict(result, state);
     if (!verdict) throw new Error('verification produced no verdict');
     let recurrenceOf = null;
     try {
-      recurrenceOf = await recurrenceFor(issueKey, result, state);
+      recurrenceOf = await recurrenceFor(issue ?? { key: issueKey }, result, state);
     } catch (err) {
       console.warn(`[ghostline] audit recurrence lookup failed for ${issueKey}:`, err?.message);
     }

@@ -1,0 +1,189 @@
+/**
+ * Browser-side capture helpers (canvas/DOM). The maths lives in vision.js / jpeg.js / geometry.js.
+ */
+import { ALIGN_H, ALIGN_W, alignment, edgeOverlay, sobel, toGray } from './vision.js';
+import { coverCrop, fitWithin } from './geometry.js';
+import * as exifr from 'exifr/dist/lite.esm.mjs';
+import {
+  MAX_UPLOAD_EDGE,
+  buildExifSegment,
+  bytesToBase64,
+  encodeUnderLimit,
+  insertExif,
+} from './jpeg.js';
+
+function makeCanvas(w, h) {
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(w));
+  c.height = Math.max(1, Math.round(h));
+  return c;
+}
+
+function ctx2d(canvas) {
+  return canvas.getContext('2d', { willReadFrequently: true });
+}
+
+/** Natural size of an <img>, <video>, canvas or ImageBitmap. */
+export function sourceSize(src) {
+  if (!src) return { width: 0, height: 0 };
+  if ('videoWidth' in src) return { width: src.videoWidth, height: src.videoHeight };
+  if ('naturalWidth' in src) return { width: src.naturalWidth, height: src.naturalHeight };
+  return { width: src.width, height: src.height };
+}
+
+/** Load a data/object URL into a decoded HTMLImageElement. */
+export function loadImageElement(url) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.decoding = 'async';
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error('This file could not be read as an image.'));
+    img.src = url;
+  });
+}
+
+/**
+ * Grayscale ALIGN_W x ALIGN_H template of `src`, cropped like `object-fit: cover` to `aspect`
+ * (the BEFORE photo's aspect), so the template matches what is shown in the capture stage.
+ */
+export function grayTemplate(src, aspect, canvas = makeCanvas(ALIGN_W, ALIGN_H)) {
+  const { width, height } = sourceSize(src);
+  if (!width || !height) return null;
+  const { sx, sy, sw, sh } = coverCrop(width, height, aspect || width / height);
+  const c = ctx2d(canvas);
+  c.drawImage(src, sx, sy, sw, sh, 0, 0, ALIGN_W, ALIGN_H);
+  return toGray(c.getImageData(0, 0, ALIGN_W, ALIGN_H).data, ALIGN_W, ALIGN_H);
+}
+
+/** Alignment of `src` against the BEFORE template. */
+export function scoreSource(src, beforeGray, aspect, canvas) {
+  const g = grayTemplate(src, aspect, canvas);
+  if (!g || !beforeGray) return null;
+  return alignment(beforeGray, g, ALIGN_W, ALIGN_H);
+}
+
+/** Edge-only ghost of the BEFORE photo as a transparent PNG data URL. */
+export function edgeGhostDataUrl(img, maxEdge = 640) {
+  const { width, height } = sourceSize(img);
+  const { width: w, height: h } = fitWithin(width, height, maxEdge);
+  const canvas = makeCanvas(w, h);
+  const c = ctx2d(canvas);
+  c.drawImage(img, 0, 0, w, h);
+  const gray = toGray(c.getImageData(0, 0, w, h).data, w, h);
+  const rgba = edgeOverlay(sobel(gray, w, h), w, h);
+  const out = new ImageData(rgba, w, h);
+  c.clearRect(0, 0, w, h);
+  c.putImageData(out, 0, 0);
+  return canvas.toDataURL('image/png');
+}
+
+/**
+ * Freeze the current video frame, cropped to exactly what the stage showed (cover crop to `aspect`) and
+ * capped at MAX_UPLOAD_EDGE.
+ * @returns {HTMLCanvasElement}
+ */
+export function snapVideo(video, aspect) {
+  const { width, height } = sourceSize(video);
+  if (!width || !height) throw new Error('The camera has not produced a frame yet.');
+  const { sx, sy, sw, sh } = coverCrop(width, height, aspect);
+  const { width: w, height: h } = fitWithin(sw, sh, MAX_UPLOAD_EDGE);
+  const canvas = makeCanvas(w, h);
+  canvas.getContext('2d').drawImage(video, sx, sy, sw, sh, 0, 0, w, h);
+  return canvas;
+}
+
+/** Draw a whole image (file path keeps the technician's full framing), capped at MAX_UPLOAD_EDGE. */
+export function imageToCanvas(img) {
+  const { width, height } = sourceSize(img);
+  const { width: w, height: h } = fitWithin(width, height, MAX_UPLOAD_EDGE);
+  const canvas = makeCanvas(w, h);
+  canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+  return canvas;
+}
+
+function canvasToBytes(canvas, quality) {
+  return new Promise((resolve, reject) => {
+    canvas.toBlob(
+      async (blob) => {
+        if (!blob) {
+          reject(new Error('The browser could not encode the photo.'));
+          return;
+        }
+        resolve(new Uint8Array(await blob.arrayBuffer()));
+      },
+      'image/jpeg',
+      quality,
+    );
+  });
+}
+
+export function canvasPreviewUrl(canvas) {
+  return canvas.toDataURL('image/jpeg', 0.85);
+}
+
+/**
+ * Compress the frozen photo to a JPEG under the upload budget and stamp honest EXIF.
+ * @param {HTMLCanvasElement} canvas
+ * @param {{capturedAt: Date|string|null, gps: {lat:number, lon:number}|null}} meta
+ * @returns {Promise<{base64:string, mimeType:'image/jpeg', bytes:number, quality:number, width:number, height:number}>}
+ */
+export async function encodeForUpload(canvas, meta) {
+  const exif = buildExifSegment({ capturedAt: meta?.capturedAt ?? null, gps: meta?.gps ?? null });
+  let last = { width: canvas.width, height: canvas.height };
+  const { bytes, quality } = await encodeUnderLimit(
+    async (q, scale) => {
+      if (scale === 1) {
+        last = { width: canvas.width, height: canvas.height };
+        return canvasToBytes(canvas, q);
+      }
+      const small = makeCanvas(canvas.width * scale, canvas.height * scale);
+      small.getContext('2d').drawImage(canvas, 0, 0, small.width, small.height);
+      last = { width: small.width, height: small.height };
+      return canvasToBytes(small, q);
+    },
+    { extraBytes: exif.length },
+  );
+  const withExif = insertExif(bytes, exif);
+  return {
+    base64: bytesToBase64(withExif),
+    mimeType: 'image/jpeg',
+    bytes: withExif.length,
+    quality,
+    ...last,
+  };
+}
+
+/**
+ * Read capture time and GPS from a picked file's own EXIF (never invented). Missing data stays null.
+ * @param {File} file
+ */
+export async function readFileMeta(file) {
+  try {
+    const [tags, gps] = await Promise.all([
+      exifr.parse(file, ['DateTimeOriginal', 'CreateDate']).catch(() => null),
+      exifr.gps(file).catch(() => null),
+    ]);
+    const date = tags?.DateTimeOriginal || tags?.CreateDate || null;
+    const capturedAt = date instanceof Date && !Number.isNaN(date.getTime()) ? date.toISOString() : null;
+    const hasGps = gps && Number.isFinite(gps.latitude) && Number.isFinite(gps.longitude);
+    return { capturedAt, gps: hasGps ? { lat: gps.latitude, lon: gps.longitude } : null };
+  } catch {
+    return { capturedAt: null, gps: null };
+  }
+}
+
+/** Human-readable reason for a getUserMedia failure. */
+export function cameraErrorMessage(err) {
+  const name = err?.name || '';
+  if (name === 'NotAllowedError' || name === 'SecurityError') {
+    return 'Camera access was blocked. You can still choose or take a photo below.';
+  }
+  if (name === 'NotFoundError' || name === 'OverconstrainedError') return 'No camera was found on this device.';
+  if (name === 'NotReadableError' || name === 'AbortError') return 'The camera is being used by another app.';
+  if (name === 'Unsupported') return 'Live camera is not available here. Choose or take a photo instead.';
+  return err?.message || 'The camera could not be started.';
+}
+
+export function cameraSupported() {
+  return typeof navigator !== 'undefined' && Boolean(navigator.mediaDevices?.getUserMedia);
+}

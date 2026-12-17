@@ -1,0 +1,193 @@
+// Baseline job (queue QUEUES.BASELINE): analyse the reporter's BEFORE photo.
+//   getIssue -> classify -> download/normalize -> dHash + EXIF -> PhotoRef -> analyzeBaseline (Claude)
+//   -> index the photo in KVS -> recurrence check against earlier verified fixes -> issue property.
+import { STATUS } from '../contracts.js';
+import { getIssue, getState, setState, addComment, linkIssues, adfText } from '../pipeline/jira.js';
+import { listImageAttachments, classifyPhotos, downloadAttachment } from '../pipeline/attachments.js';
+import { normalize } from '../pipeline/image.js';
+import { dhash } from '../pipeline/hash.js';
+import { readExif } from '../pipeline/exif.js';
+import * as analyze from '../pipeline/analyze.js';
+import { findRecurrenceCandidates, confirmRecurrences } from '../pipeline/recurrence.js';
+import { indexPhoto, setJob, projectOf } from '../store/kvs.js';
+
+/** Statuses a (re-)baseline may move back to BASELINED; later statuses are kept. */
+const PRE_VERDICT = new Set([STATUS.NONE, STATUS.BASELINED, undefined, null]);
+
+const errMsg = (e) => (e && e.message ? e.message : String(e));
+
+/** Payload of a queue event (Forge delivers it as `event.body`). */
+export const payloadOf = (event) => (event && typeof event === 'object' && event.body && typeof event.body === 'object' ? event.body : event || {});
+
+/**
+ * Download an attachment and derive everything the deterministic forensics need.
+ * dHash is taken on the normalized (EXIF-oriented, resized) image so hashes are comparable across
+ * issues; EXIF is read from the original bytes (normalization strips metadata).
+ * @returns {Promise<{ref: import('../contracts.js').PhotoRef, image: {buffer:Buffer,width:number,height:number,mimeType:string}}>}
+ */
+export async function buildPhotoRef(meta) {
+  const raw = await downloadAttachment(meta.id);
+  const [image, exif] = await Promise.all([normalize(raw), readExif(raw).catch(() => null)]);
+  const hash = await dhash(image.buffer);
+  return {
+    ref: {
+      attachmentId: String(meta.id),
+      filename: meta.filename || '',
+      mimeType: meta.mimeType || '',
+      created: meta.created || null,
+      authorAccountId: meta.authorAccountId || null,
+      capturedAt: exif?.capturedAt ?? null,
+      gps: exif?.gps ?? null,
+      dhash: hash,
+      analysedSize: { width: image.width, height: image.height },
+    },
+    image,
+  };
+}
+
+/** Prefer the analysis module's PhotoRef fields but never lose our deterministic ones. */
+export function mergePhotoRef(ours, theirs) {
+  if (!theirs || typeof theirs !== 'object') return ours;
+  const merged = { ...ours };
+  for (const [k, v] of Object.entries(theirs)) {
+    if (v !== undefined && v !== null && !(k === 'dhash' && ours.dhash)) merged[k] = v;
+  }
+  return merged;
+}
+
+/** Baseline used when the vision model is unavailable: forensics still work, defect unlocalized. */
+export function fallbackBaseline(issue, beforeRef, reason) {
+  const summary = issue?.fields?.summary || 'reported defect';
+  return {
+    before: beforeRef,
+    defectLabel: String(summary).slice(0, 80),
+    defectDescription: `AI analysis unavailable (${reason}); using the ticket summary as the defect description.`,
+    defectBox: null,
+    sceneDescription: '',
+    model: 'none',
+    createdAt: new Date().toISOString(),
+  };
+}
+
+function classify(issue, preferredAfterId) {
+  return classifyPhotos({
+    attachments: listImageAttachments(issue),
+    reporterAccountId: issue?.fields?.reporter?.accountId ?? null,
+    issueCreated: issue?.fields?.created ?? null,
+    preferredAfterId: preferredAfterId ?? null,
+  });
+}
+
+/** Read an optional export without tripping strict module mocks. */
+function optionalExport(mod, name) {
+  try {
+    return typeof mod[name] === 'function' ? mod[name] : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Look for earlier issues whose verified AFTER photo matches this BEFORE photo.
+ * Loose hash matches are confirmed with analyze.confirmSamePlace when that helper exists.
+ */
+export async function detectRecurrences({ issue, issueKey, beforeRef, beforeImage, baseline }) {
+  const projectKey = issue?.fields?.project?.key || projectOf(issueKey);
+  const candidates = await findRecurrenceCandidates({ projectKey, beforeHash: beforeRef.dhash, excludeIssueKey: issueKey });
+  if (!candidates.length) return [];
+  const helper = optionalExport(analyze, 'confirmSamePlace');
+  const confirm = helper
+    ? (c) => helper({ issue, baseline, beforeImage, beforeRef, otherIssueKey: c.issueKey, otherAttachmentId: c.attachmentId })
+    : undefined;
+  const confirmed = await confirmRecurrences(candidates, confirm);
+  return confirmed.map(({ issueKey: k, distance }) => ({ issueKey: k, distance }));
+}
+
+async function announceRecurrences(issueKey, recurrences) {
+  const keys = recurrences.map((r) => r.issueKey);
+  await addComment(
+    issueKey,
+    adfText([
+      [{ text: 'Ghostline: possible recurrence ↺', bold: true }],
+      `The BEFORE photo on this work item matches the verified AFTER photo of ${keys.join(', ')}, which was closed as fixed. The same problem may have come back.`,
+      'The earlier work items have been linked so the history stays together.',
+    ]),
+  );
+  for (const k of keys) {
+    await linkIssues(issueKey, k, 'Relates').catch(() => {});
+  }
+}
+
+/**
+ * Analyse the BEFORE photo of an issue and store the Baseline.
+ * @param {{issueKey:string, issue?:object, force?:boolean, mode?:'live'|'audit'}} args
+ *        `issue` may be passed by the verify job to avoid a second fetch; audit mode is silent
+ *        (no comments or links on historical tickets).
+ * @returns {Promise<{ok:boolean, issueKey:string, state?:object, baseline?:object, recurrenceOf?:object[], skipped?:string, error?:string}>}
+ */
+export async function runBaseline({ issueKey, issue: givenIssue, force = false, mode = 'live' } = {}) {
+  if (!issueKey) return { ok: false, issueKey, error: 'issueKey is required' };
+  const quiet = mode === 'audit';
+  await setJob(issueKey, { kind: 'baseline', state: 'running' }).catch(() => {});
+  try {
+    const issue = givenIssue || (await getIssue(issueKey));
+    if (!issue) throw new Error(`Work item ${issueKey} was not found or the app cannot see it`);
+    const current = await getState(issueKey);
+    const { before } = classify(issue);
+    if (!before) {
+      if (!current) await setState(issueKey, { status: STATUS.NONE });
+      await setJob(issueKey, { kind: 'baseline', state: 'done' });
+      return { ok: true, issueKey, skipped: 'no-before-photo' };
+    }
+    if (!force && current?.baseline?.before?.attachmentId === String(before.id)) {
+      await setJob(issueKey, { kind: 'baseline', state: 'done' });
+      return { ok: true, issueKey, skipped: 'already-baselined', state: current, baseline: current.baseline, recurrenceOf: current.recurrenceOf || [] };
+    }
+
+    const { ref: beforeRef, image: beforeImage } = await buildPhotoRef(before);
+
+    let baseline;
+    try {
+      baseline = await analyze.analyzeBaseline({ issue, beforeMeta: before, beforeRef, beforeImage });
+    } catch (e) {
+      baseline = fallbackBaseline(issue, beforeRef, errMsg(e));
+    }
+    if (!baseline || typeof baseline !== 'object') baseline = fallbackBaseline(issue, beforeRef, 'no result');
+    baseline = { ...baseline, before: mergePhotoRef(beforeRef, baseline.before) };
+
+    const projectKey = issue?.fields?.project?.key || projectOf(issueKey);
+    const keepStatus = current && !PRE_VERDICT.has(current.status);
+    const status = keepStatus ? current.status : STATUS.BASELINED;
+
+    let recurrenceOf = [];
+    try {
+      recurrenceOf = await detectRecurrences({ issue, issueKey, beforeRef: baseline.before, beforeImage, baseline });
+    } catch (e) {
+      console.warn(`[ghostline] recurrence check failed for ${issueKey}: ${errMsg(e)}`);
+    }
+
+    await indexPhoto({ projectKey, issueKey, attachmentId: beforeRef.attachmentId, role: 'before', dhash: baseline.before.dhash, status });
+    const state = await setState(issueKey, { status, baseline, recurrenceOf });
+
+    const isNewRecurrence = recurrenceOf.length && !(current?.recurrenceOf || []).length;
+    if (isNewRecurrence && !quiet) {
+      await announceRecurrences(issueKey, recurrenceOf).catch((e) =>
+        console.warn(`[ghostline] could not announce recurrence on ${issueKey}: ${errMsg(e)}`),
+      );
+    }
+
+    await setJob(issueKey, { kind: 'baseline', state: 'done' });
+    return { ok: true, issueKey, state, baseline, recurrenceOf };
+  } catch (e) {
+    const error = errMsg(e);
+    console.error(`[ghostline] baseline failed for ${issueKey}: ${error}`);
+    await setJob(issueKey, { kind: 'baseline', state: 'error', error }).catch(() => {});
+    return { ok: false, issueKey, error };
+  }
+}
+
+/** Queue consumer. Never throws (a retry would repeat paid model calls); failures are in the job record. */
+export const baselineJob = async (event) => {
+  const { issueKey, force } = payloadOf(event);
+  return runBaseline({ issueKey, force: Boolean(force) });
+};

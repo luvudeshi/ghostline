@@ -38,7 +38,8 @@ export function grayGrid(bitmap, gw = GRID_W, gh = GRID_H) {
     }
   }
   const out = new Float64Array(gw * gh);
-  for (let i = 0; i < out.length; i++) out[i] = weights[i] ? sums[i] / weights[i] : 0;
+  // Round to 1/100 grey level so float noise in flat regions can't flip bits.
+  for (let i = 0; i < out.length; i++) out[i] = weights[i] ? Math.round((sums[i] / weights[i]) * 100) / 100 : 0;
   return out;
 }
 
