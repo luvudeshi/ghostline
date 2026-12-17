@@ -43,7 +43,7 @@ Answer: **Northside Plumbing has the worst real fix rate in FAC: 33% (3 of 9 aud
 - Next worst: Rapid HVAC 62% (5 of 8). Priya 88% (7 of 8).
 - Still broken from Northside: [FAC-31](link) (crack still visible), [FAC-44](link) (after photo reused from FAC-19).
 - Recurring: FAC-9 > FAC-22 > FAC-40, the same leak closed three times.
-Next: reopen FAC-31 and FAC-44 and raise the pattern with Northside. I can publish this as a Confluence report if you want.
+Next: reopen FAC-31 and FAC-44 and raise the pattern with Northside. Want me to explain either verdict?
 
 User: What's waiting for review?
 You: [list-review-queue] (with projectKey if the user named a project)

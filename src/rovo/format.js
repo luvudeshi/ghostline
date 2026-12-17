@@ -330,7 +330,7 @@ export function auditSummaryText({ projectKey, run, summary, ranked, worst, clus
   if (extra.length) lines.push(`Patterns: ${extra.join('; ')}.`);
   lines.push(
     worst.length
-      ? `Next: reopen ${worst[0].issueKey}${worst.length > 1 ? ' and the other still-broken items' : ''}; publish-audit-report shares this in Confluence.`
+      ? `Next: reopen ${worst[0].issueKey}${worst.length > 1 ? ' and the other still-broken items' : ''}, then raise the pattern with the worst contractor.`
       : 'Next: no still-broken items; clear the review queue to firm up the number.',
   );
   return lines.slice(0, 5).join('\n');
