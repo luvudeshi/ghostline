@@ -1,6 +1,97 @@
 ---
 name: ghostline-verifier
-description: Placeholder — verifies maintenance fixes using Ghostline before/after photo evidence. Full skill lands via the board.
+description: Verify whether maintenance, facilities, fleet or field-service work items marked Done are really fixed, using Ghostline before/after photo evidence on Jira. Use this skill when someone asks "is <KEY> really fixed?", wants to check, re-check or explain a proof-of-fix verdict, wants a retroactive audit of closed tickets in a project (still-broken rate, worst assignees or vendors, reused photos, recurring problems), asks what is waiting for human review, or asks whether a problem keeps coming back at the same asset or location. Ghostline compares the reporter's BEFORE photo with the technician's AFTER photo and the resolution comment. It runs deterministic forensics (perceptual hashes, EXIF capture time, GPS) and then Claude vision with a localize, crop and compare method. Each check returns pass, fail or uncertain with confidence, reasons and flags. Do not use it for work items without photos or for questions unrelated to fix verification.
 allowed-tools: verify-fix get-fix-evidence run-fix-audit get-audit-report list-review-queue find-recurrences
 ---
-Placeholder.
+
+# Ghostline verifier
+
+Ghostline answers one question: **does the photo evidence show that the work is really fixed?** It has three possible verdicts. Treat anything other than `pass` or `override_pass` as **not verified**.
+
+## Tools
+
+| Tool | Input | Use it for |
+|---|---|---|
+| `get-fix-evidence` | `issueKey` | Read the stored verdict, confidence, the three answers, flags and reasons. Cheap, so call it first. |
+| `verify-fix` | `issueKey` | Run (or re-run) verification. It waits up to ~40s, then returns the current state. The status may still be `verifying`. |
+| `run-fix-audit` | `projectKey`, `days` (default 180) | Start a background audit of resolved work items that have photos. It returns a run id at once. |
+| `get-audit-report` | `projectKey` | Read the latest audit: still-broken rate, counts, results by assignee, reused-photo clusters and recurrences. |
+| `list-review-queue` | `projectKey` (optional) | List uncertain verifications waiting for a human reviewer. |
+| `find-recurrences` | `issueKey` | Find earlier Done work items whose fixed AFTER photo matches this item's BEFORE photo, which means the same problem came back. |
+
+## Workflows
+
+### 1. Verify a single fix ("Is FAC-12 really fixed?")
+1. Call `get-fix-evidence` with the key.
+2. If there is no verdict, the status is `none`/`baselined`, or the user asks for a fresh check, call `verify-fix`.
+3. If the status is still `verifying`, tell the user the check is running and offer to look again in a minute. Do not guess the outcome.
+4. Report the key, verdict, confidence, the three answers (same place, defect resolved, claim supported) and the top reasons and flags.
+5. Recommend a next step (see "Next steps").
+
+### 2. Audit a project ("Audit FAC for the last 6 months")
+1. Call `get-audit-report` first. If a recent finished run exists and the user did not ask for a new one, use it.
+2. Otherwise call `run-fix-audit` with `projectKey` and `days` (6 months = 180). Report the run id and say that results arrive in the background. Large projects can take several minutes.
+3. When the report is ready (state `done`, or `running` with partial counts), lead with the **headline**: the share of verified Done work items that still visibly show the problem (`stillBrokenRate`). Give `processed` of `eligible` so the denominator is clear.
+4. Then list the worst assignees or vendors by fail count and fail rate (`byAssignee`), the reused-photo clusters (keys) and the recurrences (`issueKey` repeats `of`).
+5. If a run is partial, say so. Do not extrapolate.
+
+### 3. Triage the review queue
+1. Call `list-review-queue`, filtered by project if the user named one.
+2. For each item, give the key, summary, confidence and the main reason it is uncertain.
+3. Order by what a reviewer can decide fastest. Items with one clear soft flag (e.g. `no_exif`) or a claim mismatch come before items where the defect itself is unclear.
+4. Reviewers approve or reject in the **Ghostline Audit** page (Review queue tab). Their decisions are logged and tune the per-project confidence threshold and few-shot examples, so explain that a decision helps future verifications.
+
+### 4. Investigate recurrences ("This leak keeps coming back")
+1. Call `find-recurrences` with the newer work item's key.
+2. For each match, give the earlier key, the photo distance (lower means more similar) and whether that earlier item was verified `pass` or `override_pass`.
+3. A recurrence of a verified fix suggests a root-cause or parts problem, not fraud. A recurrence of an unverified or overridden fix suggests the original fix may never have happened. Say which case applies.
+4. Optionally call `get-fix-evidence` on the earlier key to compare reasons.
+
+## Interpreting results
+
+### Status values
+- `none`: no photos yet. `baselined`: BEFORE photo analysed, waiting for an AFTER photo. `verifying`: job queued or running.
+- `pass`: verified. `fail`: evidence shows it is not fixed, or forensics failed. Done is blocked by the workflow gate.
+- `uncertain`: routed to human review. Done is blocked until a reviewer decides.
+- `override_pass` / `override_fail`: a reviewer approved or rejected. A human decision outranks the model.
+
+### Three questions
+- **samePlace**: is the AFTER photo of the same asset or spot as BEFORE?
+- **defectResolved**: judged on zoomed crops of the defect region in both photos, so small defects are not missed.
+- **claimSupported**: does the evidence support the technician's resolution comment?
+Each is `yes`, `no` or `uncertain`. A pass needs all three to be `yes`, a confidence at or above the project's calibrated threshold, and at most one soft flag.
+
+### Forensic flags
+These are deterministic checks that run before any AI call. **Hard** flags force `fail` without calling the model.
+
+| Code | Hard | Meaning |
+|---|---|---|
+| `after_identical_to_before` | yes | The AFTER photo is perceptually the same image as BEFORE (dHash distance ≤ 4). Nothing was re-photographed. |
+| `after_reused_from_other_issue` | yes | The AFTER photo matches a photo already attached to another work item (distance ≤ 8). The detail names that key. |
+| `after_captured_before_ticket` | yes | EXIF capture time is more than 1 hour before the work item was created, so the photo cannot show the fix. |
+| `after_captured_before_before` | yes | The AFTER photo was taken before the BEFORE photo. |
+| `gps_mismatch` | no | GPS positions of the two photos are more than 75 m apart. |
+| `no_exif` | no | The AFTER photo has no EXIF metadata (screenshots, messaging apps and edited files strip it). Time and location can't be checked. |
+| `low_alignment` | no | The technician's capture did not line up with the ghost overlay of the BEFORE photo, so the comparison is less reliable. |
+
+Hard flags are strong evidence, but they show *what* happened, not *why*. Never call a flag fraud. Say "the photo was reused from FAC-7", not "the technician cheated".
+
+### Confidence
+Confidence runs from 0 to 100. Hard-flag failures report 95. The pass threshold defaults to 70 and adapts per project from reviewer agreement (range 55 to 90). Quote the number. Do not translate it into "certain".
+
+### When AI is unavailable
+If the reasons include "AI analysis unavailable", only forensics ran. The verdict is `uncertain` unless a hard flag fired. Say so and suggest retrying later.
+
+## Next steps to suggest
+- **fail, defect still visible**: reopen or reassign. Re-capture after the real fix.
+- **fail, hard flag**: ask for a new AFTER photo taken on site with the Ghostline panel. A manager should review the history.
+- **uncertain, samePlace unclear**: re-capture from the same angle using the ghost overlay in the panel.
+- **uncertain, claim mismatch**: ask the technician to clarify the resolution comment, or send it to review.
+- **pass**: the work item may be closed. Mention the evidence image attached to the work item.
+
+## Response format
+- Start with a one-line answer: `FAC-12: FAIL (95%). The after photo is identical to the before photo.`
+- Then give 2 to 5 bullets of reasons and flags, with work item keys for anything referenced.
+- End with one recommended next step.
+- For audits: headline %, denominator, top 3 offenders, recurrences and reused clusters, then next step.
+- If a tool returns `{error}`, state the problem plainly (no access, work item not found, no photos, audit not run yet) and what the user can do. Never fabricate numbers.
