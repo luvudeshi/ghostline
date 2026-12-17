@@ -1,9 +1,11 @@
 // Verdict effects for LIVE verifications: an evidence comment, an annotated side-by-side PNG and
 // labels that make the outcome visible (and searchable) in Jira.
 //
-//   PASS      -> "verified fix" comment + evidence PNG, labels: +ghostline-verified, -ghostline-fail, -ghostline-review
-//   FAIL      -> "transition blocked" comment + PNG with the remaining defect boxed, labels: +ghostline-fail
-//   UNCERTAIN -> "a reviewer will check" comment, labels: +ghostline-review
+//   PASS      -> "Verified" comment + evidence PNG, labels: +ghostline-verified, -ghostline-fail, -ghostline-review
+//   FAIL      -> "Not fixed" comment (Done is blocked) + PNG with the remaining defect boxed, labels: +ghostline-fail
+//   UNCERTAIN -> "Needs review" comment, labels: +ghostline-review
+//
+// Comment wording follows docs/design/DESIGN_SYSTEM.md (10e evidence comment, 11 microcopy).
 //
 // Every step is best-effort: one failing call (e.g. an image decode error) never prevents the
 // comment or labels from being written. The result lists what was done and what failed.
@@ -13,6 +15,7 @@ import { uploadAttachment } from '../pipeline/attachments.js';
 import { downloadAttachmentDecodable } from '../pipeline/photoSource.js';
 import { sideBySide } from '../pipeline/image.js';
 import { publishEvidence } from '../graph/publish.js';
+import { describeFlag, certaintyText } from '../pipeline/verdict.js';
 
 export const LABELS = {
   VERIFIED: 'ghostline-verified',
@@ -20,8 +23,8 @@ export const LABELS = {
   REVIEW: 'ghostline-review',
 };
 
-const ANSWER_TEXT = { [ANSWER.YES]: 'Yes', [ANSWER.NO]: 'No', [ANSWER.UNCERTAIN]: 'Uncertain' };
-const answerText = (a) => ANSWER_TEXT[a] || 'Uncertain';
+const ANSWER_TEXT = { [ANSWER.YES]: 'Yes', [ANSWER.NO]: 'No', [ANSWER.UNCERTAIN]: 'Unsure' };
+const answerText = (a) => ANSWER_TEXT[a] || 'Unsure';
 const errMsg = (e) => (e && e.message ? e.message : String(e));
 
 // ---------------------------------------------------------------------------------------------
@@ -32,32 +35,24 @@ const text = (t, marks) => ({ type: 'text', text: String(t), ...(marks ? { marks
 const bold = (t) => text(t, [{ type: 'strong' }]);
 const para = (...nodes) => ({ type: 'paragraph', content: nodes.filter(Boolean) });
 const heading = (t, level = 3) => ({ type: 'heading', attrs: { level }, content: [text(t)] });
-const cell = (type, nodes) => ({ type, attrs: {}, content: [para(...nodes)] });
 const bullets = (items) => ({
   type: 'bulletList',
   content: items.map((i) => ({ type: 'listItem', content: [para(text(i))] })),
 });
 
-function answersTable(v) {
-  const rows = [
-    ['Same place as the BEFORE photo?', v.samePlace],
-    ['Is the defect gone?', v.defectResolved],
-    ['Does the photo support the resolution comment?', v.claimSupported],
-  ];
-  return {
-    type: 'table',
-    attrs: { isNumberColumnEnabled: false, layout: 'default' },
-    content: [
-      { type: 'tableRow', content: [cell('tableHeader', [bold('Question')]), cell('tableHeader', [bold('Answer')])] },
-      ...rows.map(([q, a]) => ({ type: 'tableRow', content: [cell('tableCell', [text(q)]), cell('tableCell', [text(answerText(a))])] })),
-    ],
-  };
+/** The three questions as a bulleted list (design system 10e). */
+function answersList(v) {
+  return bullets([
+    `Same place? ${answerText(v.samePlace)}`,
+    `Fixed? ${answerText(v.defectResolved)}`,
+    `Matches the comment? ${answerText(v.claimSupported)}`,
+  ]);
 }
 
 const HEADINGS = {
-  [VERDICT.PASS]: 'Ghostline: verified fix ✅',
-  [VERDICT.FAIL]: 'Ghostline: fix not verified ❌',
-  [VERDICT.UNCERTAIN]: 'Ghostline: needs human review ⚠️',
+  [VERDICT.PASS]: 'Ghostline: Verified',
+  [VERDICT.FAIL]: 'Ghostline: Not fixed',
+  [VERDICT.UNCERTAIN]: 'Ghostline: Needs review',
 };
 
 /**
@@ -68,53 +63,55 @@ const HEADINGS = {
 export function buildVerdictComment(verdict, { baseline, evidenceFilename } = {}) {
   const v = verdict || {};
   const kind = HEADINGS[v.verdict] ? v.verdict : VERDICT.UNCERTAIN;
-  const confidence = Number.isFinite(Number(v.confidence)) ? `${Math.round(Number(v.confidence))}%` : 'n/a';
-  const defect = baseline?.defectLabel ? `"${baseline.defectLabel}"` : 'the reported defect';
+  const pct = Number.isFinite(Number(v.confidence)) && v.confidence !== null ? Math.max(0, Math.min(100, Math.round(Number(v.confidence)))) : null;
+  const certainty = pct === null ? '' : ` (${certaintyText(pct)})`;
+  const problem = baseline?.defectLabel ? `"${baseline.defectLabel}"` : 'the reported problem';
   const content = [heading(HEADINGS[kind])];
 
   if (kind === VERDICT.PASS) {
-    content.push(para(text(`The AFTER photo shows ${defect} has been fixed at the same place. Confidence: `), bold(confidence), text('.')));
+    content.push(para(text(`The after photo shows ${problem} is fixed, in the same place${certainty}.`)));
   } else if (kind === VERDICT.FAIL) {
     content.push(
       para(
-        text(`The AFTER photo does not prove ${defect} was fixed (confidence `),
-        bold(confidence),
-        text('). '),
-        bold('The transition to Done is blocked'),
-        text(' by the Ghostline proof-of-fix gate until a new AFTER photo is verified.'),
+        text(`The after photo doesn't show ${problem} fixed yet${certainty}. `),
+        bold('Done is blocked'),
+        text(' until a new after photo shows the fix.'),
       ),
     );
   } else {
     content.push(
       para(
-        text(`Ghostline could not decide with enough confidence whether ${defect} was fixed (confidence `),
-        bold(confidence),
-        text('). '),
-        bold('A reviewer will check the evidence'),
-        text(' in Ghostline Audit → Review queue; Done stays blocked until they approve it.'),
+        text(`Ghostline isn't sure ${problem} is fixed${certainty}. `),
+        bold('Sent to the review queue.'),
+        text(' Done stays blocked until a reviewer approves.'),
       ),
     );
   }
 
-  content.push(answersTable(v));
+  const flags = (v.flags || []).filter((f) => f && f.code);
+  const stoppedEarly =
+    flags.some((f) => f.hard) && [v.samePlace, v.defectResolved, v.claimSupported].every((a) => answerText(a) === ANSWER_TEXT[ANSWER.UNCERTAIN]);
+  if (stoppedEarly) content.push(para(text('Stopped before the visual check, because a photo check failed.')));
+  else content.push(answersList(v));
 
   const reasons = (v.reasons || []).filter(Boolean).slice(0, 8);
   if (reasons.length) {
     content.push(para(bold('Why')));
     content.push(bullets(reasons));
   }
-  const flags = (v.flags || []).filter((f) => f && f.code);
   if (flags.length) {
-    content.push(para(bold('Forensic checks')));
-    content.push(bullets(flags.map((f) => `${f.hard ? '⛔' : '⚠️'} ${f.code}${f.detail ? `: ${f.detail}` : ''}`)));
+    content.push(para(bold('Photo checks')));
+    content.push(bullets(flags.map((f) => `${f.hard ? '⛔' : '⚠️'} ${describeFlag(f)}`)));
   }
   if (evidenceFilename) {
-    const what = kind === VERDICT.FAIL ? 'with the remaining defect boxed in red' : 'with the defect region highlighted';
-    content.push(para(text('Evidence: '), bold(evidenceFilename), text(` (attached to this work item, ${what}).`)));
+    const what = kind === VERDICT.FAIL ? 'It marks where the problem is still visible.' : 'It marks the reported problem on both photos.';
+    content.push(para(text('Evidence image: '), bold(evidenceFilename), text(`, attached to this work item. ${what}`)));
   }
   if (kind === VERDICT.FAIL) {
-    content.push(para(text('Next step: finish the repair, then capture a new AFTER photo from the Ghostline panel (match the ghost overlay).')));
+    content.push(para(text('Next step: finish the repair, then capture a new after photo in the Ghostline panel, lined up with the ghost.')));
   }
+  const visualCheckRan = !stoppedEarly && v.model !== null && v.model !== 'none';
+  content.push(para(text(visualCheckRan ? 'Checked by Ghostline with photo checks and Claude vision.' : 'Checked by Ghostline with photo checks.')));
   return { type: 'doc', version: 1, content };
 }
 

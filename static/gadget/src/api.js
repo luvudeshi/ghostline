@@ -9,6 +9,7 @@ async function call(name, payload) {
 
 export const api = {
   getFixRate: (projectKey, days) => call('getFixRate', { projectKey, days }),
+  getWorstThumb: (projectKey, issueKey) => call('getWorstThumb', { projectKey, issueKey }),
   listProjects: () => call('listProjects'),
 };
 

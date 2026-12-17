@@ -12,3 +12,9 @@ export function openAudit(filter = {}) {
   const go = qs ? router.open({ ...plain, path: `/?${qs}` }) : router.open(plain);
   return Promise.resolve(go).catch(() => (qs ? router.open(plain).catch(() => {}) : undefined));
 }
+
+/** Opens a work item (Jira's issue view); falls back to the browse URL if the host rejects the target. */
+export function openIssue(issueKey) {
+  const go = router.open({ target: 'issue', issueKey });
+  return Promise.resolve(go).catch(() => router.open(`/browse/${encodeURIComponent(issueKey)}`).catch(() => {}));
+}

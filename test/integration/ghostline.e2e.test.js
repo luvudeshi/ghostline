@@ -296,8 +296,10 @@ describe('Ghostline e2e (real handlers, fake Forge + Jira + Claude)', () => {
 
     // Comment + labels.
     const texts = world.jira.commentTexts(issue.key);
-    const verdictComment = texts.find((t) => t.startsWith('Ghostline: verified fix'));
+    const verdictComment = texts.find((t) => t.startsWith('Ghostline: Verified'));
     expect(verdictComment).toBeTruthy();
+    expect(verdictComment).toContain('Same place? Yes');
+    expect(verdictComment.trim().endsWith('Checked by Ghostline with photo checks and Claude vision.')).toBe(true);
     expect(verdictComment).toContain(evidence[0].filename);
     expect(world.jira.comments(issue.key).at(-1).author.accountId).toBe(APP_ACCOUNT_ID);
     expect(labels(issue.key)).toContain('ghostline-verified');
@@ -360,7 +362,7 @@ describe('Ghostline e2e (real handlers, fake Forge + Jira + Claude)', () => {
 
     expect(labels(issue.key)).toContain('ghostline-fail');
     expect(labels(issue.key)).not.toContain('ghostline-verified');
-    expect(world.jira.commentTexts(issue.key).some((t) => t.startsWith('Ghostline: fix not verified'))).toBe(true);
+    expect(world.jira.commentTexts(issue.key).some((t) => t.startsWith('Ghostline: Not fixed'))).toBe(true);
     expect(world.jira.issue(issue.key).fields.attachment.some((a) => a.filename.startsWith('ghostline-evidence-'))).toBe(true);
 
     const g = await gate(issue.key);

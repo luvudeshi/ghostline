@@ -43,6 +43,9 @@ const mkState = (over = {}) => ({
 });
 
 const allText = (doc) => JSON.stringify(doc);
+/** Top-level blocks as plain text: headings and paragraphs as one string, lists as arrays of items. */
+const nodeText = (n) => (n.text ?? '') + (n.content ?? []).map(nodeText).join('');
+const blocks = (doc) => doc.content.map((n) => (n.type === 'bulletList' ? n.content.map(nodeText) : nodeText(n)));
 
 describe('planEffects', () => {
   it('PASS: evidence, verified label, clears fail/review', () => {
@@ -86,24 +89,45 @@ describe('evidenceBoxes', () => {
 });
 
 describe('buildVerdictComment', () => {
-  it('PASS heading, answers table, confidence and reasons', () => {
+  it('PASS: verdict word, one-sentence reason with certainty, the three answers, reasons, evidence and the checked-by line', () => {
     const doc = buildVerdictComment(mkState().verdict, { baseline, evidenceFilename: 'ghostline-evidence-1.png' });
     expect(doc.type).toBe('doc');
-    expect(doc.content[0]).toMatchObject({ type: 'heading', content: [{ text: 'Ghostline: verified fix ✅' }] });
-    expect(doc.content.some((n) => n.type === 'table')).toBe(true);
-    const s = allText(doc);
-    expect(s).toContain('91%');
-    expect(s).toContain('Pump base is dry');
-    expect(s).toContain('ghostline-evidence-1.png');
+    expect(doc.content[0]).toMatchObject({ type: 'heading', content: [{ text: 'Ghostline: Verified' }] });
+    expect(blocks(doc)).toEqual([
+      'Ghostline: Verified',
+      'The after photo shows "oil leak under pump 3" is fixed, in the same place (sure, 91%).',
+      ['Same place? Yes', 'Fixed? Yes', 'Matches the comment? Yes'],
+      'Why',
+      ['Pump base is dry'],
+      'Evidence image: ghostline-evidence-1.png, attached to this work item. It marks the reported problem on both photos.',
+      'Checked by Ghostline with photo checks and Claude vision.',
+    ]);
   });
-  it('FAIL explains the blocked transition and lists flags', () => {
-    const doc = buildVerdictComment(mkState({ verdict: 'fail', flags: [{ code: 'after_identical_to_before', hard: true, detail: 'distance 0' }] }).verdict, { baseline });
-    const s = allText(doc);
-    expect(s).toContain('transition to Done is blocked');
-    expect(s).toContain('after_identical_to_before');
+  it('FAIL says Done is blocked and lists photo checks in plain words', () => {
+    const doc = buildVerdictComment(
+      mkState({ verdict: 'fail', confidence: 95, samePlace: 'uncertain', defectResolved: 'uncertain', claimSupported: 'uncertain', reasons: ['The after photo is the same picture as the before photo.'], flags: [{ code: 'after_identical_to_before', hard: true, detail: 'The after photo is the same picture as the before photo.' }] }).verdict,
+      { baseline },
+    );
+    expect(blocks(doc)).toEqual([
+      'Ghostline: Not fixed',
+      'The after photo doesn\'t show "oil leak under pump 3" fixed yet (sure, 95%). Done is blocked until a new after photo shows the fix.',
+      'Stopped before the visual check, because a photo check failed.',
+      'Why',
+      ['The after photo is the same picture as the before photo.'],
+      'Photo checks',
+      ['⛔ The after photo is the same picture as the before photo.'],
+      'Next step: finish the repair, then capture a new after photo in the Ghostline panel, lined up with the ghost.',
+      'Checked by Ghostline with photo checks.',
+    ]);
+    expect(allText(doc)).not.toContain('after_identical_to_before');
   });
-  it('UNCERTAIN says a reviewer will check', () => {
-    expect(allText(buildVerdictComment(mkState({ verdict: 'uncertain' }).verdict, { baseline }))).toContain('A reviewer will check');
+  it('UNCERTAIN says it was sent to the review queue', () => {
+    const doc = buildVerdictComment(mkState({ verdict: 'uncertain', confidence: 55, claimSupported: 'uncertain' }).verdict, {});
+    expect(blocks(doc).slice(0, 3)).toEqual([
+      'Ghostline: Needs review',
+      "Ghostline isn't sure the reported problem is fixed (unsure, 55%). Sent to the review queue. Done stays blocked until a reviewer approves.",
+      ['Same place? Yes', 'Fixed? Yes', 'Matches the comment? Unsure'],
+    ]);
   });
 });
 

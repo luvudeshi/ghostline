@@ -58,7 +58,7 @@ const AH = 720;
 /** Where each scene paints its defect, in the 960x720 analysed space (the before photo). */
 const DEFECT_BOX = {
   tap: { x1: 410, y1: 280, x2: 690, y2: 455 },
-  tile: { x1: 320, y1: 360, x2: 650, y2: 600 },
+  tile: { x1: 360, y1: 390, x2: 640, y2: 640 },
   light: { x1: 430, y1: 70, x2: 690, y2: 160 },
   vent: { x1: 550, y1: 280, x2: 860, y2: 590 },
   damp: { x1: 320, y1: 230, x2: 720, y2: 640 },

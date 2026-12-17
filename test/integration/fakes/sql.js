@@ -6,6 +6,7 @@
  *                                 [UNIQUE KEY name (a, b)], [INDEX name (...)])
  *   INSERT INTO t (cols) VALUES (?|NULL|number|'str', ...) [ON DUPLICATE KEY UPDATE c = VALUES(c), ...]
  *   UPDATE t SET c = ?, ... WHERE <cond>
+ *   DELETE FROM t WHERE <cond>
  *   SELECT <items> FROM t [WHERE <cond>] [GROUP BY col] [ORDER BY col [ASC|DESC], ...] [LIMIT n]
  *     items: col | col AS alias | col AS `alias` | COUNT(*) AS a | SUM(CASE WHEN <cond> THEN 1 ELSE 0 END) AS a
  *     cond:  <atom> [AND <atom>]*   atom: col (=|<>|!=|>|<|>=|<=) (?|'lit'|number) | col IS [NOT] NULL
@@ -94,6 +95,7 @@ export class FakeSql {
     let res;
     if (/^INSERT /i.test(q)) res = this.insert(q, take);
     else if (/^UPDATE /i.test(q)) res = this.update(q, take);
+    else if (/^DELETE /i.test(q)) res = this.delete(q, take);
     else if (/^SELECT /i.test(q)) res = this.select(q, take);
     else throw new Error(`FakeSql: unsupported statement: ${q}`);
     if (p.length) throw new Error(`FakeSql: ${p.length} unused bind parameter(s) for ${q}`);
@@ -175,6 +177,16 @@ export class FakeSql {
       n++;
     }
     return { rows: [], affectedRows: n };
+  }
+
+  delete(q, take) {
+    const m = q.match(/^DELETE FROM (\w+) WHERE (.*)$/i);
+    if (!m) throw new Error(`FakeSql: unsupported DELETE: ${q}`);
+    const t = this.table(m[1]);
+    const where = compileCond(m[2], take, t);
+    const before = t.rows.length;
+    t.rows = t.rows.filter((r) => !where(r));
+    return { rows: [], affectedRows: before - t.rows.length };
   }
 
   select(q, take) {

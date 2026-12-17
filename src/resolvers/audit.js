@@ -2,7 +2,7 @@
 import ResolverModule from '@forge/resolver';
 import api, { route } from '@forge/api';
 import { STATUS, VERDICT } from '../contracts.js';
-import { searchJql, getState, setState, addComment, addLabels, removeLabels, adfText } from '../pipeline/jira.js';
+import { searchJql, getIssue, getState, setState, addComment, addLabels, removeLabels, adfText } from '../pipeline/jira.js';
 import {
   ensureSchema,
   recordReview,
@@ -14,7 +14,8 @@ import {
   getAuditItem,
 } from '../store/sql.js';
 import { updateIssuePhotoStatus, getJob, listRecurrenceLinks } from '../store/kvs.js';
-import { isStaleVerifying } from '../jobs/status.js';
+import { isStaleVerifying, settledStatus, OVERRIDE_STATUSES } from '../jobs/status.js';
+import { createAccessCache, userPermissions, isJiraAdmin, REVIEWER_PERMISSION } from '../security/access.js';
 import { publishEvidence } from '../graph/publish.js';
 import { handleGetGraphStatus, handlePublishEvidenceToGraph } from '../graph/backfill.js';
 import {
@@ -263,14 +264,37 @@ export async function applyReview({ issueKey, decision, note, reviewerAccountId 
   if (typeof issueKey !== 'string' || !ISSUE_KEY_RE.test(issueKey)) throw new UserError('A valid issueKey is required.');
   if (decision !== 'approve' && decision !== 'reject') throw new UserError("decision must be 'approve' or 'reject'.");
   const cleanNote = typeof note === 'string' ? note.trim().slice(0, MAX_NOTE) : '';
-  if (!(await userHasPermissions({ issueKey }, ['BROWSE_PROJECTS', 'EDIT_ISSUES']))) {
-    throw new UserError('You do not have permission to review this work item.');
+  // Reviewer authority (security review): a project admin or Jira admin, never just an editor. The
+  // assignee / technician typically holds EDIT_ISSUES and must not be able to approve their own work.
+  const access = createAccessCache();
+  const perms = await userPermissions({ issueKey }, ['BROWSE_PROJECTS', REVIEWER_PERMISSION], access);
+  const jiraAdmin = perms.BROWSE_PROJECTS ? await isJiraAdmin(access) : false;
+  if (!perms.BROWSE_PROJECTS || !(perms[REVIEWER_PERMISSION] || jiraAdmin)) {
+    throw new UserError('You do not have permission to review this work item: reviews need the Administer Projects permission.');
   }
-  const [state, job] = await Promise.all([getState(issueKey), Promise.resolve().then(() => getJob(issueKey)).catch(() => null)]);
+  const [state, job, issue] = await Promise.all([
+    getState(issueKey),
+    Promise.resolve().then(() => getJob(issueKey)).catch(() => null),
+    Promise.resolve().then(() => getIssue(issueKey, ['assignee', 'attachment'])).catch(() => null),
+  ]);
   if (!state?.verdict) throw new UserError('There is no Ghostline verdict on this work item to review.');
   // A verification that died (consumer killed, push failed) must not lock the item out of review.
   if (state.status === STATUS.VERIFYING && !isStaleVerifying(state, job)) {
     throw new UserError('A verification is still running; review it when it finishes.');
+  }
+  const current = settledStatus(state);
+  if (OVERRIDE_STATUSES.has(current)) {
+    // One decision per AFTER photo: only a Jira admin may overturn an existing reviewer decision.
+    if (!jiraAdmin) throw new UserError('A reviewer already decided on this AFTER photo. Only a Jira admin can change that decision.');
+  } else if (![STATUS.UNCERTAIN, STATUS.FAIL, STATUS.PASS].includes(current)) {
+    throw new UserError('This work item has no current Ghostline verdict to review.');
+  }
+  // Separation of duties: the assignee or the person who took the AFTER photo cannot review it.
+  const afterId = String(state.verdict?.after?.attachmentId ?? '');
+  const uploader = afterId ? (issue?.fields?.attachment ?? []).find((a) => String(a?.id) === afterId)?.author?.accountId : null;
+  const assignee = issue?.fields?.assignee?.accountId ?? null;
+  if (reviewerAccountId && !jiraAdmin && (reviewerAccountId === assignee || reviewerAccountId === uploader)) {
+    throw new UserError('You cannot review your own fix: ask another reviewer (the assignee and the AFTER photo author cannot approve it).');
   }
 
   const at = new Date().toISOString();

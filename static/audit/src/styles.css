@@ -909,11 +909,14 @@ kbd {
   color: var(--gl-text);
 }
 
+/* "Done 41 days ago, Marco Ruiz": may wrap once so the name is not cut off, never more. */
 .tile__who {
-  color: var(--gl-text-subtle);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  color: var(--gl-text-subtle);
 }
 
 .tile--ghost {

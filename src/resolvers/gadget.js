@@ -203,9 +203,9 @@ export function aggregateFixRate({ doneIssues = [], doneCount, activeCount, live
 // ---------------------------------------------------------------------------------------------
 
 const HARD_FLAG_SHORT = {
-  [FLAGS.AFTER_IDENTICAL_TO_BEFORE.code]: 'After photo is the before photo',
-  [FLAGS.AFTER_CAPTURED_BEFORE_TICKET.code]: 'After photo taken before the report',
-  [FLAGS.AFTER_CAPTURED_BEFORE_BEFORE.code]: 'After photo taken before the before photo',
+  [FLAGS.AFTER_IDENTICAL_TO_BEFORE.code]: 'Same photo as the before',
+  [FLAGS.AFTER_CAPTURED_BEFORE_TICKET.code]: 'Taken before the report',
+  [FLAGS.AFTER_CAPTURED_BEFORE_BEFORE.code]: 'Taken before the before photo',
 };
 
 /** Drops a trailing "(certainty)" / "(detail)" and the final period from a verdict reason. */
@@ -218,7 +218,7 @@ function cleanReason(text) {
 }
 
 /**
- * One short line saying what is wrong with a still-broken item, in the order the verdict rules decide a fail:
+ * A few words (it sits under a ~120px tile, the photo is the after photo) saying what is wrong with a still-broken item, in the order the verdict rules decide a fail:
  * hard photo checks, then a different place, then the problem still visible; otherwise the first stored reason.
  */
 export function worstReason(item) {
@@ -228,14 +228,21 @@ export function worstReason(item) {
   if (hard) {
     if (hard.code === FLAGS.AFTER_REUSED_FROM_OTHER_ISSUE.code) {
       const other = reusedFromKeys(item)[0];
-      return other ? `Same after photo as ${other}` : 'After photo reused from another work item';
+      return other ? `Photo reused from ${other}` : 'Photo reused from another work item';
     }
     if (HARD_FLAG_SHORT[hard.code]) return HARD_FLAG_SHORT[hard.code];
   }
-  if (ev?.answers?.samePlace === 'no') return 'After photo shows a different place';
-  if (ev?.answers?.defectResolved === 'no') return 'Problem still visible in the after photo';
-  const first = cleanReason((ev?.reasons ?? [])[0] ?? (item?.reasons ?? [])[0]);
-  return first || 'After photo does not show the fix';
+  if (ev?.answers?.samePlace === 'no') return 'Photo shows a different place';
+  if (ev?.answers?.defectResolved === 'no') return 'Problem still visible';
+  const first = worstDetail(item);
+  if (/still visible/i.test(first)) return 'Problem still visible';
+  if (/different place/i.test(first)) return 'Photo shows a different place';
+  return first || 'Fix not shown in the photo';
+}
+
+/** The item's first stored reason, without the certainty suffix (the tile's accessible description). */
+export function worstDetail(item) {
+  return cleanReason((item?.evidence?.reasons ?? [])[0] ?? (item?.reasons ?? [])[0]);
 }
 
 const DAY_MS = 86400000;
@@ -243,7 +250,7 @@ const DAY_MS = 86400000;
 /**
  * The still-broken Done items to show as photo tiles: audit FAILs in the window whose live status (when there
  * is one) still says broken, highest certainty first, then the most recently closed.
- * @returns {object[]} up to `limit` rows: { issueKey, summary, assignee, confidence, reason, resolvedAt, doneDaysAgo, hasPhoto }
+ * @returns {object[]} up to `limit` rows: { issueKey, summary, assignee, confidence, reason, detail, resolvedAt, doneDaysAgo, hasPhoto }
  */
 export function pickWorst({ doneIssues = [], live = {}, auditItems = [], now = new Date(), limit = WORST_LIMIT }) {
   const liveBucket = liveBucketMap(live);
@@ -262,6 +269,7 @@ export function pickWorst({ doneIssues = [], live = {}, auditItems = [], now = n
         assignee: item.assignee ?? null,
         confidence: item.confidence,
         reason: worstReason(item),
+        detail: worstDetail(item) || null,
         resolvedAt: done,
         doneDaysAgo: Number.isFinite(doneMs) ? Math.max(0, Math.floor((nowMs - doneMs) / DAY_MS)) : null,
         hasPhoto: Boolean(item.evidence?.after?.attachmentId || item.afterId),

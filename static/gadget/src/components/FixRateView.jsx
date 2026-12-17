@@ -4,6 +4,7 @@ import { openAudit } from '../nav.js';
 import { GhostMark } from './GhostMark.jsx';
 import { Trend } from './Trend.jsx';
 import { Offenders } from './Offenders.jsx';
+import { Worst } from './Worst.jsx';
 
 function fmtDate(iso) {
   if (!iso) return null;
@@ -22,6 +23,7 @@ export function FixRateView({ data, refreshing, onRefresh }) {
   const auditDate = auditRun && fmtDate(auditRun.finishedAt || auditRun.startedAt);
   const showTrend = hasEvidence && trend?.length > 1;
   const showOffenders = hasEvidence && offenders?.length > 0;
+  const showWorst = hasEvidence && data.worst?.length > 0;
 
   return (
     <article className={`fr ${refreshing ? 'is-refreshing' : ''}`} aria-busy={refreshing || undefined}>
@@ -71,6 +73,8 @@ export function FixRateView({ data, refreshing, onRefresh }) {
             {showOffenders && <Offenders offenders={offenders} projectKey={projectKey} />}
           </div>
         )}
+
+        {showWorst && <Worst items={data.worst} projectKey={projectKey} />}
       </div>
 
       <footer className="fr__foot">

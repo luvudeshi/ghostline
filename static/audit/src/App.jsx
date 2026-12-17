@@ -8,7 +8,8 @@ import { ErrorBanner, GhostMark, Spinner, Toasts } from './components/ui.jsx';
 import { SampleDataCta, SampleDataInstaller } from './components/SampleDataInstaller.jsx';
 import { TeamworkGraphStatus } from './components/TeamworkGraphStatus.jsx';
 import { TrayIcon } from './components/Icons.jsx';
-import { buildSearch, openRouteHistory, parseRoute } from './lib/route.js';
+import { buildSearch, parseRoute } from './lib/route.js';
+import { openRouteHistory } from './lib/routeHistory.js';
 
 const TABS = [
   { id: 'audit', label: 'Audit' },

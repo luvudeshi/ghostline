@@ -223,17 +223,17 @@ describe('worst still-broken items', () => {
     ];
     const w = pickWorst({ doneIssues, live: { verified: new Set(['FAC-3']), broken: new Set(['FAC-1']) }, auditItems, now: NOW });
     expect(w.map((x) => x.issueKey)).toEqual(['FAC-2', 'FAC-5', 'FAC-1']);
-    expect(w[0]).toMatchObject({ summary: 'Item 2', confidence: 95, doneDaysAgo: 5, hasPhoto: true, reason: 'The reported problem is still visible in the after photo' });
+    expect(w[0]).toMatchObject({ summary: 'Item 2', confidence: 95, doneDaysAgo: 5, hasPhoto: true, reason: 'Problem still visible', detail: 'The reported problem is still visible in the after photo' });
   });
 
   it('says what is wrong in one short line', () => {
-    expect(worstReason({ flags: [{ code: 'after_identical_to_before', hard: true }] })).toBe('After photo is the before photo');
+    expect(worstReason({ flags: [{ code: 'after_identical_to_before', hard: true }] })).toBe('Same photo as the before');
     expect(
       worstReason({ issueKey: 'FAC-2', flags: [{ code: 'after_reused_from_other_issue', hard: true, detail: 'Matches the after photo of FAC-7.' }] }),
-    ).toBe('Same after photo as FAC-7');
-    expect(worstReason({ flags: [], evidence: { answers: { samePlace: 'no' } } })).toBe('After photo shows a different place');
-    expect(worstReason({ flags: [], evidence: { answers: { samePlace: 'yes', defectResolved: 'no' } } })).toBe('Problem still visible in the after photo');
-    expect(worstReason({ flags: [], reasons: [] })).toBe('After photo does not show the fix');
+    ).toBe('Photo reused from FAC-7');
+    expect(worstReason({ flags: [], evidence: { answers: { samePlace: 'no' } } })).toBe('Photo shows a different place');
+    expect(worstReason({ flags: [], evidence: { answers: { samePlace: 'yes', defectResolved: 'no' } } })).toBe('Problem still visible');
+    expect(worstReason({ flags: [], reasons: [] })).toBe('Fix not shown in the photo');
   });
 
   it('crops a 4:3 region around the box and maps the box into it', () => {

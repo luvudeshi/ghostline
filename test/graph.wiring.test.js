@@ -90,7 +90,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   m.store.clear();
   m.publishEvidence.mockImplementation(async () => ({ ok: true, objectId: 'ghostline-evidence-1' }));
-  m.requestJira.mockImplementation(async () => allow(['BROWSE_PROJECTS', 'EDIT_ISSUES']));
+  m.requestJira.mockImplementation(async () => allow(['BROWSE_PROJECTS', 'EDIT_ISSUES', 'ADMINISTER_PROJECTS']));
 });
 
 describe('applyVerdictEffects -> Teamwork Graph', () => {

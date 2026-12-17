@@ -7,8 +7,8 @@ import React, { useLayoutEffect, useRef, useState } from 'react';
  *
  * kind:  'brackets' (4 corner brackets) | 'cloud' (revision cloud, "this area is in question")
  * tone:  'fail' | 'pass' | 'uncertain' | 'ghost'
- * inset: region as fractions of the frame {t, r, b, l}. The audit has no region boxes in its payload, so callers
- *        frame the photo itself: the mark says "this photo", not "this exact spot".
+ * inset: region as fractions of the frame {t, r, b, l}. Callers pass the real region (item evidence boxes, see
+ *        lib/regions.js) when they have one, else they frame the photo itself: "this photo", not "this exact spot".
  * draw:  play the draw-in (stroke-dashoffset): brackets extend from their corners, then the tag fades in. `index`
  *        staggers it by --gl-stagger. Durations come from tokens, so reduced motion makes it instant.
  */
@@ -44,6 +44,11 @@ export function Marks({ kind = 'brackets', tone = 'fail', inset = { t: 0.12, r: 
   const style = draw ? { '--mark-i': index } : undefined;
   const tagTop = region ? region.y2 + 10 : 0;
   const tagFits = size && region && tagTop + 22 <= size.h;
+  // A region in the right part of the frame hangs its tag from its right corner, so the tag never runs off the photo.
+  const tagRight = !!(size && region && region.x1 > size.w * 0.55);
+  const leaderX = region ? (tagRight ? region.x2 - 6 : region.x1 + 6) : 0;
+  const tagX = (inside) =>
+    tagRight ? { right: size.w - region.x2 + (inside ? 6 : 0) } : { left: region ? region.x1 + (inside ? 6 : 0) : 8 };
 
   return (
     <span ref={ref} className={`marks marks--${tone} ${draw ? 'marks--draw' : ''}`} style={style} aria-hidden="true">
@@ -57,8 +62,8 @@ export function Marks({ kind = 'brackets', tone = 'fail', inset = { t: 0.12, r: 
           ))}
           {tag && tagFits && (
             <>
-              <path d={`M${region.x1 + 6} ${region.y2 + 1}V${tagTop}`} className="marks__leader-halo" />
-              <path d={`M${region.x1 + 6} ${region.y2 + 1}V${tagTop}`} className="marks__leader" />
+              <path d={`M${leaderX} ${region.y2 + 1}V${tagTop}`} className="marks__leader-halo" />
+              <path d={`M${leaderX} ${region.y2 + 1}V${tagTop}`} className="marks__leader" />
             </>
           )}
         </svg>
@@ -66,7 +71,7 @@ export function Marks({ kind = 'brackets', tone = 'fail', inset = { t: 0.12, r: 
       {tag && size && (
         <span
           className="marks__tag"
-          style={tagFits ? { left: region.x1, top: tagTop } : { left: region ? region.x1 + 6 : 8, top: region ? region.y1 + 6 : 8 }}
+          style={tagFits ? { ...tagX(false), top: tagTop } : { ...tagX(true), top: region ? region.y1 + 6 : 8 }}
         >
           {tagGlyph}
           {tag}

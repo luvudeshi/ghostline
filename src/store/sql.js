@@ -117,10 +117,15 @@ const REVIEW_COLUMNS = `issue_key AS issueKey, project_key AS projectKey, model_
   model_confidence AS modelConfidence, decision, note, defect_label AS defectLabel,
   reviewer_account_id AS reviewerAccountId, decided_at AS \`at\``;
 
-/** Insert a reviewer decision. @param {import('../contracts.js').ReviewDecision} d */
+/**
+ * Store a reviewer decision: ONE row per work item, the latest decision wins. Repeated reviews of
+ * the same item replace its row instead of adding rows, so nobody can stack calibration (and the
+ * few-shot exemplars) by re-submitting. @param {import('../contracts.js').ReviewDecision} d
+ */
 export async function recordReview(d) {
   if (!d?.issueKey || !d?.decision) throw new Error('recordReview requires issueKey and decision');
   const projectKey = d.projectKey || String(d.issueKey).split('-')[0];
+  await run('DELETE FROM review_decisions WHERE issue_key = ?', [d.issueKey]);
   await run(
     `INSERT INTO review_decisions
       (issue_key, project_key, model_verdict, model_confidence, decision, note, defect_label, reviewer_account_id, decided_at)

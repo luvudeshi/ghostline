@@ -11,6 +11,10 @@ const scenario = params.get('scenario') || 'demo';
 let entryPoint = params.get('mode') === 'edit' ? 'edit' : undefined;
 let gadgetConfiguration = scenario === 'noconfig' ? {} : { projectKey: params.get('project') || 'FAC', days: Number(params.get('days')) || 90 };
 
+import thumbFireDoor from './thumbs/history-05.jpg';
+import thumbCeiling from './thumbs/history-06.jpg';
+import thumbTile from './thumbs/history-13.jpg';
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const log = (...a) => console.info('[mockBridge]', ...a);
 
@@ -78,9 +82,37 @@ function demoFixRate(projectKey, days) {
       { name: 'R. Okafor', done: 11, verified: 6, broken: 3, review: 1, unverified: 1, judged: 10, verifiedRate: 0.6 },
       { name: 'QuickFix Ltd', done: 9, verified: 6, broken: 2, review: 1, unverified: 0, judged: 9, verifiedRate: 0.6667 },
     ],
+    worst: demoWorst(projectKey),
     auditRun: { id: `${projectKey}-mock`, state: 'done', startedAt: new Date(Date.now() - 2 * 86400000).toISOString(), finishedAt: new Date(Date.now() - 2 * 86400000 + 600000).toISOString() },
     generatedAt: new Date().toISOString(),
   };
+}
+
+/**
+ * Still-broken tiles (resolver `worst`), with crops rendered from the audit sample photos by the real
+ * gadget.js thumbRegion + image.js crop (240x180 JPEG) and the box in 0..1 of the crop.
+ */
+const DEMO_WORST = [
+  { n: 212, days: 4, confidence: 96, summary: 'Crack above fire door in stairwell C', reason: 'Problem still visible', detail: 'The reported problem is still visible in the after photo',
+    thumb: { dataUrl: thumbFireDoor, width: 240, height: 180, box: { x1: 0.7283, y1: 0.3752, x2: 0.9206, y2: 1 }, mark: 'still-visible' } },
+  { n: 198, days: 9, confidence: 93, summary: 'Damp patch on ceiling in corridor outside lab 4', reason: 'Problem still visible', detail: 'The reported problem is still visible in the after photo',
+    thumb: { dataUrl: thumbCeiling, width: 240, height: 180, box: { x1: 0.0793, y1: 0.1866, x2: 0.6077, y2: 0.8116 }, mark: 'still-visible' } },
+  { n: 171, days: 17, confidence: 91, summary: 'Cracked tile in washroom W3', reason: 'Problem still visible', detail: 'The reported problem is still visible in the after photo',
+    thumb: { dataUrl: thumbTile, width: 240, height: 180, box: { x1: 0.2628, y1: 0.1877, x2: 0.7372, y2: 0.8123 }, mark: 'still-visible' } },
+];
+
+function demoWorst(projectKey) {
+  return DEMO_WORST.map((w) => ({
+    issueKey: `${projectKey}-${w.n}`,
+    summary: w.summary,
+    assignee: 'Northside Mechanical',
+    confidence: w.confidence,
+    reason: w.reason,
+    detail: w.detail,
+    resolvedAt: new Date(Date.now() - w.days * 86400000 - 3600000).toISOString(),
+    doneDaysAgo: w.days,
+    hasPhoto: true,
+  }));
 }
 
 function emptyFixRate(projectKey, days) {
@@ -94,7 +126,7 @@ function emptyFixRate(projectKey, days) {
     verified: { rate: null, passShare: null, judged: 0, coverage: 0, fromLive: 0, fromAudit: 0 },
     gapPts: null,
     breakdown: { verified: 0, broken: 0, review: 0, unverified: done },
-    trend, offenders: [], auditRun: null, generatedAt: new Date().toISOString(),
+    trend, offenders: [], worst: [], auditRun: null, generatedAt: new Date().toISOString(),
   };
 }
 
@@ -103,6 +135,11 @@ const handlers = {
     await sleep(scenario === 'slow' ? 2500 : 350);
     if (scenario === 'error') return { error: `Project ${projectKey} was not found or you do not have access to it.` };
     return scenario === 'empty' ? emptyFixRate(projectKey, days) : demoFixRate(projectKey, days);
+  },
+  async getWorstThumb({ projectKey, issueKey }) {
+    await sleep(scenario === 'slow' ? 3500 : 900);
+    const w = DEMO_WORST.find((d) => issueKey === `${projectKey}-${d.n}`);
+    return { thumb: w ? w.thumb : null };
   },
   async listProjects() {
     await sleep(250);
