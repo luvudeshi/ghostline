@@ -152,15 +152,17 @@ setJob(issueKey, { kind, state: 'queued'|'running'|'done'|'error', error?, at })
 ## src/store/sql.js (@forge/sql)
 ```js
 ensureSchema() -> Promise<void>    // idempotent CREATE TABLE IF NOT EXISTS (memoised per invocation)
-recordReview(ReviewDecision) ; recentReviews(projectKey, n=6) ; calibration(projectKey) -> { threshold, agreementRate, total }
+recordReview(ReviewDecision) ; recentReviews(projectKey, n=6) ; calibration(projectKey) -> { threshold, agreementRate, total, decided, uncertainReviewed, uncertainApproved }
 createAuditRun({projectKey, days}) -> AuditRun ; updateAuditRun(id, patch) ; getLatestAuditRun(projectKey)
 addAuditItem({ runId, issueKey, summary, assignee, verdict, confidence, flags, reasons, beforeId, afterId, recurrenceOf })
 listAuditItems(runId)
 ```
-Calibration rule:
-- `threshold = clamp(70 + (0.8 - agreementRate) * 50, 55, 90)`.
-- Agreement means the reviewer approved a model pass, or rejected a model fail. An uncertain verdict counts as a disagreement for that direction.
-- With fewer than 3 decisions, use 70.
+Calibration rule (`computeCalibration`, last 50 decisions):
+- `threshold = clamp(70 + A + U, 55, 90)`.
+- `A = (0.8 - agreementRate) * 50`, used once ≥3 decisions were on a model PASS / FAIL call. `agreementRate` is measured over those calls only. Agreement means the reviewer approved a model pass, or rejected a model fail. It is `null` while there are none.
+- `U = (0.5 - approvedShare) * 20`, used once ≥3 UNCERTAIN verdicts were reviewed (the review queue). Approving them means the model was too cautious, so the bar drops. Rejecting them means the caution was right, so the bar rises. They are never counted as disagreements.
+- With fewer than 3 decisions in total, use 70.
+- Audit items store a reviewer's decision as `override_pass` / `override_fail`. `listAuditItems` returns these as `verdict: 'pass' | 'fail'` with `override: true`.
 
 ## src/jobs/*.js (queue consumers; handler signature `async (event) => {}`; payload in `event.body`)
 ```js
@@ -199,7 +201,7 @@ Audit page (`auditResolver`):
 | `getAuditReport` | `{ projectKey }` | `{ run, items, summary:{ stillBrokenRate, byAssignee:[{name, total, fail}], reusedClusters:[[issueKey]], recurrences:[{issueKey, of}] } }` |
 | `listReviewQueue` | `{ projectKey? }` | `[{ issueKey, summary, projectKey, verdict, confidence, reasons, flags, beforeId, afterId }]` (via JQL `ghostlineStatus = uncertain`) |
 | `submitReview` | `{ issueKey, decision:'approve'|'reject', note }` | `{ ok }` |
-| `getCalibration` | `{ projectKey }` | `{ threshold, agreementRate, total, recent }` |
+| `getCalibration` | `{ projectKey }` | `{ threshold, agreementRate, total, decided, uncertainReviewed, uncertainApproved, recent }` |
 | `getImage` | (same as panel) | |
 | `listConfluenceSpaces` | – | `{ spaces:[{id, key, name, type, canCreatePage}], defaultSpaceKey, site }` (src/resolvers/confluence.js; spaces the user can create pages in) |
 | `publishReport` | `{ projectKey, spaceKey?, parentId? }` | `{ url, pageId, title, spaceKey, spaceName, created, version }`: creates (or updates in place, version+1) today's "Ghostline Fix Quality Report — KEY — YYYY-MM-DD" page via Confluence REST v2 as the user (src/confluence/publish.js; body from the pure src/confluence/report.js `buildReportStorage`) |

@@ -11,6 +11,7 @@ import {
   buildRecurrenceChains,
   normalizeClusters,
   decisionAgrees,
+  decisionOutcome,
   thresholdFor,
   toPercent,
   rateToPercent,
@@ -145,6 +146,13 @@ describe('ui-audit report helpers', () => {
     expect(thresholdFor(0.5, 10)).toBe(85);
     expect(thresholdFor(0, 10)).toBe(90);
     expect(thresholdFor(1, 10)).toBe(60);
+    // Approving the review queue relaxes the bar; rejecting it tightens it.
+    expect(thresholdFor(null, 0, { reviewed: 4, approved: 4 })).toBe(60);
+    expect(thresholdFor(null, 0, { reviewed: 4, approved: 0 })).toBe(80);
+    expect(decisionOutcome({ decision: 'approve', modelVerdict: 'uncertain' })).toBe('too-cautious');
+    expect(decisionOutcome({ decision: 'reject', modelVerdict: 'uncertain' })).toBe('caution-confirmed');
+    expect(decisionOutcome({ decision: 'reject', modelVerdict: 'pass' })).toBe('corrected');
+    expect(decisionOutcome({ decision: 'approve', modelVerdict: 'override_pass' })).toBe('agreed');
   });
 
   it('formats numbers and times', () => {
