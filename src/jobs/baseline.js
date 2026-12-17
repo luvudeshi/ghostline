@@ -118,8 +118,8 @@ async function announceRecurrences(issueKey, recurrences) {
   await addComment(
     issueKey,
     adfText([
-      [{ text: 'Ghostline: possible recurrence ↺', bold: true }],
-      `The before photo on this work item matches the verified after photo of ${keys.join(', ')}, which was closed as fixed. The same problem may have come back.`,
+      [{ text: 'Ghostline: This problem came back', bold: true }],
+      `The before photo on this work item matches the verified after photo of ${keys.join(', ')}, which was closed as fixed. It looks like the same problem, reported again.`,
       'The earlier work items have been linked so the history stays together.',
     ]),
   );

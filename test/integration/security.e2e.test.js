@@ -210,3 +210,28 @@ describe('security: starting audits', () => {
     await drain();
   }, 60000);
 });
+
+describe('security: the exempt label escape hatch', () => {
+  it('SEC-3: the assignee cannot exempt their own failed fix; a reviewer-added label still works', async () => {
+    const seed = SAFE_SEEDS[12];
+    const marker = 'mksecexempt';
+    world.claude.when(marker, { compare: { defectResolved: 'no', resolvedConfidence: 92 } });
+    const issue = await baselinedIssue('SECX', seed, { summary: `Cracked panel ${marker}` });
+    await uploadAfter(issue.key, (await photosFor(seed)).afterFixed);
+    await drain();
+    expect(state(issue.key).status).toBe('fail');
+    // The technician (assignee, author of the after photo) adds the label and tries to close.
+    world.jira.setLabelsAs(TECH, issue.key, [...world.jira.issue(issue.key).fields.labels, 'ghostline-exempt']);
+    await drain();
+    const g = await gate(issue.key);
+    expect(g.result).toBe(false);
+    expect(g.errorMessage).toMatch(/added by the person whose fix is being checked/);
+    expect((await world.jira.transitionAs(TECH, issue.key, 'done')).status).toBe(400);
+    // A reviewer removes and re-adds it: the documented escape hatch works.
+    const others = world.jira.issue(issue.key).fields.labels.filter((l) => l !== 'ghostline-exempt');
+    world.jira.setLabelsAs(REVIEWER, issue.key, others);
+    world.jira.setLabelsAs(REVIEWER, issue.key, [...others, 'ghostline-exempt']);
+    await drain();
+    expect((await gate(issue.key)).result).toBe(true);
+  }, 60000);
+});

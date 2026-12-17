@@ -719,7 +719,7 @@ describe('Ghostline e2e (real handlers, fake Forge + Jira + Claude)', () => {
     // baseline found the crack in the new BEFORE photo and the model confirmed the place.
     expect(s.recurrenceOf.map((r) => r.issueKey)).toEqual([first.key]);
     expect(world.jira.links).toEqual([expect.objectContaining({ inward: second.key, outward: first.key, type: 'Relates' })]);
-    expect(world.jira.commentTexts(second.key).some((t) => t.startsWith('Ghostline: possible recurrence'))).toBe(true);
+    expect(world.jira.commentTexts(second.key).some((t) => t.startsWith('Ghostline: This problem came back'))).toBe(true);
     const rec = await rovo('find-recurrences', { issueKey: second.key });
     expect(rec.error).toBeUndefined();
     expect(rec.recurrences.map((r) => r.issueKey)).toContain(first.key);

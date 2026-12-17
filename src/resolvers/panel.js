@@ -8,6 +8,7 @@ import {
   listImageAttachments,
   classifyPhotos,
   uploadAttachment,
+  downloadAttachmentThumbnail,
   AFTER_PREFIX,
 } from '../pipeline/attachments.js';
 import { downloadAttachmentDecodable } from '../pipeline/photoSource.js';
@@ -21,6 +22,8 @@ import { canReview } from '../security/access.js';
 
 /** Max decoded size of an after photo sent from the browser (invoke payload limit is 500 KB). */
 export const MAX_UPLOAD_BYTES = 500 * 1024;
+/** getImage requests at or below this edge use Jira's rendered thumbnail (falls back to the original). */
+export const FAST_THUMB_EDGE = 400;
 /** Resolver responses are capped at 5 MB; stay well below it. */
 export const MAX_DATA_URL_CHARS = 4.5 * 1024 * 1024;
 /** A queued/running job younger than this is treated as in flight (prevents double-enqueue). */
@@ -81,6 +84,18 @@ export async function loadImageDataUrl(attachmentId, maxEdge = 1024) {
   if (!ATTACHMENT_ID_RE.test(id)) throw new UserError('Invalid attachmentId.');
   if (!(await userCanSeeAttachment(id))) throw new UserError('Attachment not found or you do not have access to it.');
   let edge = Math.max(64, Math.min(Number(maxEdge) || 1024, THRESHOLDS.MAX_IMAGE_EDGE));
+  // List thumbnails (audit rows, wall tiles, queue rows ask for ~360 px, dozens at once): Jira's own
+  // rendered thumbnail is a few KB, not a multi-MB phone original decoded in pure JS per call.
+  if (edge <= FAST_THUMB_EDGE) {
+    try {
+      const thumb = await downloadAttachmentThumbnail(id, { width: edge, height: edge });
+      const img = await normalize(thumb.buffer, { maxEdge: edge });
+      const dataUrl = toDataUrl(img.buffer, img.mimeType || 'image/jpeg');
+      if (dataUrl.length <= MAX_DATA_URL_CHARS) return { dataUrl, width: img.width, height: img.height };
+    } catch (err) {
+      console.warn(`[ghostline] thumbnail of ${id} unavailable, using the original: ${err?.message || err}`);
+    }
+  }
   // The full-size original (often a 12+ MP phone photo) is decoded exactly once; any further
   // shrinking works from the already-downscaled image so the 25s resolver budget holds.
   // HEIC/WebP or oversized originals are swapped for Jira's rendered thumbnail (photoSource.js).

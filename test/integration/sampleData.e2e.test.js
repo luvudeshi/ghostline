@@ -240,7 +240,7 @@ describe('Sample-data installer e2e (UI plan -> audit resolver -> Jira -> trigge
     expect(s.status).toBe('baselined');
     expect(s.recurrenceOf.map((r) => r.issueKey)).toEqual([hist]);
     expect(world.jira.links).toEqual([expect.objectContaining({ inward: live, outward: hist, type: 'Relates' })]);
-    expect(world.jira.commentTexts(live).filter((t) => t.startsWith('Ghostline: possible recurrence'))).toHaveLength(1);
+    expect(world.jira.commentTexts(live).filter((t) => t.startsWith('Ghostline: This problem came back'))).toHaveLength(1);
     // The closed ticket itself is never touched.
     expect(world.jira.comments(hist)).toHaveLength(1);
 
@@ -252,7 +252,7 @@ describe('Sample-data installer e2e (UI plan -> audit resolver -> Jira -> trigge
     expect(report.summary.recurrences).toEqual(expect.arrayContaining([expect.objectContaining({ issueKey: live, of: hist })]));
     // Idempotent: no second link or comment.
     expect(world.jira.links).toHaveLength(1);
-    expect(world.jira.commentTexts(live).filter((t) => t.startsWith('Ghostline: possible recurrence'))).toHaveLength(1);
+    expect(world.jira.commentTexts(live).filter((t) => t.startsWith('Ghostline: This problem came back'))).toHaveLength(1);
   }, 120000);
 
   it('S8. retroactive sweep: the live repeat was baselined before its history was indexed; the audit run links it afterwards', async () => {
@@ -279,7 +279,7 @@ describe('Sample-data installer e2e (UI plan -> audit resolver -> Jira -> trigge
     expect(state(live).recurrenceOf.map((r) => r.issueKey)).toEqual([hist]);
     expect(state(live).status).toBe('baselined');
     expect(world.jira.links).toEqual([expect.objectContaining({ inward: live, outward: hist, type: 'Relates' })]);
-    expect(world.jira.commentTexts(live).filter((t) => t.startsWith('Ghostline: possible recurrence'))).toHaveLength(1);
+    expect(world.jira.commentTexts(live).filter((t) => t.startsWith('Ghostline: This problem came back'))).toHaveLength(1);
     expect(world.jira.comments(hist)).toHaveLength(1); // the audit stays silent on history
     const report = await audit('getAuditReport', { projectKey: 'GHST' }, REVIEWER);
     expect(report.summary.recurrences).toEqual([expect.objectContaining({ issueKey: live, of: hist })]);
@@ -288,7 +288,7 @@ describe('Sample-data installer e2e (UI plan -> audit resolver -> Jira -> trigge
     await audit('startAudit', { projectKey: 'GHST', days: 31 }, REVIEWER);
     await drain();
     expect(world.jira.links).toHaveLength(1);
-    expect(world.jira.commentTexts(live).filter((t) => t.startsWith('Ghostline: possible recurrence'))).toHaveLength(1);
+    expect(world.jira.commentTexts(live).filter((t) => t.startsWith('Ghostline: This problem came back'))).toHaveLength(1);
     // find-recurrences (Rovo/MCP) sees the link too.
     const rec = await h.rovo('find-recurrences', { issueKey: live });
     expect(rec.recurrences.map((r) => r.issueKey)).toContain(hist);
