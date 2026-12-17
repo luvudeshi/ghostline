@@ -2547,3 +2547,19 @@ kbd {
 .answer--uncertain {
   color: var(--gl-uncertain);
 }
+
+/* Region marks over the compare stage (review queue: real boxes from the verification). */
+.compare__layer {
+  position: absolute;
+  inset: 0;
+  z-index: var(--gl-z-photo-marks);
+  pointer-events: none;
+}
+
+.compare__stage--wipe .compare__layer--before {
+  clip-path: inset(0 calc(100% - var(--wipe)) 0 0);
+}
+
+.compare__stage--wipe .compare__layer--after {
+  clip-path: inset(0 0 0 var(--wipe));
+}

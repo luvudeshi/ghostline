@@ -5,12 +5,17 @@
   "type": "module",
   "description": "Ghostline settings (Custom UI jira:adminPage): enforcement, thresholds, models, usage and setup checklist",
   "scripts": {
+    "predev": "node ../shared/sync-tokens.mjs admin",
+    "predev:mock": "node ../shared/sync-tokens.mjs admin",
+    "prebuild": "node ../shared/sync-tokens.mjs admin",
     "dev": "vite",
     "dev:mock": "vite --mode mock",
     "build": "vite build",
     "preview": "vite preview"
   },
   "dependencies": {
+    "@fontsource/barlow": "^5.3.1",
+    "@fontsource/barlow-condensed": "^5.3.1",
     "@forge/bridge": "^7.5.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"

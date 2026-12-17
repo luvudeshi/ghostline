@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { loadImage } from '../lib/api.js';
 import { GhostModeIcon, PairIcon, RegistrationIcon, VerdictGlyph, WipeIcon } from './Icons.jsx';
+import { Marks } from './Marks.jsx';
 
 /** Loads one Jira attachment through the getImage resolver (data URL). */
 export function useAttachmentImage(attachmentId, maxEdge = 1024) {
@@ -59,37 +60,93 @@ const MODES = [
  *  - Ghost: the before photo as a blueline tracing over the after photo, with a Ghost opacity slider (0 to 80%).
  * Photos are never cropped (object-fit: contain on the vellum mat).
  */
-export function ImagePair({ beforeId, afterId, maxEdge = 1024, compact = false, verdict = null, stageRef = null }) {
+/** Natural aspect ratio of a loaded data URL, or null. */
+function useImageRatio(src) {
+  const [r, setR] = useState(null);
+  useEffect(() => {
+    if (!src) {
+      setR(null);
+      return undefined;
+    }
+    let alive = true;
+    const im = new Image();
+    im.onload = () => alive && im.naturalWidth && im.naturalHeight && setR(im.naturalWidth / im.naturalHeight);
+    im.src = src;
+    return () => {
+      alive = false;
+    };
+  }, [src]);
+  return r;
+}
+
+const clamp01 = (n) => Math.max(0, Math.min(1, n));
+
+/**
+ * A box in the analysed image's pixel space ({x1,y1,x2,y2} over size {width,height}) as an inset of the stage,
+ * accounting for the letterbox that object-fit: contain adds when the photo and the stage differ in shape.
+ */
+function regionInset(box, size, imgRatio, stageRatio) {
+  if (!box || !size?.width || !size?.height) return null;
+  const { x1, y1, x2, y2 } = box;
+  if (![x1, y1, x2, y2].every((n) => Number.isFinite(Number(n))) || x2 <= x1 || y2 <= y1) return null;
+  const r = imgRatio || size.width / size.height;
+  let rw = 1;
+  let rh = 1;
+  if (r > stageRatio) rh = stageRatio / r;
+  else rw = r / stageRatio;
+  const ox = (1 - rw) / 2;
+  const oy = (1 - rh) / 2;
+  return {
+    l: ox + clamp01(x1 / size.width) * rw,
+    t: oy + clamp01(y1 / size.height) * rh,
+    r: 1 - (ox + clamp01(x2 / size.width) * rw),
+    b: 1 - (oy + clamp01(y2 / size.height) * rh),
+  };
+}
+
+/** Region marks for one photo, laid over the stage. `regions` is [{box, size, kind, tone, tag}]. */
+function RegionLayer({ regions, imgRatio, stageRatio, side }) {
+  const marks = (regions || [])
+    .map((m) => ({ ...m, inset: regionInset(m.box, m.size, imgRatio, stageRatio) }))
+    .filter((m) => m.inset);
+  if (!marks.length) return null;
+  return (
+    <span className={`compare__layer compare__layer--${side}`} aria-hidden="true">
+      {marks.map((m, i) => (
+        <Marks key={i} kind={m.kind || 'brackets'} tone={m.tone || 'ghost'} inset={m.inset} tag={m.tag} dashed={m.dashed} />
+      ))}
+    </span>
+  );
+}
+
+export function ImagePair({ beforeId, afterId, maxEdge = 1024, compact = false, verdict = null, stageRef = null, regions = null }) {
   const before = useAttachmentImage(beforeId, maxEdge);
   const after = useAttachmentImage(afterId, maxEdge);
   const both = !!(before.data && after.data);
   const [mode, setMode] = useState('wipe');
   const [ghost, setGhost] = useState(45);
-  const [ratio, setRatio] = useState(4 / 3);
   const effective = both ? mode : 'side';
-
-  useEffect(() => {
-    const src = before.data?.dataUrl || after.data?.dataUrl;
-    if (!src) return undefined;
-    let alive = true;
-    const im = new Image();
-    im.onload = () => alive && im.naturalWidth && im.naturalHeight && setRatio(im.naturalWidth / im.naturalHeight);
-    im.src = src;
-    return () => {
-      alive = false;
-    };
-  }, [before.data, after.data]);
+  const beforeRatio = useImageRatio(before.data?.dataUrl);
+  const afterRatio = useImageRatio(after.data?.dataUrl);
+  // The stage takes the before photo's shape, so the ghost and the after photo share one frame.
+  const ratio = beforeRatio || afterRatio || 4 / 3;
+  const beforeMarks = <RegionLayer regions={regions?.before} imgRatio={beforeRatio} stageRatio={ratio} side="before" />;
+  const afterMarks = <RegionLayer regions={regions?.after} imgRatio={afterRatio} stageRatio={ratio} side="after" />;
 
   const afterTone = verdict && verdict !== 'skipped' ? verdict : 'none';
 
   return (
     <div className={`compare ${compact ? 'compare--compact' : ''}`}>
-      {effective === 'wipe' && <Wipe before={before.data} after={after.data} ratio={ratio} afterTone={afterTone} stageRef={stageRef} />}
+      {effective === 'wipe' && (
+        <Wipe before={before.data} after={after.data} ratio={ratio} afterTone={afterTone} stageRef={stageRef} beforeMarks={beforeMarks} afterMarks={afterMarks} />
+      )}
 
       {effective === 'ghost' && (
         <div className="compare__stage" style={{ aspectRatio: ratio }} ref={stageRef} tabIndex={-1}>
           <img src={after.data.dataUrl} alt="After photo with the before photo traced over it" className="compare__img" draggable="false" />
           <BluelinePrint src={before.data.dataUrl} opacity={ghost / 100} className="compare__ghost" />
+          {beforeMarks}
+          {afterMarks}
           <span className="compare__tag compare__tag--left">Before, traced</span>
           <span className="compare__tag compare__tag--right">After</span>
         </div>
@@ -100,12 +157,14 @@ export function ImagePair({ beforeId, afterId, maxEdge = 1024, compact = false, 
           <figure className="print print--before">
             <div className="print__mat" style={{ aspectRatio: ratio }}>
               {before.data ? <img src={before.data.dataUrl} alt="Before photo" draggable="false" /> : <PhotoState img={before} missing="No before photo" label="before photo" />}
+              {before.data && beforeMarks}
             </div>
             <figcaption>Before</figcaption>
           </figure>
           <figure className={`print print--after print--${afterTone}`}>
             <div className="print__mat" style={{ aspectRatio: ratio }}>
               {after.data ? <img src={after.data.dataUrl} alt="After photo" draggable="false" /> : <PhotoState img={after} missing="No after photo" label="after photo" />}
+              {after.data && afterMarks}
             </div>
             <figcaption>After</figcaption>
           </figure>
@@ -145,7 +204,7 @@ export function ImagePair({ beforeId, afterId, maxEdge = 1024, compact = false, 
 }
 
 /** One frame, both photos, the after photo clipped at the cut line. role=slider on the grip. */
-function Wipe({ before, after, ratio, afterTone, stageRef }) {
+function Wipe({ before, after, ratio, afterTone, stageRef, beforeMarks = null, afterMarks = null }) {
   const [pos, setPos] = useState(50);
   const frame = useRef(null);
   const dragging = useRef(false);
@@ -197,6 +256,8 @@ function Wipe({ before, after, ratio, afterTone, stageRef }) {
     >
       <img src={before.dataUrl} alt="Before photo" className="compare__img" draggable="false" />
       <img src={after.dataUrl} alt="After photo" className="compare__img compare__img--after" draggable="false" />
+      {beforeMarks}
+      {afterMarks}
       <span className="compare__tag compare__tag--left">Before</span>
       <span className="compare__tag compare__tag--right">After</span>
       <span className="wipe__line" aria-hidden="true" />
