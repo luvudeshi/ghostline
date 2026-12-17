@@ -26,11 +26,13 @@ export const NO_RESOLUTION_COMMENT = 'no resolution comment';
 /** Output budgets (adaptive thinking shares max_tokens; callClaude doubles once on truncation). */
 const TOKENS = { baseline: 8000, pair: 8000, compare: 8000, claim: 6000 };
 /**
- * Reasoning effort per model step: the one place to trade latency for depth. Only the zoomed
- * "fixed?" comparison (the decisive, hardest judgement) and the one-off baseline keep 'high';
- * same-place (landmark matching on full photos) and the claim check run at 'medium'.
+ * Reasoning effort per model step: the one place to trade latency for depth. The zoomed "fixed?"
+ * comparison, the one-off baseline and same-place keep 'high': same-place is the decisive check
+ * against an after photo taken somewhere else (the fraud case), and 'medium' there has not been
+ * measured against the live model. The claim check runs at 'medium' (concurrently with the compare,
+ * so it is off the critical path).
  */
-export const EFFORT = Object.freeze({ baseline: 'high', pair: 'medium', compare: 'high', claim: 'medium' });
+export const EFFORT = Object.freeze({ baseline: 'high', pair: 'high', compare: 'high', claim: 'medium' });
 /** Long edge of the full photos sent to the same-place step: landmarks need no more detail. */
 export const PAIR_EDGE = 1024;
 const CROP_SIZE = 768;

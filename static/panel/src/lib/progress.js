@@ -55,6 +55,9 @@ export function progressRows(job, rows) {
     if (a) return { key: r.key, ...a, done: true };
     if (hard) return { key: r.key, state: 'idle', text: 'Not needed: a photo check failed', done: true };
     if (p.samePlace === 'no' && stage === 'deciding') return { key: r.key, state: 'idle', text: 'Not needed: a different place', done: true };
+    // 'deciding' is only reported once every question that runs has its answer: one still missing
+    // was never asked (no API key on the site), so it must not spin while the verdict is stored.
+    if (stage === 'deciding') return { key: r.key, state: 'idle', text: 'Not checked', done: true };
 
     // Running now? same-place first; then the close-up comparison and the claim check run together.
     const running = r.key === 'samePlace' ? reached('same-place') : reached('fixed');

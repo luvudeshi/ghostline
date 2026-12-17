@@ -134,3 +134,41 @@ describe('verify job live progress', () => {
     expect(saveCrops).not.toHaveBeenCalled();
   });
 });
+
+describe('verify job: verdict released before the slow effects', () => {
+  it("writes job 'done' right after the verdict is stored, before the evidence card / comment / labels", async () => {
+    const { applyVerdictEffects } = await import('../src/jobs/effects.js');
+    db.state.set('FAC-1', { status: 'baselined', baseline });
+    let jobAtEffects = null;
+    applyVerdictEffects.mockImplementationOnce(async () => {
+      jobAtEffects = db.jobLog.at(-1);
+      return { actions: [], errors: [], evidenceAttachmentId: null };
+    });
+    const r = await runVerify({ issueKey: 'FAC-1' });
+    expect(r.ok).toBe(true);
+    expect(jobAtEffects).toMatchObject({ kind: 'verify', state: 'done' });
+    expect(db.state.get('FAC-1').status).toBe('pass');
+    expect(db.jobLog.filter((j) => j.state === 'done')).toHaveLength(1);
+  });
+
+  it('a stage update arriving after the job finished never puts it back to running', async () => {
+    db.state.set('FAC-1', { status: 'baselined', baseline });
+    let late = null;
+    verifyFix.mockImplementationOnce(async ({ onProgress }) => {
+      late = onProgress;
+      onProgress('forensics', {});
+      return { ...verdict };
+    });
+    await runVerify({ issueKey: 'FAC-1' });
+    late('claim', { samePlace: 'yes' });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(db.jobLog.at(-1)).toMatchObject({ state: 'done' });
+  });
+
+  it('an inline baseline keeps the live verify job record (no kind:baseline writes)', async () => {
+    const r = await runVerify({ issueKey: 'FAC-1' });
+    expect(r.ok).toBe(true);
+    expect(db.jobLog.every((j) => j.kind === 'verify')).toBe(true);
+    expect(db.jobLog.some((j) => j.stage === 'baseline')).toBe(true);
+  });
+});

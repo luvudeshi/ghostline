@@ -107,7 +107,7 @@ describe('verifyFix concurrency and effort', () => {
     expect(bySchema.get(PAIR_SCHEMA).effort).toBe(EFFORT.pair);
     expect(bySchema.get(CROP_COMPARE_SCHEMA).effort).toBe(EFFORT.compare);
     expect(bySchema.get(CLAIM_SCHEMA).effort).toBe(EFFORT.claim);
-    expect(EFFORT).toMatchObject({ pair: 'medium', compare: 'high', claim: 'medium' });
+    expect(EFFORT).toMatchObject({ pair: 'high', compare: 'high', claim: 'medium' });
     // Pair images were re-normalised to PAIR_EDGE; the prompt states the downsized pixel space.
     expect(normalize.mock.calls.some(([, o]) => o?.maxEdge === PAIR_EDGE)).toBe(true);
     expect(JSON.stringify(bySchema.get(PAIR_SCHEMA).content)).toContain('1000×800 px');
@@ -179,6 +179,30 @@ describe('verifyFix progress and crops', () => {
     });
     expect(v.verdict).toBe('fail');
     expect(stages).toEqual(['forensics', 'deciding']);
+  });
+
+  it('a failed model call stores no crops and the verdict points at none', async () => {
+    claude.callClaude.mockImplementation(async ({ schema }) => {
+      if (schema === PAIR_SCHEMA) return { ...ANSWERS.pair };
+      if (schema === CROP_COMPARE_SCHEMA) return { ...ANSWERS.compare };
+      throw new claude.ClaudeUnavailableError('overloaded');
+    });
+    const onCrops = vi.fn();
+    const v = await verifyFix({ ...args, onCrops });
+    expect(v.verdict).toBe('uncertain');
+    expect(onCrops).not.toHaveBeenCalled();
+    expect(v.analysis.afterCropRegion).toBeNull();
+    expect(v.analysis.beforeCropRegion).toBeNull();
+  });
+
+  it('the stored crops carry the reported defect box in the crop region pixel space', async () => {
+    claude.callClaude.mockImplementation(async ({ schema }) =>
+      schema === PAIR_SCHEMA ? { ...ANSWERS.pair } : schema === CROP_COMPARE_SCHEMA ? { ...ANSWERS.compare } : { ...ANSWERS.claim },
+    );
+    const onCrops = vi.fn();
+    const v = await verifyFix({ ...args, onCrops });
+    expect(onCrops).toHaveBeenCalledTimes(1);
+    expect(onCrops.mock.calls[0][0].before.defectBox).toEqual(v.analysis.beforeBox);
   });
 
   it('no resolution comment: claim marked skipped, no claim call', async () => {

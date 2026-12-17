@@ -43,4 +43,10 @@ describe('panel live verify progress', () => {
     expect(states(elsewhere)).toEqual(['pass', 'fail', 'idle', 'idle']);
     expect(progressRows(job('baseline'), ROWS)[0]).toMatchObject({ state: 'pending', text: 'Reading the before photo first' });
   });
+
+  it('no API key: deciding with only the photo checks leaves the model rows idle, not spinning', () => {
+    const rows = progressRows(job('deciding', { forensics: { flags: 0, hard: false } }), ROWS);
+    expect(states(rows)).toEqual(['pass', 'idle', 'idle', 'idle']);
+    expect(rows.slice(1).every((r) => r.done && r.text === 'Not checked')).toBe(true);
+  });
 });

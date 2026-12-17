@@ -95,6 +95,35 @@ describe('getCrops resolver', { timeout: 30000 }, () => {
     await expect(handleGetCrops(req({ afterAttachmentId: '../x' }))).rejects.toThrow(/Invalid/);
   });
 
+  it('remaining defect only on a settled fail: a reviewer approval or an uncertain verdict gets no red box', async () => {
+    await saveCrops('FAC-7', '200', crops);
+    const v = { verdict: 'fail', after: { attachmentId: '200' }, remainingDefectBox: { x1: 300, y1: 175, x2: 400, y2: 250 } };
+    m.getState.mockResolvedValue({ status: 'override_pass', verdict: v });
+    expect((await handleGetCrops(req({}))).crops.remainingDefectBox).toBeNull();
+    m.getState.mockResolvedValue({ status: 'uncertain', verdict: { ...v, verdict: 'uncertain' } });
+    expect((await handleGetCrops(req({}))).crops.remainingDefectBox).toBeNull();
+    m.getState.mockResolvedValue({ status: 'override_fail', verdict: v });
+    expect((await handleGetCrops(req({}))).crops.remainingDefectBox).toEqual({ x1: 0.25, y1: 0.25, x2: 0.5, y2: 0.5 });
+    // A re-verification in flight keeps the settled (prior) status.
+    m.getState.mockResolvedValue({ status: 'verifying', priorStatus: 'fail', verdict: v });
+    expect((await handleGetCrops(req({}))).crops.remainingDefectBox).toEqual({ x1: 0.25, y1: 0.25, x2: 0.5, y2: 0.5 });
+  });
+
+  it('no crops for a verdict that compared none (stale crops of an earlier run on the same photo)', async () => {
+    await saveCrops('FAC-7', '200', crops);
+    m.getState.mockResolvedValue({ status: 'fail', verdict: { verdict: 'fail', after: { attachmentId: '200' }, analysis: { afterCropRegion: null } } });
+    expect(await handleGetCrops(req({}))).toEqual({ crops: null });
+    m.getState.mockResolvedValue({ status: 'pass', verdict: { verdict: 'pass', after: { attachmentId: '200' }, analysis: { afterCropRegion: { x1: 200, y1: 100, x2: 600, y2: 400 } } } });
+    expect((await handleGetCrops(req({}))).crops).not.toBeNull();
+  });
+
+  it('reported box uses the defect box stored with the crops (crop pixel space), not the baseline space', async () => {
+    await saveCrops('FAC-7', '200', { ...crops, before: { ...crops.before, defectBox: { x1: 200, y1: 200, x2: 300, y2: 300 } } });
+    // The baseline box is in a different (stored) pixel space; the stored one wins.
+    m.getState.mockResolvedValue({ status: 'pass', baseline: { defectBox: { x1: 10, y1: 10, x2: 20, y2: 20 } }, verdict: { verdict: 'pass', after: { attachmentId: '200' } } });
+    expect((await handleGetCrops(req({}))).crops.reportedBox).toEqual({ x1: 0.25, y1: 0.25, x2: 0.5, y2: 0.5 });
+  });
+
   it('boxInRegion clamps to the crop and drops boxes outside it', () => {
     const r = { x1: 0, y1: 0, x2: 100, y2: 100 };
     expect(boxInRegion({ x1: -10, y1: 50, x2: 50, y2: 150 }, r)).toEqual({ x1: 0, y1: 0.5, x2: 0.5, y2: 1 });

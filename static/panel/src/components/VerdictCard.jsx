@@ -93,6 +93,8 @@ export function VerdictCard({ state, photos, onCloseVerified, closing, alreadyDo
   const hardFlags = flags.filter((f) => f?.hard);
   const allUnchecked = verdict && QUESTIONS.every((q) => answerMeta(verdict[q.key]).tone === 'neutral');
   const stoppedEarly = hardFlags.length > 0 && allUnchecked;
+  // Stored crops exist only when the model compared close-ups (verdicts carry the crop region then).
+  const cropsExpected = verdict?.analysis && typeof verdict.analysis === 'object' ? Boolean(verdict.analysis.afterCropRegion) : !stoppedEarly;
   const photoChecksState = hardFlags.length ? 'fail' : flags.length ? 'uncertain' : 'pass';
   const rows = [];
   if (verdict) {
@@ -172,7 +174,7 @@ export function VerdictCard({ state, photos, onCloseVerified, closing, alreadyDo
 
         <div className="gl-split-detail">
           {/* The model's own crops when stored; the client-side close-ups otherwise. */}
-          <ComparedCrops afterId={verdict ? afterId : null} verdictKey={verdict?.createdAt} vstate={vstate}>
+          <ComparedCrops afterId={verdict ? afterId : null} verdictKey={verdict?.createdAt} vstate={vstate} expected={cropsExpected}>
           {beforeCrop && afterCrop ? (
             <figure className="gl-closeups">
               <div className="gl-closeup-pair">
