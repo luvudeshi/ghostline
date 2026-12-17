@@ -284,6 +284,25 @@ describe('verifyFix', () => {
     expect(v.after.attachmentId).toBe('200');
   });
 
+  it('reuses precomputed after photo from the job instead of downloading it again', async () => {
+    scriptClaude(PASS_ANSWERS);
+    const afterRef = { attachmentId: '200', dhash: '0123456789abcdef', capturedAt: null, gps: null, analysedSize: { width: 1000, height: 800 } };
+    const afterImage = { buffer: Buffer.from('norm-raw-200'), width: 1000, height: 800, mimeType: 'image/jpeg' };
+    const v = await verifyFix({ ...args, afterRef, afterImage, beforeRef: baseline.before });
+    expect(v.verdict).toBe('pass');
+    expect(downloadAttachment.mock.calls.map((c) => c[0])).toEqual(['100']);
+    expect(v.after.dhash).toBe('0123456789abcdef');
+  });
+
+  it('analyzeBaseline reuses a precomputed before photo', async () => {
+    scriptClaude({ baseline: { sceneDescription: 's', defectLabel: 'leak', defectDescription: 'd', defectVisible: 'no', defectBox: { x1: 1, y1: 1, x2: 5, y2: 5 } } });
+    const beforeRef = { attachmentId: '100', dhash: 'aaaaaaaaaaaaaaaa', analysedSize: { width: 1000, height: 800 } };
+    const b = await analyzeBaseline({ issue, beforeMeta, beforeRef, beforeImage: { buffer: Buffer.from('x'), width: 1000, height: 800 } });
+    expect(downloadAttachment).not.toHaveBeenCalled();
+    expect(b.defectBox).toBeNull(); // defect not visible -> no box
+    expect(b.before).toBe(beforeRef);
+  });
+
   it('rescales a stored baseline box when the analysed size changed', async () => {
     scriptClaude(PASS_ANSWERS);
     await verifyFix({ ...args, baseline: { ...baseline, before: { attachmentId: '100', analysedSize: { width: 500, height: 400 } }, defectBox: { x1: 200, y1: 150, x2: 300, y2: 250 } } });

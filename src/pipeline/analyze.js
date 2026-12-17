@@ -121,6 +121,22 @@ export async function loadPhoto(meta) {
   return { ref, image };
 }
 
+/**
+ * Use a photo the caller already loaded (jobs build PhotoRefs for indexing) or load it now.
+ * A precomputed image is only reused together with its ref, so boxes and hashes stay consistent.
+ */
+async function obtainPhoto(meta, ref, image) {
+  if (ref && image && image.buffer && image.width && image.height) return { ref, image };
+  const loaded = await loadPhoto(meta || ref);
+  return ref ? { ref: { ...loaded.ref, ...pickDefined(ref), analysedSize: loaded.ref.analysedSize, dhash: loaded.ref.dhash }, image: loaded.image } : loaded;
+}
+
+function pickDefined(obj) {
+  const out = {};
+  for (const [k, v] of Object.entries(obj || {})) if (v !== undefined && v !== null && v !== '') out[k] = v;
+  return out;
+}
+
 function refFromMeta(meta) {
   return {
     attachmentId: String(meta?.attachmentId ?? meta?.id ?? ''),
@@ -186,8 +202,8 @@ async function baselineFromImage({ issue, ref, image, model }) {
  * @returns {Promise<import('../contracts.js').Baseline & {defectVisible:string, analysisError:string|null}>}
  * @throws when the photo cannot be downloaded or decoded (callers record a job error)
  */
-export async function analyzeBaseline({ issue, beforeMeta, model } = {}) {
-  const { ref, image } = await loadPhoto(beforeMeta);
+export async function analyzeBaseline({ issue, beforeMeta, model, beforeRef = null, beforeImage = null } = {}) {
+  const { ref, image } = await obtainPhoto(beforeMeta, beforeRef, beforeImage);
   return baselineFromImage({ issue, ref, image, model: model || resolveModel('live') });
 }
 
@@ -226,6 +242,8 @@ function unreadableVerdict({ afterRef, which, err, resolutionComment, model }) {
  * @param {{issueKey, attachmentId, dhash}[]} [args.otherPhotos]  photos of other issues (reuse check)
  * @param {{threshold?:number, exemplars?:object[]}} [args.calibration]
  * @param {string} [args.model]
+ * @param {object} [args.beforeRef]  optional precomputed PhotoRef (+ beforeImage) to skip a download
+ * @param {object} [args.afterRef]   optional precomputed PhotoRef (+ afterImage)
  * @returns {Promise<import('../contracts.js').Verdict>}
  */
 export async function verifyFix({
@@ -237,6 +255,10 @@ export async function verifyFix({
   otherPhotos = [],
   calibration = {},
   model,
+  beforeRef = null,
+  beforeImage = null,
+  afterRef = null,
+  afterImage = null,
 } = {}) {
   const modelName = model || resolveModel('live');
   const threshold = Number.isFinite(Number(calibration?.threshold)) ? Number(calibration.threshold) : THRESHOLDS.PASS_MIN_CONFIDENCE;
@@ -247,13 +269,13 @@ export async function verifyFix({
   // 1. Load both photos.
   let after;
   try {
-    after = await loadPhoto(afterMeta);
+    after = await obtainPhoto(afterMeta, afterRef, afterImage);
   } catch (err) {
-    return unreadableVerdict({ afterRef: refFromMeta(afterMeta), which: 'after', err, resolutionComment: comment, model: null });
+    return unreadableVerdict({ afterRef: afterRef || refFromMeta(afterMeta), which: 'after', err, resolutionComment: comment, model: null });
   }
   let before;
   try {
-    before = await loadPhoto(beforeMeta || baseline?.before);
+    before = await obtainPhoto(beforeMeta || baseline?.before, beforeRef, beforeImage);
   } catch (err) {
     return unreadableVerdict({ afterRef: after.ref, which: 'before', err, resolutionComment: comment, model: null });
   }
