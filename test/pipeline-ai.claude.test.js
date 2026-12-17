@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 vi.mock('@forge/api', () => ({ fetch: vi.fn() }));
 
 const { fetch } = await import('@forge/api');
-const { callClaude, hasApiKey, resolveModel, ClaudeUnavailableError, clientConfig, ANTHROPIC_URL } = await import(
+const { callClaude, hasApiKey, resolveModel, ClaudeUnavailableError, clientConfig, ANTHROPIC_URL, withDeadline, timeLeftMs } = await import(
   '../src/pipeline/claude.js'
 );
 const { MODELS } = await import('../src/contracts.js');
@@ -180,5 +180,48 @@ describe('callClaude', () => {
   it('validates its arguments', async () => {
     await expect(callClaude({ content: [], schema })).rejects.toBeInstanceOf(TypeError);
     await expect(callClaude({ content })).rejects.toBeInstanceOf(TypeError);
+  });
+});
+
+describe('timeouts and job deadlines', () => {
+  it('passes an abort signal to every request and retries a timed-out request', async () => {
+    const timeout = Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' });
+    fetch.mockRejectedValueOnce(timeout).mockResolvedValueOnce(okResponse({ ok: 'second' }));
+    const out = await callClaude({ model: 'm', content, schema });
+    expect(out.ok).toBe('second');
+    expect(fetch.mock.calls[0][1].signal).toBeInstanceOf(AbortSignal);
+    expect(fetch.mock.calls[1][1].signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it('timeLeftMs is Infinity outside a deadline scope and nested scopes keep the earlier deadline', async () => {
+    expect(timeLeftMs()).toBe(Infinity);
+    const now = Date.now();
+    await withDeadline(now + 60_000, () =>
+      withDeadline(now + 600_000, async () => {
+        expect(timeLeftMs()).toBeLessThanOrEqual(60_000);
+      }),
+    );
+  });
+
+  it('fails fast without calling the API once the deadline is too close', async () => {
+    const err = await withDeadline(Date.now() + 1000, () => callClaude({ model: 'm', content, schema })).catch((e) => e);
+    expect(err).toBeInstanceOf(ClaudeUnavailableError);
+    expect(err.reason).toBe('deadline');
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('skips retries and the fallback model when the remaining budget is too small', async () => {
+    fetch.mockResolvedValue(errResponse(529, 'overloaded_error', { 'retry-after': '10' }));
+    const saved = clientConfig.minAttemptMs;
+    clientConfig.minAttemptMs = 20_000;
+    try {
+      // 25s left: each model gets one attempt; waiting 10s for a retry would leave < 20s, so no retries.
+      const err = await withDeadline(Date.now() + 25_000, () => callClaude({ model: 'claude-opus-5-5', content, schema })).catch((e) => e);
+      expect(err).toBeInstanceOf(ClaudeUnavailableError);
+      expect(fetch).toHaveBeenCalledTimes(2);
+      expect(JSON.parse(fetch.mock.calls[1][1].body).model).toBe(MODELS.FALLBACK);
+    } finally {
+      clientConfig.minAttemptMs = saved;
+    }
   });
 });
