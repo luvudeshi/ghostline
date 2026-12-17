@@ -265,4 +265,4 @@ permissions:
     styles:
       - unsafe-inline
     scripts:
-      - blob:
+      - 'blob:'
