@@ -89,6 +89,29 @@ describe('ui-panel verificationProgress', () => {
   });
 });
 
+describe('ui-panel stalled jobs', () => {
+  const now = Date.parse('2026-12-17T12:00:00Z');
+  const ago = (min) => new Date(now - min * 60e3).toISOString();
+  it('a verifying status whose job died falls back to the previous screen', () => {
+    const data = {
+      state: { status: 'verifying', updatedAt: ago(30), baseline: { defectLabel: 'leak' } },
+      job: { kind: 'verify', state: 'running', at: ago(30) },
+      photos: { before: { id: '1' }, after: { id: '2' } },
+    };
+    expect(screenFor(data, now)).toBe('baselined');
+    const withVerdict = { ...data, state: { ...data.state, verdict: { verdict: 'fail' } } };
+    expect(screenFor(withVerdict, now)).toBe('verdict');
+  });
+  it('a fresh verification still shows verifying', () => {
+    const data = { state: { status: 'verifying', updatedAt: ago(1), baseline: {} }, job: { kind: 'verify', state: 'queued', at: ago(1) } };
+    expect(screenFor(data, now)).toBe('verifying');
+  });
+  it('a stale baseline job no longer shows baselining', () => {
+    const data = { state: null, job: { kind: 'baseline', state: 'running', at: ago(40) }, photos: { before: { id: '1' } } };
+    expect(screenFor(data, now)).toBe('needs-baseline');
+  });
+});
+
 describe('ui-panel formatting', () => {
   it('flagText is friendly and tolerant', () => {
     expect(flagText({ code: 'no_exif', hard: false }).label).toBe('No camera metadata');

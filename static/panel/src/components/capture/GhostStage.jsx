@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react';
 import { GOOD_ALIGNMENT } from '../../lib/vision.js';
 import { RegionMarks, useElementSize } from '../Photo.jsx';
 import { EdgesIcon, ImageIcon } from '../Icons.jsx';
@@ -88,10 +89,31 @@ export function hintFor(score, hint) {
  * Alignment meter: a drafting ruler, not a progress bar. Ticks every 5, majors every 10, a triangular
  * index that moves with the score, and a shaded "lined up" zone from the threshold to 100.
  */
+const ANNOUNCE = {
+  far: 'Not lined up yet.',
+  close: 'Almost lined up.',
+  locked: 'Lined up. Hold steady and take the photo.',
+};
+const ANNOUNCE_MIN_MS = 2000;
+
 export function AlignmentMeter({ score, hint, label = 'Alignment', live = true }) {
   const s = Number.isFinite(score) ? Math.max(0, Math.min(1, score)) : null;
   const locked = s != null && s >= GOOD_ALIGNMENT;
   const pct = s == null ? null : Math.round(s * 100);
+  // The live camera updates the score and hint every ~300 ms. Screen readers only hear the alignment
+  // band (far / almost / lined up) when it changes, at most once every 2 s; the hint text is not live.
+  const tone = s == null ? null : locked ? 'locked' : s >= GOOD_ALIGNMENT - 0.12 ? 'close' : 'far';
+  const [announced, setAnnounced] = useState('');
+  const last = useRef({ tone: null, at: 0 });
+  useEffect(() => {
+    if (!live || tone == null || tone === last.current.tone) return undefined;
+    const wait = Math.max(0, last.current.at + ANNOUNCE_MIN_MS - Date.now());
+    const id = setTimeout(() => {
+      last.current = { tone, at: Date.now() };
+      setAnnounced(ANNOUNCE[tone]);
+    }, wait);
+    return () => clearTimeout(id);
+  }, [tone, live]);
   return (
     <div className={`gl-meter${locked ? ' is-locked' : ''}`}>
       <div className="gl-meter-head">
@@ -121,9 +143,12 @@ export function AlignmentMeter({ score, hint, label = 'Alignment', live = true }
         <span>100</span>
       </div>
       {hint !== null ? (
-        <p className="gl-meter-hint" aria-live={live ? 'polite' : undefined}>
-          {hint ?? hintFor(s, null)}
-        </p>
+        <p className="gl-meter-hint">{hint ?? hintFor(s, null)}</p>
+      ) : null}
+      {live ? (
+        <span className="gl-visually-hidden" role="status" aria-live="polite">
+          {announced}
+        </span>
       ) : null}
     </div>
   );

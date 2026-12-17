@@ -5,10 +5,14 @@ import { Banner, Button } from '../ui.jsx';
 import { SpinnerIcon, UploadIcon } from '../Icons.jsx';
 
 const MAX_FILE_BYTES = 40 * 1024 * 1024;
+/** Some browsers (Chrome on Windows / Android for HEIC) report an empty `type`: fall back to the extension. */
+const IMAGE_EXT = /\.(jpe?g|png|heic|heif|webp|gif|bmp|avif)$/i;
+const looksLikeImage = (file) => (file.type ? file.type.startsWith('image/') : IMAGE_EXT.test(file.name || ''));
 
 /**
- * Fallback when the live camera is unavailable: pick or take a photo (capture="environment" opens the camera
- * app on phones). The chosen image is scored against the ghost exactly like a live frame.
+ * Fallback when the live camera is unavailable: pick or take a photo. No `capture` attribute, so phones offer
+ * both the camera and the gallery (a technician whose live camera is blocked may already have the photo).
+ * The chosen image is scored against the ghost exactly like a live frame.
  */
 export function FilePicker({ ghost, mode, opacity, defectBox, defectSpace, reason, onPicked, onRetryCamera, controls }) {
   const inputRef = useRef(null);
@@ -19,8 +23,8 @@ export function FilePicker({ ghost, mode, opacity, defectBox, defectSpace, reaso
   const handleFile = async (file) => {
     if (!file) return;
     setError(null);
-    if (!file.type.startsWith('image/')) {
-      setError('That file is not an image. Choose a JPEG, PNG or HEIC photo.');
+    if (!looksLikeImage(file)) {
+      setError('That file is not a photo. Choose a JPEG or PNG image.');
       return;
     }
     if (file.size > MAX_FILE_BYTES) {
@@ -104,7 +108,6 @@ export function FilePicker({ ghost, mode, opacity, defectBox, defectSpace, reaso
             ref={inputRef}
             type="file"
             accept="image/*"
-            capture="environment"
             className="gl-visually-hidden"
             onChange={(e) => handleFile(e.target.files?.[0])}
             disabled={busy}
