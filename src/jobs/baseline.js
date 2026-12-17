@@ -9,6 +9,7 @@ import { dhash } from '../pipeline/hash.js';
 import { readExif } from '../pipeline/exif.js';
 import { analyzeBaseline } from '../pipeline/analyze.js';
 import { resolveModel } from '../pipeline/claude.js';
+import { modelForMode } from '../settings.js';
 import { findRecurrenceCandidates, confirmRecurrences, modelSamePlaceConfirmer } from '../pipeline/recurrence.js';
 import { indexPhoto, setJob, projectOf } from '../store/kvs.js';
 
@@ -138,7 +139,7 @@ export async function runBaseline({ issueKey, issue: givenIssue, force = false, 
 
     let baseline;
     try {
-      baseline = await analyzeBaseline({ issue, beforeMeta: before, beforeRef, beforeImage, model: resolveModel(mode) });
+      baseline = await analyzeBaseline({ issue, beforeMeta: before, beforeRef, beforeImage, model: await modelForMode(mode, resolveModel) }); // admin setting > Forge variable > default
     } catch (e) {
       baseline = fallbackBaseline(issue, beforeRef, errMsg(e));
     }
