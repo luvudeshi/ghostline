@@ -15,6 +15,7 @@ import { getJob } from '../store/kvs.js';
 import { getCrops as readCrops } from '../store/crops.js';
 import { enqueueBaseline, enqueueVerify } from '../jobs/enqueue.js';
 import { settledStatus, OVERRIDE_STATUSES } from '../jobs/status.js';
+import { canReview } from '../security/access.js';
 
 /** Max decoded size of an after photo sent from the browser (invoke payload limit is 500 KB). */
 export const MAX_UPLOAD_BYTES = 500 * 1024;
@@ -179,6 +180,42 @@ export function reviewerDecided(state, afterId) {
   );
 }
 
+/** Statuses that hold a model's final answer for the AFTER photo they judged. */
+const JUDGED_STATUSES = new Set([STATUS.PASS, STATUS.FAIL, STATUS.UNCERTAIN]);
+
+/** True when the model already judged exactly this AFTER photo (a re-run would only re-roll it). */
+export function modelJudged(state, afterId) {
+  const v = state?.verdict;
+  return (
+    JUDGED_STATUSES.has(settledStatus(state)) &&
+    afterId != null &&
+    Boolean(v?.model) &&
+    v.model !== 'none' &&
+    String(v?.after?.attachmentId ?? '') === String(afterId)
+  );
+}
+
+/**
+ * Who may (re-)run a verification (security review): the caller must be able to edit the work item;
+ * re-judging a photo the model already judged, or picking an older AFTER photo than the newest, is a
+ * reviewer's call (project admin / Jira admin), so nobody can re-roll a FAIL or UNCERTAIN into a PASS
+ * or flip someone else's PASS. Throws a UserError when refused.
+ */
+export async function assertMayVerify(issueKey, { state, after, newestAfterId }) {
+  if (!(await userHasPermissions({ issueKey }, ['BROWSE_PROJECTS', 'EDIT_ISSUES']))) {
+    throw new UserError('You do not have permission to verify this work item (Edit work items is required).');
+  }
+  const rejudge = modelJudged(state, after?.id);
+  const older = newestAfterId != null && after?.id != null && String(after.id) !== String(newestAfterId);
+  if ((rejudge || older) && !(await canReview({ issueKey }))) {
+    throw new UserError(
+      rejudge
+        ? 'Ghostline already checked this after photo. Capture a new after photo to verify the fix again, or ask a reviewer.'
+        : 'Only the newest after photo can be verified. Capture a new after photo, or ask a reviewer.',
+    );
+  }
+}
+
 // ---------------------------------------------------------------------------------------------
 // Handlers (exported individually for tests)
 // ---------------------------------------------------------------------------------------------
@@ -262,6 +299,9 @@ export async function handleRequestBaseline(req) {
   if (!issue) throw new UserError(`Work item ${issueKey} was not found.`);
   const { before } = photosForIssue(issue);
   if (!before) throw new UserError('Attach a before photo of the problem first.');
+  if (!(await userHasPermissions({ issueKey }, ['BROWSE_PROJECTS', 'EDIT_ISSUES']))) {
+    throw new UserError('You do not have permission to analyse this work item (Edit work items is required).');
+  }
   if (jobInFlight(job)) return { queued: true, alreadyQueued: true };
   await enqueueBaseline(issueKey);
   return { queued: true };
@@ -313,6 +353,7 @@ export async function handleRequestVerify(req) {
   if (reviewerDecided(state, after.id)) {
     throw new UserError('A reviewer already decided on this after photo. Capture a new after photo to verify the fix again.');
   }
+  await assertMayVerify(issueKey, { state, after, newestAfterId: photosForIssue(issue).after?.id ?? null });
   await queueVerify(issueKey, { afterAttachmentId: String(after.id) });
   return { queued: true };
 }

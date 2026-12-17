@@ -303,7 +303,7 @@ const delay = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function photos() {
   if (scenario === 'empty') return { before: null, after: null };
-  const b = { id: '1001', filename: 'before-pump3.jpg', mimeType: 'image/jpeg', size: 1, created: before.created };
+  const b = { id: '1001', filename: before.filename, mimeType: 'image/jpeg', size: 1, created: before.created };
   const afterId = sim.verdict?.after?.attachmentId || sim.photosAfter;
   return { before: b, after: afterId ? { id: afterId, filename: `ghostline-after-${afterId}.jpg` } : null };
 }
@@ -339,14 +339,15 @@ const handlers = {
     const afterId = v?.after?.attachmentId;
     if (!v || !afterId || !images[afterId] || !images['1001'] || v.samePlace === 'no') return { crops: null };
     await delay(300);
-    const b = await mockCrop(images['1001'], DEFECT_BOX);
+    const reported = isSample ? SAMPLE_CRACK : DEFECT_BOX;
+    const b = await mockCrop(images['1001'], reported);
     const a = await mockCrop(images[afterId], v.afterRegionBox || DEFECT_BOX);
     return {
       crops: {
         afterAttachmentId: afterId,
         before: b.image,
         after: a.image,
-        reportedBox: b.frac(DEFECT_BOX),
+        reportedBox: b.frac(reported),
         remainingDefectBox: v.verdict === 'fail' && v.remainingDefectBox ? a.frac(v.remainingDefectBox) : null,
         createdAt: v.createdAt,
       },

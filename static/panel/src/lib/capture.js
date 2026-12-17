@@ -194,12 +194,14 @@ export async function readFileMeta(file) {
 export function cameraErrorMessage(err) {
   const name = err?.name || '';
   if (name === 'NotAllowedError' || name === 'SecurityError') {
-    return 'Camera access was blocked. You can still choose or take a photo below.';
+    return 'Camera access is blocked for this page. Allow camera access for this site, or take the photo with your phone’s camera.';
   }
   if (name === 'NotFoundError' || name === 'OverconstrainedError') return 'No camera was found on this device.';
   if (name === 'NotReadableError' || name === 'AbortError') return 'The camera is being used by another app.';
-  if (name === 'Unsupported') return 'Live camera is not available here. Choose or take a photo instead.';
-  return err?.message || 'The camera could not be started.';
+  if (name === 'Unsupported' || name === 'NotSupportedError' || name === 'TypeError') {
+    return 'This browser doesn’t allow the live camera here. Take the photo with your phone’s camera, or upload one.';
+  }
+  return 'The camera could not be started. Take the photo with your phone’s camera, or upload one.';
 }
 
 export function cameraSupported() {

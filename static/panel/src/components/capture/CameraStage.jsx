@@ -295,7 +295,7 @@ export function CameraStage({ ghost, mode, opacity, defectBox, defectSpace, onSn
           flash={flash}
           score={score}
           locked={locked}
-          rail={controls}
+          rail={viewport?.landscape ? null : controls}
           box={box.width ? box : null}
           frame={layout?.frame}
           maxHeight={viewport?.maxHeight}
@@ -321,6 +321,7 @@ export function CameraStage({ ghost, mode, opacity, defectBox, defectSpace, onSn
         </GhostStage>
       </div>
       <div className="gl-capture-side">
+        {viewport?.landscape ? <div className="gl-rail gl-rail-docked">{controls}</div> : null}
         <AlignmentMeter
           score={score}
           locked={locked}

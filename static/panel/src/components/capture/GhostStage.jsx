@@ -124,7 +124,7 @@ const ANNOUNCE = {
 };
 const ANNOUNCE_MIN_MS = 2000;
 
-export function AlignmentMeter({ score, hint, label = 'Alignment', live = true, locked: lockedProp }) {
+export function AlignmentMeter({ score, hint, label = 'Alignment', live = true, locked: lockedProp, emptyText = 'Waiting for the camera' }) {
   const s = Number.isFinite(score) ? Math.max(0, Math.min(1, score)) : null;
   const locked = s != null && (lockedProp ?? s >= GOOD_ALIGNMENT);
   const pct = s == null ? null : Math.round(s * 100);
@@ -147,7 +147,7 @@ export function AlignmentMeter({ score, hint, label = 'Alignment', live = true, 
       <div className="gl-meter-head">
         <span className="gl-meter-label">{label}</span>
         <span className="gl-meter-value" data-gl-numeric>
-          {pct == null ? 'Waiting for the camera' : `${pct}%${locked ? ', lined up' : ''}`}
+          {pct == null ? emptyText : `${pct}%${locked ? ', lined up' : ''}`}
         </span>
       </div>
       <div

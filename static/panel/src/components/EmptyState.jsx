@@ -1,5 +1,14 @@
+import { router } from '@forge/bridge';
 import { Photo } from './Photo.jsx';
 import { Button, PunchList, PunchRow } from './ui.jsx';
+import './sample.css';
+
+/** The Ghostline Audit page (manifest jira:globalPage key), opened on its getting-started guide with the sample data loader. */
+const AUDIT_PAGE = { target: 'module', moduleKey: 'ghostline-audit', path: '/?guide=sample' };
+
+function openSampleData() {
+  router.navigate(AUDIT_PAGE).catch(() => router.open(AUDIT_PAGE).catch(() => {}));
+}
 
 /** Screen 1: no before photo yet. One invitation, and a picture of what will appear. */
 export function EmptyState() {
@@ -17,10 +26,20 @@ export function EmptyState() {
       <div className="gl-prose">
         <h2 className="gl-h2">Ghostline needs a photo of the problem</h2>
         <p>
-          Attach a photo of the problem to this work item. It appears here as the before photo, with the reported
-          problem marked, and the technician lines up the after photo with it.
+          Attach a photo of the problem to this work item: use Attach at the top of the work item, or drop the photo on
+          Attachments. It appears here as the before photo, with the reported problem marked, and the technician lines up
+          the after photo with it.
         </p>
         <p className="gl-subtle">A file with &ldquo;before&rdquo; in its name is always used as the before photo.</p>
+      </div>
+      <div className="gl-sample-next">
+        <p>
+          <strong>No photos to try it with?</strong> Load the sample data on the Ghostline Audit page. It adds closed work
+          items with photos to audit, and open ones you can verify right here.
+        </p>
+        <Button appearance="link" onClick={openSampleData}>
+          Load sample data
+        </Button>
       </div>
     </section>
   );

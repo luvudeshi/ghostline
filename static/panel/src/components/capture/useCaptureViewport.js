@@ -10,7 +10,9 @@ function read() {
     orientationType: scr.orientation?.type || null,
     windowOrientation: typeof window.orientation === 'number' ? window.orientation : null,
   });
-  const coarse = Boolean(window.matchMedia?.('(pointer: coarse)').matches);
+  // Touch-first: any of the signals (the short-side limit in isPhone keeps touch laptops and tablets out).
+  const mq = (q) => Boolean(window.matchMedia?.(q).matches);
+  const coarse = mq('(pointer: coarse)') || mq('(any-pointer: coarse)') || (navigator.maxTouchPoints || 0) > 0;
   const phone = isPhone({ coarse, shortSide: o.shortSide });
   return { phone, landscape: phone && o.landscape, maxHeight: stageMaxHeight({ phone, landscape: o.landscape, screenHeight: o.height }) };
 }

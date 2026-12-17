@@ -8,7 +8,8 @@ import { getJob } from '../store/kvs.js';
 import { findRecurrenceCandidates } from '../pipeline/recurrence.js';
 import { recurrenceMaxDistance } from '../settings.js';
 import { startAudit, normalizeDays } from '../jobs/audit.js';
-import { photosForIssue, queueVerify, jobInFlight, reviewerDecided } from '../resolvers/panel.js';
+import { photosForIssue, queueVerify, jobInFlight, reviewerDecided, modelJudged, userHasPermissions } from '../resolvers/panel.js';
+import { canReview, redactInvisibleKeys } from '../security/access.js';
 import { OVERRIDE_STATUSES } from '../jobs/status.js';
 import { assertProjectAccess, buildAuditReport, fetchReviewQueue } from '../resolvers/audit.js';
 import { publishAuditReport } from './publishReport.js';
@@ -176,6 +177,18 @@ async function verifyFix(payload, inv) {
       message: OVERRIDE_STATUSES.has(current?.status)
         ? 'A reviewer already decided on this AFTER photo; their decision stands. A new AFTER photo is needed to verify again.'
         : 'This AFTER photo was already verified; this is the stored result. Ask again with force=true to re-run the check.',
+    };
+  }
+  // Security review: running a verification changes the work item (status, labels, comment) and costs a
+  // model call, so it needs Edit work items; re-judging a photo the model already judged is a reviewer's call.
+  if (!(await userHasPermissions({ issueKey }, ['BROWSE_PROJECTS', 'EDIT_ISSUES']))) {
+    throw new ActionError(`You do not have permission to verify ${issueKey} (Edit work items is required). Use get-fix-evidence to read the result.`);
+  }
+  if (modelJudged(current, after.id) && !(await canReview({ issueKey }))) {
+    return {
+      ...compactState(issueKey, current),
+      pending: false,
+      message: 'Ghostline already checked this AFTER photo; this is the stored result. Only a reviewer can re-run it; otherwise capture a new AFTER photo.',
     };
   }
   const since = Date.now();

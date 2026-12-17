@@ -51,6 +51,8 @@ export const api = {
     call('uploadAfterPhoto', { base64, mimeType, alignmentScore, source }),
   requestVerify: (afterAttachmentId) =>
     call('requestVerify', afterAttachmentId != null ? { afterAttachmentId: String(afterAttachmentId) } : {}),
+  /** Open sample work items only ("Load sample data"): attach the bundled after photo and start the verification. */
+  useSampleAfterPhoto: ({ base64, mimeType, comment }) => call('sampleUseAfterPhoto', { base64, mimeType, comment }),
   closeAsVerified: async () => {
     const res = await call('closeAsVerified');
     if (!res?.ok) throw new ApiError(res?.error || 'Could not close the work item.', { name: 'closeAsVerified' });

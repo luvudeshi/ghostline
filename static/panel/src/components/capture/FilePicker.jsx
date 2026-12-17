@@ -94,7 +94,7 @@ export function FilePicker({ ghost, mode, opacity, defectBox, defectSpace, reaso
           opacity={opacity}
           defectBox={defectBox}
           defectSpace={defectSpace}
-          rail={controls}
+          rail={viewport?.landscape ? null : controls}
           showTarget={false}
           maxHeight={viewport?.maxHeight}
           overlay={
@@ -116,7 +116,13 @@ export function FilePicker({ ghost, mode, opacity, defectBox, defectSpace, reaso
         </GhostStage>
       </div>
       <div className="gl-capture-side">
-        <AlignmentMeter score={null} hint="Ghostline measures alignment once you choose a photo. Match the ghost: same spot, same angle." live={false} />
+        {viewport?.landscape ? <div className="gl-rail gl-rail-docked">{controls}</div> : null}
+        <AlignmentMeter
+          score={null}
+          emptyText="No photo yet"
+          hint="Ghostline measures alignment once you choose a photo. Match the ghost: same spot, same angle."
+          live={false}
+        />
         <div className="gl-shutter-bar">
           {nativeCamera ? (
             <label className={`gl-btn gl-btn-primary gl-btn-touch gl-btn-shutter gl-file-btn${busy ? ' is-busy' : ''}`}>

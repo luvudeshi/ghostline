@@ -65,7 +65,7 @@ export function ConfirmStep({
           defectBox={defectBox}
           defectSpace={defectSpace}
           score={score}
-          rail={controls}
+          rail={viewport?.landscape ? null : controls}
           showTarget={false}
           maxHeight={viewport?.maxHeight}
         >
@@ -73,6 +73,7 @@ export function ConfirmStep({
         </GhostStage>
       </div>
       <div className="gl-capture-side">
+        {viewport?.landscape ? <div className="gl-rail gl-rail-docked">{controls}</div> : null}
         <AlignmentMeter score={score} hint={hint} live={false} />
         {aspectDiffers ? (
           <p className="gl-subtle">The preview is cropped to the before photo&rsquo;s framing. The whole photo is uploaded.</p>
@@ -84,18 +85,9 @@ export function ConfirmStep({
           </Banner>
         ) : null}
         {error ? (
-          <Banner
-            tone="danger"
-            title="The photo didn’t upload"
-            action={
-              onRetry ? (
-                <Button appearance="link" className="gl-btn-touch" onClick={onRetry} disabled={busy}>
-                  Try again
-                </Button>
-              ) : null
-            }
-          >
+          <Banner tone="danger" title="The photo didn’t upload">
             {error.message || String(error)}
+            {error.network ? ' Try again sends the same photo.' : ''}
           </Banner>
         ) : (
           <p className="gl-subtle gl-confirm-note">Ghostline checks this photo against the before photo and the resolution comment on the work item.</p>

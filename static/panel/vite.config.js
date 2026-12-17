@@ -12,6 +12,9 @@ export default defineConfig(({ mode }) => ({
         ? { '@forge/bridge': fileURLToPath(new URL('./src/dev/mockBridge.js', import.meta.url)) }
         : {},
   },
+  // The open sample work items' after photos come from the audit bundle (src/lib/sampleAfter.js); the dev
+  // server only serves the app's own folder unless told otherwise. `vite build` bundles them either way.
+  server: { fs: { allow: ['.', '../audit/public/sample'] } },
   build: {
     outDir: 'build',
     emptyOutDir: true,
