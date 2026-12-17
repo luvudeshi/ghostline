@@ -1,11 +1,13 @@
 import React from 'react';
 import { Glyph } from './Icons.jsx';
+import { Stamp } from './Stamp.jsx';
 import { fmtWhen, listKeys } from './ui.jsx';
 
 /*
  * The settings sheet's title block: like the ruled box in the corner of a drawing, it states the
- * regime in force at a glance (scope, review rule, pass bar, model, setup, revision). It reads the
- * draft, so it updates while you edit, and marks the cells you changed but haven't saved.
+ * regime in force at a glance (scope, review rule, pass bar, model, revision) and, in the bottom-right
+ * cell where a drawing is signed, the setup sign-off as a review stamp. It reads the draft, so it
+ * updates while you edit, and draws a revision cloud around the cells you changed but haven't saved.
  */
 export function TitleBlock({ draft, saved, data, setup, setupError = null, conn }) {
   const differs = (pick) => Boolean(saved) && JSON.stringify(pick(draft)) !== JSON.stringify(pick(saved));
@@ -62,13 +64,6 @@ export function TitleBlock({ draft, saved, data, setup, setupError = null, conn 
       changed: differs((d) => d.models.live ?? null),
     },
     {
-      id: 'setup',
-      label: 'Setup',
-      value: setup ? `${done} of ${checks.length} checks pass` : setupError ? 'Not checked' : 'Checking',
-      sub: setup ? (ready ? 'Ready to check fixes' : 'Finish the setup checklist') : setupError ? 'Setup status didn’t load' : 'Reading this site’s setup',
-      tone: setup ? (ready ? 'pass' : 'fail') : setupError ? 'idle' : 'pending',
-    },
-    {
       id: 'saved',
       label: 'Last saved',
       value: data.settings.updatedAt ? fmtWhen(data.settings.updatedAt) : 'Never',
@@ -76,10 +71,34 @@ export function TitleBlock({ draft, saved, data, setup, setupError = null, conn 
     },
   ];
 
+  // The sign-off cell: setup as a review stamp. Signed off when every automatic check passes;
+  // otherwise the dashed stamp waits, listing which checks are finished.
+  const open = checks.length - done;
+  const checkedAt = setup?.checkedAt ? fmtWhen(setup.checkedAt) : null;
+  const stamp = setup
+    ? {
+        tone: ready ? 'pass' : 'pending',
+        word: ready ? 'Signed off' : 'Not signed off',
+        reason: ready
+          ? `${done} of ${checks.length} checks pass. Ready to check fixes.`
+          : `${open} check${open === 1 ? '' : 's'} open. Finish the setup checklist.`,
+        foot: checkedAt ? `Checked ${checkedAt}` : null,
+      }
+    : setupError
+      ? { tone: 'idle', word: 'Not checked', reason: 'Setup status didn’t load.' }
+      : { tone: 'pending', word: 'Checking', reason: 'Reading this site’s setup.' };
+  const stampItems = setup
+    ? [
+        { label: 'API key', ok: items.apiKey?.ok },
+        { label: 'Workflow rule', ok: items.validator?.ok },
+        { label: 'Photos to check', ok: items.sampleData?.ok },
+      ].map((c) => ({ label: c.label, on: c.ok === true, tone: c.ok === true ? 'pass' : c.ok === false ? 'fail' : 'idle' }))
+    : null;
+
   return (
     <dl className="title-block" aria-label="Settings in force">
       {cells.map((c) => (
-        <div key={c.id} className={`title-block__cell ${c.changed ? 'is-changed' : ''}`}>
+        <div key={c.id} className={`title-block__cell title-block__cell--${c.id} ${c.changed ? 'is-changed' : ''}`}>
           <dt className="title-block__label">
             {c.label}
             {c.changed && <span className="title-block__changed">Not saved</span>}
@@ -93,6 +112,12 @@ export function TitleBlock({ draft, saved, data, setup, setupError = null, conn 
           </dd>
         </div>
       ))}
+      <div className="title-block__cell title-block__cell--signoff">
+        <dt className="gl-visually-hidden">Setup</dt>
+        <dd>
+          <Stamp tone={stamp.tone} word={stamp.word} reason={stamp.reason} items={stampItems} foot={stamp.foot} />
+        </dd>
+      </div>
     </dl>
   );
 }
