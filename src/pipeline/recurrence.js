@@ -3,15 +3,21 @@
 //
 // Stage 1 (deterministic): perceptual-hash search over the project's KVS photo index.
 // Stage 2 (confirmation): near-identical hashes (<= DHASH_REUSED) are accepted outright; looser
-// candidates (<= DHASH_RECURRENCE_CANDIDATE) are only accepted when a same-place model check
-// (supplied by the caller, see analyze.js) confirms them.
-import { STATUS, THRESHOLDS } from '../contracts.js';
+// candidates (<= DHASH_RECURRENCE_CANDIDATE) are only accepted when a Claude same-place check
+// (pairPrompt: new BEFORE vs the earlier verified AFTER) says "yes" with enough confidence.
+import { STATUS, THRESHOLDS, ANSWER } from '../contracts.js';
 import { listPhotoIndex } from '../store/kvs.js';
 import { hamming } from './hash.js';
+import { downloadAttachment } from './attachments.js';
+import { normalize, toBase64 } from './image.js';
+import { pairPrompt } from './prompts.js';
+import { callClaude, hasApiKey, resolveModel } from './claude.js';
 
 const FIXED_STATUSES = new Set([STATUS.PASS, STATUS.OVERRIDDEN_PASS]);
 /** Model confirmations are expensive; only the closest few loose candidates are checked. */
 export const MAX_MODEL_CONFIRMATIONS = 3;
+/** Minimum same-place confidence for a model-confirmed recurrence. */
+export const RECURRENCE_MIN_CONFIDENCE = 70;
 
 /**
  * @returns {Promise<{issueKey:string, attachmentId:string, distance:number}[]>} closest first,
@@ -61,11 +67,41 @@ export async function confirmRecurrences(candidates = [], confirm) {
     modelChecks++;
     try {
       const r = await confirm(c);
-      const ok = r === true || r?.confirmed === true || r?.samePlace === 'yes';
+      const ok = r === true || (r && typeof r === 'object' && ('confirmed' in r ? r.confirmed === true : r.samePlace === ANSWER.YES));
       if (ok) out.push({ issueKey: c.issueKey, distance: c.distance, attachmentId: c.attachmentId, method: 'model' });
     } catch {
       /* unconfirmed */
     }
   }
   return out;
+}
+
+/**
+ * Build a confirm() for confirmRecurrences that asks Claude whether the earlier verified AFTER
+ * photo shows the same physical asset/place as this ticket's BEFORE photo. Returns undefined when
+ * no API key is configured (only hash-level recurrences are recorded then).
+ * @param {{issue:object, baseline:object, beforeImage:{buffer:Buffer,width:number,height:number}, mode?:'live'|'audit'}} args
+ */
+export function modelSamePlaceConfirmer({ issue, baseline, beforeImage, mode = 'live' }) {
+  if (!hasApiKey() || !beforeImage?.buffer) return undefined;
+  const model = resolveModel(mode);
+  const beforeB64 = toBase64(beforeImage.buffer);
+  return async (candidate) => {
+    const earlier = await normalize(await downloadAttachment(candidate.attachmentId));
+    const out = await callClaude({
+      model,
+      ...pairPrompt({
+        beforeB64,
+        afterB64: toBase64(earlier.buffer),
+        beforeSize: { width: beforeImage.width, height: beforeImage.height },
+        afterSize: { width: earlier.width, height: earlier.height },
+        baseline,
+        summary: issue?.fields?.summary || '',
+      }),
+      effort: 'medium',
+      maxTokens: 3000,
+    });
+    const conf = Number(out?.samePlaceConfidence);
+    return { samePlace: out?.samePlace, confirmed: out?.samePlace === ANSWER.YES && Number.isFinite(conf) && conf >= RECURRENCE_MIN_CONFIDENCE };
+  };
 }

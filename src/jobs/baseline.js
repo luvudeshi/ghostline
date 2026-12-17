@@ -7,8 +7,8 @@ import { listImageAttachments, classifyPhotos, downloadAttachment } from '../pip
 import { normalize } from '../pipeline/image.js';
 import { dhash } from '../pipeline/hash.js';
 import { readExif } from '../pipeline/exif.js';
-import * as analyze from '../pipeline/analyze.js';
-import { findRecurrenceCandidates, confirmRecurrences } from '../pipeline/recurrence.js';
+import { analyzeBaseline } from '../pipeline/analyze.js';
+import { findRecurrenceCandidates, confirmRecurrences, modelSamePlaceConfirmer } from '../pipeline/recurrence.js';
 import { indexPhoto, setJob, projectOf } from '../store/kvs.js';
 
 /** Statuses a (re-)baseline may move back to BASELINED; later statuses are kept. */
@@ -78,27 +78,15 @@ function classify(issue, preferredAfterId) {
   });
 }
 
-/** Read an optional export without tripping strict module mocks. */
-function optionalExport(mod, name) {
-  try {
-    return typeof mod[name] === 'function' ? mod[name] : null;
-  } catch {
-    return null;
-  }
-}
-
 /**
  * Look for earlier issues whose verified AFTER photo matches this BEFORE photo.
- * Loose hash matches are confirmed with analyze.confirmSamePlace when that helper exists.
+ * Loose hash matches are confirmed with a Claude same-place check (when an API key is set).
  */
-export async function detectRecurrences({ issue, issueKey, beforeRef, beforeImage, baseline }) {
+export async function detectRecurrences({ issue, issueKey, beforeRef, beforeImage, baseline, mode = 'live' }) {
   const projectKey = issue?.fields?.project?.key || projectOf(issueKey);
   const candidates = await findRecurrenceCandidates({ projectKey, beforeHash: beforeRef.dhash, excludeIssueKey: issueKey });
   if (!candidates.length) return [];
-  const helper = optionalExport(analyze, 'confirmSamePlace');
-  const confirm = helper
-    ? (c) => helper({ issue, baseline, beforeImage, beforeRef, otherIssueKey: c.issueKey, otherAttachmentId: c.attachmentId })
-    : undefined;
+  const confirm = modelSamePlaceConfirmer({ issue, baseline, beforeImage, mode });
   const confirmed = await confirmRecurrences(candidates, confirm);
   return confirmed.map(({ issueKey: k, distance }) => ({ issueKey: k, distance }));
 }
@@ -148,7 +136,7 @@ export async function runBaseline({ issueKey, issue: givenIssue, force = false, 
 
     let baseline;
     try {
-      baseline = await analyze.analyzeBaseline({ issue, beforeMeta: before, beforeRef, beforeImage });
+      baseline = await analyzeBaseline({ issue, beforeMeta: before, beforeRef, beforeImage });
     } catch (e) {
       baseline = fallbackBaseline(issue, beforeRef, errMsg(e));
     }
@@ -161,7 +149,7 @@ export async function runBaseline({ issueKey, issue: givenIssue, force = false, 
 
     let recurrenceOf = [];
     try {
-      recurrenceOf = await detectRecurrences({ issue, issueKey, beforeRef: baseline.before, beforeImage, baseline });
+      recurrenceOf = await detectRecurrences({ issue, issueKey, beforeRef: baseline.before, beforeImage, baseline, mode });
     } catch (e) {
       console.warn(`[ghostline] recurrence check failed for ${issueKey}: ${errMsg(e)}`);
     }
