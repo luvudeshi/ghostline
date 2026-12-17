@@ -119,4 +119,16 @@ describe('runForensics', () => {
       FLAGS.AFTER_IDENTICAL_TO_BEFORE.code,
     ]);
   });
+
+  it('flags a panel capture that was not lined up with the ghost (soft) and ignores absent scores', () => {
+    const low = runForensics({ before, after: goodAfter, issueCreated, alignmentScore: 0.2, captureSource: 'camera' });
+    expect(codes(low)).toEqual([FLAGS.LOW_ALIGNMENT.code]);
+    expect(low[0].hard).toBe(false);
+    expect(low[0].detail).toMatch(/20%.*35%/);
+    expect(runForensics({ before, after: goodAfter, issueCreated, alignmentScore: 0.5 })).toEqual([]);
+    expect(runForensics({ before, after: goodAfter, issueCreated, alignmentScore: null })).toEqual([]);
+    expect(runForensics({ before, after: goodAfter, issueCreated, alignmentScore: 0.5, thresholds: { MIN_ALIGNMENT_SCORE: 0.6 } })[0].code).toBe(
+      FLAGS.LOW_ALIGNMENT.code,
+    );
+  });
 });

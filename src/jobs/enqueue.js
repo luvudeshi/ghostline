@@ -53,13 +53,18 @@ export async function enqueueBaseline(issueKey) {
 /**
  * Queue a verification of the issue's AFTER photo.
  * @param {string} issueKey
- * @param {{afterAttachmentId?:string, mode?:'live'|'audit', auditRunId?:string}} [opts]
+ * @param {{afterAttachmentId?:string, mode?:'live'|'audit', auditRunId?:string,
+ *          alignmentScore?:number, captureSource?:'camera'|'file'}} [opts]
+ *        `alignmentScore` / `captureSource` describe a panel capture (ghost-overlay match 0..1).
  */
 export async function enqueueVerify(issueKey, opts = {}) {
   if (!issueKey) throw new Error('enqueueVerify requires issueKey');
   const body = { issueKey, mode: opts.mode === 'audit' ? 'audit' : 'live' };
   if (opts.afterAttachmentId) body.afterAttachmentId = String(opts.afterAttachmentId);
   if (opts.auditRunId) body.auditRunId = String(opts.auditRunId);
+  const score = opts.alignmentScore == null ? NaN : Number(opts.alignmentScore);
+  if (Number.isFinite(score)) body.alignmentScore = Math.max(0, Math.min(1, score));
+  if (opts.captureSource === 'camera' || opts.captureSource === 'file') body.captureSource = opts.captureSource;
   return pushTracked(QUEUES.VERIFY, 'verify', body, issueKey);
 }
 

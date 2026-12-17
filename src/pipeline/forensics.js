@@ -8,6 +8,13 @@ import { distanceMeters } from './exif.js';
 
 const HOUR_MS = 60 * 60 * 1000;
 
+/**
+ * Ghost-overlay alignment score (0..1, normalized cross-correlation computed in the panel) below
+ * which the after photo is treated as not lined up with the before photo. Matches the panel's
+ * POOR_ALIGNMENT warning level (static/panel/src/lib/vision.js).
+ */
+export const MIN_ALIGNMENT_SCORE = 0.35;
+
 const time = (iso) => {
   if (!iso) return NaN;
   const t = Date.parse(iso);
@@ -29,11 +36,22 @@ const isHash = (h) => typeof h === 'string' && /^[0-9a-f]{16}$/i.test(h);
 /**
  * @param {{before: import('../contracts.js').PhotoRef|null, after: import('../contracts.js').PhotoRef,
  *          issueCreated: string, otherPhotos?: {issueKey:string, attachmentId:string, dhash:string}[],
- *          thresholds?: Partial<typeof THRESHOLDS>}} input
+ *          thresholds?: Partial<typeof THRESHOLDS> & {MIN_ALIGNMENT_SCORE?: number},
+ *          alignmentScore?: number|null, captureSource?: 'camera'|'file'|null}} input
+ *        `alignmentScore` is the panel's ghost-overlay match for this after photo (absent for photos
+ *        attached outside the panel, in which case no alignment check is made).
  * @returns {{code:string, hard:boolean, detail:string}[]}
  */
-export function runForensics({ before = null, after, issueCreated, otherPhotos = [], thresholds = {} } = {}) {
-  const T = { ...THRESHOLDS, ...thresholds };
+export function runForensics({
+  before = null,
+  after,
+  issueCreated,
+  otherPhotos = [],
+  thresholds = {},
+  alignmentScore = null,
+  captureSource = null,
+} = {}) {
+  const T = { ...THRESHOLDS, MIN_ALIGNMENT_SCORE, ...thresholds };
   const flags = [];
   if (!after) return flags;
 
@@ -107,6 +125,18 @@ export function runForensics({ before = null, after, issueCreated, otherPhotos =
   if (!after.capturedAt && !after.gps) {
     flags.push(
       flag(FLAGS.NO_EXIF, 'The after photo has no capture time or location metadata (screenshot, edited, or stripped by the uploader).'),
+    );
+  }
+
+  // 6. Panel capture that was not lined up with the ghost of the before photo.
+  const score = alignmentScore == null || alignmentScore === '' ? NaN : Number(alignmentScore);
+  if (Number.isFinite(score) && score < T.MIN_ALIGNMENT_SCORE) {
+    const how = captureSource === 'file' ? 'The picked photo' : 'The live capture';
+    flags.push(
+      flag(
+        FLAGS.LOW_ALIGNMENT,
+        `${how} matched the ghost of the before photo at ${Math.round(score * 100)}% (minimum ${Math.round(T.MIN_ALIGNMENT_SCORE * 100)}%), so it may show a different view of the asset.`,
+      ),
     );
   }
 

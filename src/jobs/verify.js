@@ -109,6 +109,23 @@ export function uncertainVerdict({ reason, after = null, resolutionComment = nul
   };
 }
 
+/**
+ * Panel capture details for the chosen after photo: the queue event wins, else the `capture`
+ * record the panel stored on the issue property when it uploaded that photo (survives re-runs).
+ */
+export function captureInfoFor(afterId, event = {}, state = null) {
+  const fromEvent = Number(event.alignmentScore);
+  if (event.alignmentScore != null && Number.isFinite(fromEvent)) {
+    return { alignmentScore: fromEvent, captureSource: event.captureSource ?? null };
+  }
+  const c = state?.capture;
+  if (c && afterId != null && String(c.attachmentId) === String(afterId)) {
+    const s = Number(c.alignmentScore);
+    return { alignmentScore: c.alignmentScore != null && Number.isFinite(s) ? s : null, captureSource: c.source ?? null };
+  }
+  return { alignmentScore: null, captureSource: null };
+}
+
 function classifyAfter(issue, preferredAfterId) {
   return classifyPhotos({
     attachments: listImageAttachments(issue),
@@ -120,11 +137,12 @@ function classifyAfter(issue, preferredAfterId) {
 
 /**
  * Verify the AFTER photo of an issue.
- * @param {{issueKey:string, afterAttachmentId?:string, mode?:'live'|'audit', auditRunId?:string}} args
+ * @param {{issueKey:string, afterAttachmentId?:string, mode?:'live'|'audit', auditRunId?:string,
+ *          alignmentScore?:number, captureSource?:'camera'|'file'}} args
  * @returns {Promise<{ok:boolean, issueKey:string, mode:string, state?:object, verdict?:object, baseline?:object,
  *   recurrenceOf?:object[], effects?:object, skipped?:string, error?:string}>}
  */
-export async function runVerify({ issueKey, afterAttachmentId, mode = 'live', auditRunId } = {}) {
+export async function runVerify({ issueKey, afterAttachmentId, mode = 'live', auditRunId, alignmentScore, captureSource } = {}) {
   mode = mode === 'audit' ? 'audit' : 'live';
   if (!issueKey) return { ok: false, issueKey, mode, error: 'issueKey is required' };
   const job = (state, error) => setJob(issueKey, { kind: 'verify', state, ...(error ? { error } : {}) }).catch(() => {});
@@ -170,6 +188,9 @@ export async function runVerify({ issueKey, afterAttachmentId, mode = 'live', au
     }
 
     // 3. Deterministic inputs.
+    const capture = afterAttachmentId != null && String(after.id) !== String(afterAttachmentId)
+      ? { alignmentScore: null, captureSource: null }
+      : captureInfoFor(after.id, { alignmentScore, captureSource }, state);
     const builtAfter = await buildPhotoRef(after);
     afterRef = builtAfter.ref;
     const beforeMeta = {
@@ -203,6 +224,8 @@ export async function runVerify({ issueKey, afterAttachmentId, mode = 'live', au
       beforeRef: baseline.before,
       afterRef,
       afterImage: builtAfter.image,
+      alignmentScore: capture.alignmentScore,
+      captureSource: capture.captureSource,
     });
     if (!verdict || typeof verdict !== 'object' || !verdict.verdict) throw new Error('Verification returned no verdict');
     verdict = {
@@ -256,6 +279,6 @@ export async function runVerify({ issueKey, afterAttachmentId, mode = 'live', au
 
 /** Queue consumer. Never throws (a retry would repeat paid model calls); failures are in the job record. */
 export const verifyJob = async (event) => {
-  const { issueKey, afterAttachmentId, mode, auditRunId } = payloadOf(event);
-  return runVerify({ issueKey, afterAttachmentId, mode, auditRunId });
+  const { issueKey, afterAttachmentId, mode, auditRunId, alignmentScore, captureSource } = payloadOf(event);
+  return runVerify({ issueKey, afterAttachmentId, mode, auditRunId, alignmentScore, captureSource });
 };

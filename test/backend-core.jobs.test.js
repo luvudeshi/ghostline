@@ -59,7 +59,7 @@ import { indexPhoto, setJob } from '../src/store/kvs.js';
 import { calibration } from '../src/store/sql.js';
 import { applyVerdictEffects } from '../src/jobs/effects.js';
 import { runBaseline, baselineJob, buildPhotoRef, mergePhotoRef } from '../src/jobs/baseline.js';
-import { runVerify, verifyJob, pickResolutionComment, adfToText, loadCalibration, modelFor } from '../src/jobs/verify.js';
+import { runVerify, verifyJob, pickResolutionComment, adfToText, loadCalibration, modelFor, captureInfoFor } from '../src/jobs/verify.js';
 
 const REPORTER = 'acc-reporter';
 const TECH = 'acc-tech';
@@ -171,7 +171,7 @@ describe('runBaseline', () => {
     getIssue.mockResolvedValue(mkIssue());
     const r = await baselineJob({ body: { issueKey: 'FAC-1' } });
     expect(r.ok).toBe(true);
-    expect(analyzeBaseline).toHaveBeenCalledWith(expect.objectContaining({ beforeMeta: expect.objectContaining({ id: '100' }), beforeRef: expect.objectContaining({ dhash: '0000000000000000' }) }));
+    expect(analyzeBaseline).toHaveBeenCalledWith(expect.objectContaining({ beforeMeta: expect.objectContaining({ id: '100' }), beforeRef: expect.objectContaining({ dhash: '0000000000000000' }), model: 'claude-opus-5-5' }));
     expect(indexPhoto).toHaveBeenCalledWith(expect.objectContaining({ projectKey: 'FAC', issueKey: 'FAC-1', attachmentId: '100', role: 'before', dhash: '0000000000000000', status: 'baselined' }));
     const st = db.state.get('FAC-1');
     expect(st.status).toBe('baselined');
@@ -304,6 +304,27 @@ describe('runVerify', () => {
     db.state.set('FAC-1', { status: 'baselined', baseline: baselineResult });
     await runVerify({ issueKey: 'FAC-1', afterAttachmentId: '300' });
     expect(verifyFix.mock.calls[0][0].afterMeta.id).toBe('300');
+  });
+
+  it('passes the panel alignment score from the queue event to verifyFix', async () => {
+    getIssue.mockResolvedValue(mkIssue());
+    db.state.set('FAC-1', { status: 'baselined', baseline: baselineResult });
+    await verifyJob({ body: { issueKey: 'FAC-1', afterAttachmentId: '200', mode: 'live', alignmentScore: 0.2, captureSource: 'camera' } });
+    expect(verifyFix.mock.calls[0][0]).toEqual(expect.objectContaining({ alignmentScore: 0.2, captureSource: 'camera' }));
+  });
+
+  it('re-runs fall back to the capture record stored by the panel for the same photo', async () => {
+    getIssue.mockResolvedValue(mkIssue());
+    db.state.set('FAC-1', { status: 'pass', baseline: baselineResult, capture: { attachmentId: '200', alignmentScore: 0.3, source: 'file' } });
+    await runVerify({ issueKey: 'FAC-1' });
+    expect(verifyFix.mock.calls[0][0]).toEqual(expect.objectContaining({ alignmentScore: 0.3, captureSource: 'file' }));
+  });
+
+  it('captureInfoFor ignores a capture record for a different photo', () => {
+    const state = { capture: { attachmentId: '9', alignmentScore: 0.1, source: 'camera' } };
+    expect(captureInfoFor('200', {}, state)).toEqual({ alignmentScore: null, captureSource: null });
+    expect(captureInfoFor('9', {}, state)).toEqual({ alignmentScore: 0.1, captureSource: 'camera' });
+    expect(captureInfoFor('9', { alignmentScore: 0.7, captureSource: 'file' }, state)).toEqual({ alignmentScore: 0.7, captureSource: 'file' });
   });
 
   it('no after photo -> job error, status untouched', async () => {

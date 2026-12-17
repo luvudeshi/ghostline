@@ -78,6 +78,15 @@ describe('panel resolver', () => {
     expect(res.photos.after.id).toBe('2');
     expect(res.job.state).toBe('done');
     expect(typeof res.hasApiKey).toBe('boolean');
+    expect(res.issueStatusCategory).toBeNull();
+  });
+
+  it('getState reports the issue status category so the panel can hide close-as-verified on Done items', async () => {
+    const issue = issueWith([att('1', 'leak.jpg', '2026-12-01T10:01:00Z')]);
+    issue.fields.status = { name: 'Done', statusCategory: { key: 'done' } };
+    m.jira.getIssue.mockResolvedValue(issue);
+    const res = await call('getState');
+    expect(res.issueStatusCategory).toBe('done');
   });
 
   it('getState without issue context returns an error object, never throws', async () => {
@@ -127,15 +136,23 @@ describe('panel resolver', () => {
   it('uploadAfterPhoto validates, uploads as ghostline-after-<ts>, sets verifying and enqueues verify', async () => {
     m.att.uploadAttachment.mockResolvedValue({ id: '99', filename: 'ghostline-after-1.jpg' });
     const b64 = Buffer.from('fake-jpeg-bytes').toString('base64');
-    const res = await call('uploadAfterPhoto', { base64: `data:image/jpeg;base64,${b64}`, mimeType: 'image/jpeg', alignmentScore: 0.83 });
+    const res = await call('uploadAfterPhoto', { base64: `data:image/jpeg;base64,${b64}`, mimeType: 'image/jpeg', alignmentScore: 0.83, source: 'camera' });
     expect(res).toEqual({ attachmentId: '99', queued: true });
     const [key, filename, buf, mime] = m.att.uploadAttachment.mock.calls[0];
     expect(key).toBe('FAC-7');
     expect(filename).toMatch(/^ghostline-after-\d+\.jpg$/);
     expect(buf.toString()).toBe('fake-jpeg-bytes');
     expect(mime).toBe('image/jpeg');
-    expect(m.jira.setState).toHaveBeenCalledWith('FAC-7', { status: 'verifying' });
-    expect(m.enqueue.enqueueVerify).toHaveBeenCalledWith('FAC-7', { mode: 'live', afterAttachmentId: '99', alignmentScore: 0.83 });
+    expect(m.jira.setState).toHaveBeenCalledWith('FAC-7', {
+      status: 'verifying',
+      capture: { attachmentId: '99', alignmentScore: 0.83, source: 'camera', at: expect.any(String) },
+    });
+    expect(m.enqueue.enqueueVerify).toHaveBeenCalledWith('FAC-7', {
+      mode: 'live',
+      afterAttachmentId: '99',
+      alignmentScore: 0.83,
+      captureSource: 'camera',
+    });
   });
 
   it('uploadAfterPhoto rejects non-images, oversized and malformed payloads', async () => {

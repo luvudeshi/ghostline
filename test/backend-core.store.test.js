@@ -270,6 +270,13 @@ describe('enqueue', () => {
     expect((await getJob('FAC-1')).state).toBe('queued');
   });
 
+  it('verify forwards the panel alignment score and capture source (clamped, validated)', async () => {
+    await enqueueVerify('FAC-3', { afterAttachmentId: '7', alignmentScore: 1.4, captureSource: 'camera' });
+    await enqueueVerify('FAC-4', { alignmentScore: 'nope', captureSource: 'screenshot' });
+    expect(pushed.at(-2).events.body).toEqual({ issueKey: 'FAC-3', mode: 'live', afterAttachmentId: '7', alignmentScore: 1, captureSource: 'camera' });
+    expect(pushed.at(-1).events.body).toEqual({ issueKey: 'FAC-4', mode: 'live' });
+  });
+
   it('falls back to a plain push if concurrency is rejected', async () => {
     const calls = [];
     pushImpl.fn = (q, ev) => {

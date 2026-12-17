@@ -244,6 +244,8 @@ function unreadableVerdict({ afterRef, which, err, resolutionComment, model }) {
  * @param {string} [args.model]
  * @param {object} [args.beforeRef]  optional precomputed PhotoRef (+ beforeImage) to skip a download
  * @param {object} [args.afterRef]   optional precomputed PhotoRef (+ afterImage)
+ * @param {number|null} [args.alignmentScore]  panel ghost-overlay match (0..1) for this after photo
+ * @param {'camera'|'file'|null} [args.captureSource]  how the panel captured it
  * @returns {Promise<import('../contracts.js').Verdict>}
  */
 export async function verifyFix({
@@ -259,6 +261,8 @@ export async function verifyFix({
   beforeImage = null,
   afterRef = null,
   afterImage = null,
+  alignmentScore = null,
+  captureSource = null,
 } = {}) {
   const modelName = model || resolveModel('live');
   const threshold = Number.isFinite(Number(calibration?.threshold)) ? Number(calibration.threshold) : THRESHOLDS.PASS_MIN_CONFIDENCE;
@@ -283,7 +287,8 @@ export async function verifyFix({
   // 2. Deterministic forensics first: they cannot hallucinate.
   let flags = [];
   try {
-    flags = runForensics({ before: before.ref, after: after.ref, issueCreated, otherPhotos: otherPhotos || [] }) || [];
+    flags =
+      runForensics({ before: before.ref, after: after.ref, issueCreated, otherPhotos: otherPhotos || [], alignmentScore, captureSource }) || [];
   } catch (err) {
     console.error('[ghostline] forensics failed', err);
     flags = [];

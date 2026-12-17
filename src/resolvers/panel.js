@@ -130,8 +130,8 @@ function extensionFor(mimeType) {
   return 'jpg';
 }
 
-export async function queueVerify(issueKey, opts) {
-  await setState(issueKey, { status: STATUS.VERIFYING });
+export async function queueVerify(issueKey, opts, statePatch = {}) {
+  await setState(issueKey, { ...statePatch, status: STATUS.VERIFYING });
   // enqueueVerify records the KVS job as 'queued' before pushing.
   await enqueueVerify(issueKey, { mode: 'live', ...opts });
 }
@@ -151,6 +151,7 @@ export async function handleGetState(req) {
     photos,
     job: job ?? null,
     hasApiKey: Boolean(process.env.ANTHROPIC_API_KEY),
+    issueStatusCategory: issue.fields?.status?.statusCategory?.key ?? null,
   };
 }
 
@@ -172,7 +173,7 @@ export async function handleRequestBaseline(req) {
 
 export async function handleUploadAfterPhoto(req) {
   const issueKey = issueKeyFromContext(req);
-  const { base64, mimeType, alignmentScore } = req.payload ?? {};
+  const { base64, mimeType, alignmentScore, source } = req.payload ?? {};
   const buffer = decodeUpload(base64, mimeType);
   if (!(await userHasPermissions({ issueKey }, ['CREATE_ATTACHMENTS']))) {
     throw new UserError('You do not have permission to add attachments to this work item.');
@@ -180,11 +181,20 @@ export async function handleUploadAfterPhoto(req) {
   const filename = `ghostline-after-${Date.now()}.${extensionFor(mimeType)}`;
   const meta = await uploadAttachment(issueKey, filename, buffer, mimeType.toLowerCase());
   if (!meta?.id) throw new UserError('Jira did not accept the photo upload.');
-  const score = Number(alignmentScore);
-  await queueVerify(issueKey, {
-    afterAttachmentId: String(meta.id),
-    ...(Number.isFinite(score) ? { alignmentScore: Math.max(0, Math.min(1, score)) } : {}),
-  });
+  const score = alignmentScore == null || alignmentScore === '' ? NaN : Number(alignmentScore);
+  const clamped = Number.isFinite(score) ? Math.max(0, Math.min(1, score)) : null;
+  const captureSource = source === 'camera' || source === 'file' ? source : null;
+  // The capture record lets a later re-run (or an audit) still apply the LOW_ALIGNMENT check.
+  const capture = { attachmentId: String(meta.id), alignmentScore: clamped, source: captureSource, at: new Date().toISOString() };
+  await queueVerify(
+    issueKey,
+    {
+      afterAttachmentId: String(meta.id),
+      ...(clamped != null ? { alignmentScore: clamped } : {}),
+      ...(captureSource ? { captureSource } : {}),
+    },
+    { capture },
+  );
   return { attachmentId: String(meta.id), queued: true };
 }
 
