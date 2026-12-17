@@ -32,6 +32,12 @@ const time = (iso) => {
 
 const flag = (def, detail) => ({ code: def.code, hard: def.hard, detail });
 
+/**
+ * Soft companion of FLAGS.AFTER_REUSED_FROM_OTHER_ISSUE: the after photo is close to, but not
+ * near-identical with, a photo on another work item (DHASH_IDENTICAL < distance <= DHASH_REUSED).
+ */
+export const AFTER_SIMILAR_TO_OTHER_ISSUE = { code: 'after_similar_to_other_issue', hard: false };
+
 function fmtDuration(ms) {
   const mins = Math.round(Math.abs(ms) / 60000);
   if (mins < 120) return `${mins} min`;
@@ -92,13 +98,26 @@ export function runForensics({
     if (matches.length) {
       const keys = [...new Set(matches.map((m) => m.issueKey))];
       const best = matches[0];
-      flags.push(
-        flag(
-          FLAGS.AFTER_REUSED_FROM_OTHER_ISSUE,
-          `The after photo matches a photo already attached to ${best.issueKey} (attachment ${best.attachmentId}, hash distance ${best.distance}/64)` +
-            (keys.length > 1 ? `; also similar to ${keys.slice(1, 6).join(', ')}.` : '.'),
-        ),
-      );
+      const also = keys.length > 1 ? `; also similar to ${keys.slice(1, 6).join(', ')}` : '';
+      // Only a near-identical match is proof of a recycled photo. Two genuine photos of the same asset
+      // for different tickets (re-shot from the same viewpoint, which the ghost overlay encourages) can
+      // land a few bits apart on the coarse 64-bit hash: that is a warning for the model and the
+      // reviewer, never an automatic FAIL.
+      if (best.distance <= Math.min(T.DHASH_IDENTICAL, T.DHASH_REUSED)) {
+        flags.push(
+          flag(
+            FLAGS.AFTER_REUSED_FROM_OTHER_ISSUE,
+            `The after photo matches a photo already attached to ${best.issueKey} (attachment ${best.attachmentId}, hash distance ${best.distance}/64)${also}.`,
+          ),
+        );
+      } else {
+        flags.push(
+          flag(
+            AFTER_SIMILAR_TO_OTHER_ISSUE,
+            `The after photo closely resembles a photo on ${best.issueKey} (attachment ${best.attachmentId}, hash distance ${best.distance}/64)${also}. It may be the same asset photographed again for another ticket, or a recycled photo.`,
+          ),
+        );
+      }
     }
   }
 

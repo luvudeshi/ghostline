@@ -27,6 +27,10 @@ export const FLAG_COPY = {
     label: 'Reused photo',
     explain: 'The "after" photo matches a photo already attached to another work item.',
   },
+  after_similar_to_other_issue: {
+    label: 'Similar photo',
+    explain: 'The "after" photo closely resembles a photo on another work item (same asset re-shot, or a recycled photo).',
+  },
   [FLAGS.AFTER_CAPTURED_BEFORE_TICKET.code]: {
     label: 'Taken before ticket',
     explain: 'Camera metadata says the "after" photo was taken before the ticket was opened.',

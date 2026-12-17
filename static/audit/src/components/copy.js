@@ -39,6 +39,10 @@ const FLAG_WORDS = {
     label: 'Reused photo',
     sentence: 'The after photo is already attached to another work item.',
   },
+  after_similar_to_other_issue: {
+    label: 'Similar photo',
+    sentence: 'The after photo closely resembles a photo on another work item. It may be the same thing photographed again, or a recycled photo.',
+  },
   after_captured_before_ticket: {
     label: 'Taken before the report',
     sentence: 'The after photo was taken before this work item was reported.',

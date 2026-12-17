@@ -42,6 +42,14 @@ describe('runForensics', () => {
     expect(runForensics({ before, after: { ...goodAfter, dhash: flip(BEFORE_HASH, 5) }, issueCreated })).toEqual([]);
   });
 
+  it('a close but not near-identical match is a soft warning, never an automatic FAIL', () => {
+    const otherPhotos = [{ issueKey: 'FAC-9', attachmentId: '900', dhash: flip(FAR_HASH, 7) }];
+    const flags = runForensics({ before, after: goodAfter, issueCreated, otherPhotos });
+    expect(codes(flags)).toEqual(['after_similar_to_other_issue']);
+    expect(flags[0].hard).toBe(false);
+    expect(flags[0].detail).toMatch(/FAC-9.*distance 7\/64/);
+  });
+
   it('flags reuse from another issue with the closest issue key in the detail', () => {
     const otherPhotos = [
       { issueKey: 'FAC-9', attachmentId: '900', dhash: flip(FAR_HASH, 8) },

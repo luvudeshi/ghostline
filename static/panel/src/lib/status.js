@@ -50,6 +50,10 @@ export const FLAG_TEXT = {
     label: 'Photo reused',
     help: 'This after photo already appears on another work item.',
   },
+  after_similar_to_other_issue: {
+    label: 'Looks like another ticket’s photo',
+    help: 'This after photo closely resembles a photo on another work item. A reviewer should check it is a new photo.',
+  },
   after_captured_before_ticket: {
     label: 'Taken before the report',
     help: 'The camera time is earlier than when the problem was reported.',

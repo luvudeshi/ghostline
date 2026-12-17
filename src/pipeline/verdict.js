@@ -24,6 +24,7 @@ export const MAX_SOFT_FLAGS_FOR_PASS = 1;
 const FLAG_TEXT = {
   after_identical_to_before: 'The after photo is the same image as the before photo',
   after_reused_from_other_issue: 'The after photo was reused from another work item',
+  after_similar_to_other_issue: 'The after photo closely resembles a photo on another work item',
   after_captured_before_ticket: 'The after photo was taken before this work item was created',
   after_captured_before_before: 'The after photo was taken before the before photo',
   gps_mismatch: 'The after photo was taken far from where the before photo was taken',
