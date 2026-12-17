@@ -697,7 +697,7 @@ export function buildManifest(cases, { source = 'placeholder', files = {} } = {}
 export const PHOTO_HASH_RULES = Object.freeze({
   afterVsOtherCase: 12, // > this: an after photo never looks reused from an unrelated ticket
   beforeVsOtherCase: 18, // > this: unrelated tickets are never recurrence candidates
-  beforeVsAfter: 9, // >= ... for rendered afters: never "identical to before"
+  beforeVsAfter: 10, // >= this for rendered afters: never "identical to before" (DHASH_IDENTICAL 4), with margin
   recurrenceBeforeVsSourceAfter: 18, // <= this: the came-back ticket is found as a candidate
 });
 

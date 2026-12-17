@@ -52,7 +52,7 @@ vi.mock('../src/resolvers/panel.js', async (importOriginal) => ({ ...(await impo
 
 const sd = await import('../src/resolvers/sampleData.js');
 const plan = await import('../static/audit/src/lib/samplePlan.js');
-const { planPhotos, buildManifest } = await import('../tools/make-sample-placeholders.mjs');
+const { planPhotos, buildManifest, neighbourTag } = await import('../tools/make-sample-placeholders.mjs');
 const { SAMPLE_CASES } = await import('../tools/sample-cases.mjs');
 const { toSampleCases, caseIdFor } = await import('../tools/import-photos-to-sample.mjs');
 
@@ -520,6 +520,56 @@ describe('bundled sample set (static/audit/public/sample)', () => {
       else if (c.scenario === 'identical') expect(after.equals(readFileSync(file(c.before))), c.id).toBe(true);
       else expect(after.equals(readFileSync(file(c.before))), c.id).toBe(false);
     }
+  });
+
+  it('photo hashes keep unrelated tickets apart (no false "reused" / "came back" / "identical")', async () => {
+    const { dhash, hamming } = await import('../src/pipeline/hash.js');
+    const H = new Map();
+    for (const c of manifest.cases) {
+      H.set(`${c.id}/before`, await dhash(readFileSync(file(c.before))));
+      if (c.after) H.set(`${c.id}/after`, await dhash(readFileSync(file(c.after))));
+    }
+    const byId = new Map(manifest.cases.map((c) => [c.id, c]));
+    const related = (a, b) => a.meta.recurrenceOf === b.id || b.meta.recurrenceOf === a.id;
+    const reusePair = (a, b) => a.meta.reuseAfterFrom === b.id || b.meta.reuseAfterFrom === a.id;
+    const problems = [];
+    for (const [ka, ha] of H) {
+      const [ida, wa] = ka.split('/');
+      for (const [kb, hb] of H) {
+        const [idb, wb] = kb.split('/');
+        if (ida >= idb) continue;
+        const a = byId.get(ida);
+        const b = byId.get(idb);
+        const d = hamming(ha, hb);
+        if (wa === 'before' && wb === 'before' && !related(a, b) && d <= 18) problems.push(`${ka}~${kb}=${d} (unrelated befores)`);
+        if (wa === 'after' || wb === 'after') {
+          // A reused after is the source's after: it matches the source's photos by design.
+          const intendedReuse = reusePair(a, b);
+          // The came-back ticket's before photo is meant to match the earlier ticket's repair photo.
+          const recurrenceBefore = related(a, b) && wa !== wb && (byId.get(wa === 'before' ? ida : idb).meta.recurrenceOf);
+          if (!intendedReuse && !recurrenceBefore && d <= 12) problems.push(`${ka}~${kb}=${d} (after vs other ticket)`);
+        }
+      }
+    }
+    for (const c of manifest.cases) {
+      if (!c.after) continue;
+      const d = hamming(H.get(`${c.id}/before`), H.get(`${c.id}/after`));
+      if (['pass', 'fail', 'wrong-place', 'recurrence', 'uncertain'].includes(c.scenario) && d <= 8) problems.push(`${c.id} before~after=${d}`);
+      if (c.meta.recurrenceOf) {
+        const d2 = hamming(H.get(`${c.id}/before`), H.get(`${c.meta.recurrenceOf}/after`));
+        if (d2 > 18) problems.push(`${c.id} before vs ${c.meta.recurrenceOf}/after=${d2} (recurrence not a candidate)`);
+      }
+    }
+    expect(problems).toEqual([]);
+  }, 60000);
+
+  it('wrong-place after photos show a different asset plate', () => {
+    for (const p of planPhotos(SAMPLE_CASES)) {
+      const c = SAMPLE_CASES.find((x) => x.id === p.id);
+      if (c.scenario === 'wrong-place') expect(p.after.render.tag, c.id).not.toBe(p.before.tag);
+    }
+    expect(neighbourTag('FLR-2-208')).toBe('FLR-2-212');
+    expect(neighbourTag('AHU-2-CND')).toBe('AHU-6-CND');
   });
 
   it('placeholder plan covers every scenario and references known cases', () => {
