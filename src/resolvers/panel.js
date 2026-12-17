@@ -23,7 +23,7 @@ export const MAX_DATA_URL_CHARS = 4.5 * 1024 * 1024;
 /** A queued/running job younger than this is treated as in flight (prevents double-enqueue). */
 export const JOB_IN_FLIGHT_MS = 10 * 60 * 1000;
 
-const PHOTO_FIELDS = ['summary', 'reporter', 'created', 'attachment', 'project', 'status'];
+const PHOTO_FIELDS = ['summary', 'reporter', 'created', 'attachment', 'project', 'status', 'labels'];
 const ATTACHMENT_ID_RE = /^\d{1,20}$/;
 const ISSUE_KEY_RE = /^[A-Za-z][A-Za-z0-9_]*-\d+$/;
 
@@ -102,6 +102,18 @@ export function photosForIssue(issue, preferredAfterId) {
     issueCreated: issue.fields?.created ?? null,
     preferredAfterId: preferredAfterId || undefined,
   });
+}
+
+/**
+ * The open ("live") sample case on a work item from "Load sample data" (e.g. 'live-02'), else null. Only a
+ * hint for the panel (labels are user-editable): sampleUseAfterPhoto (src/resolvers/panelSample.js) re-checks
+ * the installer's own record. Same labels as sampleData.js SAMPLE_LABEL / caseIdFromLabels, which imports this file.
+ */
+export function liveSampleCaseOf(labels) {
+  const list = Array.isArray(labels) ? labels : [];
+  if (!list.includes('ghostline-sample')) return null;
+  const hit = list.find((l) => typeof l === 'string' && /^ghostline-sample-live-\d{1,3}$/.test(l));
+  return hit ? hit.slice('ghostline-sample-'.length) : null;
 }
 
 export function jobInFlight(job, now = Date.now()) {
@@ -183,6 +195,7 @@ export async function handleGetState(req) {
     job: job ?? null,
     hasApiKey: Boolean(process.env.ANTHROPIC_API_KEY),
     issueStatusCategory: issue.fields?.status?.statusCategory?.key ?? null,
+    sampleCase: liveSampleCaseOf(issue.fields?.labels),
   };
 }
 
@@ -327,5 +340,13 @@ resolver.define('requestBaseline', safe('requestBaseline', handleRequestBaseline
 resolver.define('uploadAfterPhoto', safe('uploadAfterPhoto', handleUploadAfterPhoto));
 resolver.define('requestVerify', safe('requestVerify', handleRequestVerify));
 resolver.define('closeAsVerified', safe('closeAsVerified', handleCloseAsVerified));
+
+/**
+ * Adds a resolver to this panel from a module this file can't import because it imports this file
+ * (src/resolvers/panelSample.js, registered from src/index.js). Dispatch looks the name up per call.
+ */
+export function definePanelResolver(name, fn) {
+  resolver.define(name, safe(name, fn));
+}
 
 export const panelResolver = resolver.getDefinitions();

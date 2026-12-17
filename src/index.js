@@ -13,6 +13,8 @@
 //   rovoActions     Rovo actions / MCP tools                                 (src/rovo/actions.js)
 // (Explicit `export const` form so scripts/check-manifest.mjs can verify every handler textually.)
 import { panelResolver as panelResolverImpl } from './resolvers/panel.js';
+// Adds sampleUseAfterPhoto ("Use the sample after photo" on open sample work items) to the panel resolver.
+import './resolvers/panelSample.js';
 import { auditResolver as auditResolverImpl } from './resolvers/audit.js';
 import { gadgetResolver as gadgetResolverImpl } from './resolvers/gadget.js';
 import { adminResolver as adminResolverImpl } from './resolvers/admin.js';
