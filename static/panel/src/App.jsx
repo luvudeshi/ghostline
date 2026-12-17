@@ -44,6 +44,7 @@ export default function App() {
   const [busy, setBusy] = useState({});
   const [hideKeyNotice, setHideKeyNotice] = useState(false);
   const [baselineTimedOut, setBaselineTimedOut] = useState(false);
+  const [closedLocally, setClosedLocally] = useState(false);
 
   const dataRef = useRef(null);
   const waitRef = useRef(null);
@@ -203,6 +204,7 @@ export default function App() {
   const onVerify = (afterId) =>
     withBusy('verify', async () => {
       await api.requestVerify(afterId);
+      setClosedLocally(false);
       startWaiting();
       load({ silent: true });
     });
@@ -210,6 +212,7 @@ export default function App() {
   const onCloseVerified = () =>
     withBusy('close', async () => {
       await api.closeAsVerified();
+      setClosedLocally(true);
       flag({ id: `ghostline-closed-${Date.now()}`, title: 'Closed as verified', type: 'success' });
       setBanner({ tone: 'success', title: 'Closed as verified', text: 'The work item moved to Done with proof of fix.' });
       await load({ silent: true });
@@ -217,6 +220,7 @@ export default function App() {
 
   const onUploaded = ({ attachmentId, previewUrl }) => {
     setMode('view');
+    setClosedLocally(false);
     startWaiting({ afterAttachmentId: attachmentId, previewUrl, afterId: attachmentId });
     load({ silent: true });
   };
@@ -239,7 +243,11 @@ export default function App() {
   }
 
   const status = data?.state?.status;
-  const headerStatus = wait ? STATUS.VERIFYING : status;
+  const headerStatus = wait
+    ? STATUS.VERIFYING
+    : screen === 'needs-baseline' || screen === 'baselining'
+      ? 'analysing'
+      : status;
 
   let body;
   if (loadError && !data) {
@@ -301,6 +309,7 @@ export default function App() {
         photos={data.photos}
         onCloseVerified={onCloseVerified}
         closing={busy.close}
+        alreadyDone={closedLocally || data.issueStatusCategory === 'done'}
         onRecapture={() => setMode('capture')}
         onRerun={onVerify}
         rerunning={busy.verify}

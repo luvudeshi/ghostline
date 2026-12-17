@@ -1375,6 +1375,13 @@ p {
   font-size: 13px;
   color: var(--gl-text-subtle);
 }
+.gl-done-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  color: var(--gl-success-text);
+}
 .gl-footnote {
   font-size: 11px;
   color: var(--gl-text-subtlest);

@@ -59,7 +59,7 @@ function AnswerChip({ label, answer }) {
 }
 
 /** Screen 5: the verdict. */
-export function VerdictCard({ state, photos, onCloseVerified, closing, onRecapture, onRerun, rerunning }) {
+export function VerdictCard({ state, photos, onCloseVerified, closing, alreadyDone, onRecapture, onRerun, rerunning }) {
   const [showEvidence, setShowEvidence] = useState(false);
   const verdict = state?.verdict || null;
   // If a re-run failed the stored status may still read `verifying`; show the last real verdict instead.
@@ -219,7 +219,11 @@ export function VerdictCard({ state, photos, onCloseVerified, closing, onRecaptu
             </Button>
           ) : null}
         </div>
-        {isPass ? (
+        {isPass && alreadyDone ? (
+          <span className="gl-done-note">
+            <CheckIcon width={14} height={14} /> Closed with proof of fix
+          </span>
+        ) : isPass ? (
           <Button
             appearance="success"
             className="gl-btn-lg"

@@ -29,6 +29,7 @@ export const POLL_TIMEOUT_MS = 4 * 60 * 1000;
 /** Visual tone + copy per status. `tone` maps to CSS classes (success/danger/warning/neutral/info). */
 export const STATUS_META = {
   none: { tone: 'neutral', label: 'No photos', title: 'Waiting for a before photo' },
+  analysing: { tone: 'info', label: 'Analysing', title: 'Analysing the before photo' }, // UI-only pseudo-status
   baselined: { tone: 'info', label: 'Baselined', title: 'Ready for an after photo' },
   verifying: { tone: 'info', label: 'Verifying', title: 'Verifying the fix' },
   pass: { tone: 'success', label: 'Verified', title: 'Fix verified' },
