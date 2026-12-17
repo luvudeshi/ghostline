@@ -16,7 +16,27 @@ const m = vi.hoisted(() => ({
     adfText: (paras) => ({ type: 'doc', version: 1, content: paras }),
   },
   upload: vi.fn(async (key, filename) => ({ id: '900', filename })),
+  kv: new Map(),
 }));
+
+vi.mock('@forge/kvs', () => {
+  const kvs = {
+    get: async (k) => m.kv.get(k),
+    set: async (k, v) => void m.kv.set(k, JSON.parse(JSON.stringify(v))),
+    delete: async (k) => void m.kv.delete(k),
+    query: () => {
+      let prefix = '';
+      const q = {
+        where: (_f, cond) => ((prefix = cond.prefix), q),
+        limit: () => q,
+        cursor: () => q,
+        getMany: async () => ({ results: [...m.kv.entries()].filter(([k]) => k.startsWith(prefix)).map(([key, value]) => ({ key, value })) }),
+      };
+      return q;
+    },
+  };
+  return { kvs, default: kvs, WhereConditions: { beginsWith: (prefix) => ({ prefix }) } };
+});
 
 vi.mock('@forge/api', () => {
   const route = (strings, ...vals) => ({ value: strings.reduce((a, s, i) => a + s + (i < vals.length ? encodeURIComponent(vals[i]) : ''), '') });
@@ -51,6 +71,10 @@ const sampleIssue = (over = {}) => ({
 
 beforeEach(() => {
   vi.clearAllMocks();
+  m.kv.clear();
+  m.user.mockReset();
+  m.app.mockReset();
+  m.jira.getIssue.mockReset();
   m.perm.mockResolvedValue(true);
   m.jira.searchJql.mockResolvedValue([]);
   m.jira.transitionToDone.mockResolvedValue({ ok: true });
@@ -75,13 +99,28 @@ describe('pure helpers', () => {
     expect(sd.pickIssueType([{ id: '9', name: 'Subtask', subtask: true }])).toBeNull();
   });
 
-  it('builds the create body: labels, history items carry ghostline-exempt', () => {
+  it('builds the create body: sample labels only (ghostline-exempt is added only around the close)', () => {
     const h = sd.sampleIssueBody({ projectKey: 'GHST', issueTypeId: 10001, caseId: 'history-01', kind: 'history', meta: { summary: 'Crack', location: 'L1', assetTag: 'A-1' } });
-    expect(h.fields.labels).toEqual(['ghostline-sample', 'ghostline-sample-history-01', 'ghostline-exempt']);
+    expect(h.fields.labels).toEqual(['ghostline-sample', 'ghostline-sample-history-01']);
     expect(h.fields.issuetype).toEqual({ id: '10001' });
     expect(JSON.stringify(h.fields.description)).toContain('A-1');
     const l = sd.sampleIssueBody({ projectKey: 'GHST', issueTypeId: 1, caseId: 'live-01', kind: 'live', meta: { summary: 'x' } });
     expect(l.fields.labels).not.toContain('ghostline-exempt');
+  });
+
+  it('classifies project-create errors by field, not by message text', () => {
+    expect(sd.classifyProjectCreateError(400, { errors: { projectKey: 'A project with that project key already exists.' } })).toBe('abort');
+    expect(sd.classifyProjectCreateError(403, {})).toBe('abort');
+    expect(sd.classifyProjectCreateError(400, { errors: { projectName: 'A project with that name already exists.' } })).toBe('rename');
+    expect(sd.classifyProjectCreateError(400, { errors: { projectTemplateKey: 'Project template key is invalid' } })).toBe('next-template');
+    expect(sd.classifyProjectCreateError(400, { errors: { projectTypeKey: 'Invalid project type key' } })).toBe('next-template');
+    expect(sd.classifyProjectCreateError(400, { errorMessages: ['The project template key is not valid'] })).toBe('next-template');
+  });
+
+  it('picks a resolution for the Done transition when its screen has the field', () => {
+    expect(sd.resolutionFieldFor({ fields: {} })).toBeNull();
+    expect(sd.resolutionFieldFor({ fields: { resolution: { allowedValues: [{ id: '1', name: "Won't Do" }, { id: '2', name: 'Done' }] } } })).toEqual({ id: '2' });
+    expect(sd.resolutionFieldFor({ fields: { resolution: {} } })).toEqual({ name: 'Done' });
   });
 
   it('summarizes an existing sample issue for idempotent re-runs', () => {
@@ -120,6 +159,57 @@ describe('sampleCreateProject', () => {
     expect(bodies[1].projectTemplateKey).toBe('com.pyxis.greenhopper.jira:gh-simplified-agility-kanban');
   });
 
+  it('tries the next template when the error is about the template key (not the project key)', async () => {
+    m.user
+      .mockResolvedValueOnce(res(404, {}))
+      .mockResolvedValueOnce(res(200, { permissions: { ADMINISTER: { havePermission: true } } }))
+      .mockResolvedValueOnce(res(400, { errors: { projectTemplateKey: 'The project template key is invalid.' } }))
+      .mockResolvedValueOnce(res(400, { errors: { projectTypeKey: 'Invalid project type key: software' } }))
+      .mockResolvedValueOnce(res(201, { id: '300', key: 'GHST' }));
+    const r = await create({ payload: { projectKey: 'GHST' }, context: ctx });
+    expect(r).toMatchObject({ created: true, project: { style: 'business' } });
+  });
+
+  it('aborts on a real project-key clash, retries once with a new name on a name clash', async () => {
+    m.user
+      .mockResolvedValueOnce(res(404, {}))
+      .mockResolvedValueOnce(res(200, { permissions: { ADMINISTER: { havePermission: true } } }))
+      .mockResolvedValueOnce(res(400, { errors: { projectName: 'A project with that name already exists.' } }))
+      .mockResolvedValueOnce(res(400, { errors: { projectKey: 'Project key GHST is already in use.' } }))
+      .mockResolvedValueOnce(res(404, {}));
+    const r = await create({ payload: { projectKey: 'GHST', name: 'Demo' }, context: ctx });
+    expect(r.error).toMatch(/Could not create project GHST \(Project key GHST is already in use\.\)/);
+    const bodies = m.user.mock.calls.filter((c) => c[1]?.method === 'POST').map((c) => JSON.parse(c[1].body));
+    expect(bodies.map((b) => b.name)).toEqual(['Demo', 'Demo (GHST)']);
+  });
+
+  it('hands back resume state instead of starting a POST late in the 25 s budget', async () => {
+    const now = vi.spyOn(Date, 'now');
+    let t = 0;
+    now.mockImplementation(() => t);
+    m.user
+      .mockResolvedValueOnce(res(404, {}))
+      .mockResolvedValueOnce(res(200, { permissions: { ADMINISTER: { havePermission: true } } }))
+      .mockImplementationOnce(async () => {
+        t = 9000; // slow failing POST
+        return res(400, { errors: { projectTemplateKey: 'not available' } });
+      })
+      .mockResolvedValueOnce(res(404, {}));
+    const r = await create({ payload: { projectKey: 'GHST' }, context: ctx });
+    expect(r).toMatchObject({ pending: true, resume: { templateIndex: 1, attempt: 0 } });
+    expect(m.user.mock.calls.filter((c) => c[1]?.method === 'POST')).toHaveLength(1);
+    // The browser calls again with the resume state: it continues at template 2.
+    t = 0;
+    m.user.mockReset();
+    m.user
+      .mockResolvedValueOnce(res(404, {}))
+      .mockResolvedValueOnce(res(200, { permissions: { ADMINISTER: { havePermission: true } } }))
+      .mockResolvedValueOnce(res(201, { id: '9', key: 'GHST' }));
+    const r2 = await create({ payload: { projectKey: 'GHST', resume: r.resume }, context: ctx });
+    expect(r2).toMatchObject({ created: true, project: { style: 'team-managed' } });
+    now.mockRestore();
+  });
+
   it('returns a clear error when every attempt fails', async () => {
     m.user
       .mockResolvedValueOnce(res(404, {}))
@@ -153,18 +243,36 @@ describe('sampleCreateIssue', () => {
     expect(r).toMatchObject({ issueKey: 'GHST-7', created: true, issueType: 'Task' });
     const body = JSON.parse(m.user.mock.calls[1][1].body);
     expect(body.fields.issuetype).toEqual({ id: '6' });
-    expect(body.fields.labels).toContain('ghostline-exempt');
+    expect(body.fields.labels).toEqual(['ghostline-sample', 'ghostline-sample-history-01']);
+    expect(m.kv.get('sample:GHST:history-01')).toMatchObject({ issueKey: 'GHST-7' });
   });
 
-  it('retries without labels when the create screen lacks them', async () => {
+  it('finds the issue it created through the KVS mapping even when JQL has not caught up', async () => {
+    m.kv.set('sample:GHST:history-01', { issueKey: 'GHST-7', id: '1007' });
+    m.jira.getIssue.mockResolvedValueOnce(sampleIssue({}));
+    const r = await createIssue({ payload, context: ctx });
+    expect(r).toMatchObject({ issueKey: 'GHST-1', created: false });
+    expect(m.jira.searchJql).not.toHaveBeenCalled();
+    expect(m.user).not.toHaveBeenCalled();
+  });
+
+  it('does not race a create that is still in flight', async () => {
+    m.kv.set('sample:GHST:history-01', { pending: true, at: Date.now() });
+    const r = await createIssue({ payload, context: ctx });
+    expect(r.error).toMatch(/still being created.*Temporarily/);
+    expect(plan.isTransient(new Error(r.error))).toBe(true);
+    expect(m.user).not.toHaveBeenCalled();
+  });
+
+  it('never creates an unlabelled issue when the create screen lacks Labels', async () => {
     m.user
       .mockResolvedValueOnce(res(200, { values: [{ id: '6', name: 'Task' }] }))
-      .mockResolvedValueOnce(res(400, { errors: { labels: "Field 'labels' cannot be set" } }))
-      .mockResolvedValueOnce(res(201, { key: 'GHST-8' }));
+      .mockResolvedValueOnce(res(400, { errors: { labels: "Field 'labels' cannot be set" } }));
     const r = await createIssue({ payload, context: ctx });
-    expect(r.issueKey).toBe('GHST-8');
-    expect(JSON.parse(m.user.mock.calls[2][1].body).fields.labels).toBeUndefined();
-    expect(m.jira.addLabels).toHaveBeenCalledWith('GHST-8', ['ghostline-sample', 'ghostline-sample-history-01', 'ghostline-exempt']);
+    expect(r.error).toMatch(/Labels field/);
+    expect(m.user.mock.calls.filter((c) => c[1]?.method === 'POST')).toHaveLength(1);
+    expect(m.jira.addLabels).not.toHaveBeenCalled();
+    expect(m.kv.has('sample:GHST:history-01')).toBe(false);
   });
 
   it('falls back to the app when the user call is forbidden', async () => {
@@ -217,25 +325,49 @@ describe('sampleAttach / sampleComment / sampleClose', () => {
   it('comments as the user once', async () => {
     m.jira.getIssue.mockResolvedValueOnce(sampleIssue());
     m.user.mockResolvedValueOnce(res(201, { id: 'c9' }));
-    expect(await sd.SAMPLE_RESOLVERS.sampleComment({ payload: { issueKey: 'GHST-1', text: 'Replaced the tile.' } })).toEqual({ commentId: 'c9', added: true, as: 'user' });
-    const withComment = sampleIssue({ comment: { comments: [{ id: 'c9', body: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Replaced the tile.' }] }] } }] } });
+    expect(await sd.SAMPLE_RESOLVERS.sampleComment({ payload: { issueKey: 'GHST-1', text: 'Replaced the tile.' }, context: ctx })).toEqual({ commentId: 'c9', added: true, as: 'user' });
+    const body = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Replaced the tile.' }] }] };
+    const withComment = sampleIssue({ comment: { comments: [{ id: 'c9', author: { accountId: 'acc-1', accountType: 'atlassian' }, body }] } });
     m.jira.getIssue.mockResolvedValueOnce(withComment);
-    expect(await sd.SAMPLE_RESOLVERS.sampleComment({ payload: { issueKey: 'GHST-1', text: 'Replaced the tile.' } })).toEqual({ commentId: 'c9', added: false });
+    expect(await sd.SAMPLE_RESOLVERS.sampleComment({ payload: { issueKey: 'GHST-1', text: 'Replaced the tile.' }, context: ctx })).toEqual({ commentId: 'c9', added: false });
   });
 
-  it('closes through the gate with ghostline-exempt and removes the label afterwards', async () => {
-    m.jira.getIssue.mockResolvedValueOnce(sampleIssue());
+  it('never posts the claim as the app, and ignores an app-authored copy when deduplicating', async () => {
+    const body = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Replaced the tile.' }] }] };
+    m.jira.getIssue.mockResolvedValue(sampleIssue({ comment: { comments: [{ id: 'a1', author: { accountId: 'app-1', accountType: 'app' }, body }] } }));
+    m.user.mockResolvedValueOnce(res(201, { id: 'c10' }));
+    expect(await sd.SAMPLE_RESOLVERS.sampleComment({ payload: { issueKey: 'GHST-1', text: 'Replaced the tile.' }, context: ctx })).toMatchObject({ commentId: 'c10', added: true });
+    m.user.mockResolvedValueOnce(res(403, { errorMessages: ['No permission'] }));
+    const r = await sd.SAMPLE_RESOLVERS.sampleComment({ payload: { issueKey: 'GHST-1', text: 'Replaced the tile.' }, context: ctx });
+    expect(r.error).toMatch(/as you.*Add comments/);
+    expect(m.app).not.toHaveBeenCalled();
+  });
+
+  const doneTransitions = (fields = {}) => res(200, { transitions: [{ id: '31', to: { statusCategory: { key: 'done' } }, fields }] });
+
+  it('closes through the gate with ghostline-exempt (only around the transition) and sets a resolution', async () => {
+    m.jira.getIssue.mockResolvedValueOnce(sampleIssue()).mockResolvedValueOnce({ key: 'GHST-1', fields: { resolutiondate: '2026-12-01T10:00:00.000+0000' } });
+    m.app.mockResolvedValueOnce(doneTransitions({ resolution: { allowedValues: [{ id: '10000', name: 'Done' }] } })).mockResolvedValueOnce(res(204));
     expect(await sd.SAMPLE_RESOLVERS.sampleClose({ payload: { issueKey: 'GHST-1' } })).toEqual({ ok: true });
+    expect(pathOf(m.app.mock.calls[0])).toBe('/rest/api/3/issue/GHST-1/transitions?expand=transitions.fields');
+    expect(JSON.parse(m.app.mock.calls[1][1].body)).toEqual({ transition: { id: '31' }, fields: { resolution: { id: '10000' } } });
     expect(m.jira.addLabels).toHaveBeenCalledWith('GHST-1', ['ghostline-exempt']);
-    expect(m.jira.transitionToDone).toHaveBeenCalledWith('GHST-1');
     expect(m.jira.removeLabels).toHaveBeenCalledWith('GHST-1', ['ghostline-exempt']);
-    expect(m.jira.addLabels.mock.invocationCallOrder[0]).toBeLessThan(m.jira.transitionToDone.mock.invocationCallOrder[0]);
-    expect(m.jira.transitionToDone.mock.invocationCallOrder[0]).toBeLessThan(m.jira.removeLabels.mock.invocationCallOrder[0]);
+    expect(m.jira.addLabels.mock.invocationCallOrder[0]).toBeLessThan(m.app.mock.invocationCallOrder[1]);
+    expect(m.app.mock.invocationCallOrder[1]).toBeLessThan(m.jira.removeLabels.mock.invocationCallOrder[0]);
+  });
+
+  it('warns when Done left no resolution (the audit would not see it)', async () => {
+    m.jira.getIssue.mockResolvedValueOnce(sampleIssue()).mockResolvedValueOnce({ key: 'GHST-1', fields: { resolutiondate: null } });
+    m.app.mockResolvedValueOnce(doneTransitions()).mockResolvedValueOnce(res(204));
+    const r = await sd.SAMPLE_RESOLVERS.sampleClose({ payload: { issueKey: 'GHST-1' } });
+    expect(r).toMatchObject({ ok: true, warning: expect.stringMatching(/resolution/) });
+    expect(JSON.parse(m.app.mock.calls[1][1].body)).toEqual({ transition: { id: '31' } });
   });
 
   it('still removes the exempt label when the transition fails', async () => {
     m.jira.getIssue.mockResolvedValueOnce(sampleIssue({ labels: ['ghostline-sample', 'ghostline-exempt'] }));
-    m.jira.transitionToDone.mockResolvedValueOnce({ ok: false, error: 'Resolution is required' });
+    m.app.mockResolvedValueOnce(doneTransitions()).mockResolvedValueOnce(res(400, { errorMessages: ['Resolution is required'] }));
     m.user.mockResolvedValueOnce(res(200, { transitions: [] }));
     const r = await sd.SAMPLE_RESOLVERS.sampleClose({ payload: { issueKey: 'GHST-1' } });
     expect(r.error).toMatch(/Could not move GHST-1 to Done: Resolution is required/);
@@ -244,9 +376,9 @@ describe('sampleAttach / sampleComment / sampleClose', () => {
   });
 
   it('is a no-op on an issue that is already Done', async () => {
-    m.jira.getIssue.mockResolvedValueOnce(sampleIssue({ status: { statusCategory: { key: 'done' } } }));
+    m.jira.getIssue.mockResolvedValueOnce(sampleIssue({ status: { statusCategory: { key: 'done' } } })).mockResolvedValueOnce({ key: 'GHST-1', fields: { resolutiondate: '2026-12-01' } });
     expect(await sd.SAMPLE_RESOLVERS.sampleClose({ payload: { issueKey: 'GHST-1' } })).toEqual({ ok: true, alreadyDone: true });
-    expect(m.jira.transitionToDone).not.toHaveBeenCalled();
+    expect(m.app).not.toHaveBeenCalled();
   });
 });
 
@@ -258,6 +390,15 @@ describe('sampleStatus', () => {
     expect(r.exists).toBe(true);
     expect(r.issues[0]).toMatchObject({ issueKey: 'GHST-1', caseId: 'history-01', hasBefore: true, hasAfter: false, done: false });
     expect(m.jira.searchJql.mock.calls[0][0]).toBe('project = "GHST" AND labels = ghostline-sample ORDER BY created ASC');
+  });
+
+  it('includes (and refreshes) installer-created issues the search index has not caught up with', async () => {
+    m.user.mockResolvedValueOnce(res(200, { id: '1', key: 'GHST', name: 'Demo' }));
+    m.kv.set('sample:GHST:history-02', { issueKey: 'GHST-2', id: '1002' });
+    m.jira.searchJql.mockResolvedValueOnce([sampleIssue({})]);
+    m.jira.getIssue.mockResolvedValueOnce({ key: 'GHST-2', id: '1002', fields: { labels: ['ghostline-sample', 'ghostline-sample-history-02'], status: { name: 'Done', statusCategory: { key: 'done' } } } });
+    const r = await sd.SAMPLE_RESOLVERS.sampleStatus({ payload: { projectKey: 'GHST' } });
+    expect(r.issues.map((i) => [i.caseId, i.done])).toEqual([['history-01', false], ['history-02', true]]);
   });
 
   it('reports a missing project without throwing', async () => {

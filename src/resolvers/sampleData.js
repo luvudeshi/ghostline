@@ -7,15 +7,8 @@
 // browser can drive the whole install with sequential calls + retries inside the 25 s resolver
 // budget. All handlers return `{ error }` instead of throwing (see SAMPLE_RESOLVERS).
 import api, { route } from '@forge/api';
-import {
-  getIssue,
-  searchJql,
-  addLabels,
-  removeLabels,
-  addComment,
-  transitionToDone,
-  adfText,
-} from '../pipeline/jira.js';
+import { kvs, WhereConditions } from '@forge/kvs';
+import { getIssue, searchJql, addLabels, removeLabels, adfText } from '../pipeline/jira.js';
 import { uploadAttachment, toMeta } from '../pipeline/attachments.js';
 import { safe, UserError, userHasPermissions, decodeUpload } from './panel.js';
 
@@ -31,8 +24,15 @@ export const PROJECT_TEMPLATES = Object.freeze([
   { style: 'business', projectTypeKey: 'business', projectTemplateKey: 'com.atlassian.jira-core-project-templates:jira-core-simplified-task-tracking' },
 ]);
 
-/** Stay well inside the 25 s resolver budget when trying several templates. */
-const CREATE_PROJECT_BUDGET_MS = 17000;
+/**
+ * Stay well inside the 25 s resolver budget: a project-from-template POST commonly takes 5-12 s,
+ * so never start one later than this after the handler started. The browser calls again with
+ * the returned `resume` state when we run out of time (getProject makes that safe).
+ */
+const START_PROJECT_POST_BEFORE_MS = 8000;
+/** While a create POST for a case is in flight, retries wait instead of creating a duplicate. */
+const CREATE_LOCK_MS = 40000;
+const ISSUE_FIELDS = ['summary', 'status', 'labels', 'attachment', 'comment', 'project'];
 const PROJECT_KEY_RE = /^[A-Z][A-Z0-9]{1,9}$/;
 const ISSUE_KEY_RE = /^[A-Z][A-Z0-9_]*-\d+$/;
 const CASE_ID_RE = /^[a-z0-9][a-z0-9-]{0,40}$/;
@@ -95,9 +95,10 @@ export function pickIssueType(types = []) {
 }
 
 /** Create-issue request body. */
-export function sampleIssueBody({ projectKey, issueTypeId, caseId, kind, meta }) {
+export function sampleIssueBody({ projectKey, issueTypeId, caseId, meta }) {
+  // No ghostline-exempt here: handleSampleClose adds it just around the Done transition, so an
+  // unfinished install never leaves an open ticket that bypasses the proof-of-fix gate.
   const labels = [SAMPLE_LABEL, sampleCaseLabel(caseId)];
-  if (kind === 'history') labels.push(EXEMPT_LABEL);
   const summary = String(meta?.summary || `Ghostline sample ${caseId}`).replace(/\s+/g, ' ').trim().slice(0, MAX_SUMMARY);
   return {
     fields: {
@@ -145,20 +146,40 @@ export function projectCreateBody({ key, name, leadAccountId, template }) {
 // Jira helpers (user first so the judge is reporter/commenter; app as fallback)
 // ---------------------------------------------------------------------------------------------
 
-async function errorText(res) {
+/** {msg, body} of a Jira error response; body is the parsed JSON (or null). Never throws. */
+async function errorInfo(res) {
+  let text = '';
   try {
-    const text = await res.text();
-    try {
-      const body = JSON.parse(text);
-      const parts = [...(body.errorMessages ?? []), ...Object.values(body.errors ?? {})].filter(Boolean);
-      if (parts.length) return parts.join('; ');
-    } catch {
-      /* not JSON */
-    }
-    return text ? text.slice(0, 300) : `HTTP ${res.status}`;
+    text = await res.text();
   } catch {
-    return `HTTP ${res.status}`;
+    return { msg: `HTTP ${res.status}`, body: null };
   }
+  let body = null;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    /* not JSON */
+  }
+  if (body && typeof body === 'object') {
+    const parts = [...(body.errorMessages ?? []), ...Object.values(body.errors ?? {})].filter(Boolean);
+    if (parts.length) return { msg: parts.join('; '), body };
+  }
+  return { msg: text ? text.slice(0, 300) : `HTTP ${res.status}`, body };
+}
+
+async function errorText(res) {
+  return (await errorInfo(res)).msg;
+}
+
+/**
+ * What to do after a failed project-create POST, from the error's field names (not its text:
+ * template/type errors also mention "key"). 'abort' | 'rename' | 'next-template'.
+ */
+export function classifyProjectCreateError(status, body) {
+  const fields = body && typeof body.errors === 'object' && body.errors ? body.errors : {};
+  if ([401, 403].includes(status) || fields.projectKey || fields.key) return 'abort';
+  if (fields.projectName || fields.name) return 'rename';
+  return 'next-template';
 }
 
 const isAuthError = (err) => err && (err.name === 'NeedsAuthenticationError' || /auth|consent/i.test(String(err.message)));
@@ -206,10 +227,71 @@ async function issueTypesFor(projectKey) {
   return body.issueTypes ?? body.values ?? [];
 }
 
-async function findCaseIssue(projectKey, caseId) {
+// Durable case -> issue mapping. JQL search (/search/jql) is eventually consistent and can miss an
+// issue created seconds ago, so a retried create would duplicate it; KVS + getIssue are not.
+//   sample:<projectKey>:<caseId> -> { issueKey, id, at } | { pending: true, at }
+export const sampleMapKey = (projectKey, caseId) => `sample:${projectKey}:${caseId}`;
+
+async function readMapping(projectKey, caseId) {
+  try {
+    return (await kvs.get(sampleMapKey(projectKey, caseId))) ?? null;
+  } catch (err) {
+    console.warn('[ghostline] sample mapping read failed:', err?.message);
+    return null;
+  }
+}
+
+async function writeMapping(projectKey, caseId, value) {
+  try {
+    await kvs.set(sampleMapKey(projectKey, caseId), { ...value, at: Date.now() });
+  } catch (err) {
+    console.warn('[ghostline] sample mapping write failed:', err?.message);
+  }
+}
+
+async function dropMapping(projectKey, caseId) {
+  await kvs.delete(sampleMapKey(projectKey, caseId)).catch(() => {});
+}
+
+/** All mappings of a project: [{caseId, issueKey, ...}]. */
+async function listMappings(projectKey) {
+  const prefix = `sample:${projectKey}:`;
+  const out = [];
+  let cursor;
+  try {
+    for (let page = 0; page < 5; page++) {
+      let q = kvs.query().where('key', WhereConditions.beginsWith(prefix)).limit(100);
+      if (cursor) q = q.cursor(cursor);
+      const r = await q.getMany();
+      for (const it of r?.results ?? []) out.push({ caseId: String(it.key).slice(prefix.length), ...(it.value ?? {}) });
+      cursor = r?.nextCursor;
+      if (!cursor) break;
+    }
+  } catch (err) {
+    console.warn('[ghostline] sample mapping scan failed:', err?.message);
+  }
+  return out;
+}
+
+/** The mapped issue if it still exists and is still this case's sample issue (strongly consistent). */
+async function mappedIssue(projectKey, caseId, mapping) {
+  if (!mapping?.issueKey) return null;
+  const issue = await getIssue(mapping.issueKey, ISSUE_FIELDS).catch(() => null);
+  const labels = issue?.fields?.labels ?? [];
+  if (issue && labels.includes(SAMPLE_LABEL) && caseIdFromLabels(labels) === caseId) return issue;
+  return null;
+}
+
+async function findCaseIssue(projectKey, caseId, mapping = undefined) {
+  const map = mapping === undefined ? await readMapping(projectKey, caseId) : mapping;
+  const viaMap = await mappedIssue(projectKey, caseId, map);
+  if (viaMap) return viaMap;
+  if (map?.issueKey) await dropMapping(projectKey, caseId); // deleted or relabelled since
   const jql = `project = "${projectKey}" AND labels = "${sampleCaseLabel(caseId)}" ORDER BY created ASC`;
-  const issues = await searchJql(jql, ['summary', 'status', 'labels', 'attachment', 'comment'], 5);
-  return issues?.[0] ?? null;
+  const issues = await searchJql(jql, ISSUE_FIELDS, 5);
+  const hit = issues?.[0] ?? null;
+  if (hit?.key) await writeMapping(projectKey, caseId, { issueKey: hit.key, id: hit.id ?? null });
+  return hit;
 }
 
 /** Loads a sample issue and checks the user may perform `permission` on it. */
@@ -259,41 +341,57 @@ export async function handleSampleCreateProject(req) {
   const leadAccountId = req?.context?.accountId;
   if (!leadAccountId) throw new UserError('Could not identify you in Jira. Reload the page and try again.');
 
+  const started = Date.now();
   const existing = await getProject(key).catch(() => null);
-  if (existing) return { project: existing, created: false };
+  if (existing) return { project: existing, created: Boolean(req?.payload?.resume) };
 
   if (!(await hasGlobalAdmin())) {
     throw new UserError(`Creating project ${key} needs Jira administrator rights. ${PICK_EXISTING_HINT}`);
   }
 
-  const started = Date.now();
-  const errors = [];
-  let projectName = name;
-  for (const template of PROJECT_TEMPLATES) {
-    if (Date.now() - started > CREATE_PROJECT_BUDGET_MS) break;
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const { res } = await asUserThenApp(route`/rest/api/3/project`, {
-        method: 'POST',
-        headers: JSON_HEADERS,
-        body: JSON.stringify(projectCreateBody({ key, name: projectName, leadAccountId, template })),
-      });
-      if (res.ok) {
-        const body = (await readJson(res)) ?? {};
-        return { project: { key: body.key || key, id: body.id ?? null, name: projectName, style: template.style }, created: true };
-      }
-      const msg = await errorText(res);
-      // Another project already uses the name: retry once with the key appended.
-      if (attempt === 0 && /name/i.test(msg) && /exist|already|in use/i.test(msg)) {
-        projectName = `${name} (${key})`.slice(0, 80);
-        continue;
-      }
-      errors.push(`${template.style}: ${msg}`);
-      // A key clash or permission problem won't be fixed by another template.
-      if ([401, 403].includes(res.status) || /key/i.test(msg)) {
-        throw new UserError(`Could not create project ${key} (${msg}). ${PICK_EXISTING_HINT}`);
-      }
-      break;
+  // `resume` comes back from an earlier call that ran out of time: continue where it stopped.
+  const resume = req?.payload?.resume && typeof req.payload.resume === 'object' ? req.payload.resume : {};
+  const errors = Array.isArray(resume.errors) ? resume.errors.map(String).slice(0, 6) : [];
+  let projectName = typeof resume.projectName === 'string' && resume.projectName ? resume.projectName.slice(0, 80) : name;
+  let templateIndex = Math.max(0, Math.min(PROJECT_TEMPLATES.length, Number(resume.templateIndex) || 0));
+  let attempt = Math.max(0, Math.min(1, Number(resume.attempt) || 0));
+  const outOfTime = () => Date.now() - started > START_PROJECT_POST_BEFORE_MS;
+
+  while (templateIndex < PROJECT_TEMPLATES.length) {
+    if (outOfTime()) {
+      // A POST may have finished just now; otherwise hand the state back so the browser calls again.
+      const late = await getProject(key).catch(() => null);
+      if (late) return { project: late, created: true };
+      return { pending: true, resume: { templateIndex, attempt, projectName, errors } };
     }
+    const template = PROJECT_TEMPLATES[templateIndex];
+    const { res } = await asUserThenApp(route`/rest/api/3/project`, {
+      method: 'POST',
+      headers: JSON_HEADERS,
+      body: JSON.stringify(projectCreateBody({ key, name: projectName, leadAccountId, template })),
+    });
+    if (res.ok) {
+      const body = (await readJson(res)) ?? {};
+      return { project: { key: body.key || key, id: body.id ?? null, name: projectName, style: template.style }, created: true };
+    }
+    const { msg, body } = await errorInfo(res);
+    const action = classifyProjectCreateError(res.status, body);
+    if (action === 'abort') {
+      // "Key in use" can be our own earlier POST that timed out after Jira created the project.
+      const late = await getProject(key).catch(() => null);
+      if (late) return { project: late, created: true };
+      throw new UserError(`Could not create project ${key} (${msg}). ${PICK_EXISTING_HINT}`);
+    }
+    if (action === 'rename' && attempt === 0) {
+      // Another project already uses the name: retry once with the key appended.
+      projectName = `${name} (${key})`.slice(0, 80);
+      attempt = 1;
+      continue;
+    }
+    // Template / project type not available here (or anything else): try the next template.
+    errors.push(`${template.style}: ${msg}`);
+    templateIndex += 1;
+    attempt = 0;
   }
   // It may have been created by a timed-out attempt.
   const late = await getProject(key).catch(() => null);
@@ -309,12 +407,20 @@ export async function handleSampleStatus(req) {
   if (!(await userHasPermissions({ projectKey: key }, ['BROWSE_PROJECTS']))) {
     throw new UserError(`Project ${key} was not found or you do not have access to it.`);
   }
-  const issues = await searchJql(
-    `project = "${key}" AND labels = ${SAMPLE_LABEL} ORDER BY created ASC`,
-    ['summary', 'status', 'labels', 'attachment', 'comment'],
-    200,
+  const [found, mappings] = await Promise.all([
+    searchJql(`project = "${key}" AND labels = ${SAMPLE_LABEL} ORDER BY created ASC`, ISSUE_FIELDS, 200),
+    listMappings(key),
+  ]);
+  // The search index lags: read every mapped (installer-created) issue directly, so a just-created
+  // or just-closed sample is never re-planned as missing / still open.
+  const fresh = await Promise.all(
+    mappings.filter((mp) => mp.issueKey).map((mp) => mappedIssue(key, mp.caseId, mp)),
   );
-  return { projectKey: key, exists: true, project, issues: (issues ?? []).map(summarizeSampleIssue) };
+  const byKey = new Map();
+  for (const it of found ?? []) if (it?.key) byKey.set(it.key, it);
+  for (const it of fresh) if (it?.key) byKey.set(it.key, it);
+  const issues = [...byKey.values()].sort((a, b) => Number(a.id ?? 0) - Number(b.id ?? 0) || String(a.key).localeCompare(String(b.key), undefined, { numeric: true }));
+  return { projectKey: key, exists: true, project, issues: issues.map(summarizeSampleIssue) };
 }
 
 /** {projectKey, caseId, kind:'history'|'live', meta} -> {issueKey, created} */
@@ -328,27 +434,41 @@ export async function handleSampleCreateIssue(req) {
     throw new UserError(`You can't create work items in ${projectKey}. ${PICK_EXISTING_HINT}`);
   }
 
-  const existing = await findCaseIssue(projectKey, caseId);
+  const mapping = await readMapping(projectKey, caseId);
+  const existing = await findCaseIssue(projectKey, caseId, mapping);
   if (existing) return { issueKey: existing.key, created: false, status: summarizeSampleIssue(existing) };
+  if (mapping?.pending && Date.now() - Number(mapping.at || 0) < CREATE_LOCK_MS) {
+    // An earlier call (the one the browser gave up on) may still be creating it. Don't race it.
+    throw new UserError(`The sample work item for ${caseId} is still being created. Temporarily busy, retrying.`);
+  }
 
   const type = pickIssueType(await issueTypesFor(projectKey));
   if (!type) throw new UserError(`${projectKey} has no standard work type (e.g. Task) to create sample work items with.`);
 
   const body = sampleIssueBody({ projectKey, issueTypeId: type.id, caseId, kind, meta: p.meta });
-  let { res } = await asUserThenApp(route`/rest/api/3/issue`, { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify(body) });
-  let labelsLater = false;
-  if (res.status === 400) {
-    const msg = await errorText(res);
-    if (!/label/i.test(msg)) throw new Error(`Could not create the sample work item: ${msg}`);
-    // Labels aren't on this project's create screen: create without, then add them via edit.
-    const { labels, ...fields } = body.fields;
-    ({ res } = await asUserThenApp(route`/rest/api/3/issue`, { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ fields }) }));
-    labelsLater = labels;
+  await writeMapping(projectKey, caseId, { pending: true });
+  let res;
+  try {
+    ({ res } = await asUserThenApp(route`/rest/api/3/issue`, { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify(body) }));
+  } catch (err) {
+    await dropMapping(projectKey, caseId);
+    throw err;
   }
-  if (!res.ok) throw new Error(`Could not create the sample work item: ${await errorText(res)}`);
+  if (!res.ok) {
+    await dropMapping(projectKey, caseId);
+    const msg = await errorText(res);
+    // Never create an unlabelled issue: without its labels it can't be found again (every retry
+    // would make another orphan) and the other sample steps reject it.
+    if (res.status === 400 && /label/i.test(msg)) {
+      throw new UserError(
+        `${projectKey} doesn't let you set Labels when creating a ${type.name} (${msg}). Add the Labels field to the project's create and edit screens, or ${PICK_EXISTING_HINT.charAt(0).toLowerCase()}${PICK_EXISTING_HINT.slice(1)}`,
+      );
+    }
+    throw new Error(`Could not create the sample work item: ${msg}`);
+  }
   const created = (await readJson(res)) ?? {};
   if (!created.key) throw new Error('Jira created the work item but returned no key.');
-  if (labelsLater) await addLabels(created.key, labelsLater);
+  await writeMapping(projectKey, caseId, { issueKey: created.key, id: created.id ?? null });
   return { issueKey: created.key, created: true, issueType: type.name };
 }
 
@@ -369,29 +489,98 @@ export async function handleSampleAttach(req) {
   return { attachment, uploaded: true };
 }
 
-/** {issueKey, text} -> {commentId, added}. Posted as the user: Ghostline ignores app-authored claims. */
+/**
+ * {issueKey, text} -> {commentId, added}. Posted as the user only: verification ignores
+ * app-authored comments (src/jobs/verify.js pickResolutionComment), so an app fallback would
+ * post a claim Ghostline never reads, and the dedup below would then block the real one.
+ */
 export async function handleSampleComment(req) {
   const p = req?.payload ?? {};
   const issue = await loadSampleIssue(p.issueKey, 'ADD_COMMENTS');
   const text = String(p.text ?? '').trim().slice(0, MAX_TEXT);
   if (!text) throw new UserError('Comment text is required.');
-  const already = (issue.fields?.comment?.comments ?? []).find((c) => JSON.stringify(c.body ?? '').includes(JSON.stringify(text).slice(1, -1)));
+  const me = req?.context?.accountId ?? null;
+  const needle = JSON.stringify(text).slice(1, -1);
+  const already = (issue.fields?.comment?.comments ?? []).find(
+    (c) =>
+      c?.author?.accountType !== 'app' &&
+      (!me || !c?.author?.accountId || c.author.accountId === me) &&
+      JSON.stringify(c.body ?? '').includes(needle),
+  );
   if (already) return { commentId: already.id ?? null, added: false };
   const body = JSON.stringify({ body: adfText([text]) });
-  const { res, as } = await asUserThenApp(route`/rest/api/3/issue/${issue.key}/comment`, { method: 'POST', headers: JSON_HEADERS, body });
+  const hint = `Could not post the resolution comment on ${issue.key} as you. Grant Ghostline access when Jira asks, and check you have the Add comments permission.`;
+  let res;
+  try {
+    res = await api.asUser().requestJira(route`/rest/api/3/issue/${issue.key}/comment`, { method: 'POST', headers: JSON_HEADERS, body });
+  } catch (err) {
+    if (isAuthError(err)) throw new UserError(hint);
+    throw err;
+  }
   if (!res.ok) {
-    // last resort: the shared helper (app)
-    const r = await addComment(issue.key, adfText([text]));
-    return { commentId: r?.id ?? null, added: true, as: 'app' };
+    const msg = await errorText(res);
+    if ([401, 403].includes(res.status)) throw new UserError(`${hint} (${msg})`);
+    throw new Error(`Could not post the resolution comment on ${issue.key}: ${msg}`);
   }
   const json = (await readJson(res)) ?? {};
-  return { commentId: json.id ?? null, added: true, as };
+  return { commentId: json.id ?? null, added: true, as: 'user' };
+}
+
+export const NO_RESOLUTION_WARNING =
+  "Closed, but Jira did not set a resolution, so the audit (which only counts resolved tickets) won't see it. Use the Ghostline demo project, or add a resolution to this workflow's Done transition.";
+
+/** Done transition (with its screen fields) as `who` (api.asApp() / api.asUser()). */
+async function doneTransition(who, issueKey) {
+  const res = await who.requestJira(route`/rest/api/3/issue/${issueKey}/transitions?expand=${'transitions.fields'}`, {
+    headers: { Accept: 'application/json' },
+  });
+  if (!res.ok) return { error: `Could not load transitions: ${await errorText(res)}` };
+  const { transitions = [] } = (await readJson(res)) ?? {};
+  const done = transitions.find((t) => t?.to?.statusCategory?.key === 'done');
+  return done ? { transition: done } : { error: 'No transition to a Done status is available from the current status' };
+}
+
+/** Resolution to send with the transition when its screen has the field (prefers "Done"). */
+export function resolutionFieldFor(transition) {
+  const field = transition?.fields?.resolution;
+  if (!field) return null;
+  const allowed = Array.isArray(field.allowedValues) ? field.allowedValues : [];
+  const pick =
+    allowed.find((v) => String(v?.name).toLowerCase() === 'done') ||
+    allowed.find((v) => /fixed|resolved|complete/i.test(String(v?.name))) ||
+    allowed[0];
+  if (pick?.id) return { id: String(pick.id) };
+  return { name: pick?.name || 'Done' };
+}
+
+async function transitionWithResolution(who, issueKey) {
+  try {
+    const { transition, error } = await doneTransition(who, issueKey);
+    if (!transition) return { ok: false, error };
+    const resolution = resolutionFieldFor(transition);
+    const post = await who.requestJira(route`/rest/api/3/issue/${issueKey}/transitions`, {
+      method: 'POST',
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ transition: { id: transition.id }, ...(resolution ? { fields: { resolution } } : {}) }),
+    });
+    return post.ok ? { ok: true } : { ok: false, error: await errorText(post) };
+  } catch (err) {
+    return { ok: false, error: err?.message || String(err) };
+  }
+}
+
+/** Warning when a Done sample has no resolution date (the audit's JQL is `resolved >= -Nd`). */
+async function resolutionWarning(issueKey) {
+  const issue = await getIssue(issueKey, ['resolution', 'resolutiondate']).catch(() => null);
+  if (!issue) return null;
+  return issue.fields?.resolutiondate ? null : NO_RESOLUTION_WARNING;
 }
 
 /**
- * {issueKey} -> {ok, alreadyDone?}. Moves a history sample to Done. Sample history items carry
- * `ghostline-exempt` so the proof-of-fix gate (if installed on the workflow) lets them through;
- * the label is removed afterwards so the audit sees an ordinary closed ticket.
+ * {issueKey} -> {ok, alreadyDone?, warning?}. Moves a history sample to Done (setting a resolution
+ * when the transition screen has one). `ghostline-exempt` is added just for the transition so the
+ * proof-of-fix gate (if installed on the workflow) lets it through, and removed right after so the
+ * audit sees an ordinary closed ticket.
  */
 export async function handleSampleClose(req) {
   const issue = await loadSampleIssue(req?.payload?.issueKey, 'TRANSITION_ISSUES');
@@ -399,37 +588,24 @@ export async function handleSampleClose(req) {
   const labels = issue.fields?.labels ?? [];
   if (issue.fields?.status?.statusCategory?.key === 'done') {
     if (labels.includes(EXEMPT_LABEL)) await removeLabels(key, [EXEMPT_LABEL]);
-    return { ok: true, alreadyDone: true };
+    const warning = await resolutionWarning(key);
+    return { ok: true, alreadyDone: true, ...(warning ? { warning } : {}) };
   }
   if (!labels.includes(EXEMPT_LABEL)) await addLabels(key, [EXEMPT_LABEL]);
   let result;
   try {
-    result = await transitionToDone(key);
-    if (!result.ok) result = await transitionAsUser(key, result.error);
+    result = await transitionWithResolution(api.asApp(), key);
+    if (!result.ok) {
+      const asUser = await transitionWithResolution(api.asUser(), key);
+      result = asUser.ok ? asUser : { ok: false, error: result.error || asUser.error };
+    }
   } finally {
     // Never leave the escape hatch on: the audit and gate should treat it as an ordinary ticket.
     await removeLabels(key, [EXEMPT_LABEL]).catch((err) => console.warn(`[ghostline] could not remove ${EXEMPT_LABEL} from ${key}:`, err?.message));
   }
   if (!result?.ok) throw new UserError(`Could not move ${key} to Done: ${result?.error || 'unknown error'}`);
-  return { ok: true };
-}
-
-async function transitionAsUser(issueKey, previousError) {
-  try {
-    const res = await api.asUser().requestJira(route`/rest/api/3/issue/${issueKey}/transitions`, { headers: { Accept: 'application/json' } });
-    if (!res.ok) return { ok: false, error: previousError || (await errorText(res)) };
-    const { transitions = [] } = (await readJson(res)) ?? {};
-    const done = transitions.find((t) => t?.to?.statusCategory?.key === 'done');
-    if (!done) return { ok: false, error: previousError || 'No transition to a Done status is available' };
-    const post = await api.asUser().requestJira(route`/rest/api/3/issue/${issueKey}/transitions`, {
-      method: 'POST',
-      headers: JSON_HEADERS,
-      body: JSON.stringify({ transition: { id: done.id } }),
-    });
-    return post.ok ? { ok: true } : { ok: false, error: await errorText(post) };
-  } catch (err) {
-    return { ok: false, error: previousError || err?.message || String(err) };
-  }
+  const warning = await resolutionWarning(key);
+  return warning ? { ok: true, warning } : { ok: true };
 }
 
 /** Resolver function name -> handler. Registered on the audit resolver (src/resolvers/audit.js). */
