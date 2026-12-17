@@ -46,8 +46,9 @@ export function Marks({ kind = 'brackets', tone = 'fail', inset = { t: 0.12, r: 
 
   const style = draw ? { '--mark-i': index } : undefined;
   // Tags never sit in the bottom 12% of a photo, where cameras burn in their timestamp. Below the region if it
-  // fits above that band, else above the region, else just inside its top edge. Thumbnails carry no tags.
-  const showTag = !!(tag && size && region && scale !== 'thumb');
+  // fits above that band, else above the region, else just inside its top edge. Table and chain thumbnails
+  // (under 120px) carry no tags; a wall tile on a phone keeps its tag even at thumbnail stroke weight.
+  const showTag = !!(tag && size && region && size.w >= 120);
   const floor = size ? size.h * 0.88 : 0;
   let place = 'inside';
   if (showTag && region.y2 + TAG_GAP + TAG_H <= floor) place = 'below';
