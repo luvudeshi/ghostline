@@ -1,0 +1,314 @@
+/**
+ * Thin Jira Cloud REST (v3) helpers. Every call goes through `api.asApp()` unless noted,
+ * so other modules can `vi.mock('../src/pipeline/jira.js')` and never touch the network.
+ *
+ * Error policy: helpers that read return null for "not found"; anything else that is
+ * unexpected throws a JiraError (status + Jira's own message) so the calling job /
+ * resolver can turn it into `{ error }`. `transitionToDone` never throws.
+ */
+import api, { route } from '@forge/api';
+import { ISSUE_PROPERTY_KEY, STATUS } from '../contracts.js';
+
+export const DEFAULT_ISSUE_FIELDS = [
+  'summary',
+  'description',
+  'reporter',
+  'assignee',
+  'created',
+  'resolutiondate',
+  'status',
+  'project',
+  'labels',
+  'attachment',
+  'comment',
+];
+
+/** Jira caps issue property values at 32 KB. */
+const MAX_PROPERTY_BYTES = 32 * 1024;
+const SEARCH_HARD_CAP = 1000;
+const SEARCH_PAGE_MAX = 100;
+
+export class JiraError extends Error {
+  constructor(message, status) {
+    super(message);
+    this.name = 'JiraError';
+    this.status = status;
+  }
+}
+
+const JSON_HEADERS = { Accept: 'application/json', 'Content-Type': 'application/json' };
+
+/** Extracts a readable message from a Jira error response without ever throwing. */
+async function errorText(res) {
+  try {
+    const text = await res.text();
+    try {
+      const body = JSON.parse(text);
+      const parts = [
+        ...(Array.isArray(body.errorMessages) ? body.errorMessages : []),
+        ...Object.values(body.errors ?? {}),
+      ].filter(Boolean);
+      if (parts.length) return parts.join('; ');
+      if (body.message) return String(body.message);
+    } catch {
+      /* not JSON */
+    }
+    return text ? text.slice(0, 300) : res.statusText || 'Unknown Jira error';
+  } catch {
+    return res.statusText || 'Unknown Jira error';
+  }
+}
+
+async function ensureOk(res, what) {
+  if (res.ok) return res;
+  const msg = await errorText(res);
+  throw new JiraError(`${what} failed (${res.status}): ${msg}`, res.status);
+}
+
+async function readJson(res) {
+  if (res.status === 204) return null;
+  const text = await res.text();
+  return text ? JSON.parse(text) : null;
+}
+
+function jira() {
+  return api.asApp();
+}
+
+// ---------------------------------------------------------------------------
+// Issues
+// ---------------------------------------------------------------------------
+
+export async function getIssue(issueKey, fields = DEFAULT_ISSUE_FIELDS) {
+  const res = await jira().requestJira(
+    route`/rest/api/3/issue/${issueKey}?fields=${fields.join(',')}`,
+    { headers: { Accept: 'application/json' } },
+  );
+  if (res.status === 404) return null;
+  await ensureOk(res, `GET issue ${issueKey}`);
+  return readJson(res);
+}
+
+/**
+ * Fetches the issue as the current user. Used as an authorization check for Rovo actions
+ * and MCP tools: returns null when the user cannot see the issue (or no user context).
+ */
+export async function getIssueAsUser(issueKey) {
+  let res;
+  try {
+    res = await api
+      .asUser()
+      .requestJira(route`/rest/api/3/issue/${issueKey}?fields=${'summary,project,status'}`, {
+        headers: { Accept: 'application/json' },
+      });
+  } catch (err) {
+    // No user context / user never granted consent: treat as "cannot see".
+    if (err && (err.name === 'NeedsAuthenticationError' || /auth/i.test(String(err.message)))) return null;
+    throw err;
+  }
+  if ([401, 403, 404].includes(res.status)) return null;
+  await ensureOk(res, `GET issue ${issueKey} as user`);
+  return readJson(res);
+}
+
+// ---------------------------------------------------------------------------
+// Ghostline issue property
+// ---------------------------------------------------------------------------
+
+/** @returns {import('../contracts.js').GhostlineIssueState} */
+export function emptyState() {
+  return {
+    status: STATUS.NONE,
+    confidence: null,
+    baseline: null,
+    verdict: null,
+    review: null,
+    recurrenceOf: [],
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+export async function getState(issueKey) {
+  const res = await jira().requestJira(
+    route`/rest/api/3/issue/${issueKey}/properties/${ISSUE_PROPERTY_KEY}`,
+    { headers: { Accept: 'application/json' } },
+  );
+  if (res.status === 404) return null;
+  await ensureOk(res, `GET ghostline state of ${issueKey}`);
+  const body = await readJson(res);
+  return body && body.value && typeof body.value === 'object' ? body.value : null;
+}
+
+/** Read-merge-write of the `ghostline` property (shallow merge), stamps `updatedAt`. */
+export async function setState(issueKey, patch = {}) {
+  const current = (await getState(issueKey)) ?? emptyState();
+  const next = { ...emptyState(), ...current, ...patch, updatedAt: new Date().toISOString() };
+  const body = JSON.stringify(next);
+  if (Buffer.byteLength(body, 'utf8') > MAX_PROPERTY_BYTES) {
+    throw new JiraError(
+      `Ghostline state for ${issueKey} is ${Buffer.byteLength(body, 'utf8')} bytes; Jira allows ${MAX_PROPERTY_BYTES}`,
+      413,
+    );
+  }
+  const res = await jira().requestJira(
+    route`/rest/api/3/issue/${issueKey}/properties/${ISSUE_PROPERTY_KEY}`,
+    { method: 'PUT', headers: JSON_HEADERS, body },
+  );
+  await ensureOk(res, `PUT ghostline state of ${issueKey}`);
+  return next;
+}
+
+// ---------------------------------------------------------------------------
+// Comments, labels, links
+// ---------------------------------------------------------------------------
+
+export async function addComment(issueKey, adfDoc) {
+  const res = await jira().requestJira(route`/rest/api/3/issue/${issueKey}/comment`, {
+    method: 'POST',
+    headers: JSON_HEADERS,
+    body: JSON.stringify({ body: adfDoc }),
+  });
+  await ensureOk(res, `POST comment on ${issueKey}`);
+  const json = await readJson(res);
+  return { id: json?.id ?? null };
+}
+
+async function editLabels(issueKey, labels, op) {
+  const clean = [...new Set((labels ?? []).map((l) => String(l).trim().replace(/\s+/g, '-')).filter(Boolean))];
+  if (!clean.length) return;
+  const res = await jira().requestJira(route`/rest/api/3/issue/${issueKey}?notifyUsers=${'false'}`, {
+    method: 'PUT',
+    headers: JSON_HEADERS,
+    body: JSON.stringify({ update: { labels: clean.map((l) => ({ [op]: l })) } }),
+  });
+  if (res.status === 400 || res.status === 403) {
+    // Apps can't suppress notifications on some sites; retry without notifyUsers.
+    const retry = await jira().requestJira(route`/rest/api/3/issue/${issueKey}`, {
+      method: 'PUT',
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ update: { labels: clean.map((l) => ({ [op]: l })) } }),
+    });
+    await ensureOk(retry, `${op} labels on ${issueKey}`);
+    return;
+  }
+  await ensureOk(res, `${op} labels on ${issueKey}`);
+}
+
+export async function addLabels(issueKey, labels) {
+  return editLabels(issueKey, labels, 'add');
+}
+
+export async function removeLabels(issueKey, labels) {
+  return editLabels(issueKey, labels, 'remove');
+}
+
+export async function linkIssues(inwardKey, outwardKey, typeName = 'Relates') {
+  const res = await jira().requestJira(route`/rest/api/3/issueLink`, {
+    method: 'POST',
+    headers: JSON_HEADERS,
+    body: JSON.stringify({
+      type: { name: typeName },
+      inwardIssue: { key: inwardKey },
+      outwardIssue: { key: outwardKey },
+    }),
+  });
+  await ensureOk(res, `link ${inwardKey} -> ${outwardKey}`);
+}
+
+// ---------------------------------------------------------------------------
+// Transitions
+// ---------------------------------------------------------------------------
+
+/**
+ * Moves the issue to the first transition whose target status is in the `done` category.
+ * Never throws: workflow validators (including our own gate) surface as `{ ok:false, error }`.
+ */
+export async function transitionToDone(issueKey) {
+  try {
+    const res = await jira().requestJira(route`/rest/api/3/issue/${issueKey}/transitions`, {
+      headers: { Accept: 'application/json' },
+    });
+    if (!res.ok) return { ok: false, error: `Could not load transitions: ${await errorText(res)}` };
+    const { transitions = [] } = (await readJson(res)) ?? {};
+    const done = transitions.find((t) => t?.to?.statusCategory?.key === 'done');
+    if (!done) {
+      return { ok: false, error: 'No transition to a Done status is available from the current status' };
+    }
+    const post = await jira().requestJira(route`/rest/api/3/issue/${issueKey}/transitions`, {
+      method: 'POST',
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ transition: { id: done.id } }),
+    });
+    if (!post.ok) return { ok: false, error: await errorText(post) };
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err?.message ?? String(err) };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Search
+// ---------------------------------------------------------------------------
+
+/** POST /rest/api/3/search/jql following nextPageToken; returns at most min(maxResults, 1000) issues. */
+export async function searchJql(jql, fields = ['summary'], maxResults = 100) {
+  const limit = Math.max(1, Math.min(Number(maxResults) || 100, SEARCH_HARD_CAP));
+  const issues = [];
+  let nextPageToken;
+  do {
+    const body = {
+      jql,
+      fields,
+      maxResults: Math.min(SEARCH_PAGE_MAX, limit - issues.length),
+      ...(nextPageToken ? { nextPageToken } : {}),
+    };
+    const res = await jira().requestJira(route`/rest/api/3/search/jql`, {
+      method: 'POST',
+      headers: JSON_HEADERS,
+      body: JSON.stringify(body),
+    });
+    await ensureOk(res, 'JQL search');
+    const json = (await readJson(res)) ?? {};
+    issues.push(...(json.issues ?? []));
+    nextPageToken = json.isLast === true ? undefined : json.nextPageToken;
+    if (!json.issues?.length) break;
+  } while (nextPageToken && issues.length < limit);
+  return issues.slice(0, limit);
+}
+
+// ---------------------------------------------------------------------------
+// Raw request helper for sibling modules (attachments.js)
+// ---------------------------------------------------------------------------
+
+/** @internal used by attachments.js so all Jira traffic flows through one module. */
+export async function requestJiraRaw(path, init) {
+  return jira().requestJira(path, init);
+}
+
+export { route, ensureOk as ensureJiraOk };
+
+// ---------------------------------------------------------------------------
+// ADF
+// ---------------------------------------------------------------------------
+
+/**
+ * Builds a minimal ADF document. Each entry becomes a paragraph; an entry may also be an
+ * array of `{text, bold?, code?, href?}` segments for light formatting.
+ */
+export function adfText(paragraphs = []) {
+  const toNode = (seg) => {
+    if (typeof seg === 'string') return { type: 'text', text: seg };
+    const marks = [];
+    if (seg.bold) marks.push({ type: 'strong' });
+    if (seg.code) marks.push({ type: 'code' });
+    if (seg.href) marks.push({ type: 'link', attrs: { href: seg.href } });
+    return { type: 'text', text: String(seg.text ?? ''), ...(marks.length ? { marks } : {}) };
+  };
+  const content = (Array.isArray(paragraphs) ? paragraphs : [paragraphs])
+    .filter((p) => p !== null && p !== undefined && p !== '')
+    .map((p) => {
+      const segs = (Array.isArray(p) ? p : [p]).map(toNode).filter((n) => n.text !== '');
+      return segs.length ? { type: 'paragraph', content: segs } : { type: 'paragraph' };
+    });
+  return { type: 'doc', version: 1, content };
+}

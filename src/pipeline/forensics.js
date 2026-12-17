@@ -1,0 +1,119 @@
+/**
+ * Deterministic forensic checks on a before/after photo pair (pure, no network).
+ * Hard flags force a FAIL without spending a model call; soft flags lower confidence.
+ */
+import { FLAGS, THRESHOLDS } from '../contracts.js';
+import { hamming } from './hash.js';
+import { distanceMeters } from './exif.js';
+
+const HOUR_MS = 60 * 60 * 1000;
+
+const time = (iso) => {
+  if (!iso) return NaN;
+  const t = Date.parse(iso);
+  return Number.isFinite(t) ? t : NaN;
+};
+
+const flag = (def, detail) => ({ code: def.code, hard: def.hard, detail });
+
+function fmtDuration(ms) {
+  const mins = Math.round(Math.abs(ms) / 60000);
+  if (mins < 120) return `${mins} min`;
+  const hours = Math.round(mins / 60);
+  if (hours < 72) return `${hours} h`;
+  return `${Math.round(hours / 24)} days`;
+}
+
+const isHash = (h) => typeof h === 'string' && /^[0-9a-f]{16}$/i.test(h);
+
+/**
+ * @param {{before: import('../contracts.js').PhotoRef|null, after: import('../contracts.js').PhotoRef,
+ *          issueCreated: string, otherPhotos?: {issueKey:string, attachmentId:string, dhash:string}[],
+ *          thresholds?: Partial<typeof THRESHOLDS>}} input
+ * @returns {{code:string, hard:boolean, detail:string}[]}
+ */
+export function runForensics({ before = null, after, issueCreated, otherPhotos = [], thresholds = {} } = {}) {
+  const T = { ...THRESHOLDS, ...thresholds };
+  const flags = [];
+  if (!after) return flags;
+
+  // 1. After is the same picture as before (re-uploaded / re-cropped / re-compressed).
+  if (before && isHash(before.dhash) && isHash(after.dhash)) {
+    const d = hamming(before.dhash, after.dhash);
+    if (d <= T.DHASH_IDENTICAL) {
+      flags.push(
+        flag(
+          FLAGS.AFTER_IDENTICAL_TO_BEFORE,
+          `The after photo is visually identical to the before photo (hash distance ${d}/64, limit ${T.DHASH_IDENTICAL}).`,
+        ),
+      );
+    }
+  }
+
+  // 2. After photo recycled from another issue.
+  if (isHash(after.dhash) && Array.isArray(otherPhotos) && otherPhotos.length) {
+    const ownIds = new Set([after.attachmentId, before?.attachmentId].filter(Boolean).map(String));
+    const matches = otherPhotos
+      .filter((p) => p && isHash(p.dhash) && !ownIds.has(String(p.attachmentId)))
+      .map((p) => ({ ...p, distance: hamming(after.dhash, p.dhash) }))
+      .filter((p) => p.distance <= T.DHASH_REUSED)
+      .sort((a, b) => a.distance - b.distance);
+    if (matches.length) {
+      const keys = [...new Set(matches.map((m) => m.issueKey))];
+      const best = matches[0];
+      flags.push(
+        flag(
+          FLAGS.AFTER_REUSED_FROM_OTHER_ISSUE,
+          `The after photo matches a photo already attached to ${best.issueKey} (attachment ${best.attachmentId}, hash distance ${best.distance}/64)` +
+            (keys.length > 1 ? `; also similar to ${keys.slice(1, 6).join(', ')}.` : '.'),
+        ),
+      );
+    }
+  }
+
+  // 3. Capture-time checks (EXIF DateTimeOriginal).
+  const afterTaken = time(after.capturedAt);
+  const created = time(issueCreated);
+  if (Number.isFinite(afterTaken) && Number.isFinite(created) && created - afterTaken > HOUR_MS) {
+    flags.push(
+      flag(
+        FLAGS.AFTER_CAPTURED_BEFORE_TICKET,
+        `The after photo was taken ${fmtDuration(created - afterTaken)} before the ticket was created (${after.capturedAt} vs ${issueCreated}).`,
+      ),
+    );
+  }
+  const beforeTaken = time(before?.capturedAt);
+  if (Number.isFinite(afterTaken) && Number.isFinite(beforeTaken) && afterTaken < beforeTaken) {
+    flags.push(
+      flag(
+        FLAGS.AFTER_CAPTURED_BEFORE_BEFORE,
+        `The after photo was taken ${fmtDuration(beforeTaken - afterTaken)} before the before photo (${after.capturedAt} vs ${before.capturedAt}).`,
+      ),
+    );
+  }
+
+  // 4. Location check.
+  if (before?.gps && after.gps) {
+    const meters = distanceMeters(before.gps, after.gps);
+    if (Number.isFinite(meters) && meters > T.GPS_MAX_METERS) {
+      const shown = meters >= 1000 ? `${(meters / 1000).toFixed(1)} km` : `${Math.round(meters)} m`;
+      flags.push(
+        flag(FLAGS.GPS_MISMATCH, `The after photo was taken ${shown} from the before photo (limit ${T.GPS_MAX_METERS} m).`),
+      );
+    }
+  }
+
+  // 5. No provenance metadata at all on the after photo.
+  if (!after.capturedAt && !after.gps) {
+    flags.push(
+      flag(FLAGS.NO_EXIF, 'The after photo has no capture time or location metadata (screenshot, edited, or stripped by the uploader).'),
+    );
+  }
+
+  return flags;
+}
+
+/** Convenience: true if any flag is hard. */
+export function hasHardFlag(flags) {
+  return Array.isArray(flags) && flags.some((f) => f && f.hard);
+}
