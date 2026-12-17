@@ -1,0 +1,305 @@
+/**
+ * E2E: the "Load sample data" installer (src/resolvers/sampleData.js on the audit resolver), driven
+ * exactly like static/audit/src/components/SampleDataInstaller.jsx drives it: the real plan helpers
+ * from static/audit/src/lib/samplePlan.js, the real manifest and photo bytes from
+ * static/audit/public/sample/, then the real triggers, baseline jobs and a retroactive audit.
+ */
+import { describe, it, expect, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+vi.mock('@forge/api', () => import('./fakes/forge.js').then((m) => m.forgeApiModule()));
+vi.mock('@forge/kvs', () => import('./fakes/forge.js').then((m) => m.forgeKvsModule()));
+vi.mock('@forge/sql', () => import('./fakes/forge.js').then((m) => m.forgeSqlModule()));
+vi.mock('@forge/events', () => import('./fakes/forge.js').then((m) => m.forgeEventsModule()));
+vi.mock('@forge/teamwork-graph', () => import('./fakes/forge.js').then((m) => m.forgeTeamworkGraphModule()));
+
+const h = await import('./harness.js');
+const { world, audit, drain, gate, state, labels, ADMIN, REVIEWER, TECH } = h;
+const { APP_ACCOUNT_ID, adfText } = await import('./fakes/jira.js');
+const plan = await import('../../static/audit/src/lib/samplePlan.js');
+const { NO_RESOLUTION_WARNING, DEFAULT_SAMPLE_PROJECT } = await import('../../src/resolvers/sampleData.js');
+
+h.installLifecycle();
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const PUBLIC = path.resolve(HERE, '../../static/audit/public');
+const MANIFEST = plan.parseManifest(JSON.parse(readFileSync(path.join(PUBLIC, 'sample/manifest.json'), 'utf8')));
+
+/** A few cases of every flavour: genuine fixes, a still-broken fix, a reused and an identical photo, a recurrence. */
+const PICK = ['history-01', 'history-04', 'history-05', 'history-08', 'history-09', 'live-01', 'live-06'];
+const CASES = MANIFEST.cases.filter((c) => PICK.includes(c.id));
+const HISTORY = CASES.filter((c) => c.kind === 'history');
+const LIVE = CASES.filter((c) => c.kind === 'live');
+
+/** The browser's loadPhoto(): the bundled bytes, untouched (reused-photo cases rely on identical bytes). */
+const photoCache = new Map();
+function loadPhoto(p) {
+  if (!photoCache.has(p)) {
+    const bytes = readFileSync(path.join(PUBLIC, p));
+    // The UI re-encodes anything above MAX_SEND_BYTES in a canvas; the shipped photos must not need it.
+    expect(bytes.length, `${p} must fit one invoke payload untouched`).toBeLessThanOrEqual(plan.MAX_SEND_BYTES);
+    photoCache.set(p, { base64: bytes.toString('base64'), mimeType: plan.mimeFor(p), bytes });
+  }
+  return photoCache.get(p);
+}
+
+/** The UI's call(): `{ error }` results become thrown errors. */
+async function call(name, payload, accountId) {
+  const res = await audit(name, payload, accountId);
+  if (res && typeof res === 'object' && typeof res.error === 'string' && res.error) throw new Error(res.error);
+  return res;
+}
+
+const retry = (fn) => plan.withRetry(fn, { wait: async () => {} });
+const tick = () => new Promise((r) => setTimeout(r, 3));
+
+/**
+ * Mirrors SampleDataInstaller install(): ensureProject -> sampleStatus -> planInstall -> history
+ * rows then live rows through runPool(DEFAULT_CONCURRENCY) -> runCase step by step.
+ */
+async function runInstaller({ projectKey = DEFAULT_SAMPLE_PROJECT.key, name = DEFAULT_SAMPLE_PROJECT.name, cases = CASES, accountId = ADMIN, history = true, live = true } = {}) {
+  let r = await call('sampleCreateProject', { projectKey, name }, accountId);
+  for (let i = 0; r?.pending && i < 6; i++) r = await call('sampleCreateProject', { projectKey, name, resume: r.resume }, accountId);
+  expect(r.pending).toBeFalsy();
+  const key = r.project.key;
+  const status = await retry(() => call('sampleStatus', { projectKey: key }, accountId));
+  const p = plan.planInstall(cases, status.issues, { history, live });
+  const rows = p.map((x) => ({ id: x.case.id, case: x.case, issueKey: x.issueKey, steps: x.steps, done: [], warning: null, error: null }));
+  const runCase = async (row) => {
+    const c = row.case;
+    for (const step of row.steps) {
+      if (step === 'create') {
+        const res = await retry(() => call('sampleCreateIssue', { projectKey: key, caseId: c.id, kind: c.kind, meta: c.meta }, accountId));
+        row.issueKey = res.issueKey;
+      } else if (step === 'before' || step === 'after') {
+        const pathOf = step === 'before' ? c.before : c.after;
+        const photo = loadPhoto(pathOf);
+        await retry(() =>
+          call('sampleAttach', { issueKey: row.issueKey, filename: plan.sampleFilename(c.id, step, pathOf), base64: photo.base64, mimeType: photo.mimeType, asTechnician: step === 'after' }, accountId),
+        );
+      } else if (step === 'wait') {
+        await tick(); // AFTER_WAIT_MS in the browser: the after photo must be strictly later
+      } else if (step === 'comment') {
+        if (c.meta.resolutionComment) await retry(() => call('sampleComment', { issueKey: row.issueKey, text: c.meta.resolutionComment }, accountId));
+      } else if (step === 'close') {
+        const res = await retry(() => call('sampleClose', { issueKey: row.issueKey }, accountId));
+        row.warning = res?.warning || null;
+      }
+      row.done.push(step);
+    }
+  };
+  const runSet = (set) =>
+    plan.runPool(set.filter((x) => x.steps.length), plan.DEFAULT_CONCURRENCY, async (x) => {
+      try {
+        await runCase(x);
+      } catch (e) {
+        x.error = e.message;
+      }
+    });
+  await runSet(rows.filter((x) => x.case.kind === 'history'));
+  await runSet(rows.filter((x) => x.case.kind !== 'history'));
+  return { key, created: r.created, project: r.project, rows, totals: plan.planTotals(p) };
+}
+
+const projectIssues = (key) => [...world.jira.issues.values()].filter((i) => i.fields.project.key === key);
+const byCase = (key) => Object.fromEntries(projectIssues(key).map((i) => [i.fields.labels.find((l) => l.startsWith('ghostline-sample-')).slice('ghostline-sample-'.length), i]));
+const snapshot = (key) =>
+  projectIssues(key)
+    .map((i) => ({ key: i.key, status: i.fields.status.name, labels: [...i.fields.labels].sort(), files: i.fields.attachment.map((a) => a.filename).sort(), comments: i.fields.comment.comments.length }))
+    .sort((a, b) => a.key.localeCompare(b.key));
+
+describe('Sample-data installer e2e (UI plan -> audit resolver -> Jira -> triggers -> audit)', () => {
+  it('S1. fresh site: creates the demo project and every picked case; history closed with resolution, exempt removed; live baselined; re-run is a no-op', async () => {
+    const out = await runInstaller();
+    expect(out.rows.filter((r) => r.error)).toEqual([]);
+    expect(out.created).toBe(true);
+    expect(out.project).toMatchObject({ key: 'GHST', style: 'company-managed' });
+    const project = world.jira.projects.get('GHST');
+    expect(project).toMatchObject({ name: DEFAULT_SAMPLE_PROJECT.name, lead: ADMIN, templateKey: 'com.pyxis.greenhopper.jira:gh-simplified-kanban-classic' });
+    expect(out.totals).toMatchObject({ cases: CASES.length, skipped: 0 });
+
+    const issues = byCase('GHST');
+    expect(Object.keys(issues).sort()).toEqual(CASES.map((c) => c.id).sort());
+    for (const c of CASES) {
+      const i = issues[c.id];
+      expect(i.fields.summary).toBe(c.meta.summary);
+      expect(i.fields.issuetype.name).toBe('Task'); // Task preferred over Epic/Subtask/Story/Bug
+      expect(i.fields.reporter.accountId).toBe(ADMIN); // created as the user, not the app
+      expect(i.fields.labels).toEqual(expect.arrayContaining(['ghostline-sample', `ghostline-sample-${c.id}`]));
+      // The escape hatch only ever exists around the Done transition.
+      expect(i.fields.labels).not.toContain('ghostline-exempt');
+      const desc = adfText(i.fields.description);
+      if (c.meta.location) expect(desc).toContain(c.meta.location);
+      expect(desc).toContain(`case ${c.id}`);
+
+      const before = i.fields.attachment.find((a) => a.filename === plan.sampleFilename(c.id, 'before', c.before));
+      expect(before?.author.accountId, `${c.id} before photo by the user`).toBe(ADMIN);
+      expect(world.jira.attachmentBytes(before.id).equals(loadPhoto(c.before).bytes)).toBe(true);
+    }
+    for (const c of HISTORY) {
+      const i = issues[c.id];
+      expect(i.fields.status.statusCategory.key, c.id).toBe('done');
+      expect(i.fields.resolutiondate, `${c.id} needs a resolution date or the audit cannot see it`).toBeTruthy();
+      expect(i.fields.resolution).toEqual({ id: '10000', name: 'Done' }); // picked from the transition screen
+      const after = i.fields.attachment.find((a) => a.filename === plan.sampleFilename(c.id, 'after', c.after));
+      expect(after?.author.accountId, `${c.id} after photo by the "technician" (app)`).toBe(APP_ACCOUNT_ID);
+      expect(Date.parse(after.created)).toBeGreaterThan(Date.parse(i.fields.attachment[0].created));
+      expect(world.jira.attachmentBytes(after.id).equals(loadPhoto(c.after).bytes)).toBe(true);
+      const comments = i.fields.comment.comments;
+      expect(comments).toHaveLength(1);
+      expect(comments[0].author.accountId).toBe(ADMIN);
+      expect(adfText(comments[0].body).trim()).toBe(c.meta.resolutionComment);
+    }
+    // The reused case really carries the other ticket's after photo bytes.
+    const reused = issues['history-08'].fields.attachment.find((a) => a.filename.startsWith('after'));
+    const original = issues['history-01'].fields.attachment.find((a) => a.filename.startsWith('after'));
+    expect(world.jira.attachmentBytes(reused.id).equals(world.jira.attachmentBytes(original.id))).toBe(true);
+    for (const c of LIVE) {
+      const i = issues[c.id];
+      expect(i.fields.status.statusCategory.key).not.toBe('done');
+      expect(i.fields.attachment.map((a) => a.filename)).toEqual([plan.sampleFilename(c.id, 'before', c.before)]);
+    }
+    // Closing went through the real workflow validator with the exempt label on, as the app.
+    const transitions = world.jira.requests.filter((r) => r.method === 'POST' && /\/transitions$/.test(r.path));
+    expect(transitions).toHaveLength(HISTORY.length);
+    expect(transitions.every((r) => r.principal === 'app')).toBe(true);
+
+    // Triggers: the user's before photos get baselines; app-authored after photos are ignored.
+    await drain();
+    for (const c of LIVE) expect(state(issues[c.id].key)?.status, `${c.id} live baseline`).toBe('baselined');
+    // Without the exempt label a live sample can't be closed without proof of fix.
+    expect((await gate(issues['live-01'].key)).result).toBe(false);
+
+    // Re-run: the plan is empty and nothing in Jira changes.
+    const snap = snapshot('GHST');
+    const writes = () => world.jira.requests.filter((r) => r.method !== 'GET' && !/\/search\//.test(r.path)).length;
+    const requestsBefore = writes();
+    const again = await runInstaller();
+    expect(again.created).toBe(false);
+    expect(again.totals).toMatchObject({ cases: CASES.length, steps: 0, skipped: CASES.length });
+    expect(snapshot('GHST')).toEqual(snap);
+    // Even replaying every step by hand is idempotent (a browser retry after a lost response).
+    for (const c of CASES) {
+      const k = issues[c.id].key;
+      const created = await call('sampleCreateIssue', { projectKey: 'GHST', caseId: c.id, kind: c.kind, meta: c.meta }, ADMIN);
+      expect(created).toMatchObject({ issueKey: k, created: false });
+      const photo = loadPhoto(c.before);
+      const att = await call('sampleAttach', { issueKey: k, filename: plan.sampleFilename(c.id, 'before', c.before), base64: photo.base64, mimeType: photo.mimeType }, ADMIN);
+      expect(att.uploaded).toBe(false);
+      if (c.kind === 'history') {
+        expect((await call('sampleComment', { issueKey: k, text: c.meta.resolutionComment }, ADMIN)).added).toBe(false);
+        expect(await call('sampleClose', { issueKey: k }, ADMIN)).toEqual({ ok: true, alreadyDone: true });
+      }
+    }
+    expect(snapshot('GHST')).toEqual(snap);
+    expect(writes()).toBe(requestsBefore); // no Jira write at all on a re-run
+    await drain();
+
+    // Audit the sample project: only the closed history tickets are eligible, every one gets a result.
+    const started = await audit('startAudit', { projectKey: 'GHST', days: 30 }, REVIEWER);
+    expect(started.error).toBeUndefined();
+    expect(started.run).toMatchObject({ projectKey: 'GHST', eligible: HISTORY.length });
+    await drain();
+    const report = await audit('getAuditReport', { projectKey: 'GHST' }, REVIEWER);
+    expect(report.error).toBeUndefined();
+    expect(report.run).toMatchObject({ state: 'done', eligible: HISTORY.length, processed: HISTORY.length });
+    const items = Object.fromEntries(report.items.map((i) => [i.issueKey, i]));
+    expect(Object.keys(items).sort()).toEqual(HISTORY.map((c) => issues[c.id].key).sort());
+    // Model verdicts: the fake Claude reads "crack = dark region", which the photographic sample
+    // scenes (shadows, pipes, grout) do not follow, so only the forensic outcomes are pinned below.
+    for (const c of HISTORY) expect(['pass', 'fail', 'uncertain'],`${c.id}: ${items[issues[c.id].key].reasons?.join(' | ')}`).toContain(items[issues[c.id].key].verdict);
+    // Deterministic forensics on the real sample bytes: the reused after photo and the
+    // before-photo-as-after are hard fails whatever the model says.
+    const codes = (id) => items[issues[id].key].flags.map((f) => f.code);
+    expect(items[issues['history-08'].key].verdict).toBe('fail');
+    expect(codes('history-08')).toContain('after_reused_from_other_issue');
+    expect(codes('history-01')).not.toContain('after_reused_from_other_issue');
+    expect(items[issues['history-09'].key].verdict).toBe('fail');
+    expect(report.summary.reusedClusters).toEqual([[issues['history-01'].key, issues['history-08'].key].sort()]);
+    // The audit is silent on the tickets themselves.
+    for (const c of HISTORY) expect(world.jira.comments(issues[c.id].key)).toHaveLength(1);
+  }, 240000);
+
+  it('S2. search index lag: a re-run right after creating never duplicates work items (KVS mapping)', async () => {
+    world.jira.indexLag = true; // JQL cannot see anything the installer creates
+    const cases = CASES.filter((c) => ['history-01', 'live-01'].includes(c.id));
+    const first = await runInstaller({ cases });
+    expect(first.rows.filter((r) => r.error)).toEqual([]);
+    const snap = snapshot('GHST');
+    expect(snap).toHaveLength(2);
+    const second = await runInstaller({ cases });
+    expect(second.totals.steps).toBe(0);
+    expect(snapshot('GHST')).toEqual(snap);
+    // With the KVS mapping gone too (e.g. data residency move), the index catching up still finds them.
+    for (const k of [...world.kvs.store.keys()].filter((k) => k.startsWith('sample:'))) world.kvs.store.delete(k);
+    world.jira.reindex();
+    const third = await runInstaller({ cases });
+    expect(third.totals.steps).toBe(0);
+    expect(snapshot('GHST')).toEqual(snap);
+    await drain();
+  }, 60000);
+
+  it('S3. no admin rights: creating a project is refused with guidance; an existing project works for a non-admin', async () => {
+    const res = await audit('sampleCreateProject', { projectKey: 'NEWP', name: 'New sample project' }, TECH);
+    expect(res.error).toMatch(/administrator/i);
+    expect(res.error).toMatch(/Pick an existing project/);
+    expect(world.jira.projects.has('NEWP')).toBe(false);
+
+    world.jira.addProject('FAC', 'Facilities');
+    const cases = CASES.filter((c) => ['history-01', 'live-01'].includes(c.id));
+    const out = await runInstaller({ projectKey: 'FAC', name: 'ignored', cases, accountId: TECH });
+    expect(out.created).toBe(false);
+    expect(out.rows.filter((r) => r.error)).toEqual([]);
+    expect(snapshot('FAC').map((s) => s.status).sort()).toEqual(['Done', 'To Do']);
+    await drain();
+  }, 60000);
+
+  it('S4. template fallback: company-managed unavailable -> team-managed project; close warns that no resolution was set', async () => {
+    world.jira.availableTemplates = ['com.pyxis.greenhopper.jira:gh-simplified-agility-kanban'];
+    const cases = CASES.filter((c) => c.id === 'history-01');
+    const out = await runInstaller({ cases });
+    expect(out.project).toMatchObject({ key: 'GHST', style: 'team-managed' });
+    expect(out.rows[0].error).toBeNull();
+    const issue = byCase('GHST')['history-01'];
+    expect(issue.fields.status.statusCategory.key).toBe('done');
+    expect(issue.fields.resolutiondate).toBeNull();
+    expect(out.rows[0].warning).toBe(NO_RESOLUTION_WARNING);
+    expect(issue.fields.labels).not.toContain('ghostline-exempt');
+    await drain();
+  }, 60000);
+
+  it('S5. labels missing from the create screen: clear error, no orphan work item, nothing left pending', async () => {
+    world.jira.addProject('NOLB', 'No labels', { labelsOnCreateScreen: false });
+    const c = CASES.find((x) => x.id === 'live-01');
+    const res = await audit('sampleCreateIssue', { projectKey: 'NOLB', caseId: c.id, kind: c.kind, meta: c.meta }, ADMIN);
+    expect(res.error).toMatch(/Labels/);
+    expect(projectIssues('NOLB')).toHaveLength(0);
+    expect(await world.kvs.get('sample:NOLB:live-01')).toBeUndefined();
+  });
+
+  it('S6. permissions: no Create attachments -> refused; non-sample work items are never touched', async () => {
+    const cases = CASES.filter((c) => c.id === 'live-01');
+    const out = await runInstaller({ cases });
+    const k = byCase('GHST')['live-01'].key;
+    world.jira.deny(TECH, 'CREATE_ATTACHMENTS', 'GHST');
+    const photo = loadPhoto(cases[0].after);
+    const denied = await audit('sampleAttach', { issueKey: k, filename: 'after-live-01.jpg', base64: photo.base64, mimeType: 'image/jpeg' }, TECH);
+    expect(denied.error).toMatch(/permission/i);
+    expect(world.jira.issue(k).fields.attachment).toHaveLength(1);
+
+    const other = world.jira.createIssue({ projectKey: 'GHST', summary: 'A real ticket', reporter: TECH, status: 'inprogress' });
+    for (const [fn, payload] of [
+      ['sampleClose', { issueKey: other.key }],
+      ['sampleComment', { issueKey: other.key, text: 'hi' }],
+      ['sampleAttach', { issueKey: other.key, filename: 'after-x.jpg', base64: photo.base64 }],
+    ]) {
+      const r = await audit(fn, payload, ADMIN);
+      expect(r.error, fn).toMatch(/not a Ghostline sample/);
+    }
+    expect(world.jira.issue(other.key).fields.status.name).toBe('In Progress');
+    expect(out.rows[0].error).toBeNull();
+    await drain();
+  }, 60000);
+});
