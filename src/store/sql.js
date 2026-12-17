@@ -305,11 +305,11 @@ export async function updateAuditRun(id, patch) {
   return getAuditRun(id);
 }
 
-export async function getLatestAuditRun(projectKey) {
-  const rows = await run(
-    `SELECT ${RUN_COLUMNS} FROM audit_runs WHERE project_key = ? ORDER BY started_at DESC LIMIT 1`,
-    [projectKey],
-  );
+/** Newest audit run of a project, whatever its state; `{ state: 'done' }` = the newest finished one. */
+export async function getLatestAuditRun(projectKey, { state = null } = {}) {
+  const rows = state
+    ? await run(`SELECT ${RUN_COLUMNS} FROM audit_runs WHERE project_key = ? AND state = ? ORDER BY started_at DESC LIMIT 1`, [projectKey, state])
+    : await run(`SELECT ${RUN_COLUMNS} FROM audit_runs WHERE project_key = ? ORDER BY started_at DESC LIMIT 1`, [projectKey]);
   return rowToRun(rows[0]);
 }
 

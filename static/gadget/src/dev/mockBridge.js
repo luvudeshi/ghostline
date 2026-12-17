@@ -1,7 +1,9 @@
 /**
  * Local preview stand-in for @forge/bridge (only bundled by `npm run dev:mock`, never in the Forge build).
  * Simulates the gadget resolver contract (src/resolvers/gadget.js) so every state can be exercised outside Jira:
- *   http://localhost:5173/?scenario=demo           (demo | empty | noconfig | error | slow)
+ *   http://localhost:5173/?scenario=demo           (demo | empty | auditing | audit-error | noconfig | error | slow)
+ *   auditing / audit-error: an audit exists but nothing in the window is checked yet (running / stopped early),
+ *   as the resolver reports it: auditRun in that state, lastCompletedAudit null.
  *   http://localhost:5173/?mode=edit               config form (view.submit switches back to view mode)
  *   http://localhost:5173/?theme=dark              approximate Atlassian dark tokens
  */
@@ -84,6 +86,8 @@ function demoFixRate(projectKey, days) {
     ],
     worst: demoWorst(projectKey),
     auditRun: { id: `${projectKey}-mock`, state: 'done', startedAt: new Date(Date.now() - 2 * 86400000).toISOString(), finishedAt: new Date(Date.now() - 2 * 86400000 + 600000).toISOString() },
+    // Like the resolver: the newest FINISHED run ("last audit"); auditRun may be a newer running one.
+    lastCompletedAudit: { id: `${projectKey}-mock`, startedAt: new Date(Date.now() - 2 * 86400000).toISOString(), finishedAt: new Date(Date.now() - 2 * 86400000 + 600000).toISOString() },
     generatedAt: new Date().toISOString(),
   };
 }
@@ -126,7 +130,7 @@ function emptyFixRate(projectKey, days) {
     verified: { rate: null, passShare: null, judged: 0, coverage: 0, fromLive: 0, fromAudit: 0 },
     gapPts: null,
     breakdown: { verified: 0, broken: 0, review: 0, unverified: done },
-    trend, offenders: [], worst: [], auditRun: null, generatedAt: new Date().toISOString(),
+    trend, offenders: [], worst: [], auditRun: null, lastCompletedAudit: null, generatedAt: new Date().toISOString(),
   };
 }
 
@@ -134,6 +138,10 @@ const handlers = {
   async getFixRate({ projectKey, days }) {
     await sleep(scenario === 'slow' ? 2500 : 350);
     if (scenario === 'error') return { error: `Project ${projectKey} was not found or you do not have access to it.` };
+    if (scenario === 'auditing' || scenario === 'audit-error') {
+      const at = new Date(Date.now() - 120000).toISOString();
+      return { ...emptyFixRate(projectKey, days), auditRun: { id: `${projectKey}-run`, state: scenario === 'auditing' ? 'running' : 'error', startedAt: at, finishedAt: null } };
+    }
     return scenario === 'empty' ? emptyFixRate(projectKey, days) : demoFixRate(projectKey, days);
   },
   async getWorstThumb({ projectKey, issueKey }) {

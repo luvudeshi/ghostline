@@ -7,14 +7,18 @@
 //   - the latest retroactive audit run (Forge SQL) for Done items that were audited but never live-verified.
 // The live issue property wins over the audit verdict (it is newer and includes reviewer overrides).
 //
-// `worst` lists up to 3 still-broken items from the latest audit (highest certainty first) that the user can
-// see; `getWorstThumb` renders each one's after-photo crop with the still-visible box, one call per tile, so the
-// numbers never wait on image decoding.
+// `worst` lists up to 3 still-broken items (highest certainty first) that the user can see: audit FAILs, plus
+// live FAILs from the issue panel that no audit covers (read from their issue property), so the photo strip
+// agrees with the "N work items ... still show the problem" count. `getWorstThumb` renders each one's
+// after-photo crop with the still-visible box, one call per tile, so the numbers never wait on image decoding.
+// Audit verdicts come from the newest FINISHED run, overlaid with a newer run's items while it runs (or
+// after it failed part-way), so starting a re-audit never empties the gadget.
 import ResolverModule from '@forge/resolver';
 import { STATUS, VERDICT, FLAGS, THRESHOLDS } from '../contracts.js';
-import { searchJql, requestJiraRaw, route } from '../pipeline/jira.js';
+import { searchJql, requestJiraRaw, route, getState } from '../pipeline/jira.js';
 import { ensureSchema, getLatestAuditRun, listAuditItems, getAuditItem } from '../store/sql.js';
-import { dedupeItems, assertProjectKey, reusedFromKeys } from '../jobs/audit.js';
+import { dedupeItems, assertProjectKey, reusedFromKeys, buildItemEvidence, SKIPPED } from '../jobs/audit.js';
+import { closedBy } from '../pipeline/contractor.js';
 import { downloadAttachmentDecodable } from '../pipeline/photoSource.js';
 import { normalize, crop, toDataUrl } from '../pipeline/image.js';
 import { assertProjectAccess, handleListProjects, normalizeItem } from './audit.js';
@@ -252,11 +256,13 @@ const DAY_MS = 86400000;
  * is one) still says broken, highest certainty first, then the most recently closed.
  * @returns {object[]} up to `limit` rows: { issueKey, summary, assignee, confidence, reason, detail, resolvedAt, doneDaysAgo, hasPhoto }
  */
-export function pickWorst({ doneIssues = [], live = {}, auditItems = [], now = new Date(), limit = WORST_LIMIT }) {
+export function pickWorst({ doneIssues = [], live = {}, auditItems = [], liveItems = [], now = new Date(), limit = WORST_LIMIT }) {
   const liveBucket = liveBucketMap(live);
   const resolvedAt = new Map(doneIssues.map((i) => [i.key, i.fields?.resolutiondate ?? null]));
   const nowMs = now instanceof Date ? now.getTime() : Date.parse(now);
-  return dedupeItems(auditItems)
+  const fromAudit = dedupeItems(auditItems);
+  const audited = new Set(fromAudit.filter((i) => i.verdict === VERDICT.FAIL).map((i) => i.issueKey));
+  return [...fromAudit, ...liveItems.filter((i) => !audited.has(i.issueKey))]
     .filter((i) => i.verdict === VERDICT.FAIL && resolvedAt.has(i.issueKey))
     .filter((i) => (liveBucket.get(i.issueKey) ?? BUCKET.BROKEN) === BUCKET.BROKEN)
     .map((raw) => {
@@ -389,16 +395,71 @@ async function liveStatusKeys(jqlByBucket) {
   return Object.fromEntries(entries);
 }
 
-async function latestAudit(projectKey) {
+/**
+ * Audit items for the gadget: the newest finished run's, with a newer run's items laid over them (a
+ * re-audit in progress, or one that stopped with an error). `run` is the newest run (its state tells the
+ * UI an audit is running / failed), `completed` the newest finished one.
+ */
+export async function latestAudit(projectKey) {
   try {
     await ensureSchema();
     const run = await getLatestAuditRun(projectKey);
-    if (!run) return { run: null, items: [] };
-    return { run, items: (await listAuditItems(run.id)) ?? [] };
+    if (!run) return { run: null, completed: null, items: [] };
+    const completed = run.state === 'done' ? run : await getLatestAuditRun(projectKey, { state: 'done' });
+    const [doneItems, newerItems] = await Promise.all([
+      completed ? listAuditItems(completed.id) : [],
+      completed?.id === run.id ? [] : listAuditItems(run.id),
+    ]);
+    return { run, completed: completed ?? null, items: overlayAuditItems(doneItems ?? [], newerItems ?? []) };
   } catch (err) {
     console.warn('[ghostline] gadget could not read audit run:', err?.message);
-    return { run: null, items: [] };
+    return { run: null, completed: null, items: [] };
   }
+}
+
+/** Newer run's verdicts win per work item; a newer "skipped" never hides an older real verdict. */
+export function overlayAuditItems(older = [], newer = []) {
+  const byKey = new Map(dedupeItems(older).map((i) => [i.issueKey, i]));
+  for (const i of dedupeItems(newer)) if (i.verdict !== SKIPPED || !byKey.has(i.issueKey)) byKey.set(i.issueKey, i);
+  return [...byKey.values()];
+}
+
+/** Live still-broken work items looked up per getFixRate (one issue-property read each). */
+export const LIVE_WORST_LOOKUPS = WORST_LIMIT * 2;
+
+/**
+ * A live FAIL / reviewer-rejected work item as an audit-item-shaped row, from its issue property, so the
+ * tiles and thumbnails treat it like an audit FAIL. null when the property holds no verdict.
+ */
+export function liveWorstItem(issueKey, state, issue = null) {
+  const v = state?.verdict;
+  if (!v || typeof v !== 'object') return null;
+  const rejected = state.status === STATUS.OVERRIDDEN_FAIL;
+  const note = rejected ? `Reviewer rejected this fix${state.review?.note ? `: "${state.review.note}"` : '.'}` : null;
+  return {
+    issueKey,
+    summary: issue?.fields?.summary ?? null,
+    assignee: issue?.fields ? closedBy(issue.fields) : null,
+    verdict: VERDICT.FAIL,
+    confidence: Number.isFinite(Number(state.confidence ?? v.confidence)) ? Number(state.confidence ?? v.confidence) : null,
+    flags: Array.isArray(v.flags) ? v.flags : [],
+    reasons: [...(note ? [note] : []), ...(Array.isArray(v.reasons) ? v.reasons : [])],
+    afterId: v.after?.attachmentId ? String(v.after.attachmentId) : null,
+    evidence: buildItemEvidence({ verdict: v, baseline: state.baseline ?? null }),
+    source: 'live',
+  };
+}
+
+/** Live BROKEN Done items in the window that no audit FAIL row covers, newest closed first, as rows. */
+async function liveWorstItems({ doneIssues, live, auditItems }) {
+  const auditFails = new Set(dedupeItems(auditItems).filter((i) => i.verdict === VERDICT.FAIL).map((i) => i.issueKey));
+  const byKey = new Map(doneIssues.map((i) => [i.key, i]));
+  const keys = [...(live?.[BUCKET.BROKEN] ?? [])]
+    .filter((k) => byKey.has(k) && !auditFails.has(k))
+    .sort((a, b) => (Date.parse(byKey.get(b)?.fields?.resolutiondate ?? '') || 0) - (Date.parse(byKey.get(a)?.fields?.resolutiondate ?? '') || 0))
+    .slice(0, LIVE_WORST_LOOKUPS);
+  const rows = await Promise.all(keys.map(async (k) => liveWorstItem(k, await Promise.resolve().then(() => getState(k)).catch(() => null), byKey.get(k))));
+  return rows.filter(Boolean);
 }
 
 /** Keeps only work items the calling user can see (issue security), up to WORST_LIMIT. */
@@ -413,21 +474,25 @@ export async function buildFixRate(projectKey, days) {
   const window = normalizeWindow(days);
   const jql = fixRateJql(projectKey, window);
   const [doneIssues, activeCount, live, audit] = await Promise.all([
-    searchJql(jql.done, ['resolutiondate', 'assignee'], SEARCH_CAP).then((r) => r ?? []),
+    searchJql(jql.done, ['resolutiondate', 'assignee', 'summary', 'labels'], SEARCH_CAP).then((r) => r ?? []),
     countJql(jql.active),
     liveStatusKeys(jql.status),
     latestAudit(projectKey),
   ]);
   const doneCount = doneIssues.length >= SEARCH_CAP ? await countJql(jql.done) : doneIssues.length;
   const agg = aggregateFixRate({ doneIssues, doneCount, activeCount, live, auditItems: audit.items, days: window });
-  const worst = await visibleWorst(pickWorst({ doneIssues, live, auditItems: audit.items, limit: WORST_LIMIT * 2 }));
+  const liveItems = await liveWorstItems({ doneIssues, live, auditItems: audit.items });
+  const worst = await visibleWorst(pickWorst({ doneIssues, live, auditItems: audit.items, liveItems, limit: WORST_LIMIT * 2 }));
   const run = audit.run;
+  const completed = audit.completed;
   return {
     projectKey,
     days: window,
     ...agg,
     worst,
+    // The newest run (state: queued | running | done | error) and the newest finished one ("last audit").
     auditRun: run ? { id: run.id, state: run.state, startedAt: run.startedAt, finishedAt: run.finishedAt ?? null } : null,
+    lastCompletedAudit: completed ? { id: completed.id, startedAt: completed.startedAt, finishedAt: completed.finishedAt ?? null } : null,
     generatedAt: new Date().toISOString(),
   };
 }
@@ -456,8 +521,16 @@ export async function handleGetWorstThumb(req) {
     throw new UserError('Work item not found or you do not have access to it.');
   }
   await ensureSchema();
+  // Same sources as the tiles: a newer (running / failed) run's row, else the newest finished run's,
+  // else the work item's own live verdict (a FAIL from the issue panel that no audit covers).
   const run = await getLatestAuditRun(key);
-  const item = run ? await getAuditItem(run.id, ik) : null;
+  const completed = run && run.state !== 'done' ? await getLatestAuditRun(key, { state: 'done' }) : null;
+  let item = run ? await getAuditItem(run.id, ik) : null;
+  if ((!item || item.verdict === SKIPPED) && completed) item = (await getAuditItem(completed.id, ik)) ?? item;
+  if (!item || item.verdict !== VERDICT.FAIL) {
+    const state = await Promise.resolve().then(() => getState(ik)).catch(() => null);
+    if (state && [STATUS.FAIL, STATUS.OVERRIDDEN_FAIL].includes(state.status)) item = liveWorstItem(ik, state);
+  }
   const target = item && item.verdict === VERDICT.FAIL ? thumbTarget(item) : null;
   if (!target) return { thumb: null };
   return { thumb: await renderThumb(target) };

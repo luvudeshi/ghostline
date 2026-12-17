@@ -20,7 +20,11 @@ export function FixRateView({ data, refreshing, onRefresh }) {
   const hasEvidence = verified.rate != null && verified.judged > 0;
   const broken = breakdown?.broken || 0;
   const review = breakdown?.review || 0;
-  const auditDate = auditRun && fmtDate(auditRun.finishedAt || auditRun.startedAt);
+  // auditRun is the newest run in any state; "last audit" is the newest FINISHED one.
+  const runState = auditRun?.state || null;
+  const auditBusy = runState === 'queued' || runState === 'running';
+  const lastAudit = data.lastCompletedAudit || (runState === 'done' ? auditRun : null);
+  const auditDate = lastAudit && fmtDate(lastAudit.finishedAt || lastAudit.startedAt);
   const showTrend = hasEvidence && trend?.length > 1;
   const showOffenders = hasEvidence && offenders?.length > 0;
   const showWorst = hasEvidence && data.worst?.length > 0;
@@ -58,8 +62,27 @@ export function FixRateView({ data, refreshing, onRefresh }) {
             </p>
           ) : (
             <p className="claim">
-              <span className="claim__lead">No audit for {projectKey} yet.</span> An audit checks every work item closed as
-              Done in the period that has a before and an after photo.{' '}
+              {auditBusy ? (
+                <>
+                  <span className="claim__lead">An audit of {projectKey} is running.</span> Results appear here as work items are
+                  checked.
+                </>
+              ) : runState === 'error' && !lastAudit ? (
+                <>
+                  <span className="claim__lead">The audit of {projectKey} stopped early.</span> Run it again from the audit page.
+                </>
+              ) : lastAudit ? (
+                <>
+                  <span className="claim__lead">No checked work items in the last {days} days.</span> The last audit
+                  {auditDate ? ` (${auditDate})` : ''} found no work item closed as Done in this period with a before and an
+                  after photo.
+                </>
+              ) : (
+                <>
+                  <span className="claim__lead">No audit for {projectKey} yet.</span> An audit checks every work item closed as
+                  Done in the period that has a before and an after photo.
+                </>
+              )}{' '}
               <button type="button" className="link" onClick={() => openAudit({ project: projectKey })}>
                 Open audit
               </button>
@@ -80,7 +103,7 @@ export function FixRateView({ data, refreshing, onRefresh }) {
       <footer className="fr__foot">
         <span className="fr__coverage">
           {hasEvidence
-            ? `${verified.judged} of ${reported.done} Done work items checked${auditDate ? `, last audit ${auditDate}` : ''}`
+            ? `${verified.judged} of ${reported.done} Done work items checked${auditDate ? `, last audit ${auditDate}` : ''}${auditBusy ? ', audit running' : ''}`
             : `${reported.done} Done work items, none checked yet`}
         </span>
         <span className="wordmark">
