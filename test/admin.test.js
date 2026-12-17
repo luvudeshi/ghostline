@@ -10,12 +10,29 @@ const m = vi.hoisted(() => ({
 }));
 
 vi.mock('@forge/kvs', () => {
+  // Prefix query with real paging semantics (sorted keys, limit, opaque cursor).
+  const query = () => {
+    const q = { prefix: '', limit: 10, start: 0 };
+    const b = {
+      where: (_p, cond) => ((q.prefix = cond.value), b),
+      limit: (n) => ((q.limit = n), b),
+      cursor: (c) => ((q.start = Number(c)), b),
+      getMany: async () => {
+        const keys = [...m.kv.keys()].filter((k) => k.startsWith(q.prefix)).sort();
+        const page = keys.slice(q.start, q.start + q.limit);
+        const next = q.start + q.limit < keys.length ? String(q.start + q.limit) : undefined;
+        return { results: page.map((key) => ({ key, value: m.kv.get(key) })), ...(next ? { nextCursor: next } : {}) };
+      },
+    };
+    return b;
+  };
   const kvs = {
     get: async (k) => m.kv.get(k),
     set: async (k, v) => void m.kv.set(k, JSON.parse(JSON.stringify(v))),
     delete: async (k) => void m.kv.delete(k),
+    query,
   };
-  return { kvs, default: kvs };
+  return { kvs, default: kvs, WhereConditions: { beginsWith: (value) => ({ condition: 'BEGINS_WITH', value }) } };
 });
 vi.mock('@forge/api', () => {
   const route = (strings, ...vals) => ({
@@ -53,6 +70,11 @@ import {
   addUsage,
   costOf,
   incrementUsage,
+  withUsageScope,
+  mergeUsage,
+  recurrenceMaxDistance,
+  getCalibrationReset,
+  SettingsConflictError,
   summarizeUsage,
   getUsage,
   monthKey,
@@ -67,6 +89,8 @@ import {
   handleTestConnection,
   handleGetCalibrations,
   handleGetSetupStatus,
+  handleSaveSettings,
+  SAMPLE_DATA_JQL,
   effectiveModels,
   summarizeValidatorRules,
 } from '../src/resolvers/admin.js';
@@ -94,7 +118,8 @@ describe('settings defaults and validation', () => {
     const s = withDefaults(null);
     expect(s.thresholds.passMinConfidence).toBe(70);
     expect(s.thresholds.dhashIdentical).toBe(4);
-    expect(s.models).toEqual({ live: 'claude-opus-5-5', audit: 'claude-sonnet-5-5' });
+    // null = not chosen on the admin page: Forge variable or contracts default applies.
+    expect(s.models).toEqual({ live: null, audit: null });
     expect(s.enforcement).toMatchObject({ allProjects: true, uncertainPolicy: 'block', exemptLabel: 'ghostline-exempt' });
   });
 
@@ -102,8 +127,9 @@ describe('settings defaults and validation', () => {
     const s = withDefaults({ thresholds: { passMinConfidence: 82, dhashReused: 'lots' }, models: { live: 'gpt-x' }, enforcement: 7 });
     expect(s.thresholds.passMinConfidence).toBe(82);
     expect(s.thresholds.dhashReused).toBe(8);
-    expect(s.models.live).toBe('claude-opus-5-5');
+    expect(s.models.live).toBeNull();
     expect(s.enforcement.allProjects).toBe(true);
+    expect(withDefaults({ models: { live: 'claude-haiku-5-5', audit: null } }).models).toEqual({ live: 'claude-haiku-5-5', audit: null });
   });
 
   it('collects every validation error in strict mode', () => {
@@ -168,6 +194,30 @@ describe('settings helpers used by the pipeline', () => {
     await saveSettings({ models: { live: 'claude-haiku-5-5' } });
     expect(await modelForMode('live', envFallback)).toBe('claude-haiku-5-5');
     expect(await modelForMode('audit')).toBe('claude-sonnet-5-5');
+    // Back to "Use Forge variable / Ghostline default".
+    await saveSettings({ models: { live: null } });
+    expect(await modelForMode('live', envFallback)).toBe('claude-env-model');
+  });
+
+  it('modelForMode: saving an unrelated setting keeps the Forge variable model', async () => {
+    process.env.GHOSTLINE_MODEL_LIVE = 'claude-env-model';
+    process.env.GHOSTLINE_MODEL_AUDIT = 'claude-env-audit';
+    const envFallback = (mode) => (mode === 'audit' ? process.env.GHOSTLINE_MODEL_AUDIT : process.env.GHOSTLINE_MODEL_LIVE);
+    // What the admin page sends when only the exempt label changed (draft built from loaded settings).
+    const loaded = await getSettings({ fresh: true });
+    await saveSettings({ enforcement: { ...loaded.enforcement, exemptLabel: 'storm-damage' }, thresholds: loaded.thresholds, models: loaded.models });
+    _resetSettingsMemo();
+    expect(await modelForMode('live', envFallback)).toBe('claude-env-model');
+    expect(await modelForMode('audit', envFallback)).toBe('claude-env-audit');
+    const eff = effectiveModels(await getSettings({ fresh: true }));
+    expect(eff.live).toEqual({ model: 'claude-env-model', source: 'forge-variable' });
+    expect(eff.audit).toEqual({ model: 'claude-env-audit', source: 'forge-variable' });
+  });
+
+  it('recurrenceMaxDistance returns the saved admin value', async () => {
+    expect(await recurrenceMaxDistance()).toBe(18);
+    await saveSettings({ thresholds: { dhashRecurrence: 9 } });
+    expect(await recurrenceMaxDistance()).toBe(9);
   });
 
   it('forensicThresholds maps to the contracts shape', () => {
@@ -195,6 +245,25 @@ describe('settings helpers used by the pipeline', () => {
     expect(after.total).toBe(1);
     expect(after.threshold).toBe(70);
     expect(after.resetAt).toBeTruthy();
+  });
+
+  it('a calibration reset lives in its own key and survives a settings save made from an older page', async () => {
+    const loaded = await getSettings({ fresh: true }); // admin A opens the page
+    const { resetAt } = await resetProjectCalibration('FAC'); // admin B resets FAC
+    expect(m.kv.get('calibrationReset:FAC')).toMatchObject({ at: resetAt });
+    expect(m.kv.get('settings:v1')).toBeUndefined(); // a reset is not a settings change
+    await saveSettings({ thresholds: { ...loaded.thresholds, passMinConfidence: 81 } }, { expectedUpdatedAt: loaded.updatedAt });
+    expect(await getCalibrationReset('FAC', await getSettings({ fresh: true }))).toBe(resetAt);
+    // The later of the legacy in-document value and the own key wins.
+    expect(await getCalibrationReset('FAC', { calibrationResets: { FAC: '2099-01-01T00:00:00.000Z' } })).toBe('2099-01-01T00:00:00.000Z');
+  });
+
+  it('saveSettings rejects a save based on stale settings (conflict)', async () => {
+    const first = await saveSettings({ thresholds: { passMinConfidence: 75 } }, { expectedUpdatedAt: null });
+    await expect(saveSettings({ thresholds: { passMinConfidence: 90 } }, { expectedUpdatedAt: null })).rejects.toBeInstanceOf(SettingsConflictError);
+    expect(m.kv.get('settings:v1').thresholds.passMinConfidence).toBe(75);
+    const ok2 = await saveSettings({ thresholds: { passMinConfidence: 90 } }, { expectedUpdatedAt: first.updatedAt });
+    expect(ok2.thresholds.passMinConfidence).toBe(90);
   });
 });
 
@@ -240,17 +309,62 @@ describe('usage counters', () => {
     expect(s.estimatedCostUsd).toBeCloseTo(0.02, 2);
   });
 
-  it('incrementUsage writes the month key and never throws', async () => {
+  it('incrementUsage writes its own shard outside a job, getUsage sums shards + legacy key, never throws', async () => {
     await incrementUsage({ verifications: 1, latencyMs: 1200 });
     await incrementUsage({ verifications: 1, latencyMs: 800, model: 'claude-sonnet-5-5', calls: 2 });
-    const key = `usage:${monthKey()}`;
-    expect(m.kv.get(key)).toMatchObject({ verifications: 2, calls: 2, latencySamples: 2 });
+    const shards = [...m.kv.keys()].filter((k) => k.startsWith(`usage:${monthKey()}:`));
+    expect(shards).toHaveLength(2);
+    m.kv.set(`usage:${monthKey()}`, { verifications: 3, latencyMsTotal: 0, latencySamples: 0, calls: 1, costUsd: 0.5, byModel: {} }); // legacy aggregate
     const u = await getUsage();
-    expect(u.current.avgLatencyMs).toBe(1000);
+    expect(u.current).toMatchObject({ verifications: 5, calls: 3, avgLatencyMs: 1000 });
     const { kvs } = await import('@forge/kvs');
     const spy = vi.spyOn(kvs, 'get').mockRejectedValueOnce(new Error('down'));
+    const setSpy = vi.spyOn(kvs, 'set').mockRejectedValueOnce(new Error('down'));
     await expect(incrementUsage({ verifications: 1 })).resolves.toBeNull();
+    setSpy.mockRestore();
     spy.mockRestore();
+  });
+
+  it('withUsageScope folds parallel calls and writes exactly once (no lost increments)', async () => {
+    const { kvs } = await import('@forge/kvs');
+    const setSpy = vi.spyOn(kvs, 'set');
+    const call = async (n) => {
+      await new Promise((r) => setTimeout(r, n));
+      await incrementUsage({ model: 'claude-opus-5-5', calls: 1, usage: { input_tokens: 1000, output_tokens: 100 } });
+    };
+    const result = await withUsageScope(async () => {
+      await Promise.all([call(3), call(1), call(2), withUsageScope(() => call(0))]); // nested scope joins
+      await incrementUsage({ verifications: 1, latencyMs: 5000 });
+      return 'done';
+    });
+    expect(result).toBe('done');
+    expect(setSpy).toHaveBeenCalledTimes(1);
+    const u = await getUsage();
+    expect(u.current).toMatchObject({ verifications: 1, calls: 4, inputTokens: 4000, avgLatencyMs: 5000 });
+    setSpy.mockRestore();
+  });
+
+  it('withUsageScope flushes even when the job throws', async () => {
+    await expect(
+      withUsageScope(async () => {
+        await incrementUsage({ model: 'claude-opus-5-5', calls: 1, usage: { input_tokens: 10, output_tokens: 1 } });
+        throw new Error('boom');
+      }),
+    ).rejects.toThrow('boom');
+    expect((await getUsage()).current.calls).toBe(1);
+  });
+
+  it('getUsage pages through many shards', async () => {
+    for (let i = 0; i < 250; i++) m.kv.set(`usage:${monthKey()}:s${String(i).padStart(4, '0')}`, { auditItems: 1, calls: 1, costUsd: 0.01 });
+    const u = await getUsage();
+    expect(u.current).toMatchObject({ auditItems: 250, verifications: 0, calls: 250 });
+    expect(u.current.partial).toBeUndefined();
+  });
+
+  it('audit items are counted apart from live verifications', () => {
+    const r = mergeUsage(addUsage(null, { verifications: 1, latencyMs: 2000 }), addUsage(null, { auditItems: 3 }));
+    const s = summarizeUsage(r);
+    expect(s).toMatchObject({ verifications: 1, auditItems: 3, avgLatencyMs: 2000 });
   });
 });
 
@@ -314,6 +428,8 @@ describe('admin resolver', () => {
     expect(unsaved.live.source).toBe('default');
     const saved = effectiveModels(withDefaults({ updatedAt: '2026-12-01T00:00:00Z', models: { audit: 'claude-opus-5-5' } }));
     expect(saved.audit).toEqual({ model: 'claude-opus-5-5', source: 'settings' });
+    // Saved, but the live model left on "Forge variable / default".
+    expect(saved.live.source).toBe('default');
   });
 
   it('getCalibrations filters bad keys and returns settings-aware thresholds', async () => {
@@ -329,6 +445,49 @@ describe('admin resolver', () => {
     ]);
     expect(s).toMatchObject({ added: true, workflows: [{ name: 'FAC workflow', transitions: ['Done'] }] });
     expect(summarizeValidatorRules([{ values: [{ workflowId: { name: 'D', draft: true }, validators: [{}] }] }]).draftOnly).toBe(true);
+  });
+
+  it('setup status looks for both sample-data labels', async () => {
+    m.appRequestJira.mockResolvedValue(ok({ values: [], isLast: true }));
+    m.searchJql.mockImplementation(async (jql) => (jql.includes('ghostline-sample') ? [{ key: 'GHST-1' }] : []));
+    const res = await handleGetSetupStatus();
+    expect(m.searchJql.mock.calls[0][0]).toBe('labels in ("ghostline-sample", "ghostline-seed")');
+    expect(SAMPLE_DATA_JQL).toContain('ghostline-sample');
+    expect(res.items.sampleData).toMatchObject({ ok: true, seeded: true, hasVerifications: false });
+  });
+
+  it('setup status sample-data label matches the in-app installer', async () => {
+    const { readFileSync } = await import('node:fs');
+    const src = readFileSync(new URL('../src/resolvers/sampleData.js', import.meta.url), 'utf8');
+    const label = src.match(/export const SAMPLE_LABEL = '([^']+)'/)?.[1];
+    expect(label).toBeTruthy();
+    expect(SAMPLE_DATA_JQL).toContain(`"${label}"`);
+  });
+
+  it('setup status reports "could not check" when the searches fail, not "to do"', async () => {
+    m.appRequestJira.mockResolvedValue(ok({ values: [], isLast: true }));
+    m.searchJql.mockRejectedValue(new Error('JQL search failed (400)'));
+    const res = await handleGetSetupStatus();
+    expect(res.items.sampleData.ok).toBeNull();
+    expect(res.items.sampleData.error).toMatch(/400/);
+    // One failing search does not hide a positive result from the other one.
+    m.searchJql.mockReset();
+    m.searchJql.mockImplementation(async (jql) => {
+      if (jql.includes('ghostlineStatus')) throw new Error('field missing');
+      return [{ key: 'GHST-1' }];
+    });
+    expect((await handleGetSetupStatus()).items.sampleData.ok).toBe(true);
+  });
+
+  it('saveSettings resolver passes the loaded updatedAt and reports conflicts', async () => {
+    asAdmin(true);
+    const save = adminOnly('saveSettings', handleSaveSettings);
+    const r1 = await save({ payload: { settings: { thresholds: { passMinConfidence: 72 } }, expectedUpdatedAt: null } });
+    expect(r1.ok).toBe(true);
+    const r2 = await save({ payload: { settings: { thresholds: { passMinConfidence: 73 } }, expectedUpdatedAt: null } });
+    expect(r2.code).toBe('conflict');
+    const r3 = await save({ payload: { settings: { thresholds: { passMinConfidence: 73 } }, expectedUpdatedAt: r1.settings.updatedAt } });
+    expect(r3.ok).toBe(true);
   });
 
   it('setup status degrades per item', async () => {
