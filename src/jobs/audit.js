@@ -8,6 +8,7 @@ import {
   createAuditRun,
   updateAuditRun,
   getLatestAuditRun,
+  getAuditRun,
   addAuditItem,
   listAuditItems,
 } from '../store/sql.js';
@@ -168,12 +169,15 @@ export async function startAudit({ projectKey, days = 180 } = {}) {
       return { ...run, total, eligible, processed: 0, state: 'done', finishedAt };
     }
     await updateAuditRun(run.id, { total, eligible, state: 'running' });
-    for (const batch of chunk(eligibleKeys, AUDIT_BATCH_SIZE)) {
-      await enqueueAuditBatches(run.id, batch);
-    }
-    return { ...run, total, eligible, state: 'running' };
+    // enqueueAuditBatches splits into events of ≤AUDIT_BATCH_SIZE keys and pushes ≤50 events per call.
+    const { batches } = (await enqueueAuditBatches(run.id, eligibleKeys)) ?? {};
+    return { ...run, total, eligible, state: 'running', batches: batches ?? chunk(eligibleKeys).length };
   } catch (err) {
-    await updateAuditRun(run.id, { state: 'error', finishedAt: new Date().toISOString() }).catch(() => {});
+    await updateAuditRun(run.id, {
+      state: 'error',
+      error: err?.message ?? 'audit failed to start',
+      finishedAt: new Date().toISOString(),
+    }).catch(() => {});
     throw err;
   }
 }
@@ -270,12 +274,6 @@ export async function refreshRunProgress(auditRunId, eligible) {
   return progress;
 }
 
-async function eligibleFor(auditRunId, issueKeys) {
-  const projectKey = issueKeys[0]?.split('-')[0];
-  const run = projectKey ? await getLatestAuditRun(projectKey) : null;
-  return run && String(run.id) === String(auditRunId) ? run : null;
-}
-
 /** Queue consumer body: `{ auditRunId, issueKeys }` with at most 10 keys. */
 export async function runAuditBatch({ auditRunId, issueKeys } = {}) {
   if (!auditRunId || !Array.isArray(issueKeys) || issueKeys.length === 0) {
@@ -285,8 +283,8 @@ export async function runAuditBatch({ auditRunId, issueKeys } = {}) {
   const keys = issueKeys.slice(0, AUDIT_BATCH_SIZE * 5);
   const results = [];
   for (const key of keys) results.push(await auditOne(auditRunId, key));
-  const run = await eligibleFor(auditRunId, keys);
-  // If a newer run replaced this one, still keep counters consistent using the item rows.
+  const run = await getAuditRun(auditRunId).catch(() => null);
+  // Without the run row we cannot know when it is complete; still keep counters consistent.
   const eligible = run && Number.isFinite(Number(run.eligible)) ? Number(run.eligible) : Number.MAX_SAFE_INTEGER;
   const progress = await refreshRunProgress(auditRunId, eligible);
   return { processed: results.length, run: progress };

@@ -97,7 +97,7 @@ export function photosForIssue(issue, preferredAfterId) {
   });
 }
 
-function jobInFlight(job, now = Date.now()) {
+export function jobInFlight(job, now = Date.now()) {
   if (!job || !['queued', 'running'].includes(job.state)) return false;
   const at = Date.parse(job.at);
   return Number.isFinite(at) && now - at < JOB_IN_FLIGHT_MS;
@@ -130,7 +130,7 @@ function extensionFor(mimeType) {
   return 'jpg';
 }
 
-async function queueVerify(issueKey, opts) {
+export async function queueVerify(issueKey, opts) {
   await setState(issueKey, { status: STATUS.VERIFYING });
   await setJob(issueKey, { kind: 'verify', state: 'queued', at: new Date().toISOString() });
   await enqueueVerify(issueKey, { mode: 'live', ...opts });
