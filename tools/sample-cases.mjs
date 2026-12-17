@@ -3,9 +3,11 @@
  *
  * One entry per case. `meta` uses the same schema as fixtures/photos/<case>/meta.json
  * (scripts/seed-demo.mjs): {summary, description, resolutionComment, expected, assetTag, location,
- * history, reuseAfterFrom, recurrenceOf}. `scene` + `scenario` drive the procedural placeholder
- * renderer (tools/make-sample-placeholders.mjs) until real photos replace them
- * (tools/import-photos-to-sample.mjs).
+ * history, reuseAfterFrom, recurrenceOf}. `scene` + `scenario` (+ optional `look`) drive the
+ * photographic sample renderer (tools/make-sample-placeholders.mjs) until real photos replace them
+ * (tools/import-photos-to-sample.mjs). Keep summaries, comments and asset tags in step with
+ * `look`: the rendered plate shows meta.assetTag (wrong-place: the neighbouring tag), and the
+ * fixture / sign / pipe label in the photo is the one the ticket text mentions.
  *
  * scenario:
  *   pass         after shows the same spot, repaired
@@ -14,7 +16,8 @@
  *   reused       after is byte-identical to another ticket's after photo (meta.reuseAfterFrom)
  *   identical    after is byte-identical to this ticket's own before photo
  *   uncertain    after is dark / rotated / blurred, the model can't tell
- *   recurrence   live ticket whose before photo is the same spot as an older ticket (meta.recurrenceOf)
+ *   recurrence   live ticket whose before photo is the same spot as an older ticket (meta.recurrenceOf):
+ *                the earlier repair (new clamp) is in the photo and the leak is back
  */
 
 export const SCENES = ['wall', 'ceiling', 'tile', 'pipe'];
