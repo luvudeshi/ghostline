@@ -8,6 +8,18 @@
  */
 import { fetch } from '@forge/api';
 import { MODELS } from '../contracts.js';
+import { incrementUsage } from '../settings.js';
+
+/** Admin usage counters (tokens/cost per model). Fire-and-forget: never delays or fails a call. */
+function recordUsage(parsed) {
+  try {
+    const meta = parsed?._meta;
+    if (meta) incrementUsage({ model: meta.model, calls: 1, usage: meta.usage }).catch(() => {});
+  } catch {
+    /* ignore */
+  }
+  return parsed;
+}
 
 export const ANTHROPIC_URL = 'https://api.anthropic.com/v1/messages';
 export const ANTHROPIC_VERSION = '2023-06-01';
@@ -231,7 +243,7 @@ export async function callClaude({ model, system, content, schema, effort = 'hig
 
   let primaryErr;
   try {
-    return await runModel({ ...base, model: primary });
+    return recordUsage(await runModel({ ...base, model: primary }));
   } catch (err) {
     primaryErr = err;
   }
@@ -239,7 +251,7 @@ export async function callClaude({ model, system, content, schema, effort = 'hig
   const canFallback = primaryErr.fallbackable !== false && MODELS.FALLBACK && MODELS.FALLBACK !== primary;
   if (canFallback) {
     try {
-      return await runModel({ ...base, model: MODELS.FALLBACK });
+      return recordUsage(await runModel({ ...base, model: MODELS.FALLBACK }));
     } catch (fallbackErr) {
       throw toUnavailable(fallbackErr, `${primary}: ${primaryErr.message}; ${MODELS.FALLBACK}: ${fallbackErr.message}`);
     }
