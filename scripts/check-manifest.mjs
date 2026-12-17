@@ -40,8 +40,17 @@ for (const ref of new Set(refs)) {
 // Forge's own schema + validators (the same FullValidationProcessor `forge lint` / `forge deploy` run).
 try {
   const v = await new FullValidationProcessor({}).process('manifest.yml');
+  // static/<app>/build is gitignored and built by `npm --prefix static/<app> run build`; in a clean checkout it
+  // does not exist yet. Like validate-manifest-offline.mjs, report that as a warning (only when the app source
+  // with a build script exists). Use `node scripts/validate-manifest-offline.mjs --strict-build` before deploy.
+  const unbuilt = (e) => {
+    const hit = /^missing resource '(static\/[^/']+)\/build' is being referenced/.exec(e.message);
+    if (!hit || existsSync(`${hit[1]}/build`) || !existsSync(`${hit[1]}/package.json`)) return false;
+    return Boolean(JSON.parse(readFileSync(`${hit[1]}/package.json`, 'utf8')).scripts?.build);
+  };
   for (const e of v.errors || []) {
     if (e.level === 'warning') { console.warn(`forge manifest warning (line ${e.line}): ${e.message}`); continue; }
+    if (unbuilt(e)) { console.warn(`forge manifest warning (line ${e.line}): ${e.message} (not built yet; gitignored)`); continue; }
     console.error(`forge manifest error (line ${e.line}): ${e.message}`);
     bad++;
   }

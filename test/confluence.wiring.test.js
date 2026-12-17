@@ -50,10 +50,23 @@ describe('manifest.yml against the Forge schema', () => {
   it('passes @forge/manifest full validation (what forge lint / deploy enforce)', async () => {
     const { FullValidationProcessor } = await import('@forge/manifest');
     const { fileURLToPath } = await import('node:url');
+    const fs = await import('node:fs');
+    const root = fileURLToPath(new URL('..', import.meta.url));
     const result = await new FullValidationProcessor({}).process(fileURLToPath(new URL('../manifest.yml', import.meta.url)));
-    const errors = (result.errors || []).filter((e) => e.level !== 'warning').map((e) => `line ${e.line}: ${e.message}`);
+    // static/<app>/build is gitignored and produced by `npm --prefix static/<app> run build` (a separate gate
+    // step), so a clean checkout has none yet. Same policy as scripts/validate-manifest-offline.mjs: a missing
+    // build dir is tolerated ONLY if it is exactly `static/<app>/build`, is absent on disk, and the app source
+    // exists with a build script. Every other error (and a missing resource that IS built) still fails.
+    const unbuilt = (e) => {
+      const hit = /^missing resource '(static\/[^/']+)\/build' is being referenced/.exec(e.message);
+      if (!hit || fs.existsSync(`${root}${hit[1]}/build`)) return false;
+      const pkg = `${root}${hit[1]}/package.json`;
+      return fs.existsSync(pkg) && Boolean(JSON.parse(fs.readFileSync(pkg, 'utf8')).scripts?.build);
+    };
+    const hard = (result.errors || []).filter((e) => e.level !== 'warning');
+    const errors = hard.filter((e) => !unbuilt(e)).map((e) => `line ${e.line}: ${e.message}`);
     expect(errors).toEqual([]);
-    expect(result.success).toBe(true);
+    expect(result.success).toBe(hard.length === 0);
 
     const { modules, app } = result.manifestObject.typedContent;
     const action = modules.action.find((a) => a.key === 'publish-audit-report');
