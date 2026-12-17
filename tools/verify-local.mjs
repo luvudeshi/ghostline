@@ -31,12 +31,15 @@ async function applyCase(opts) {
   const c = await readCaseDir(path.resolve(opts.case));
   if (c.error) throw new Error(c.error);
   let after = c.after;
+  const other = [...(opts.other || [])];
   const src = c.meta?.reuseAfterFrom;
-  if (!after && src) {
+  if (src) {
+    // The source case's after photo is on another issue: index it so the reuse check can fire.
     for (const root of [path.resolve(c.dir, '..'), path.resolve(c.dir, '..', '..')]) {
       const s = await readCaseDir(path.join(root, src));
       if (s.after) {
-        after = s.after;
+        if (!after) after = s.after;
+        other.push(s.after);
         break;
       }
     }
@@ -49,6 +52,7 @@ async function applyCase(opts) {
     summary: opts.summary || m.summary || null,
     description: opts.description ?? m.description ?? null,
     comment: opts.comment ?? m.resolutionComment ?? null,
+    other,
     expected: m.expected || null,
   };
 }
@@ -82,6 +86,8 @@ export async function main(argv = process.argv.slice(2)) {
   const tStart = performance.now();
   if (!opts.json) console.error(paint('dim', `loading photos…`));
   const [before, after] = await Promise.all([loadLocalPhoto(path.resolve(opts.before), 'local-before'), loadLocalPhoto(path.resolve(opts.after), 'local-after')]);
+  const others = await Promise.all((opts.other || []).map((p, i) => loadLocalPhoto(path.resolve(p), `other-${i + 1}`)));
+  const otherPhotos = others.map((o, i) => ({ issueKey: `OTHER-${i + 1}`, attachmentId: o.ref.attachmentId, dhash: o.ref.dhash }));
   const tLoad = Math.round(performance.now() - tStart);
   if (!opts.json) console.error(paint('dim', `running baseline + verify${process.env.ANTHROPIC_API_KEY ? '' : ' (no ANTHROPIC_API_KEY: forensics only)'}…`));
 
@@ -94,6 +100,7 @@ export async function main(argv = process.argv.slice(2)) {
     model: opts.model || undefined,
     threshold: opts.threshold ?? undefined,
     created: opts.created || undefined,
+    otherPhotos,
   });
 
   const tR = performance.now();
@@ -115,7 +122,7 @@ export async function main(argv = process.argv.slice(2)) {
   const result = {
     tool: 'ghostline verify-local',
     at: new Date().toISOString(),
-    input: { ...run.input, before: path.resolve(opts.before), after: path.resolve(opts.after), expected: opts.expected || null },
+    input: { ...run.input, before: path.resolve(opts.before), after: path.resolve(opts.after), other: (opts.other || []).map((p) => path.resolve(p)), expected: opts.expected || null },
     aiAvailable: run.aiAvailable,
     baseline: run.baseline,
     verdict: run.verdict,

@@ -32,6 +32,7 @@ describe('tools/lib/args', () => {
     const o = parseVerifyArgs(['--before', 'b.jpg', '--after', 'a.jpg', '--summary', 'Leaking tap', '--comment', 'Replaced washer', '--model', 'claude-sonnet-5-5', '--out', 'o/']);
     expect(o).toMatchObject({ before: 'b.jpg', after: 'a.jpg', summary: 'Leaking tap', comment: 'Replaced washer', model: 'claude-sonnet-5-5', out: 'o/', json: false, color: true });
     expect(parseVerifyArgs(['--case', 'fixtures/photos/pass-tile']).case).toBe('fixtures/photos/pass-tile');
+    expect(parseVerifyArgs(['--case', 'c', '--other', 'x.jpg,y.jpg', '--other', 'z.jpg']).other).toEqual(['x.jpg', 'y.jpg', 'z.jpg']);
     expect(parseVerifyArgs(['-h']).help).toBe(true);
   });
 

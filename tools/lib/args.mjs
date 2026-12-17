@@ -14,6 +14,8 @@ export const VERIFY_USAGE = `Usage: node --import ./tools/shims/register.mjs too
                          explicit flags still win)
   --model <id>           model for every step (default: GHOSTLINE_MODEL_LIVE or the live default)
   --threshold <n>        PASS confidence threshold (default: THRESHOLDS.PASS_MIN_CONFIDENCE)
+  --other <files>        photos already attached to OTHER issues (comma-separated or repeated),
+                         for the reused-photo check
   --created <iso>        issue creation time for the capture-time checks
                          (default: before photo's EXIF capture time)
   --out <dir>            output folder (default: tools/out/)
@@ -106,6 +108,7 @@ export function parseVerifyArgs(argv = []) {
   const f = parseFlags(argv, {
     string: ['before', 'after', 'summary', 'description', 'comment', 'model', 'out', 'case', 'created'],
     number: ['threshold'],
+    list: ['other'],
     boolean: ['json', 'color', 'help'],
     alias: { h: 'help' },
   });
@@ -128,6 +131,7 @@ export function parseVerifyArgs(argv = []) {
     model: f.model ?? null,
     threshold: f.threshold ?? null,
     created: f.created ?? null,
+    other: f.other || [],
     out: f.out ?? null,
     json: Boolean(f.json),
     color: f.color !== false,
