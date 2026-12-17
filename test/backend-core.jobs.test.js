@@ -337,6 +337,121 @@ describe('runVerify', () => {
     expect(verifyFix).not.toHaveBeenCalled();
   });
 
+  it('no after photo while verifying -> status restored to what queueVerify replaced', async () => {
+    getIssue.mockResolvedValue(mkIssue({ attachments: [mkIssue().fields.attachment[0]] }));
+    db.state.set('FAC-1', { status: 'verifying', priorStatus: 'baselined', baseline: baselineResult });
+    const r = await runVerify({ issueKey: 'FAC-1' });
+    expect(r.ok).toBe(false);
+    expect(db.state.get('FAC-1').status).toBe('baselined');
+    expect(db.jobs.get('FAC-1').state).toBe('error');
+  });
+
+  it('no after photo while verifying without priorStatus -> status derived from the stored verdict', async () => {
+    getIssue.mockResolvedValue(mkIssue({ attachments: [mkIssue().fields.attachment[0]] }));
+    db.state.set('FAC-1', { status: 'verifying', baseline: baselineResult, verdict: { ...passVerdict, verdict: 'fail' } });
+    await runVerify({ issueKey: 'FAC-1' });
+    expect(db.state.get('FAC-1').status).toBe('fail');
+  });
+
+  it('a requested AFTER photo that is gone is not swapped for another image', async () => {
+    getIssue.mockResolvedValue(mkIssue());
+    db.state.set('FAC-1', { status: 'verifying', priorStatus: 'baselined', baseline: baselineResult });
+    const r = await runVerify({ issueKey: 'FAC-1', afterAttachmentId: '555' });
+    expect(r.ok).toBe(false);
+    expect(r.error).toMatch(/no longer attached/);
+    expect(verifyFix).not.toHaveBeenCalled();
+    expect(db.state.get('FAC-1').status).toBe('baselined');
+  });
+
+  it('live re-verify keeps a reviewer override for the same AFTER photo (no model call)', async () => {
+    getIssue.mockResolvedValue(mkIssue());
+    const reviewed = { ...passVerdict, verdict: 'uncertain', confidence: 60, after: { attachmentId: '200' } };
+    db.state.set('FAC-1', { status: 'verifying', priorStatus: 'override_pass', baseline: baselineResult, verdict: reviewed });
+    const r = await runVerify({ issueKey: 'FAC-1', afterAttachmentId: '200' });
+    expect(r.ok).toBe(true);
+    expect(r.skipped).toBe('reviewer-decided');
+    expect(verifyFix).not.toHaveBeenCalled();
+    expect(db.state.get('FAC-1').status).toBe('override_pass');
+    expect(applyVerdictEffects).not.toHaveBeenCalled();
+  });
+
+  it('live re-verify of an overridden item with a NEW after photo runs the model', async () => {
+    const issue = mkIssue();
+    issue.fields.attachment.push({ id: 300, filename: 'IMG_2.jpg', mimeType: 'image/jpeg', created: '2026-12-03T10:00:00Z', author: { accountId: TECH } });
+    getIssue.mockResolvedValue(issue);
+    db.state.set('FAC-1', { status: 'override_fail', baseline: baselineResult, verdict: { ...passVerdict, verdict: 'fail', after: { attachmentId: '200' } } });
+    await runVerify({ issueKey: 'FAC-1', afterAttachmentId: '300' });
+    expect(verifyFix).toHaveBeenCalledTimes(1);
+    expect(db.state.get('FAC-1').status).toBe('pass');
+  });
+
+  it('audit mode reuses a stored model verdict for the same AFTER photo and never writes live state', async () => {
+    getIssue.mockResolvedValue(mkIssue());
+    const live = { ...passVerdict, evidenceAttachmentId: '999', after: { attachmentId: '200' } };
+    db.state.set('FAC-1', { status: 'pass', confidence: 90, baseline: baselineResult, verdict: live });
+    const r = await runVerify({ issueKey: 'FAC-1', mode: 'audit', auditRunId: 'run1' });
+    expect(r.ok).toBe(true);
+    expect(r.reused).toBe(true);
+    expect(r.verdict).toEqual(live);
+    expect(verifyFix).not.toHaveBeenCalled();
+    expect(setState).not.toHaveBeenCalled();
+    expect(setJob).not.toHaveBeenCalled();
+  });
+
+  it('audit mode on a never-verified item returns the audit verdict without persisting it', async () => {
+    getIssue.mockResolvedValue(mkIssue());
+    db.state.set('FAC-1', { status: 'baselined', baseline: baselineResult });
+    verifyFix.mockResolvedValueOnce({ ...passVerdict, verdict: 'fail', confidence: 88 });
+    const r = await runVerify({ issueKey: 'FAC-1', mode: 'audit', auditRunId: 'run1' });
+    expect(r.verdict.verdict).toBe('fail');
+    expect(db.state.get('FAC-1').status).toBe('baselined');
+    expect(db.state.get('FAC-1').verdict ?? null).toBeNull();
+    expect(setState).not.toHaveBeenCalled();
+    expect(indexPhoto).toHaveBeenCalledWith(expect.objectContaining({ role: 'after', status: 'fail' }));
+  });
+
+  it('audit mode failure leaves the live state alone', async () => {
+    getIssue.mockResolvedValue(mkIssue());
+    db.state.set('FAC-1', { status: 'baselined', baseline: baselineResult });
+    verifyFix.mockRejectedValueOnce(new Error('overloaded'));
+    const r = await runVerify({ issueKey: 'FAC-1', mode: 'audit' });
+    expect(r.ok).toBe(false);
+    expect(db.state.get('FAC-1').status).toBe('baselined');
+  });
+
+  it('photos of confirmed recurrences are not used as reuse evidence', async () => {
+    getIssue.mockResolvedValue(mkIssue());
+    db.state.set('FAC-1', { status: 'baselined', baseline: baselineResult, recurrenceOf: [{ issueKey: 'FAC-7', distance: 6 }] });
+    db.index = [
+      { issueKey: 'FAC-7', attachmentId: '700', role: 'after', dhash: 'b'.repeat(16) },
+      { issueKey: 'FAC-8', attachmentId: '800', role: 'after', dhash: 'c'.repeat(16) },
+    ];
+    await runVerify({ issueKey: 'FAC-1' });
+    expect(verifyFix.mock.calls[0][0].otherPhotos.map((p) => p.issueKey)).toEqual(['FAC-8']);
+  });
+
+  it('re-derives a baseline stored while the model was unavailable once a key is set', async () => {
+    process.env.ANTHROPIC_API_KEY = 'k';
+    try {
+      getIssue.mockResolvedValue(mkIssue());
+      db.state.set('FAC-1', { status: 'baselined', baseline: { ...baselineResult, model: 'none', defectBox: null } });
+      await runVerify({ issueKey: 'FAC-1' });
+      expect(analyzeBaseline).toHaveBeenCalledTimes(1);
+      expect(db.state.get('FAC-1').baseline.model).toBe('claude-opus-5-5');
+    } finally {
+      delete process.env.ANTHROPIC_API_KEY;
+    }
+  });
+
+  it('pickResolutionComment prefers the assignee and ignores doubting comments', () => {
+    const c = (t, who, at) => ({ body: adf(t), author: { accountId: who }, created: at });
+    const withAssignee = mkIssue({ comments: [c('Replaced the seal', TECH, '2026-12-02T10:00Z'), c('Still not fixed?', 'mgr', '2026-12-02T11:00Z')] });
+    expect(pickResolutionComment(withAssignee)).toBe('Replaced the seal');
+    const noAssignee = mkIssue({ comments: [c('Patched the hole', 'tech2', '2026-12-02T10:00Z'), c('Is this done?', 'mgr', '2026-12-02T11:00Z')] });
+    noAssignee.fields.assignee = null;
+    expect(pickResolutionComment(noAssignee)).toBe('Patched the hole');
+  });
+
   it('no before photo at all -> uncertain for review', async () => {
     getIssue.mockResolvedValue(mkIssue({ attachments: [] }));
     const r = await runVerify({ issueKey: 'FAC-1' });

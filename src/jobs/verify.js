@@ -2,7 +2,9 @@
 //   state/baseline (baseline inline if missing) -> classify AFTER -> PhotoRefs -> other photos of the
 //   project (reuse forensics) -> per-project calibration (threshold + reviewer exemplars) ->
 //   resolution comment -> analyze.verifyFix -> issue property -> KVS index -> live effects.
-// Invariant: the issue never stays in 'verifying'. Any failure ends in 'uncertain' with a reason.
+// Invariant: the issue never stays in 'verifying'. Any failure ends in 'uncertain' with a reason, a
+// missing AFTER photo restores the previous status, and the whole job runs under a deadline
+// (VERIFY_BUDGET_MS) well inside the consumer timeout so the catch block always gets to run.
 import { STATUS, VERDICT, ANSWER, MODELS, THRESHOLDS } from '../contracts.js';
 import { getIssue, getState, setState } from '../pipeline/jira.js';
 import { listImageAttachments, classifyPhotos } from '../pipeline/attachments.js';
@@ -11,10 +13,11 @@ import { indexPhoto, listPhotoIndex, setJob, projectOf } from '../store/kvs.js';
 import { calibration, recentReviews } from '../store/sql.js';
 import { runBaseline, buildPhotoRef, mergePhotoRef, payloadOf } from './baseline.js';
 import { applyVerdictEffects, statusForVerdict } from './effects.js';
+import { settledStatus, OVERRIDE_STATUSES } from './status.js';
+import { withDeadline, hasApiKey } from '../pipeline/claude.js';
 import { getSettings, modelForMode, forensicThresholds, incrementUsage } from '../settings.js';
 import { effectiveCalibration } from '../settingsCalibration.js';
 
-const OVERRIDES = new Set([STATUS.OVERRIDDEN_PASS, STATUS.OVERRIDDEN_FAIL]);
 const FIX_WORDS = /\b(fix(ed|es)?|repair(ed|s)?|replac(ed|e)|resolv(ed|e)|done|complete(d)?|clean(ed)?|sealed|patched|install(ed)?|tighten(ed)?|swapp?ed|restored|working)\b/i;
 const errMsg = (e) => (e && e.message ? e.message : String(e));
 
@@ -43,9 +46,13 @@ export function adfToText(node) {
   return block ? `${inner}\n` : inner;
 }
 
+/** A comment that doubts or questions the fix rather than claiming it ("still not fixed", "is this done?"). */
+const DOUBT = /(\?\s*$)|\b(not|no longer|never|still|isn't|isnt|wasn't|wasnt|hasn't|hasnt|didn't|didnt|doesn't|doesnt|won't|wont|can't|cant|again)\b/i;
+
 /**
- * The technician's claim: latest comment by the assignee or containing fix-ish words, else the
- * latest human comment. Ghostline's own comments are ignored.
+ * The technician's claim: the latest comment by the assignee; failing that, the latest comment that
+ * claims a fix (fix-ish words, not a question or negation); else the latest human comment.
+ * Ghostline's own comments are ignored.
  */
 export function pickResolutionComment(issue) {
   const comments = (issue?.fields?.comment?.comments || [])
@@ -58,9 +65,12 @@ export function pickResolutionComment(issue) {
     .filter((c) => c.text && !/^ghostline:/i.test(c.text) && c.authorType !== 'app');
   if (!comments.length) return null;
   comments.sort((a, b) => String(a.created).localeCompare(String(b.created)));
+  const newestFirst = [...comments].reverse();
   const assignee = issue?.fields?.assignee?.accountId || null;
   const pick =
-    [...comments].reverse().find((c) => (assignee && c.author === assignee) || FIX_WORDS.test(c.text)) || comments[comments.length - 1];
+    (assignee && newestFirst.find((c) => c.author === assignee)) ||
+    newestFirst.find((c) => FIX_WORDS.test(c.text) && !DOUBT.test(c.text)) ||
+    comments[comments.length - 1];
   return pick.text.slice(0, 2000);
 }
 
@@ -137,23 +147,54 @@ function classifyAfter(issue, preferredAfterId) {
   });
 }
 
+/** Wall-clock budget of one verification (the verify consumer is killed by Forge at 600s). */
+export const VERIFY_BUDGET_MS = 480 * 1000;
+
+/** A stored verdict produced by a model (not an error / no-key placeholder) for this AFTER photo. */
+export function reusableVerdict(state, afterId) {
+  const v = state?.verdict;
+  if (!v?.verdict || !v.model || v.model === 'none') return null;
+  if (state.status === STATUS.VERIFYING) return null;
+  if (afterId == null || String(v.after?.attachmentId ?? '') !== String(afterId)) return null;
+  return v;
+}
+
+/** The baseline was stored while the model was unavailable and can be re-derived now. */
+export function baselineNeedsAnalysis(baseline) {
+  if (!baseline?.before?.attachmentId || !hasApiKey()) return false;
+  return Boolean(baseline.analysisError) || baseline.model === 'none';
+}
+
 /**
  * Verify the AFTER photo of an issue.
+ *
+ * Live mode owns the issue property: it moves `verifying` to the verdict's status. A reviewer
+ * override is kept when the AFTER photo is the one the reviewer judged (no model call is made).
+ *
+ * Audit mode never changes the live state of the work item (status, verdict, labels, comments):
+ * the verdict is returned for the audit_items row only. A stored model verdict for the same AFTER
+ * photo is reused instead of paying for the model again.
+ *
  * @param {{issueKey:string, afterAttachmentId?:string, mode?:'live'|'audit', auditRunId?:string,
  *          alignmentScore?:number, captureSource?:'camera'|'file'}} args
  * @returns {Promise<{ok:boolean, issueKey:string, mode:string, state?:object, verdict?:object, baseline?:object,
- *   recurrenceOf?:object[], effects?:object, skipped?:string, error?:string}>}
+ *   recurrenceOf?:object[], effects?:object, skipped?:string, error?:string, reused?:boolean}>}
  */
-export async function runVerify({ issueKey, afterAttachmentId, mode = 'live', auditRunId, alignmentScore, captureSource } = {}) {
+export function runVerify(args = {}) {
+  return withDeadline(Date.now() + VERIFY_BUDGET_MS, () => verifyWithinBudget(args));
+}
+
+async function verifyWithinBudget({ issueKey, afterAttachmentId, mode = 'live', auditRunId, alignmentScore, captureSource } = {}) {
   mode = mode === 'audit' ? 'audit' : 'live';
   if (!issueKey) return { ok: false, issueKey, mode, error: 'issueKey is required' };
+  const live = mode === 'live';
   const startedAt = Date.now(); // usage counter: time to verdict
-  const job = (state, error) => setJob(issueKey, { kind: 'verify', state, ...(error ? { error } : {}) }).catch(() => {});
+  // Audit runs never touch the work item's live job record (the panel and the Done gate read it).
+  const job = (state, error) => (live ? setJob(issueKey, { kind: 'verify', state, ...(error ? { error } : {}) }).catch(() => {}) : Promise.resolve());
   await job('running');
 
   let afterRef = null;
   let resolutionComment = null;
-  let preserveStatus = false;
   try {
     const issue = await getIssue(issueKey);
     if (!issue) throw new Error(`Work item ${issueKey} was not found or the app cannot see it`);
@@ -161,11 +202,12 @@ export async function runVerify({ issueKey, afterAttachmentId, mode = 'live', au
     resolutionComment = pickResolutionComment(issue);
 
     let state = await getState(issueKey);
-    preserveStatus = mode === 'audit' && OVERRIDES.has(state?.status);
+    const prior = settledStatus(state);
 
-    // 1. Baseline (inline when the trigger/panel path never produced one).
-    if (!state?.baseline?.before?.attachmentId) {
-      const b = await runBaseline({ issueKey, issue, mode });
+    // 1. Baseline (inline when the trigger/panel path never produced one, or when it was stored
+    //    while the vision model was unavailable).
+    if (!state?.baseline?.before?.attachmentId || baselineNeedsAnalysis(state.baseline)) {
+      const b = await runBaseline({ issueKey, issue, mode, force: Boolean(state?.baseline?.before?.attachmentId) });
       if (!b.ok) throw new Error(`Baseline failed: ${b.error}`);
       state = b.state || (await getState(issueKey));
       await job('running');
@@ -173,21 +215,40 @@ export async function runVerify({ issueKey, afterAttachmentId, mode = 'live', au
     const baseline = state?.baseline;
     if (!baseline?.before?.attachmentId) {
       const verdict = uncertainVerdict({ reason: 'No BEFORE photo was found on this work item, so there is nothing to compare the fix against.', resolutionComment });
-      const next = preserveStatus ? state : await setState(issueKey, { status: STATUS.UNCERTAIN, confidence: 0, verdict });
-      const effects = mode === 'live' && !preserveStatus ? await applyVerdictEffects(issueKey, next) : null;
+      if (!live) return { ok: false, issueKey, mode, auditRunId, verdict, skipped: 'no-before-photo', error: 'No BEFORE photo found on this work item' };
+      const next = await setState(issueKey, { status: STATUS.UNCERTAIN, confidence: 0, verdict });
+      const effects = await applyVerdictEffects(issueKey, next);
       await job('done');
       return { ok: true, issueKey, mode, state: next, verdict, effects, skipped: 'no-before-photo' };
     }
 
-    // 2. AFTER photo.
+    // 2. AFTER photo. A requested attachment that is gone is not silently swapped for another one.
     const { after } = classifyAfter(issue, afterAttachmentId);
-    if (!after || String(after.id) === String(baseline.before.attachmentId)) {
-      await job('error', 'No AFTER photo found on this work item');
-      return { ok: false, issueKey, mode, state, skipped: 'no-after-photo', error: 'No AFTER photo found on this work item' };
+    const requestedMissing = afterAttachmentId != null && after && String(after.id) !== String(afterAttachmentId);
+    if (!after || requestedMissing || String(after.id) === String(baseline.before.attachmentId)) {
+      const error = requestedMissing
+        ? 'The requested AFTER photo is no longer attached to this work item'
+        : 'No AFTER photo found on this work item';
+      // queueVerify already moved the status to 'verifying': put the settled status back.
+      if (live && state?.status === STATUS.VERIFYING) state = await setState(issueKey, { status: prior, priorStatus: null });
+      await job('error', error);
+      return { ok: false, issueKey, mode, state, skipped: 'no-after-photo', error };
     }
 
-    if (!preserveStatus) {
-      state = await setState(issueKey, { status: STATUS.VERIFYING });
+    // 2b. Nothing new to judge.
+    const stored = reusableVerdict({ ...state, status: prior }, after.id);
+    if (live && stored && OVERRIDE_STATUSES.has(prior)) {
+      // A reviewer already decided on exactly this photo: their decision stands.
+      if (state.status !== prior) state = await setState(issueKey, { status: prior, priorStatus: null });
+      await job('done');
+      return { ok: true, issueKey, mode, state, verdict: state.verdict, baseline: state.baseline, recurrenceOf: state.recurrenceOf || [], skipped: 'reviewer-decided' };
+    }
+    if (!live && stored) {
+      return { ok: true, issueKey, mode, auditRunId, state, verdict: stored, baseline, recurrenceOf: state.recurrenceOf || [], reused: true };
+    }
+
+    if (live && state?.status !== STATUS.VERIFYING) {
+      state = await setState(issueKey, { status: STATUS.VERIFYING, priorStatus: prior });
     }
 
     // 3. Deterministic inputs.
@@ -212,8 +273,11 @@ export async function runVerify({ issueKey, afterAttachmentId, mode = 'live', au
       effectiveCalibration(projectKey).catch(() => loadCalibration(projectKey)),
     ]);
     const settings = await getSettings().catch(() => null);
+    // Earlier work items this one is a confirmed recurrence of photograph the same asset from the same
+    // viewpoint on purpose: their photos are not evidence of a reused AFTER photo.
+    const recurrenceKeys = new Set((state?.recurrenceOf || []).map((r) => (typeof r === 'string' ? r : r?.issueKey)).filter(Boolean));
     const otherPhotos = index
-      .filter((p) => p.issueKey !== issueKey && p.dhash)
+      .filter((p) => p.issueKey !== issueKey && !recurrenceKeys.has(p.issueKey) && p.dhash)
       .map(({ issueKey: k, attachmentId, dhash }) => ({ issueKey: k, attachmentId, dhash }));
 
     // 4. Forensics + vision.
@@ -243,21 +307,25 @@ export async function runVerify({ issueKey, afterAttachmentId, mode = 'live', au
     };
     const status = statusForVerdict(verdict.verdict);
 
-    // 5. Persist.
-    const patch = preserveStatus ? { verdict } : { status, confidence: Number.isFinite(verdict.confidence) ? verdict.confidence : null, verdict };
-    state = await setState(issueKey, patch);
+    // 5. Persist (live only). The photo index always learns the AFTER photo's hash; its status is the
+    //    live one when the work item has a decided verdict, else the audit's.
+    if (live) {
+      state = await setState(issueKey, { status, confidence: Number.isFinite(verdict.confidence) ? verdict.confidence : null, verdict, priorStatus: null });
+    }
+    const liveStatus = settledStatus(state);
+    const indexStatus = live || [STATUS.NONE, STATUS.BASELINED].includes(liveStatus) ? status : liveStatus;
     await indexPhoto({
       projectKey,
       issueKey,
       attachmentId: verdict.after.attachmentId,
       role: 'after',
       dhash: verdict.after.dhash,
-      status: preserveStatus ? state.status : status,
+      status: indexStatus,
     }).catch((e) => console.warn(`[ghostline] could not index after photo of ${issueKey}: ${errMsg(e)}`));
 
     // 6. Visible effects (live only).
     let effects = null;
-    if (mode === 'live') {
+    if (live) {
       effects = await applyVerdictEffects(issueKey, state);
       if (effects?.evidenceAttachmentId) {
         state = { ...state, verdict: { ...state.verdict, evidenceAttachmentId: effects.evidenceAttachmentId } };
@@ -266,16 +334,26 @@ export async function runVerify({ issueKey, afterAttachmentId, mode = 'live', au
 
     await job('done');
     await incrementUsage({ verifications: 1, latencyMs: Date.now() - startedAt }); // never throws
-    return { ok: true, issueKey, mode, auditRunId, state, verdict: state.verdict, baseline: state.baseline, recurrenceOf: state.recurrenceOf || [], effects };
+    return {
+      ok: true,
+      issueKey,
+      mode,
+      auditRunId,
+      state,
+      verdict: live ? state.verdict : verdict,
+      baseline: state?.baseline ?? baseline,
+      recurrenceOf: state?.recurrenceOf || [],
+      effects,
+    };
   } catch (e) {
     const error = errMsg(e);
     console.error(`[ghostline] verify failed for ${issueKey}: ${error}`);
     await job('error', error);
     const verdict = uncertainVerdict({ reason: `Automatic verification failed (${error}). A reviewer needs to check this fix.`, after: afterRef, resolutionComment });
     let state = null;
-    if (!preserveStatus) {
+    if (live) {
       try {
-        state = await setState(issueKey, { status: STATUS.UNCERTAIN, confidence: 0, verdict });
+        state = await setState(issueKey, { status: STATUS.UNCERTAIN, confidence: 0, verdict, priorStatus: null });
       } catch (e2) {
         console.error(`[ghostline] could not record uncertain state for ${issueKey}: ${errMsg(e2)}`);
       }
