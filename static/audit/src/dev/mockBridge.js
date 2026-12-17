@@ -419,9 +419,9 @@ const handlers = {
     const truncated = done + batch < backlog;
     const restricted = projectKey === 'FAC' && !truncated ? 2 : 0;
     const at = new Date().toISOString();
-    twg.lastBackfill = { at, projectKey, total: batch, published: batch, failed: 0, restricted, truncated };
+    twg.lastBackfill = { at, projectKey, total: batch, published: batch, failed: 0, restricted, truncated, ...(truncated ? { resumeOffset: done + batch } : {}) };
     if (batch) Object.assign(twg, { lastPublishedAt: at, lastIssueKey: null });
-    return { ok: true, connected: true, total: batch, published: batch, skipped: 0, restricted, failed: 0, truncated, errors: [] };
+    return { ok: true, connected: true, total: batch, published: batch, skipped: 0, restricted, failed: 0, truncated, resumedFrom: done, errors: [] };
   },
   async listProjects() {
     return PROJECTS;

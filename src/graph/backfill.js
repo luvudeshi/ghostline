@@ -32,11 +32,13 @@ export function backfillJql(projectKey) {
 
 /**
  * JQL search that also returns the `ghostline` issue property (search/jql `properties`).
- * Stops at `max` issues or at `deadline`; `more` is true when matching issues were left unfetched.
+ * Skips the first `skip` matches (resume after a truncated run; search/jql has no startAt), then
+ * stops at `max` issues or at `deadline`; `more` is true when matching issues were left unfetched.
  * @returns {Promise<{issues:object[], more:boolean}>}
  */
-export async function searchWithState(jql, max = BACKFILL_MAX, deadline = Infinity) {
-  const limit = Math.max(1, Math.min(Number(max) || BACKFILL_MAX, BACKFILL_MAX));
+export async function searchWithState(jql, max = BACKFILL_MAX, deadline = Infinity, skip = 0) {
+  const offset = Math.max(0, Math.floor(Number(skip) || 0));
+  const limit = offset + Math.max(1, Math.min(Number(max) || BACKFILL_MAX, BACKFILL_MAX));
   const issues = [];
   let nextPageToken;
   do {
@@ -69,7 +71,20 @@ export async function searchWithState(jql, max = BACKFILL_MAX, deadline = Infini
       break;
     }
   } while (nextPageToken && issues.length < limit && Date.now() < deadline);
-  return { issues: issues.slice(0, limit), more: Boolean(nextPageToken) || issues.length > limit };
+  return { issues: issues.slice(offset, limit), more: Boolean(nextPageToken) || issues.length > limit };
+}
+
+/** A truncated run of the same scope within this window is continued instead of restarted. */
+export const RESUME_WINDOW_MS = 6 * 3600 * 1000;
+
+/** Offset to continue from, when the previous bulk publish of the same scope stopped early. Pure. */
+export function resumeOffset(lastBackfill, projectKey, now = Date.now()) {
+  const scope = projectKey ? String(projectKey).toUpperCase() : null;
+  if (!lastBackfill?.truncated || (lastBackfill.projectKey ?? null) !== scope) return 0;
+  const n = Math.floor(Number(lastBackfill.resumeOffset) || 0);
+  const at = Date.parse(lastBackfill.at || '');
+  if (n <= 0 || !Number.isFinite(at) || now - at > RESUME_WINDOW_MS) return 0;
+  return n;
 }
 
 /**
@@ -79,15 +94,18 @@ export async function searchWithState(jql, max = BACKFILL_MAX, deadline = Infini
  * Work items under an issue-security level are skipped (`restricted`): the graph objects are
  * workspace-visible.
  *
- * @param {{projectKey?:string|null, max?:number, budgetMs?:number, connection?:object}} [opts]
+ * A truncated run records `resumeOffset` (how many matches, newest first, it got through); the next run
+ * of the same scope within RESUME_WINDOW_MS continues from there, so "publish again" makes progress.
+ *
+ * @param {{projectKey?:string|null, max?:number, budgetMs?:number, connection?:object, resume?:boolean}} [opts]
  * @returns {Promise<{ok:boolean, connected:boolean, total:number, published:number, skipped:number,
- *   failed:number, truncated:boolean, errors:string[], error?:string}>}
+ *   restricted:number, failed:number, truncated:boolean, resumedFrom:number, errors:string[], error?:string}>}
  */
-export async function backfillEvidence({ projectKey = null, max = BACKFILL_MAX, budgetMs = DEFAULT_BUDGET_MS, connection } = {}) {
+export async function backfillEvidence({ projectKey = null, max = BACKFILL_MAX, budgetMs = DEFAULT_BUDGET_MS, connection, resume = true } = {}) {
   const started = Date.now();
   const deadline = started + Math.max(1000, Number(budgetMs) || DEFAULT_BUDGET_MS);
   const budget = deadline - started;
-  const result = { ok: false, connected: false, total: 0, published: 0, skipped: 0, restricted: 0, failed: 0, truncated: false, errors: [] };
+  const result = { ok: false, connected: false, total: 0, published: 0, skipped: 0, restricted: 0, failed: 0, truncated: false, resumedFrom: 0, errors: [] };
   try {
     const conn = connection ?? (await getConnection());
     if (!conn) {
@@ -97,15 +115,21 @@ export async function backfillEvidence({ projectKey = null, max = BACKFILL_MAX, 
       };
     }
     result.connected = true;
-    const { issues, more } = await searchWithState(backfillJql(projectKey), max, started + budget * SEARCH_SHARE);
+    const skip = resume ? resumeOffset((await getStats()).lastBackfill, projectKey, started) : 0;
+    result.resumedFrom = skip;
+    const { issues, more } = await searchWithState(backfillJql(projectKey), max, started + budget * SEARCH_SHARE, skip);
     result.total = issues.length;
     result.truncated ||= more;
 
     const buildDeadline = started + budget * BUILD_SHARE;
     const objects = [];
-    for (const issue of issues) {
+    const objectIssueIndex = []; // objects[i] was built from issues[objectIssueIndex[i]]
+    let handled = issues.length; // issues this run got through (for resumeOffset)
+    for (let i = 0; i < issues.length; i++) {
+      const issue = issues[i];
       if (Date.now() > buildDeadline) {
         result.truncated = true;
+        handled = i;
         break;
       }
       if (isSecurityRestricted(issue)) {
@@ -117,15 +141,20 @@ export async function backfillEvidence({ projectKey = null, max = BACKFILL_MAX, 
       if (!state) state = await getState(issue.key).catch(() => null);
       const baseUrl = await resolveBaseUrl(issue);
       const obj = buildEvidenceObject({ issue, state, baseUrl });
-      if (obj) objects.push(obj);
-      else result.skipped++;
+      if (obj) {
+        objects.push(obj);
+        objectIssueIndex.push(i);
+      } else result.skipped++;
     }
 
     if (objects.length) {
       const sent = await sendObjects(objects, conn.connectionId, { deadline, operationType: 'BACKFILL' });
       result.published = sent.accepted;
       result.failed = objects.length - sent.unsent - sent.accepted;
-      if (sent.unsent) result.truncated = true;
+      if (sent.unsent) {
+        result.truncated = true;
+        handled = Math.min(handled, objectIssueIndex[objects.length - sent.unsent]);
+      }
       result.errors.push(...sent.errors, ...sent.rejected.slice(0, 10).map((r) => `${r.id}: ${r.error}`));
     }
     result.ok = result.errors.length === 0;
@@ -138,6 +167,8 @@ export async function backfillEvidence({ projectKey = null, max = BACKFILL_MAX, 
         failed: result.failed,
         restricted: result.restricted,
         truncated: result.truncated,
+        ...(result.truncated ? { resumeOffset: skip + handled } : {}),
+        ...(skip ? { resumedFrom: skip } : {}),
       },
       ...(result.published ? { lastPublishedAt: new Date().toISOString() } : {}),
       ...(result.errors.length

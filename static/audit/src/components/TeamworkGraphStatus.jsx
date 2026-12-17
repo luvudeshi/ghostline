@@ -54,7 +54,8 @@ export function TeamworkGraphStatus({ projectKey, toast }) {
       const more = r?.truncated ? ' More verdicts remain: publish again.' : '';
       const failed = r?.failed ? ` ${r.failed} rejected.` : '';
       const restricted = r?.restricted ? ` ${r.restricted} under issue security kept out of the graph.` : '';
-      toast?.(r?.failed ? 'error' : 'success', `Published ${r?.published ?? 0} of ${r?.total ?? 0} ${projectKey} verdicts to the Teamwork Graph.${failed}${restricted}${more}`);
+      const resumed = r?.resumedFrom ? ` (continued after the ${r.resumedFrom} newest)` : '';
+      toast?.(r?.failed ? 'error' : 'success', `Published ${r?.published ?? 0} of ${r?.total ?? 0} ${projectKey} verdicts to the Teamwork Graph${resumed}.${failed}${restricted}${more}`);
     } catch (e) {
       toast?.('error', e.message);
     } finally {

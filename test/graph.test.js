@@ -343,6 +343,36 @@ describe('backfillEvidence', () => {
     expect(store.get(STATS_KEY).lastBackfill.truncated).toBe(true);
   });
 
+  it('a truncated run records resumeOffset and the next run continues after it', async () => {
+    store.set(CONNECTION_KEY, { connectionId: 'conn-1' });
+    const all = Array.from({ length: 5 }, (_, i) => ({ ...issue, id: `${i}`, key: `FAC-${i}`, properties: { ghostline: mkState() } }));
+    requestJiraRaw.mockImplementation(async (path, init) => {
+      if (String(path).includes('serverInfo')) return { ok: true, json: async () => ({ baseUrl: 'https://acme.atlassian.net' }) };
+      const body = JSON.parse(init.body);
+      const from = Number(body.nextPageToken || 0);
+      const page = all.slice(from, from + 2);
+      const next = from + 2 < all.length ? String(from + 2) : undefined;
+      return { ok: true, json: async () => ({ issues: page, ...(next ? { nextPageToken: next } : { isLast: true }) }) };
+    });
+    graph.setObjects.mockImplementation(async ({ objects }) => ({ success: true, results: { accepted: objects.map(() => ({})) } }));
+
+    const first = await backfillEvidence({ projectKey: 'FAC', max: 2 });
+    expect(first).toMatchObject({ total: 2, published: 2, truncated: true, resumedFrom: 0 });
+    expect(store.get(STATS_KEY).lastBackfill.resumeOffset).toBe(2);
+
+    const second = await backfillEvidence({ projectKey: 'FAC', max: 2 });
+    expect(second).toMatchObject({ total: 2, published: 2, truncated: true, resumedFrom: 2 });
+    expect(graph.setObjects.mock.calls[1][0].objects.map((o) => o.id)).toEqual(['ghostline-evidence-2', 'ghostline-evidence-3']);
+
+    const third = await backfillEvidence({ projectKey: 'FAC', max: 2 });
+    expect(third).toMatchObject({ total: 1, published: 1, truncated: false, resumedFrom: 4 });
+    expect(store.get(STATS_KEY).lastBackfill.resumeOffset).toBeUndefined();
+
+    // complete -> the next run starts from the newest again; another scope never resumes
+    expect((await backfillEvidence({ projectKey: 'FAC', max: 2 })).resumedFrom).toBe(0);
+    expect((await backfillEvidence({ projectKey: 'HSE', max: 2 })).resumedFrom).toBe(0);
+  });
+
   it('searchWithState returns more=false on the last page', async () => {
     requestJiraRaw.mockResolvedValue(searchResponse([issue]));
     expect(await searchWithState('x')).toEqual({ issues: [issue], more: false });
