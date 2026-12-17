@@ -194,7 +194,7 @@ describe('startAudit', () => {
 
     expect(m.jira.searchJql).toHaveBeenCalledWith(
       'project = "FAC" AND statusCategory = Done AND resolved >= -180d ORDER BY resolved DESC',
-      ['attachment', 'reporter', 'created', 'summary', 'assignee'],
+      ['attachment', 'reporter', 'created', 'summary', 'assignee', 'labels'],
       1000,
     );
     expect(run).toMatchObject({ id: 'run-1', total: 25, eligible: 23, state: 'running', batches: 23 });
