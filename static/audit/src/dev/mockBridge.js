@@ -438,6 +438,24 @@ const handlers = {
     if (!spec) return { error: 'Attachment not found or you do not have access to it.' };
     return paint(spec, maxEdge);
   },
+  // Confluence "Fix Quality Report" (src/resolvers/confluence.js)
+  async listConfluenceSpaces() {
+    await delay(400);
+    return {
+      spaces: [
+        { id: '1001', key: 'OPS', name: 'Facilities Operations', type: 'global', canCreatePage: true },
+        { id: '1002', key: 'VEND', name: 'Vendor Management', type: 'global', canCreatePage: true },
+        { id: '1003', key: '~me', name: 'Personal space', type: 'personal', canCreatePage: true },
+      ],
+      defaultSpaceKey: 'OPS',
+      site: 'https://example.atlassian.net/wiki',
+    };
+  },
+  async publishReport({ projectKey, spaceKey = 'OPS' }) {
+    await delay(900);
+    const title = `Ghostline Fix Quality Report — ${projectKey} — ${new Date().toISOString().slice(0, 10)}`;
+    return { url: `https://example.atlassian.net/wiki/spaces/${spaceKey}/pages/424242`, pageId: '424242', title, spaceKey, spaceName: spaceKey, created: true, version: 1 };
+  },
 };
 
 export async function invoke(name, payload) {

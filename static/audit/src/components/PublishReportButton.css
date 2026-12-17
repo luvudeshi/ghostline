@@ -16,7 +16,7 @@
 .publish__pop {
   position: absolute;
   top: calc(100% + 6px);
-  left: 0;
+  right: 0;
   z-index: 40;
   width: min(420px, calc(100vw - 32px));
   padding: 14px 16px;
