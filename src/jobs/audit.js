@@ -156,11 +156,14 @@ export async function startAudit({ projectKey, days = 180 } = {}) {
   const run = await createAuditRun({ projectKey: key, days: window });
   try {
     const issues = await searchJql(auditJql(key, window), AUDIT_FIELDS, 1000);
-    const eligibleKeys = [];
+    const eligible_ = [];
     for (const issue of issues ?? []) {
       const { before, after } = classifyIssue(issue);
-      if (before && after && before.id !== after.id) eligibleKeys.push(issue.key);
+      if (before && after && before.id !== after.id) eligible_.push({ key: issue.key, at: Date.parse(after.created ?? '') || 0 });
     }
+    // Oldest AFTER photo first: the original of a recycled photo gets indexed before its copy, so the
+    // copy is the one flagged as reused (the JQL returns newest-resolved first).
+    const eligibleKeys = eligible_.sort((a, b) => a.at - b.at).map((e) => e.key);
     const total = issues?.length ?? 0;
     const eligible = eligibleKeys.length;
     if (eligible === 0) {

@@ -44,7 +44,7 @@ const isHash = (h) => typeof h === 'string' && /^[0-9a-f]{16}$/i.test(h);
 
 /**
  * @param {{before: import('../contracts.js').PhotoRef|null, after: import('../contracts.js').PhotoRef,
- *          issueCreated: string, otherPhotos?: {issueKey:string, attachmentId:string, dhash:string}[],
+ *          issueCreated: string, otherPhotos?: {issueKey:string, attachmentId:string, dhash:string, created?:string}[],
  *          thresholds?: Partial<typeof THRESHOLDS> & {MIN_ALIGNMENT_SCORE?: number},
  *          alignmentScore?: number|null, captureSource?: 'camera'|'file'|null}} input
  *        `alignmentScore` is the panel's ghost-overlay match for this after photo (absent for photos
@@ -80,8 +80,12 @@ export function runForensics({
   // 2. After photo recycled from another issue.
   if (isHash(after.dhash) && Array.isArray(otherPhotos) && otherPhotos.length) {
     const ownIds = new Set([after.attachmentId, before?.attachmentId].filter(Boolean).map(String));
+    // A copy uploaded to another issue AFTER this photo is not evidence against this photo (it is the
+    // original): order-independent, so re-verifying or auditing the honest issue never blames it.
+    const afterUploaded = time(after.created);
+    const uploadedLater = (p) => Number.isFinite(afterUploaded) && time(p.created) > afterUploaded;
     const matches = otherPhotos
-      .filter((p) => p && isHash(p.dhash) && !ownIds.has(String(p.attachmentId)))
+      .filter((p) => p && isHash(p.dhash) && !ownIds.has(String(p.attachmentId)) && !uploadedLater(p))
       .map((p) => ({ ...p, distance: hamming(after.dhash, p.dhash) }))
       .filter((p) => p.distance <= T.DHASH_REUSED)
       .sort((a, b) => a.distance - b.distance);

@@ -24,7 +24,7 @@ export function projectOf(issueKey) {
  * Add/overwrite one photo in the project's hash index.
  * @param {{projectKey?:string, issueKey:string, attachmentId:string, role:'before'|'after', dhash:string, status:string}} entry
  */
-export async function indexPhoto({ projectKey, issueKey, attachmentId, role, dhash, status }) {
+export async function indexPhoto({ projectKey, issueKey, attachmentId, role, dhash, status, created }) {
   if (!issueKey || !attachmentId || !dhash) throw new Error('indexPhoto requires issueKey, attachmentId and dhash');
   const project = projectKey || projectOf(issueKey);
   const value = {
@@ -36,6 +36,8 @@ export async function indexPhoto({ projectKey, issueKey, attachmentId, role, dha
     status: status || null,
     at: new Date().toISOString(),
   };
+  // Jira upload time of the photo: lets the reuse check tell the original from the copy.
+  if (created) value.created = String(created);
   await kvs.set(hashKey(project, issueKey, attachmentId), value);
 }
 
@@ -60,7 +62,7 @@ export async function listPhotoIndex(projectKey) {
   return rows
     .map((r) => r.value)
     .filter((v) => v && v.dhash)
-    .map(({ issueKey, attachmentId, role, dhash, status }) => ({ issueKey, attachmentId, role, dhash, status }));
+    .map(({ issueKey, attachmentId, role, dhash, status, created }) => ({ issueKey, attachmentId, role, dhash, status, ...(created ? { created } : {}) }));
 }
 
 /**

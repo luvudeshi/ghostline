@@ -157,7 +157,7 @@ export async function runBaseline({ issueKey, issue: givenIssue, force = false, 
       console.warn(`[ghostline] recurrence check failed for ${issueKey}: ${errMsg(e)}`);
     }
 
-    await indexPhoto({ projectKey, issueKey, attachmentId: beforeRef.attachmentId, role: 'before', dhash: baseline.before.dhash, status });
+    await indexPhoto({ projectKey, issueKey, attachmentId: beforeRef.attachmentId, role: 'before', dhash: baseline.before.dhash, status, created: beforeRef.created });
     const state = await setState(issueKey, { status, baseline, recurrenceOf });
 
     const isNewRecurrence = recurrenceOf.length && !(current?.recurrenceOf || []).length;

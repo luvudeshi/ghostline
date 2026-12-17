@@ -278,7 +278,7 @@ async function verifyWithinBudget({ issueKey, afterAttachmentId, mode = 'live', 
     const recurrenceKeys = new Set((state?.recurrenceOf || []).map((r) => (typeof r === 'string' ? r : r?.issueKey)).filter(Boolean));
     const otherPhotos = index
       .filter((p) => p.issueKey !== issueKey && !recurrenceKeys.has(p.issueKey) && p.dhash)
-      .map(({ issueKey: k, attachmentId, dhash }) => ({ issueKey: k, attachmentId, dhash }));
+      .map(({ issueKey: k, attachmentId, dhash, created }) => ({ issueKey: k, attachmentId, dhash, created }));
 
     // 4. Forensics + vision.
     let verdict = await verifyFix({
@@ -321,6 +321,7 @@ async function verifyWithinBudget({ issueKey, afterAttachmentId, mode = 'live', 
       role: 'after',
       dhash: verdict.after.dhash,
       status: indexStatus,
+      created: verdict.after.created,
     }).catch((e) => console.warn(`[ghostline] could not index after photo of ${issueKey}: ${errMsg(e)}`));
 
     // 6. Visible effects (live only).
