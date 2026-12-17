@@ -7,13 +7,19 @@
 //   CREATED  store the connectionId in KVS (twg:connection), then backfill existing verdicts
 //            (time-boxed; the rest can be published from the audit page)
 //   UPDATED  refresh the stored name / id
-//   DELETED  forget the connection. Atlassian deletes the connection's objects from the graph
-//            itself, so no object cleanup is needed here.
-import { saveConnection, clearConnection } from './connection.js';
+//   DELETED  forget the connection and its publish stats (so a later reconnect doesn't show a stale
+//            error). Atlassian deletes the connection's objects from the graph itself, so no object
+//            cleanup is needed here.
+import { kvs } from '@forge/kvs';
+import { saveConnection, clearConnection, STATS_KEY } from './connection.js';
 import { backfillEvidence } from './backfill.js';
 
-/** Time budget for the initial backfill, well inside the function timeout. */
-export const CONNECT_BACKFILL_BUDGET_MS = 15000;
+/**
+ * Time budget for the initial backfill (search + setObjects). The twg-connection-change function has
+ * `timeoutSeconds: 120` in the manifest, so 90s leaves ample headroom; anything left over is reported
+ * as "more remain" and published from the audit page.
+ */
+export const CONNECT_BACKFILL_BUDGET_MS = 90000;
 
 const errMsg = (e) => (e && e.message ? String(e.message) : String(e));
 
@@ -26,7 +32,14 @@ export async function onConnectionChange(request) {
   const connectionId = request?.connectionId;
   try {
     if (action === 'DELETED') {
-      await clearConnection(connectionId);
+      const cleared = await clearConnection(connectionId);
+      if (cleared) {
+        try {
+          await kvs.delete(STATS_KEY);
+        } catch (e) {
+          console.warn(`[ghostline] twg: could not reset publish stats: ${errMsg(e)}`);
+        }
+      }
       console.log(`[ghostline] twg: connection ${connectionId} deleted`);
       return { success: true, message: 'Connection DELETED handled successfully' };
     }
@@ -41,7 +54,7 @@ export async function onConnectionChange(request) {
     const r = await backfillEvidence({ connection, budgetMs: CONNECT_BACKFILL_BUDGET_MS });
     const summary = r.error
       ? `backfill skipped: ${r.error}`
-      : `published ${r.published} of ${r.total} existing Ghostline verdicts${r.truncated ? ' (more remain: use "Publish to Teamwork Graph" on the audit page)' : ''}`;
+      : `published ${r.published} of ${r.total} existing Ghostline verdicts${r.restricted ? ` (${r.restricted} under issue security not published)` : ''}${r.truncated ? ' (more remain: use "Publish <project> verdicts" on the Ghostline audit page)' : ''}`;
     console.log(`[ghostline] twg: connection ${connectionId} created; ${summary}`);
     // The connection itself is stored even if the backfill had trouble: new verdicts will publish.
     return { success: true, message: `Connection CREATED handled successfully; ${summary}` };

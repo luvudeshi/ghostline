@@ -42,7 +42,7 @@ export function ConfigForm({ initial }) {
         <GhostMark />
         <div>
           <h2>Real fix rate</h2>
-          <p>Compare what Jira marks Done with what Ghostline has proven fixed.</p>
+          <p>Compares the work items Jira marks Done with the ones Ghostline verified from photos.</p>
         </div>
       </div>
 
@@ -69,8 +69,8 @@ export function ConfigForm({ initial }) {
       </label>
 
       <fieldset className="field">
-        <legend className="field__label">Resolved in the last</legend>
-        <div className="seg" role="radiogroup" aria-label="Resolved in the last">
+        <legend className="field__label">Period</legend>
+        <div className="seg" role="radiogroup" aria-label="Period">
           {WINDOW_OPTIONS.map((d) => (
             <label key={d} className={`seg__opt ${days === d ? 'is-on' : ''}`}>
               <input type="radio" name="days" value={d} checked={days === d} onChange={() => setDays(d)} />

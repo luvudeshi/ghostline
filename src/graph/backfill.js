@@ -6,12 +6,16 @@
 // plus N/100 setObjects calls.
 import { requestJiraRaw, route, getState } from '../pipeline/jira.js';
 import { ISSUE_PROPERTY_KEY } from '../contracts.js';
-import { buildEvidenceObject, resolveBaseUrl, sendObjects, PUBLISHABLE_STATUSES, ISSUE_FIELDS } from './publish.js';
+import { buildEvidenceObject, resolveBaseUrl, sendObjects, isSecurityRestricted, PUBLISHABLE_STATUSES, ISSUE_FIELDS } from './publish.js';
 import { getConnection, getStats, recordStats } from './connection.js';
 
 const PROJECT_KEY_RE = /^[A-Za-z][A-Za-z0-9_]{0,49}$/;
 export const BACKFILL_MAX = 1000;
 export const DEFAULT_BUDGET_MS = 20000;
+export const RESOLVER_BUDGET_MS = 18000;
+/** Share of the budget the JQL search may use, and the point after which no more objects are built. */
+const SEARCH_SHARE = 0.5;
+const BUILD_SHARE = 0.6;
 const PAGE = 100;
 
 const errMsg = (e) => (e && e.message ? String(e.message) : String(e));
@@ -26,7 +30,11 @@ export function backfillJql(projectKey) {
   return `ghostlineStatus in (${statuses})${scope} ORDER BY updated DESC`;
 }
 
-/** JQL search that also returns the `ghostline` issue property (search/jql `properties`). */
+/**
+ * JQL search that also returns the `ghostline` issue property (search/jql `properties`).
+ * Stops at `max` issues or at `deadline`; `more` is true when matching issues were left unfetched.
+ * @returns {Promise<{issues:object[], more:boolean}>}
+ */
 export async function searchWithState(jql, max = BACKFILL_MAX, deadline = Infinity) {
   const limit = Math.max(1, Math.min(Number(max) || BACKFILL_MAX, BACKFILL_MAX));
   const issues = [];
@@ -56,14 +64,20 @@ export async function searchWithState(jql, max = BACKFILL_MAX, deadline = Infini
     const json = (await res.json()) ?? {};
     issues.push(...(json.issues ?? []));
     nextPageToken = json.isLast === true ? undefined : json.nextPageToken;
-    if (!json.issues?.length) break;
+    if (!json.issues?.length) {
+      nextPageToken = undefined;
+      break;
+    }
   } while (nextPageToken && issues.length < limit && Date.now() < deadline);
-  return issues.slice(0, limit);
+  return { issues: issues.slice(0, limit), more: Boolean(nextPageToken) || issues.length > limit };
 }
 
 /**
  * Publish all existing verdicts (one project, or every project when projectKey is empty).
- * Never throws. Stops early when the time budget runs out and reports `truncated: true`.
+ * Never throws. The whole run (search, build AND setObjects) stays inside `budgetMs`; when the budget
+ * or BACKFILL_MAX runs out first it reports `truncated: true` (run it again to publish the rest).
+ * Work items under an issue-security level are skipped (`restricted`): the graph objects are
+ * workspace-visible.
  *
  * @param {{projectKey?:string|null, max?:number, budgetMs?:number, connection?:object}} [opts]
  * @returns {Promise<{ok:boolean, connected:boolean, total:number, published:number, skipped:number,
@@ -72,7 +86,8 @@ export async function searchWithState(jql, max = BACKFILL_MAX, deadline = Infini
 export async function backfillEvidence({ projectKey = null, max = BACKFILL_MAX, budgetMs = DEFAULT_BUDGET_MS, connection } = {}) {
   const started = Date.now();
   const deadline = started + Math.max(1000, Number(budgetMs) || DEFAULT_BUDGET_MS);
-  const result = { ok: false, connected: false, total: 0, published: 0, skipped: 0, failed: 0, truncated: false, errors: [] };
+  const budget = deadline - started;
+  const result = { ok: false, connected: false, total: 0, published: 0, skipped: 0, restricted: 0, failed: 0, truncated: false, errors: [] };
   try {
     const conn = connection ?? (await getConnection());
     if (!conn) {
@@ -82,14 +97,20 @@ export async function backfillEvidence({ projectKey = null, max = BACKFILL_MAX, 
       };
     }
     result.connected = true;
-    const issues = await searchWithState(backfillJql(projectKey), max, deadline);
+    const { issues, more } = await searchWithState(backfillJql(projectKey), max, started + budget * SEARCH_SHARE);
     result.total = issues.length;
+    result.truncated ||= more;
 
+    const buildDeadline = started + budget * BUILD_SHARE;
     const objects = [];
     for (const issue of issues) {
-      if (Date.now() > deadline) {
+      if (Date.now() > buildDeadline) {
         result.truncated = true;
         break;
+      }
+      if (isSecurityRestricted(issue)) {
+        result.restricted++;
+        continue;
       }
       let state = issue.properties?.[ISSUE_PROPERTY_KEY] ?? null;
       // Some sites omit properties from search; fall back to reading the property directly.
@@ -101,9 +122,10 @@ export async function backfillEvidence({ projectKey = null, max = BACKFILL_MAX, 
     }
 
     if (objects.length) {
-      const sent = await sendObjects(objects, conn.connectionId);
+      const sent = await sendObjects(objects, conn.connectionId, { deadline, operationType: 'BACKFILL' });
       result.published = sent.accepted;
-      result.failed = objects.length - sent.accepted;
+      result.failed = objects.length - sent.unsent - sent.accepted;
+      if (sent.unsent) result.truncated = true;
       result.errors.push(...sent.errors, ...sent.rejected.slice(0, 10).map((r) => `${r.id}: ${r.error}`));
     }
     result.ok = result.errors.length === 0;
@@ -114,10 +136,18 @@ export async function backfillEvidence({ projectKey = null, max = BACKFILL_MAX, 
         total: result.total,
         published: result.published,
         failed: result.failed,
+        restricted: result.restricted,
         truncated: result.truncated,
       },
       ...(result.published ? { lastPublishedAt: new Date().toISOString() } : {}),
-      ...(result.errors.length ? { lastError: result.errors[0].slice(0, 300), lastErrorAt: new Date().toISOString() } : {}),
+      ...(result.errors.length
+        ? {
+            lastError: result.errors[0].slice(0, 300),
+            lastErrorAt: new Date().toISOString(),
+            lastErrorIssueKey: null,
+            lastErrorProjectKey: projectKey ? String(projectKey).toUpperCase() : null,
+          }
+        : {}),
     });
     return result;
   } catch (e) {
@@ -137,6 +167,8 @@ export async function graphStatus() {
     lastIssueKey: stats.lastIssueKey ?? null,
     lastError: stats.lastError ?? null,
     lastErrorAt: stats.lastErrorAt ?? null,
+    lastErrorIssueKey: stats.lastErrorIssueKey ?? null,
+    lastErrorProjectKey: stats.lastErrorProjectKey ?? null,
     lastBackfill: stats.lastBackfill ?? null,
   };
 }
@@ -146,9 +178,45 @@ export async function graphStatus() {
 // to browse the project they publish; the admin already opted in by creating the connection.
 // ---------------------------------------------------------------------------------------------
 
-/** `getGraphStatus` resolver. */
-export async function handleGetGraphStatus() {
-  return graphStatus();
+const projectOf = (issueKey) => (typeof issueKey === 'string' && issueKey.includes('-') ? issueKey.split('-')[0].toUpperCase() : null);
+export const REDACTED_ERROR = 'The last publish reported an error. A Jira admin can see the details here.';
+
+/**
+ * Status as the calling user may see it. Jira admins see everything. Other users only see issue keys,
+ * project keys and error text for work items / projects they can browse; a site-wide error becomes a
+ * generic message. Pure apart from the injected permission check; never throws.
+ *
+ * @param {object} status  graphStatus() output
+ * @param {(scope:{issueKey?:string, projectKey?:string}, perms:string[]) => Promise<boolean>} hasPermission
+ */
+export async function redactStatusForUser(status, hasPermission) {
+  if (!hasPermission || !status) return status;
+  const can = (scope, perms) => Promise.resolve(hasPermission(scope, perms)).then(Boolean, () => false);
+  if (await can({}, ['ADMINISTER'])) return status;
+  const out = { ...status };
+  const errKey = status.lastErrorIssueKey ?? null;
+  const errProject = status.lastErrorProjectKey ?? projectOf(errKey);
+  const bfProject = status.lastBackfill?.projectKey ?? null;
+  const [seeLast, seeErr, seeBackfill] = await Promise.all([
+    status.lastIssueKey ? can({ issueKey: status.lastIssueKey }, ['BROWSE_PROJECTS']) : true,
+    !status.lastError ? true : errKey ? can({ issueKey: errKey }, ['BROWSE_PROJECTS']) : errProject ? can({ projectKey: errProject }, ['BROWSE_PROJECTS']) : false,
+    bfProject ? can({ projectKey: bfProject }, ['BROWSE_PROJECTS']) : true,
+  ]);
+  if (!seeLast) out.lastIssueKey = null;
+  if (!seeErr) out.lastError = REDACTED_ERROR;
+  if (!seeBackfill) out.lastBackfill = { ...status.lastBackfill, projectKey: null };
+  delete out.lastErrorIssueKey;
+  delete out.lastErrorProjectKey;
+  return out;
+}
+
+/**
+ * `getGraphStatus` resolver.
+ * @param {object} [_req]
+ * @param {(scope:{issueKey?:string, projectKey?:string}, perms:string[]) => Promise<boolean>} [hasPermission]
+ */
+export async function handleGetGraphStatus(_req, hasPermission) {
+  return redactStatusForUser(await graphStatus(), hasPermission);
 }
 
 /**
@@ -165,6 +233,7 @@ export async function handlePublishEvidenceToGraph(req, hasPermission) {
   if (hasPermission && !(await hasPermission({ projectKey: key }, ['BROWSE_PROJECTS']).catch(() => false))) {
     return { error: `Project ${key} was not found or you do not have access to it.` };
   }
-  // Resolvers have 25s; leave headroom for the response.
-  return backfillEvidence({ projectKey: key, budgetMs: 18000 });
+  // Resolvers have 25s; the whole backfill (search + setObjects) stays inside this budget and reports
+  // `truncated` when more verdicts remain (the button can be pressed again).
+  return backfillEvidence({ projectKey: key, budgetMs: RESOLVER_BUDGET_MS });
 }

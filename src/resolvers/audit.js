@@ -267,7 +267,8 @@ export async function applyReview({ issueKey, decision, note, reviewerAccountId 
     removeLabels(issueKey, decision === 'approve' ? [REVIEW_LABEL, FAIL_LABEL] : [REVIEW_LABEL]),
     decision === 'reject' ? addLabels(issueKey, [FAIL_LABEL]) : null,
     updateIssuePhotoStatus(issueKey, status, { role: 'after' }),
-    publishEvidence(issueKey, { ...state, status, review }),
+    // Capped so the review resolver always answers inside the 25s platform limit.
+    publishEvidence(issueKey, { ...state, status, review }, { timeoutMs: 8000 }),
   ].filter(Boolean);
   const settled = await Promise.allSettled(effects);
   for (const r of settled) {
@@ -347,7 +348,7 @@ resolver.define('listReviewQueue', safe('listReviewQueue', handleListReviewQueue
 resolver.define('submitReview', safe('submitReview', handleSubmitReview));
 resolver.define('getCalibration', safe('getCalibration', handleGetCalibration));
 resolver.define('getImage', safe('getImage', handleGetImage));
-resolver.define('getGraphStatus', safe('getGraphStatus', handleGetGraphStatus));
+resolver.define('getGraphStatus', safe('getGraphStatus', (req) => handleGetGraphStatus(req, userHasPermissions)));
 resolver.define('publishEvidenceToGraph', safe('publishEvidenceToGraph', (req) => handlePublishEvidenceToGraph(req, userHasPermissions)));
 // One-click sample data installer (src/resolvers/sampleData.js).
 for (const [name, fn] of Object.entries(SAMPLE_RESOLVERS)) resolver.define(name, fn);

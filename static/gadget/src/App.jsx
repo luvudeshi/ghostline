@@ -75,8 +75,8 @@ function ViewMode({ projectKey, days }) {
         <GhostMark size={32} />
         <h2>Choose a project to measure</h2>
         <p>
-          This gadget compares how many tickets Jira marks Done with how many Ghostline has proven fixed by photo.
-          Open the gadget menu and choose <strong>Configure</strong> to pick a project.
+          This gadget compares the work items Jira marks Done with the ones Ghostline verified from their before and
+          after photos. Open the gadget menu and choose <strong>Configure</strong> to pick a project.
         </p>
       </div>
     );
@@ -98,9 +98,12 @@ function Skeleton() {
   return (
     <div className="skeleton" aria-busy="true" aria-label="Loading fix rate">
       <div className="sk sk--line" />
-      <div className="sk sk--fig" />
-      <div className="sk sk--gauge" />
-      <div className="sk sk--text" />
+      <div className="sk-pair">
+        <span className="sk-label" />
+        <span className="sk sk--bar" />
+        <span className="sk-label" />
+        <span className="sk sk--bar" />
+      </div>
     </div>
   );
 }

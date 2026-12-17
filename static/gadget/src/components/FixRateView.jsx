@@ -5,176 +5,151 @@ import { GhostMark } from './GhostMark.jsx';
 import { Trend } from './Trend.jsx';
 import { Offenders } from './Offenders.jsx';
 
-const SEGMENTS = [
-  { key: 'verified', label: 'verified fixed', tone: 'pass' },
-  { key: 'broken', label: 'still broken', tone: 'fail' },
-  { key: 'review', label: 'need review', tone: 'review' },
-  { key: 'unverified', label: 'not photo-checked', tone: 'none' },
-];
-
 function fmtDate(iso) {
   if (!iso) return null;
   const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? null : d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  return Number.isNaN(d.getTime()) ? null : d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
 }
 
 const plural = (n, one, many) => (n === 1 ? one : many);
+const clamp01 = (x) => (Number.isFinite(x) ? Math.min(1, Math.max(0, x)) : 0);
 
 export function FixRateView({ data, refreshing, onRefresh }) {
   const { projectKey, days, reported, verified, gapPts, breakdown, trend, offenders, auditRun } = data;
-  const hasEvidence = verified.rate != null;
-  const gapTickets = hasEvidence ? Math.max(0, Math.round((gapPts / 100) * reported.active)) : 0;
-  const total = SEGMENTS.reduce((s, seg) => s + (breakdown[seg.key] || 0), 0);
+  const hasEvidence = verified.rate != null && verified.judged > 0;
+  const broken = breakdown?.broken || 0;
+  const review = breakdown?.review || 0;
   const auditDate = auditRun && fmtDate(auditRun.finishedAt || auditRun.startedAt);
+  const showTrend = hasEvidence && trend?.length > 1;
+  const showOffenders = hasEvidence && offenders?.length > 0;
 
   return (
-    <article className={`fr ${hasEvidence ? '' : 'fr--no-evidence'} ${refreshing ? 'is-refreshing' : ''}`} aria-busy={refreshing || undefined}>
+    <article className={`fr ${refreshing ? 'is-refreshing' : ''}`} aria-busy={refreshing || undefined}>
       <header className="fr__head">
-        <GhostMark />
         <h2 className="fr__scope">
-          <span className="fr__project">{projectKey}</span> Done tickets, last {days} days
+          {projectKey}, last {days} days
         </h2>
         <button type="button" className="icon-btn" onClick={onRefresh} disabled={refreshing} aria-label="Refresh">
           <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
-            <path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2.5v3h-3" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+            <path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2.5v3h-3" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="square" />
           </svg>
         </button>
       </header>
 
       <div className="fr__body">
-        <section className="fr__lead" aria-label="Reported resolved compared with verified fixed">
-          <Contrast reported={reported} verified={verified} hasEvidence={hasEvidence} />
+        <section className="fr__lead" aria-label="Reported fixed compared with verified fixed">
+          <PairedBars reported={reported} verified={verified} gapPts={gapPts} hasEvidence={hasEvidence} />
 
           {hasEvidence ? (
-            gapPts > 0 ? (
-              <p className="gap" role="status">
-                <span className="gap__pts">{gapPts} points</span> of Jira's resolved rate didn't hold up
-                {gapTickets > 0 && (
-                  <>
-                    : about {gapTickets} Done {plural(gapTickets, 'ticket', 'tickets')} aren't fixed.{' '}
-                  </>
-                )}
-                {gapTickets === 0 && '. '}
-                <button type="button" className="link" onClick={() => openAudit({ project: projectKey, status: 'broken' })}>
-                  See which
-                </button>
-              </p>
-            ) : (
-              <p className="gap gap--clear" role="status">
-                Every photo-checked Done ticket is verified fixed. Jira's rate holds up.
-              </p>
-            )
+            <p className="claim">
+              {broken > 0 ? (
+                <span className="claim__lead">
+                  {broken} work {plural(broken, 'item', 'items')} closed as Done still {plural(broken, 'shows', 'show')} the problem.
+                </span>
+              ) : (
+                <span className="claim__lead">Every checked work item closed as Done shows the fix.</span>
+              )}{' '}
+              {review > 0 && `${review} more ${plural(review, 'needs', 'need')} review. `}
+              <button type="button" className="link" onClick={() => openAudit({ project: projectKey, status: broken > 0 ? 'broken' : undefined })}>
+                Open audit
+              </button>
+            </p>
           ) : (
-            <p className="gap gap--none">
-              An audit checks this project's closed tickets against their before and after photos.{' '}
+            <p className="claim">
+              <span className="claim__lead">No audit for {projectKey} yet.</span> An audit checks every work item closed as
+              Done in the period that has a before and an after photo.{' '}
               <button type="button" className="link" onClick={() => openAudit({ project: projectKey })}>
-                Run an audit
+                Open audit
               </button>
             </p>
           )}
-
-          {total > 0 && verified.judged > 0 && (
-            <ul className="mix" aria-label={`What the ${reported.done} Done tickets are made of`}>
-              {SEGMENTS.map((s) => (
-                <li key={s.key} className={`mix__item mix__item--${s.tone}`}>
-                  <i className="mix__sw" aria-hidden="true" />
-                  <strong>{breakdown[s.key] || 0}</strong> {s.label}
-                </li>
-              ))}
-            </ul>
-          )}
         </section>
 
-        {((trend?.length > 1 && hasEvidence) || offenders?.length > 0) && (
+        {(showTrend || showOffenders) && (
           <div className="fr__side">
-            {trend?.length > 1 && hasEvidence && <Trend trend={trend} reportedRate={reported.rate} />}
-            {offenders?.length > 0 && <Offenders offenders={offenders} projectKey={projectKey} />}
+            {showTrend && <Trend trend={trend} reportedRate={reported.rate} />}
+            {showOffenders && <Offenders offenders={offenders} projectKey={projectKey} />}
           </div>
         )}
       </div>
 
       <footer className="fr__foot">
-        <span>
-          {verified.judged > 0
-            ? `${verified.judged} of ${reported.done} Done tickets photo-checked (${pct(verified.coverage)})`
-            : 'No Done tickets photo-checked yet'}
-          {auditDate && `. Last audit ${auditDate}.`}
+        <span className="fr__coverage">
+          {hasEvidence
+            ? `${verified.judged} of ${reported.done} Done work items checked${auditDate ? `, last audit ${auditDate}` : ''}`
+            : `${reported.done} Done work items, none checked yet`}
         </span>
-        <button type="button" className="link" onClick={() => openAudit({ project: projectKey })}>
-          Open audit
-        </button>
+        <span className="wordmark">
+          <GhostMark size={16} />
+          Ghostline
+        </span>
       </footer>
     </article>
   );
 }
 
 /**
- * The money shot. Jira's reported figure is drawn as a ghost (outline only, like the translucent "before"
- * overlay in the capture screen) and the photo-verified figure sits solid in front of it. The gauge underneath
- * shows the same thing on one 0-100% scale: the ghost outline reaches the reported rate, the solid fill stops
- * at the verified rate, and the hatched stretch between them is the gap.
+ * The money shot (DESIGN_SYSTEM 10c): Jira's reported rate as a solid graphite bar and the verified rate on the
+ * same ruler. The verified row carries the redline hatch from the verified value up to the reported value, so the
+ * gap reads as the part of "Done" that didn't hold up. On load the verified bar starts level with the reported bar,
+ * holds, then drops to its true length and uncovers the hatch ("the drop").
  */
-function Contrast({ reported, verified, hasEvidence }) {
+function PairedBars({ reported, verified, gapPts, hasEvidence }) {
   const r = clamp01(reported.rate);
   const v = hasEvidence ? clamp01(verified.rate) : 0;
+  const gap = Math.max(0, gapPts ?? 0);
   return (
-    <div className="contrast" style={{ '--r': r, '--v': v }}>
-      <div className="figs">
-        <p className="fig fig--reported">
-          <Figure ratio={reported.rate} />
-          <span className="fig__cap">
-            reported resolved
-            <span className="fig__detail">
-              {reported.done} of {reported.active} marked Done
-            </span>
+    <div className="pair" style={{ '--r': r, '--v': v, '--drop': v > 0 ? r / v : 1 }}>
+      <div className="pair__row">
+        <span className="pair__label" id="lbl-reported">
+          Reported fixed
+        </span>
+        <span className="pair__track" role="img" aria-label={`Reported fixed ${pct(reported.rate)}, ${reported.done} of ${reported.active} work items marked Done`}>
+          <span className="bar bar--reported" />
+        </span>
+        <span className="pair__value" data-gl-numeric aria-hidden="true">
+          {pct(reported.rate)}
+        </span>
+      </div>
+      <div className="pair__row">
+        <span className="pair__label">Verified fixed</span>
+        {hasEvidence ? (
+          <span
+            className="pair__track"
+            role="img"
+            aria-label={`Verified fixed ${pct(verified.rate)}${gap > 0 ? `, ${gap} percentage points not verified` : ''}`}
+          >
+            {gap > 0 && <span className="bar bar--gap" />}
+            <span className="bar bar--verified" />
           </span>
-        </p>
-        <p className="fig fig--verified">
-          {hasEvidence ? (
-            <>
-              <Figure ratio={verified.rate} />
-              <span className="fig__cap">
-                verified fixed
-                <span className="fig__detail">proven by before and after photos</span>
-              </span>
-            </>
-          ) : (
-            <span className="fig__cap fig__cap--pending">
-              Nothing photo-verified yet
-            </span>
-          )}
-        </p>
+        ) : (
+          <span className="pair__track" role="img" aria-label="Verified fixed: not checked yet">
+            <span className="bar bar--unchecked" />
+          </span>
+        )}
+        <span className="pair__value pair__value--verified" data-gl-numeric aria-hidden="true">
+          {hasEvidence ? pct(verified.rate) : 'None'}
+        </span>
       </div>
-
-      <div
-        className="gauge"
-        role="img"
-        aria-label={
-          hasEvidence
-            ? `Reported resolved ${pct(reported.rate)}, verified fixed ${pct(verified.rate)}`
-            : `Reported resolved ${pct(reported.rate)}, nothing verified yet`
-        }
-      >
-        <span className="gauge__ghost" />
-        {hasEvidence && <span className="gauge__gap" />}
-        {hasEvidence && <span className="gauge__fill" />}
-      </div>
+      <Ruler />
     </div>
   );
 }
 
-/** "95" large with a half-size "%" so the two overlapping figures collide on digits, not on percent signs. */
-function Figure({ ratio }) {
-  const text = pct(ratio);
-  const n = text.endsWith('%') ? text.slice(0, -1) : text;
+/** 0 to 100% drafting ruler: minor ticks every 10, labels at 0, 50 and 100. */
+function Ruler() {
   return (
-    <span className="fig__num">
-      {n}
-      {n !== text && <span className="fig__pct">%</span>}
-    </span>
+    <div className="ruler" aria-hidden="true">
+      <span className="ruler__ticks" />
+      <span className="ruler__lbl" style={{ left: '0%' }}>
+        0
+      </span>
+      <span className="ruler__lbl ruler__lbl--mid" style={{ left: '50%' }}>
+        50
+      </span>
+      <span className="ruler__lbl ruler__lbl--end" style={{ left: '100%' }}>
+        100
+      </span>
+    </div>
   );
-}
-
-function clamp01(x) {
-  return Number.isFinite(x) ? Math.min(1, Math.max(0, x)) : 0;
 }

@@ -1,33 +1,36 @@
 import React from 'react';
-import { pct } from '../api.js';
 import { openAudit } from '../nav.js';
 
-/** Assignees with the lowest verified share of their photo-checked Done tickets. Each row opens the audit filtered to them. */
+/**
+ * Where the gap is: assignees with the lowest verified share of their checked Done work items. Counts, not
+ * percentages, because each person has few items. Each row opens the audit filtered to that person.
+ */
 export function Offenders({ offenders, projectKey }) {
   return (
     <section className="off" aria-labelledby="off-title">
-      <h3 id="off-title" className="sub">Lowest verified fix rate</h3>
+      <h3 id="off-title" className="sub">
+        Where the gap is
+      </h3>
       <ol className="off__list">
         {offenders.map((o) => {
-          const judged = o.judged || 0;
-          const share = (n) => (judged > 0 ? `${(n / judged) * 100}%` : '0%');
+          const done = Math.max(o.done || 0, o.judged || 0, 1);
+          const w = (k) => `${((o[k] || 0) / done) * 100}%`;
           return (
             <li key={o.name}>
               <button
                 type="button"
                 className="off__row"
                 onClick={() => openAudit({ project: projectKey, assignee: o.name })}
-                aria-label={`${o.name}: ${o.verified} of ${judged} photo-checked tickets verified fixed, ${o.broken} still broken. Open in audit`}
+                aria-label={`${o.name}: ${o.verified} of ${o.judged} checked work items verified, ${o.broken} still broken. Open in audit`}
               >
                 <span className="off__name">{o.name}</span>
-                <span className="off__bar" aria-hidden="true">
-                  <span className="off__seg off__seg--pass" style={{ width: share(o.verified) }} />
-                  <span className="off__seg off__seg--fail" style={{ width: share(o.broken) }} />
-                  <span className="off__seg off__seg--review" style={{ width: share(o.review) }} />
+                <span className="off__count" data-gl-numeric>
+                  {o.verified} of {o.judged} verified
                 </span>
-                <span className="off__rate">{pct(o.verifiedRate)}</span>
-                <span className="off__count">
-                  {o.verified} of {judged} verified
+                <span className="off__bar" aria-hidden="true">
+                  <span className="seg seg--verified" style={{ width: w('verified') }} />
+                  <span className="seg seg--broken" style={{ width: w('broken') }} />
+                  <span className="seg seg--review" style={{ width: w('review') }} />
                 </span>
               </button>
             </li>

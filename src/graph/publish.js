@@ -19,8 +19,13 @@ export const SCHEMA_VERSION = '1.0';
 /** @forge/teamwork-graph rejects more than 100 objects per setObjects call. */
 export const MAX_OBJECTS_PER_CALL = 100;
 export const MAX_TEXT_CHARS = 8000;
-export const ISSUE_FIELDS = ['summary', 'assignee', 'reporter', 'created', 'status', 'project', 'resolutiondate'];
+// `security` is read so work items under an issue-security level are never published (see buildEvidenceObject).
+export const ISSUE_FIELDS = ['summary', 'assignee', 'reporter', 'created', 'status', 'project', 'resolutiondate', 'security'];
 const PUBLISH_TIMEOUT_MS = 15000;
+/** Don't start a setObjects call with less than this left on the caller's budget. */
+const MIN_SEND_MS = 2000;
+/** After a failed /serverInfo call, don't retry it for this long (a backfill resolves the URL per issue). */
+const SERVER_INFO_RETRY_MS = 60000;
 
 /** Statuses that carry a verdict worth publishing, with the wording used in the document. */
 export const OUTCOMES = {
@@ -54,11 +59,30 @@ export function evidenceObjectId(issue) {
   return `ghostline-evidence-${id}`;
 }
 
-/** Site base URL from an issue's `self` link ("https://x.atlassian.net/rest/api/3/issue/1" -> "https://x.atlassian.net"). */
+/**
+ * Site base URL from an issue's `self` link ("https://x.atlassian.net/rest/api/3/issue/1" -> "https://x.atlassian.net").
+ * Inside Forge, `self` links usually point at the API gateway
+ * ("https://api.atlassian.com/ex/jira/<cloudId>/rest/api/3/issue/1"), which is not a browsable site URL:
+ * those return null so the caller falls back to /serverInfo.
+ */
 export function baseUrlFromSelf(self) {
   if (typeof self !== 'string') return null;
   const m = self.match(/^(https:\/\/[^/]+(?:\/[^/]+)*?)\/rest\/api\//);
-  return m ? m[1] : null;
+  if (!m) return null;
+  let host;
+  try {
+    host = new URL(m[1]).hostname.toLowerCase();
+  } catch {
+    return null;
+  }
+  if (host === 'api.atlassian.com' || host.endsWith('.api.atlassian.com') || /\/ex\/jira\//.test(m[1])) return null;
+  return m[1];
+}
+
+/** True when the work item sits under an issue-security level (only some users can browse it). */
+export function isSecurityRestricted(issue) {
+  const sec = issue?.fields?.security;
+  return Boolean(sec && (sec.id != null || sec.name || typeof sec === 'string'));
 }
 
 /** Plain-text evidence summary (what Rovo reads and indexes). Pure. */
@@ -122,12 +146,15 @@ export function buildEvidenceText(issue, state) {
  *
  * Permissions: the connector does not replicate Jira permissions (no end-user OAuth), so per the
  * connector docs the object is scoped to the Atlassian workspace (ATLASSIAN_WORKSPACE principal).
- * The admin sees `replicatesPermissions: false` before creating the connection.
+ * The admin sees `replicatesPermissions: false` before creating the connection. Work items under an
+ * issue-security level are therefore never published (returns null).
  *
  * @param {{issue:{id?:string,key:string,self?:string,fields?:object}, state:object, baseUrl:string, now?:number}} args
  */
 export function buildEvidenceObject({ issue, state, baseUrl, now = Date.now() }) {
   if (!issue?.key || !state || !OUTCOMES[state.status] || !state.verdict) return null;
+  // Workspace-visible objects must never leak work items that only some users can browse.
+  if (isSecurityRestricted(issue)) return null;
   if (!baseUrl) return null;
   const nowIso = new Date(now).toISOString();
   const f = issue.fields ?? {};
@@ -168,27 +195,41 @@ export function buildEvidenceObject({ issue, state, baseUrl, now = Date.now() })
 // ---------------------------------------------------------------------------------------------
 
 let cachedBaseUrl = null;
+let serverInfoFailedAt = 0;
 
-/** Site base URL: from the issue's self link, else /serverInfo (cached per function instance). */
-export async function resolveBaseUrl(issue) {
-  const fromSelf = baseUrlFromSelf(issue?.self);
-  if (fromSelf) return fromSelf;
+const cleanSiteUrl = (u) => (typeof u === 'string' && /^https:\/\/[^/\s]+/.test(u) && baseUrlFromSelf(`${u.replace(/\/+$/, '')}/rest/api/3/x`) ? u.replace(/\/+$/, '') : null);
+
+/**
+ * Browsable site base URL, in order of preference:
+ *   1. `siteUrl` from the Forge invocation context, when the caller has one
+ *   2. Jira /rest/api/3/serverInfo `baseUrl` (cached per function instance)
+ *   3. the issue's `self` link, unless it is an api.atlassian.com gateway link
+ * @param {object} [issue]
+ * @param {{siteUrl?:string}} [opts]
+ */
+export async function resolveBaseUrl(issue, opts = {}) {
+  const fromContext = cleanSiteUrl(opts?.siteUrl);
+  if (fromContext) return fromContext;
   if (cachedBaseUrl) return cachedBaseUrl;
-  try {
-    const res = await requestJiraRaw(route`/rest/api/3/serverInfo`, { headers: { Accept: 'application/json' } });
-    if (res.ok) {
-      const body = await res.json();
-      if (typeof body?.baseUrl === 'string' && body.baseUrl.startsWith('https://')) cachedBaseUrl = body.baseUrl.replace(/\/+$/, '');
+  if (Date.now() - serverInfoFailedAt > SERVER_INFO_RETRY_MS) {
+    try {
+      const res = await requestJiraRaw(route`/rest/api/3/serverInfo`, { headers: { Accept: 'application/json' } });
+      if (res?.ok) {
+        const body = await res.json();
+        cachedBaseUrl = cleanSiteUrl(body?.baseUrl);
+      }
+    } catch (e) {
+      console.warn(`[ghostline] twg: serverInfo failed: ${errMsg(e)}`);
     }
-  } catch (e) {
-    console.warn(`[ghostline] twg: serverInfo failed: ${errMsg(e)}`);
+    if (!cachedBaseUrl) serverInfoFailedAt = Date.now();
   }
-  return cachedBaseUrl;
+  return cachedBaseUrl ?? baseUrlFromSelf(issue?.self);
 }
 
 /** Test hook. */
 export function _resetBaseUrlCache() {
   cachedBaseUrl = null;
+  serverInfoFailedAt = 0;
 }
 
 function withTimeout(promise, ms, what) {
@@ -201,14 +242,29 @@ function withTimeout(promise, ms, what) {
 
 /**
  * setObjects in chunks of 100. Never throws.
- * @returns {Promise<{accepted:number, rejected:{id:string, error:string}[], errors:string[]}>}
+ *
+ * Stops before starting a batch when less than ~2s of the caller's `deadline` remains, and caps each
+ * call at the remaining budget, so it never runs a Forge function past its platform timeout. Objects
+ * that were never sent are counted in `unsent` (the caller reports `truncated`).
+ *
+ * @param {object[]} objects
+ * @param {string} connectionId
+ * @param {{deadline?:number, operationType?:'NORMAL'|'BACKFILL'}} [opts]
+ * @returns {Promise<{accepted:number, rejected:{id:string, error:string}[], errors:string[], unsent:number}>}
  */
-export async function sendObjects(objects, connectionId) {
-  const out = { accepted: 0, rejected: [], errors: [] };
+export async function sendObjects(objects, connectionId, { deadline = Infinity, operationType } = {}) {
+  const out = { accepted: 0, rejected: [], errors: [], unsent: 0 };
   for (let i = 0; i < objects.length; i += MAX_OBJECTS_PER_CALL) {
     const batch = objects.slice(i, i + MAX_OBJECTS_PER_CALL);
+    const remaining = deadline - Date.now();
+    if (remaining < MIN_SEND_MS) {
+      out.unsent = objects.length - i;
+      break;
+    }
+    const request = { objects: batch, connectionId };
+    if (operationType === 'BACKFILL' || operationType === 'NORMAL') request.operationType = operationType;
     try {
-      const res = await withTimeout(graph.setObjects({ objects: batch, connectionId }), PUBLISH_TIMEOUT_MS, 'setObjects');
+      const res = await withTimeout(graph.setObjects(request), Math.min(PUBLISH_TIMEOUT_MS, remaining), 'setObjects');
       if (!res?.success) {
         out.errors.push(res?.error ? String(res.error) : 'setObjects failed');
         continue;
@@ -224,10 +280,14 @@ export async function sendObjects(objects, connectionId) {
   return out;
 }
 
-function rejectedId(r) {
-  const id = r?.entityId ?? r?.key ?? r?.id;
-  if (id && typeof id === 'object') return String(id.id ?? id.entityId ?? Object.values(id)[0] ?? '?');
-  return String(id ?? '?');
+/** Id of a rejected object. SDK shape: `{ key: { entityType, entityId: { id } }, errors: [{ message, key }] }`. */
+export function rejectedId(r) {
+  const k = r?.key?.entityId ?? r?.entityId ?? r?.key ?? r?.id;
+  if (k && typeof k === 'object') {
+    const v = k.id ?? k.externalId ?? Object.values(k).find((x) => typeof x === 'string' || typeof x === 'number');
+    return String(v ?? '?');
+  }
+  return String(k ?? '?');
 }
 function rejectedReason(r) {
   const e = r?.errors ?? r?.error ?? r?.message;
@@ -240,10 +300,25 @@ function rejectedReason(r) {
  *
  * @param {string} issueKey
  * @param {object} [state]   Ghostline issue state; read from the issue property when omitted.
- * @param {{issue?:object, connection?:object, now?:number}} [opts]
+ * @param {{issue?:object, connection?:object, now?:number, siteUrl?:string, timeoutMs?:number}} [opts]
+ *   `timeoutMs` caps the whole publish (Jira reads + setObjects); use it from resolvers that have
+ *   other work to finish inside the 25s platform limit.
  * @returns {Promise<{ok:true, objectId:string}|{skipped:string}|{error:string}>}
  */
 export async function publishEvidence(issueKey, state, opts = {}) {
+  const ms = Number(opts?.timeoutMs);
+  if (Number.isFinite(ms) && ms > 0) {
+    try {
+      return await withTimeout(publishOne(issueKey, state, { ...opts, deadline: Date.now() + ms }), ms, `publish ${issueKey}`);
+    } catch (e) {
+      console.warn(`[ghostline] twg: publish ${issueKey} failed: ${errMsg(e)}`);
+      return { error: errMsg(e) };
+    }
+  }
+  return publishOne(issueKey, state, opts);
+}
+
+async function publishOne(issueKey, state, opts = {}) {
   try {
     if (!issueKey) return { error: 'issueKey is required' };
     const connection = opts.connection ?? (await getConnection());
@@ -252,23 +327,46 @@ export async function publishEvidence(issueKey, state, opts = {}) {
     if (!current?.verdict || !OUTCOMES[current.status]) return { skipped: 'nothing-to-publish' };
     const issue = opts.issue ?? (await getIssue(issueKey, ISSUE_FIELDS));
     if (!issue) return { error: `work item ${issueKey} not found` };
-    const baseUrl = await resolveBaseUrl(issue);
+    if (isSecurityRestricted(issue)) {
+      // Never publish restricted work items; remove evidence published before the level was set.
+      await removeEvidence(issue, connection.connectionId);
+      return { skipped: 'issue-security' };
+    }
+    const baseUrl = await resolveBaseUrl(issue, { siteUrl: opts.siteUrl });
     if (!baseUrl) return { error: 'could not determine the Jira site URL' };
     const obj = buildEvidenceObject({ issue, state: current, baseUrl, now: opts.now ?? Date.now() });
     if (!obj) return { skipped: 'nothing-to-publish' };
 
-    const res = await sendObjects([obj], connection.connectionId);
+    const res = await sendObjects([obj], connection.connectionId, { deadline: opts.deadline ?? Infinity, operationType: 'NORMAL' });
     const at = new Date().toISOString();
     if (res.accepted > 0 && !res.rejected.length && !res.errors.length) {
       await recordStats({ lastPublishedAt: at, lastIssueKey: issueKey });
       return { ok: true, objectId: obj.id };
     }
-    const error = [...res.errors, ...res.rejected.map((r) => `${r.id}: ${r.error}`)].join('; ') || 'not accepted';
-    await recordStats({ lastError: `${issueKey}: ${clip(error, 300)}`, lastErrorAt: at });
+    const error = [...res.errors, ...res.rejected.map((r) => `${r.id}: ${r.error}`)].join('; ') || (res.unsent ? 'out of time' : 'not accepted');
+    await recordStats({ lastError: `${issueKey}: ${clip(error, 300)}`, lastErrorAt: at, lastErrorIssueKey: issueKey, lastErrorProjectKey: projectOf(issueKey) });
     console.warn(`[ghostline] twg: publish ${issueKey} failed: ${error}`);
     return { error };
   } catch (e) {
     console.warn(`[ghostline] twg: publish ${issueKey} failed: ${errMsg(e)}`);
     return { error: errMsg(e) };
+  }
+}
+
+const projectOf = (issueKey) => (typeof issueKey === 'string' && issueKey.includes('-') ? issueKey.split('-')[0].toUpperCase() : null);
+
+/** Best-effort delete of a work item's evidence object (e.g. after an issue-security level was added). Never throws. */
+export async function removeEvidence(issue, connectionId) {
+  try {
+    if (typeof graph.deleteObjectsByExternalId !== 'function') return false;
+    const res = await withTimeout(
+      graph.deleteObjectsByExternalId({ objectType: EVIDENCE_OBJECT_TYPE, externalIds: [evidenceObjectId(issue)], connectionId }),
+      5000,
+      'deleteObjectsByExternalId',
+    );
+    return Boolean(res?.success);
+  } catch (e) {
+    console.warn(`[ghostline] twg: could not remove evidence for ${issue?.key}: ${errMsg(e)}`);
+    return false;
   }
 }

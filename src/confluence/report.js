@@ -39,25 +39,66 @@ export function pct(rate) {
   return `${Number.isInteger(v) ? v : v.toFixed(1)}%`;
 }
 
-/** YYYY-MM-DD (UTC) of a date-ish value; falls back to today. */
-export function isoDate(value) {
-  const d = value instanceof Date ? value : new Date(value ?? Date.now());
-  return (Number.isNaN(d.getTime()) ? new Date() : d).toISOString().slice(0, 10);
+/** Returns `timeZone` if it is a valid IANA zone (e.g. "America/New_York"), else null (UTC). */
+export function validTimeZone(timeZone) {
+  if (typeof timeZone !== 'string' || !timeZone || timeZone.length > 64) return null;
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone }).format(0);
+    return timeZone;
+  } catch {
+    return null;
+  }
 }
 
-function isoMinute(value) {
+function toDate(value) {
+  const d = value instanceof Date ? value : new Date(value ?? Date.now());
+  return Number.isNaN(d.getTime()) ? new Date() : d;
+}
+
+/**
+ * YYYY-MM-DD of a date-ish value in `timeZone` (the publisher's own day; UTC when omitted or
+ * invalid); falls back to today.
+ */
+export function isoDate(value, timeZone) {
+  const d = toDate(value);
+  const tz = validTimeZone(timeZone);
+  if (!tz || tz === 'UTC') return d.toISOString().slice(0, 10);
+  return d.toLocaleDateString('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' });
+}
+
+/** "YYYY-MM-DD HH:MM <zone>" in `timeZone` (UTC when omitted or invalid). */
+export function isoMinute(value, timeZone) {
   if (!value) return '';
   const d = new Date(value);
-  return Number.isNaN(d.getTime()) ? String(value) : `${d.toISOString().slice(0, 16).replace('T', ' ')} UTC`;
+  if (Number.isNaN(d.getTime())) return String(value);
+  const tz = validTimeZone(timeZone);
+  if (!tz || tz === 'UTC') return `${d.toISOString().slice(0, 16).replace('T', ' ')} UTC`;
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat('en-US', {
+      timeZone: tz,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+      timeZoneName: 'short',
+    })
+      .formatToParts(d)
+      .map((p) => [p.type, p.value]),
+  );
+  return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute} ${parts.timeZoneName || tz}`;
 }
 
 /**
  * Page title. One page per project per day: re-publishing the same day updates the page in place.
+ * "Day" is the publisher's day in `timeZone` (from the browser), or the UTC day when unknown.
  * @param {string} projectKey
  * @param {Date|string} [date]
+ * @param {string} [timeZone] IANA zone, e.g. "America/New_York"
  */
-export function buildReportTitle(projectKey, date = new Date()) {
-  return `Ghostline Fix Quality Report — ${projectKey} — ${isoDate(date)}`;
+export function buildReportTitle(projectKey, date = new Date(), timeZone) {
+  return `Ghostline Fix Quality Report — ${projectKey} — ${isoDate(date, timeZone)}`;
 }
 
 /** Normalizes a site base ("https://x.atlassian.net" or ".../wiki") to the bare site URL, or ''. */
@@ -113,13 +154,14 @@ const ISSUE_KEY_RE = /^[A-Z][A-Z0-9_]*-\d+$/;
 
 /**
  * Link to a Jira work item. With a known site URL we use a plain link (always renders, no app link
- * needed); otherwise the Jira issue macro, which Confluence resolves against the site's own Jira.
+ * needed). Without one we print the plain key: a Jira macro with no server/serverId renders as
+ * "Unable to locate Jira server" on Cloud, which is worse than text.
  */
 export function issueLink(issueKey, site) {
   const key = String(issueKey ?? '').toUpperCase();
   if (!ISSUE_KEY_RE.test(key)) return esc(issueKey);
   if (site) return `<a href="${esc(`${site}/browse/${key}`)}">${esc(key)}</a>`;
-  return `<ac:structured-macro ac:name="jira" ac:schema-version="1">${param('key', key)}</ac:structured-macro>`;
+  return esc(key);
 }
 
 function table(headers, rows) {
@@ -212,7 +254,7 @@ function headlineSection(run, h, projectKey) {
   return panel(kind, title, lines.join(''));
 }
 
-function statsSection(run, h, summary) {
+function statsSection(run, h, summary, timeZone) {
   const rows = [
     ['Look-back window', `${esc(run?.days ?? '?')} days`],
     ['Done work items found', esc(run?.total ?? 0)],
@@ -224,8 +266,8 @@ function statsSection(run, h, summary) {
     [`${lozenge('skipped')} Skipped (unusable photos)`, esc(h.counts.skipped)],
     ['Reused / duplicate photos', esc(summary.reusedPhotos ?? run?.reusedPhotos ?? 0)],
     ['Problems that came back (recurrences)', esc((summary.recurrences ?? []).length || run?.recurrences || 0)],
-    ['Audit started', esc(isoMinute(run?.startedAt))],
-    ['Audit finished', esc(run?.finishedAt ? isoMinute(run.finishedAt) : run?.state ?? '')],
+    ['Audit started', esc(isoMinute(run?.startedAt, timeZone))],
+    ['Audit finished', esc(run?.finishedAt ? isoMinute(run.finishedAt, timeZone) : run?.state ?? '')],
   ];
   return `<h2>At a glance</h2>${table(['Measure', 'Value'], rows)}`;
 }
@@ -360,7 +402,8 @@ function methodologySection() {
  * @param {object|null} run      AuditRun (contracts.js)
  * @param {object[]} items       normalized audit items
  * @param {object} summary       summarizeAudit() output
- * @param {{site?:string, projectKey?:string, projectName?:string, generatedAt?:Date|string}} [opts]
+ * @param {{site?:string, projectKey?:string, projectName?:string, generatedAt?:Date|string, timeZone?:string}} [opts]
+ *   timeZone: IANA zone used for dates/times on the page (UTC when omitted)
  * @returns {string} XHTML storage body
  */
 export function buildReportStorage(run, items = [], summary = {}, opts = {}) {
@@ -369,6 +412,7 @@ export function buildReportStorage(run, items = [], summary = {}, opts = {}) {
   const site = siteRoot(opts.site);
   const projectKey = opts.projectKey || run?.projectKey || 'this project';
   const generatedAt = opts.generatedAt ? new Date(opts.generatedAt) : new Date();
+  const timeZone = validTimeZone(opts.timeZone);
   if (!run) {
     return panel('note', 'No audit yet', `<p>Ghostline has not audited ${esc(projectKey)} yet. Run an audit from the Ghostline Audit page in Jira, then publish again.</p>`);
   }
@@ -379,12 +423,12 @@ export function buildReportStorage(run, items = [], summary = {}, opts = {}) {
     'Nothing in Jira was changed by this audit.</p>';
   const footer =
     '<hr/>' +
-    `<p><sub>Generated by Ghostline on ${esc(isoMinute(generatedAt))} from audit run ${esc(run.id ?? '')}. ` +
-    'Re-publishing on the same day updates this page; earlier versions stay in the page history.</sub></p>';
+    `<p><sub>Generated by Ghostline on ${esc(isoMinute(generatedAt, timeZone))} from audit run ${esc(run.id ?? '')}. ` +
+    `Re-publishing on the same day (${esc(timeZone || 'UTC')}) updates this page; earlier versions stay in the page history.</sub></p>`;
   return [
     headlineSection(run, h, projectKey),
     intro,
-    statsSection(run, h, sum),
+    statsSection(run, h, sum, timeZone),
     assigneeSection(assigneeRows(sum.byAssignee, list)),
     brokenSection(list, site),
     uncertainSection(list, site),

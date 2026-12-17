@@ -13,6 +13,7 @@ import {
 import { normalize, toDataUrl } from '../pipeline/image.js';
 import { getJob } from '../store/kvs.js';
 import { enqueueBaseline, enqueueVerify } from '../jobs/enqueue.js';
+import { settledStatus, OVERRIDE_STATUSES } from '../jobs/status.js';
 
 /** Max decoded size of an after photo sent from the browser (invoke payload limit is 500 KB). */
 export const MAX_UPLOAD_BYTES = 500 * 1024;
@@ -76,11 +77,14 @@ export async function loadImageDataUrl(attachmentId, maxEdge = 1024) {
   if (!ATTACHMENT_ID_RE.test(id)) throw new UserError('Invalid attachmentId.');
   if (!(await userCanSeeAttachment(id))) throw new UserError('Attachment not found or you do not have access to it.');
   let edge = Math.max(64, Math.min(Number(maxEdge) || 1024, THRESHOLDS.MAX_IMAGE_EDGE));
-  const original = await downloadAttachment(id);
+  // The full-size original (often a 12+ MP phone photo) is decoded exactly once; any further
+  // shrinking works from the already-downscaled image so the 25s resolver budget holds.
+  let source = await downloadAttachment(id);
   for (let attempt = 0; attempt < 4; attempt++) {
-    const img = await normalize(original, { maxEdge: edge });
+    const img = await normalize(source, { maxEdge: edge });
     const dataUrl = toDataUrl(img.buffer, img.mimeType || 'image/jpeg');
     if (dataUrl.length <= MAX_DATA_URL_CHARS) return { dataUrl, width: img.width, height: img.height };
+    source = img.buffer;
     edge = Math.floor(edge / 2);
   }
   throw new UserError('Image is too large to display.');
@@ -130,10 +134,34 @@ function extensionFor(mimeType) {
   return 'jpg';
 }
 
+/**
+ * Moves the work item to 'verifying' and queues the verify job. The status is set first (so a fast
+ * consumer's verdict is never overwritten by it) together with `priorStatus`, the settled status it
+ * replaces: the job restores it when there is nothing to verify, and it is restored here when the
+ * queue push fails, so the Done gate never waits on a job that does not exist.
+ */
 export async function queueVerify(issueKey, opts, statePatch = {}) {
-  await setState(issueKey, { ...statePatch, status: STATUS.VERIFYING });
-  // enqueueVerify records the KVS job as 'queued' before pushing.
-  await enqueueVerify(issueKey, { mode: 'live', ...opts });
+  const current = await readState(issueKey).catch(() => null);
+  const priorStatus = settledStatus(current);
+  await setState(issueKey, { ...statePatch, status: STATUS.VERIFYING, priorStatus });
+  try {
+    // enqueueVerify records the KVS job as 'queued' before pushing (and 'error' if the push fails).
+    await enqueueVerify(issueKey, { mode: 'live', ...opts });
+  } catch (err) {
+    await setState(issueKey, { status: priorStatus, priorStatus: null }).catch((e) =>
+      console.error(`[ghostline] could not restore the status of ${issueKey} after a failed queue push:`, e),
+    );
+    throw err;
+  }
+}
+
+/** True when a reviewer already decided on exactly this AFTER photo (re-verifying would discard it). */
+export function reviewerDecided(state, afterId) {
+  return (
+    OVERRIDE_STATUSES.has(settledStatus(state)) &&
+    afterId != null &&
+    String(state?.verdict?.after?.attachmentId ?? '') === String(afterId)
+  );
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -213,6 +241,10 @@ export async function handleRequestVerify(req) {
     throw new UserError('That attachment is not an image on this work item.');
   }
   if (jobInFlight(job) && job.kind === 'verify') return { queued: true, alreadyQueued: true };
+  const state = await readState(issueKey);
+  if (reviewerDecided(state, after.id)) {
+    throw new UserError('A reviewer already decided on this AFTER photo. Capture a new AFTER photo to verify the fix again.');
+  }
   await queueVerify(issueKey, { afterAttachmentId: String(after.id) });
   return { queued: true };
 }
