@@ -153,7 +153,7 @@ export function CalibrationTab({ projectKey, projectName, reloadToken }) {
             <h2>How reviewers tune Ghostline</h2>
           </header>
           <p>
-            Every decision is logged and used as few-shot examples and adjusts the threshold. Two things happen each time you approve or reject a fix:
+            Every decision is logged and used as few-shot examples and adjusts the threshold. Each time you approve or reject a fix:
           </p>
           <ol className="explain-steps">
             <li>

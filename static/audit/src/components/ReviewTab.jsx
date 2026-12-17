@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../lib/api.js';
 import { flagExplain, normalizeItem } from '../lib/report.js';
 import { ImagePair } from './ImagePair.jsx';
@@ -8,8 +8,9 @@ import { ConfidenceMeter, EmptyState, ErrorBanner, FlagChip, IssueKey, LoadingBl
  * Human review queue: every verification the model was not sure about (ghostlineStatus = uncertain).
  * Approve / Reject writes an override, logs the decision for calibration and comments on the work item.
  */
-export function ReviewTab({ projectKey, projects, toast, onCountChange }) {
+export function ReviewTab({ projectKey, projects, ready = true, toast, onCountChange }) {
   const [scope, setScope] = useState(projectKey || '');
+  const reqRef = useRef(0);
   const [queue, setQueue] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
@@ -22,9 +23,12 @@ export function ReviewTab({ projectKey, projects, toast, onCountChange }) {
   }, [projectKey]);
 
   const load = useCallback(async () => {
+    if (!ready) return;
+    const req = ++reqRef.current;
     setLoading(true);
     try {
       const rows = await api.listReviewQueue(scope || undefined);
+      if (req !== reqRef.current) return; // a newer scope was requested meanwhile
       setQueue(
         rows.map((r) => ({
           ...normalizeItem(r),
@@ -34,11 +38,11 @@ export function ReviewTab({ projectKey, projects, toast, onCountChange }) {
       );
       setError(null);
     } catch (e) {
-      setError(e);
+      if (req === reqRef.current) setError(e);
     } finally {
-      setLoading(false);
+      if (req === reqRef.current) setLoading(false);
     }
-  }, [scope]);
+  }, [scope, ready]);
 
   useEffect(() => {
     load();

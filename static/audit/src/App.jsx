@@ -132,7 +132,7 @@ export default function App() {
           <AuditTab projectKey={projectKey} projectName={project?.name} toast={toast} onOpenReview={() => selectTab('review')} />
         </section>
         <section id="panel-review" role="tabpanel" aria-labelledby="tab-review" hidden={tab !== 'review'}>
-          <ReviewTab projectKey={projectKey} projects={projects || []} toast={toast} onCountChange={setReviewCount} />
+          <ReviewTab projectKey={projectKey} projects={projects || []} ready={projects !== null} toast={toast} onCountChange={setReviewCount} />
         </section>
         <section id="panel-calibration" role="tabpanel" aria-labelledby="tab-calibration" hidden={tab !== 'calibration'}>
           {tab === 'calibration' && <CalibrationTab projectKey={projectKey} projectName={project?.name} reloadToken={calibrationVisits} />}
