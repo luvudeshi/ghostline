@@ -7,9 +7,9 @@ import { getIssue, getState as readState, setState, transitionToDone } from '../
 import {
   listImageAttachments,
   classifyPhotos,
-  downloadAttachment,
   uploadAttachment,
 } from '../pipeline/attachments.js';
+import { downloadAttachmentDecodable } from '../pipeline/photoSource.js';
 import { normalize, toDataUrl } from '../pipeline/image.js';
 import { getJob } from '../store/kvs.js';
 import { getCrops as readCrops } from '../store/crops.js';
@@ -80,9 +80,11 @@ export async function loadImageDataUrl(attachmentId, maxEdge = 1024) {
   let edge = Math.max(64, Math.min(Number(maxEdge) || 1024, THRESHOLDS.MAX_IMAGE_EDGE));
   // The full-size original (often a 12+ MP phone photo) is decoded exactly once; any further
   // shrinking works from the already-downscaled image so the 25s resolver budget holds.
-  let source = await downloadAttachment(id);
+  // HEIC/WebP or oversized originals are swapped for Jira's rendered thumbnail (photoSource.js).
+  const first = await downloadAttachmentDecodable(id, { decode: (buf) => normalize(buf, { maxEdge: edge }) });
+  let source = first.buffer;
   for (let attempt = 0; attempt < 4; attempt++) {
-    const img = await normalize(source, { maxEdge: edge });
+    const img = attempt === 0 ? first.decoded : await normalize(source, { maxEdge: edge });
     const dataUrl = toDataUrl(img.buffer, img.mimeType || 'image/jpeg');
     if (dataUrl.length <= MAX_DATA_URL_CHARS) return { dataUrl, width: img.width, height: img.height };
     source = img.buffer;

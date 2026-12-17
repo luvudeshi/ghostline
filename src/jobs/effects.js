@@ -9,7 +9,8 @@
 // comment or labels from being written. The result lists what was done and what failed.
 import { VERDICT, ANSWER, STATUS } from '../contracts.js';
 import { addComment, addLabels, removeLabels, setState } from '../pipeline/jira.js';
-import { downloadAttachment, uploadAttachment } from '../pipeline/attachments.js';
+import { uploadAttachment } from '../pipeline/attachments.js';
+import { downloadAttachmentDecodable } from '../pipeline/photoSource.js';
 import { sideBySide } from '../pipeline/image.js';
 import { publishEvidence } from '../graph/publish.js';
 
@@ -149,7 +150,8 @@ export async function uploadEvidence(issueKey, state, { summary = null } = {}) {
   const beforeId = baseline?.before?.attachmentId;
   const afterId = verdict?.after?.attachmentId;
   if (!beforeId || !afterId) throw new Error('missing before/after attachment for evidence');
-  const [before, after] = await Promise.all([downloadAttachment(beforeId), downloadAttachment(afterId)]);
+  // HEIC/WebP or oversized originals come back as Jira's rendered thumbnail; boxes are rescaled via analysedSize.
+  const [before, after] = await Promise.all([beforeId, afterId].map(async (id) => (await downloadAttachmentDecodable(id)).buffer));
   const { beforeBoxes, afterBoxes } = evidenceBoxes(verdict, baseline);
   // Boxes live in the analysed (normalized) pixel space; sideBySide rescales them to the panels.
   const png = await sideBySide({
@@ -168,6 +170,9 @@ export async function uploadEvidence(issueKey, state, { summary = null } = {}) {
     createdAt: verdict?.createdAt || null,
     beforeAt: baseline?.before?.capturedAt || baseline?.before?.created || null,
     afterAt: verdict?.after?.capturedAt || verdict?.after?.created || null,
+    // EXIF times without an offset tag are camera wall-clock, not UTC; Jira's `created` is zoned.
+    beforeZoned: baseline?.before?.capturedAt ? baseline.before.capturedAtZoned === true : true,
+    afterZoned: verdict?.after?.capturedAt ? verdict.after.capturedAtZoned === true : true,
   });
   const filename = `ghostline-evidence-${Date.now()}.png`;
   const meta = await uploadAttachment(issueKey, filename, png, 'image/png');

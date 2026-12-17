@@ -3,7 +3,8 @@
 //   -> index the photo in KVS -> recurrence check against earlier verified fixes -> issue property.
 import { STATUS } from '../contracts.js';
 import { getIssue, getState, setState, addComment, linkIssues, adfText } from '../pipeline/jira.js';
-import { listImageAttachments, classifyPhotos, downloadAttachment } from '../pipeline/attachments.js';
+import { listImageAttachments, classifyPhotos } from '../pipeline/attachments.js';
+import { downloadAttachmentDecodable } from '../pipeline/photoSource.js';
 import { normalize } from '../pipeline/image.js';
 import { dhash } from '../pipeline/hash.js';
 import { readExif } from '../pipeline/exif.js';
@@ -24,12 +25,14 @@ export const payloadOf = (event) => (event && typeof event === 'object' && event
 /**
  * Download an attachment and derive everything the deterministic forensics need.
  * dHash is taken on the normalized (EXIF-oriented, resized) image so hashes are comparable across
- * issues; EXIF is read from the original bytes (normalization strips metadata).
+ * issues; EXIF is read from the original bytes (normalization strips metadata). HEIC/WebP and very
+ * large originals are analysed from Jira's rendered thumbnail (photoSource.js); EXIF still comes from the original.
  * @returns {Promise<{ref: import('../contracts.js').PhotoRef, image: {buffer:Buffer,width:number,height:number,mimeType:string}}>}
  */
 export async function buildPhotoRef(meta) {
-  const raw = await downloadAttachment(meta.id);
-  const [image, exif] = await Promise.all([normalize(raw), readExif(raw).catch(() => null)]);
+  const src = await downloadAttachmentDecodable(meta, { decode: (buf) => normalize(buf) });
+  const image = src.decoded;
+  const exif = await readExif(src.exifBytes).catch(() => null);
   const hash = await dhash(image.buffer);
   return {
     ref: {

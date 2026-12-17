@@ -8,7 +8,7 @@
 import { STATUS, THRESHOLDS, ANSWER } from '../contracts.js';
 import { listPhotoIndex } from '../store/kvs.js';
 import { hamming } from './hash.js';
-import { downloadAttachment } from './attachments.js';
+import { downloadAttachmentDecodable } from './photoSource.js';
 import { normalize, toBase64 } from './image.js';
 import { pairPrompt } from './prompts.js';
 import { callClaude, hasApiKey, resolveModel } from './claude.js';
@@ -87,7 +87,7 @@ export function modelSamePlaceConfirmer({ issue, baseline, beforeImage, mode = '
   const model = resolveModel(mode);
   const beforeB64 = toBase64(beforeImage.buffer);
   return async (candidate) => {
-    const earlier = await normalize(await downloadAttachment(candidate.attachmentId));
+    const earlier = (await downloadAttachmentDecodable(candidate.attachmentId, { decode: (buf) => normalize(buf) })).decoded;
     const out = await callClaude({
       model,
       ...pairPrompt({

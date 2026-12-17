@@ -33,10 +33,11 @@ describe('isImage / toMeta / listImageAttachments', () => {
   it('accepts supported image types and rejects evidence cards and non-images', () => {
     expect(isImage({ filename: 'a.jpg', mimeType: 'image/jpeg' })).toBe(true);
     expect(isImage({ filename: 'a.png', mimeType: 'image/png' })).toBe(true);
-    // Formats the server cannot decode are skipped so a JPEG/PNG alongside them is used instead.
-    expect(isImage({ filename: 'a.webp', mimeType: 'image/webp' })).toBe(false);
-    expect(isImage({ filename: 'IMG_1.HEIC', mimeType: 'image/heic' })).toBe(false);
-    expect(isImage({ filename: 'IMG_1.HEIC', mimeType: 'application/octet-stream' })).toBe(false);
+    // HEIC / HEIF / WebP are accepted: photoSource.js analyses them from Jira's rendered thumbnail.
+    expect(isImage({ filename: 'a.webp', mimeType: 'image/webp' })).toBe(true);
+    expect(isImage({ filename: 'IMG_1.HEIC', mimeType: 'image/heic' })).toBe(true);
+    expect(isImage({ filename: 'IMG_1.HEIC', mimeType: 'application/octet-stream' })).toBe(true);
+    expect(isImage({ filename: 'scan.pdf', mimeType: 'application/pdf' })).toBe(false);
     expect(isImage({ filename: 'IMG_2.JPG', mimeType: 'application/octet-stream' })).toBe(true);
     expect(isImage({ filename: 'ghostline-evidence-123.png', mimeType: 'image/png' })).toBe(false);
     expect(isImage({ filename: 'Ghostline-Evidence-1.png', mimeType: 'image/png' })).toBe(false);
@@ -61,7 +62,7 @@ describe('isImage / toMeta / listImageAttachments', () => {
     expect([hinted.before.id, hinted.after.id]).toEqual(['1', '2']);
   });
 
-  it('skips an undecodable HEIC before photo in favour of a JPEG', () => {
+  it('accepts an iPhone HEIC as the before photo (decoded via the Jira thumbnail)', () => {
     const photos = classifyPhotos({
       attachments: [
         { id: '1', filename: 'IMG_1.HEIC', mimeType: 'image/heic', created: '2026-12-01T10:00:00Z', authorAccountId: 'rep' },
@@ -69,7 +70,7 @@ describe('isImage / toMeta / listImageAttachments', () => {
       ],
       reporterAccountId: 'rep',
     });
-    expect(photos.before.id).toBe('2');
+    expect(photos.before.id).toBe('1');
   });
 
   it('maps Jira attachments to AttachmentMeta', () => {

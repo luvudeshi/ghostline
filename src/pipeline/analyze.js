@@ -15,7 +15,7 @@ import { normalize, crop, toBase64, clampBox, scaleBox, cropBoxToImage } from '.
 import { dhash } from './hash.js';
 import { readExif } from './exif.js';
 import { runForensics } from './forensics.js';
-import { downloadAttachment } from './attachments.js';
+import { downloadAttachmentDecodable } from './photoSource.js';
 import { callClaude, hasApiKey, resolveModel, ClaudeUnavailableError } from './claude.js';
 import { baselinePrompt, pairPrompt, cropComparePrompt, claimPrompt } from './prompts.js';
 import { combine, DECISIVE_NO_CONFIDENCE } from './verdict.js';
@@ -124,11 +124,11 @@ export async function loadPhoto(meta) {
   if (!meta) throw new Error('no photo');
   const attachmentId = String(meta.attachmentId ?? meta.id ?? '');
   if (!attachmentId) throw new Error('photo has no attachment id');
-  const raw = await downloadAttachment(attachmentId);
-  const [exif, image] = await Promise.all([
-    readExif(raw).catch(() => ({ capturedAt: null, gps: null, make: null, model: null })),
-    normalize(raw),
-  ]);
+  // HEIC/WebP or oversized originals are analysed from Jira's rendered thumbnail; EXIF still comes
+  // from the original bytes (photoSource.js).
+  const src = await downloadAttachmentDecodable({ ...meta, id: attachmentId }, { decode: (buf) => normalize(buf) });
+  const image = src.decoded;
+  const exif = await readExif(src.exifBytes).catch(() => ({ capturedAt: null, gps: null, make: null, model: null }));
   const hash = await dhash(image.buffer);
   const ref = {
     attachmentId,
