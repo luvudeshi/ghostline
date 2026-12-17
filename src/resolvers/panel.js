@@ -1,0 +1,232 @@
+// Issue panel resolver (Custom UI `invoke`). Resolvers have a 25s budget, so they only read state,
+// move small payloads and enqueue jobs; all AI work happens in queue consumers.
+import Resolver from '@forge/resolver';
+import api, { route } from '@forge/api';
+import { STATUS, GATE_ALLOWED_STATUSES, THRESHOLDS } from '../contracts.js';
+import { getIssue, getState as readState, setState, transitionToDone } from '../pipeline/jira.js';
+import {
+  listImageAttachments,
+  classifyPhotos,
+  downloadAttachment,
+  uploadAttachment,
+} from '../pipeline/attachments.js';
+import { normalize, toDataUrl } from '../pipeline/image.js';
+import { getJob, setJob } from '../store/kvs.js';
+import { enqueueBaseline, enqueueVerify } from '../jobs/enqueue.js';
+
+/** Max decoded size of an after photo sent from the browser (invoke payload limit is 500 KB). */
+export const MAX_UPLOAD_BYTES = 500 * 1024;
+/** Resolver responses are capped at 5 MB; stay well below it. */
+export const MAX_DATA_URL_CHARS = 4.5 * 1024 * 1024;
+/** A queued/running job younger than this is treated as in flight (prevents double-enqueue). */
+export const JOB_IN_FLIGHT_MS = 10 * 60 * 1000;
+
+const PHOTO_FIELDS = ['summary', 'reporter', 'created', 'attachment', 'project', 'status'];
+const ATTACHMENT_ID_RE = /^\d{1,20}$/;
+const ISSUE_KEY_RE = /^[A-Za-z][A-Za-z0-9_]*-\d+$/;
+
+/** Wraps a handler so no exception ever reaches the browser: errors become `{ error }`. */
+export const safe = (name, fn) => async (req) => {
+  try {
+    return await fn(req);
+  } catch (err) {
+    console.error(`[ghostline] resolver ${name} failed:`, err);
+    return { error: err?.message ? String(err.message) : `${name} failed` };
+  }
+};
+
+export class UserError extends Error {}
+
+export function issueKeyFromContext(req) {
+  const key = req?.context?.extension?.issue?.key;
+  if (!key || !ISSUE_KEY_RE.test(key)) throw new UserError('This view is not attached to a Jira work item.');
+  return key;
+}
+
+/**
+ * Checks Jira permissions for the calling user (asUser), e.g. BROWSE_PROJECTS, TRANSITION_ISSUES.
+ * Pass exactly one of issueKey / projectKey. Returns true only if every permission is held.
+ */
+export async function userHasPermissions({ issueKey, projectKey }, permissions) {
+  const params = new URLSearchParams({ permissions: permissions.join(',') });
+  if (issueKey) params.set('issueKey', issueKey);
+  if (projectKey) params.set('projectKey', projectKey);
+  const res = await api.asUser().requestJira(route`/rest/api/3/mypermissions?${params}`, {
+    headers: { Accept: 'application/json' },
+  });
+  if (!res.ok) return false;
+  const body = await res.json();
+  return permissions.every((p) => body?.permissions?.[p]?.havePermission === true);
+}
+
+/** True if the calling user can see the attachment (Jira enforces issue security on this endpoint). */
+export async function userCanSeeAttachment(attachmentId) {
+  const res = await api.asUser().requestJira(route`/rest/api/3/attachment/${attachmentId}`, {
+    headers: { Accept: 'application/json' },
+  });
+  return res.ok;
+}
+
+/**
+ * Downloads an attachment, normalizes it (EXIF orientation, max edge) and returns a JPEG data URL.
+ * Halves the edge until the data URL fits in a resolver response.
+ */
+export async function loadImageDataUrl(attachmentId, maxEdge = 1024) {
+  const id = String(attachmentId ?? '');
+  if (!ATTACHMENT_ID_RE.test(id)) throw new UserError('Invalid attachmentId.');
+  if (!(await userCanSeeAttachment(id))) throw new UserError('Attachment not found or you do not have access to it.');
+  let edge = Math.max(64, Math.min(Number(maxEdge) || 1024, THRESHOLDS.MAX_IMAGE_EDGE));
+  const original = await downloadAttachment(id);
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const img = await normalize(original, { maxEdge: edge });
+    const dataUrl = toDataUrl(img.buffer, img.mimeType || 'image/jpeg');
+    if (dataUrl.length <= MAX_DATA_URL_CHARS) return { dataUrl, width: img.width, height: img.height };
+    edge = Math.floor(edge / 2);
+  }
+  throw new UserError('Image is too large to display.');
+}
+
+/** Classifies the issue's photos into before/after (pure helper over the raw issue JSON). */
+export function photosForIssue(issue, preferredAfterId) {
+  if (!issue) return { before: null, after: null };
+  return classifyPhotos({
+    attachments: listImageAttachments(issue),
+    reporterAccountId: issue.fields?.reporter?.accountId ?? null,
+    issueCreated: issue.fields?.created ?? null,
+    preferredAfterId: preferredAfterId || undefined,
+  });
+}
+
+function jobInFlight(job, now = Date.now()) {
+  if (!job || !['queued', 'running'].includes(job.state)) return false;
+  const at = Date.parse(job.at);
+  return Number.isFinite(at) && now - at < JOB_IN_FLIGHT_MS;
+}
+
+/** Strips an optional data-URL prefix and validates base64 content. Returns a Buffer. */
+export function decodeUpload(base64, mimeType) {
+  if (typeof mimeType !== 'string' || !/^image\/[a-z0-9.+-]+$/i.test(mimeType)) {
+    throw new UserError('mimeType must be an image/* type.');
+  }
+  if (typeof base64 !== 'string' || base64.length === 0) throw new UserError('No photo data received.');
+  const raw = base64.replace(/^data:[^;,]+;base64,/, '').replace(/\s+/g, '');
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(raw)) throw new UserError('Photo data is not valid base64.');
+  // Cheap pre-check before allocating: decoded size is ~3/4 of the base64 length.
+  if (Math.floor((raw.length * 3) / 4) > MAX_UPLOAD_BYTES + 3) {
+    throw new UserError(`Photo is too large (max ${Math.round(MAX_UPLOAD_BYTES / 1024)} KB). Please retake it.`);
+  }
+  const buffer = Buffer.from(raw, 'base64');
+  if (buffer.length === 0) throw new UserError('Photo data is empty.');
+  if (buffer.length > MAX_UPLOAD_BYTES) {
+    throw new UserError(`Photo is too large (max ${Math.round(MAX_UPLOAD_BYTES / 1024)} KB). Please retake it.`);
+  }
+  return buffer;
+}
+
+function extensionFor(mimeType) {
+  const sub = mimeType.toLowerCase().split('/')[1];
+  if (sub === 'png') return 'png';
+  if (sub === 'webp') return 'webp';
+  return 'jpg';
+}
+
+async function queueVerify(issueKey, opts) {
+  await setState(issueKey, { status: STATUS.VERIFYING });
+  await setJob(issueKey, { kind: 'verify', state: 'queued', at: new Date().toISOString() });
+  await enqueueVerify(issueKey, { mode: 'live', ...opts });
+}
+
+// ---------------------------------------------------------------------------------------------
+// Handlers (exported individually for tests)
+// ---------------------------------------------------------------------------------------------
+
+export async function handleGetState(req) {
+  const issueKey = issueKeyFromContext(req);
+  const [state, issue, job] = await Promise.all([readState(issueKey), getIssue(issueKey, PHOTO_FIELDS), getJob(issueKey)]);
+  if (!issue) throw new UserError(`Work item ${issueKey} was not found.`);
+  const photos = photosForIssue(issue, state?.verdict?.after?.attachmentId);
+  return {
+    issueKey,
+    state: state ?? { status: STATUS.NONE, confidence: null, baseline: null, verdict: null, review: null, recurrenceOf: [] },
+    photos,
+    job: job ?? null,
+    hasApiKey: Boolean(process.env.ANTHROPIC_API_KEY),
+  };
+}
+
+export async function handleGetImage(req) {
+  const { attachmentId, maxEdge = 1024 } = req.payload ?? {};
+  return loadImageDataUrl(attachmentId, maxEdge);
+}
+
+export async function handleRequestBaseline(req) {
+  const issueKey = issueKeyFromContext(req);
+  const [issue, job] = await Promise.all([getIssue(issueKey, PHOTO_FIELDS), getJob(issueKey)]);
+  if (!issue) throw new UserError(`Work item ${issueKey} was not found.`);
+  const { before } = photosForIssue(issue);
+  if (!before) throw new UserError('Attach a BEFORE photo of the problem first.');
+  if (jobInFlight(job)) return { queued: true, alreadyQueued: true };
+  await setJob(issueKey, { kind: 'baseline', state: 'queued', at: new Date().toISOString() });
+  await enqueueBaseline(issueKey);
+  return { queued: true };
+}
+
+export async function handleUploadAfterPhoto(req) {
+  const issueKey = issueKeyFromContext(req);
+  const { base64, mimeType, alignmentScore } = req.payload ?? {};
+  const buffer = decodeUpload(base64, mimeType);
+  if (!(await userHasPermissions({ issueKey }, ['CREATE_ATTACHMENTS']))) {
+    throw new UserError('You do not have permission to add attachments to this work item.');
+  }
+  const filename = `ghostline-after-${Date.now()}.${extensionFor(mimeType)}`;
+  const meta = await uploadAttachment(issueKey, filename, buffer, mimeType.toLowerCase());
+  if (!meta?.id) throw new UserError('Jira did not accept the photo upload.');
+  const score = Number(alignmentScore);
+  await queueVerify(issueKey, {
+    afterAttachmentId: String(meta.id),
+    ...(Number.isFinite(score) ? { alignmentScore: Math.max(0, Math.min(1, score)) } : {}),
+  });
+  return { attachmentId: String(meta.id), queued: true };
+}
+
+export async function handleRequestVerify(req) {
+  const issueKey = issueKeyFromContext(req);
+  const { afterAttachmentId } = req.payload ?? {};
+  if (afterAttachmentId != null && !ATTACHMENT_ID_RE.test(String(afterAttachmentId))) {
+    throw new UserError('Invalid afterAttachmentId.');
+  }
+  const [issue, job] = await Promise.all([getIssue(issueKey, PHOTO_FIELDS), getJob(issueKey)]);
+  if (!issue) throw new UserError(`Work item ${issueKey} was not found.`);
+  const { before, after } = photosForIssue(issue, afterAttachmentId ? String(afterAttachmentId) : undefined);
+  if (!before) throw new UserError('No BEFORE photo found on this work item.');
+  if (!after) throw new UserError('No AFTER photo found. Capture one with the ghost overlay first.');
+  if (afterAttachmentId && String(after.id) !== String(afterAttachmentId)) {
+    throw new UserError('That attachment is not an image on this work item.');
+  }
+  if (jobInFlight(job) && job.kind === 'verify') return { queued: true, alreadyQueued: true };
+  await queueVerify(issueKey, { afterAttachmentId: String(after.id) });
+  return { queued: true };
+}
+
+export async function handleCloseAsVerified(req) {
+  const issueKey = issueKeyFromContext(req);
+  const state = await readState(issueKey);
+  if (!state || !GATE_ALLOWED_STATUSES.includes(state.status)) {
+    return { ok: false, error: 'This fix has not been verified yet, so it cannot be closed as verified.' };
+  }
+  if (!(await userHasPermissions({ issueKey }, ['TRANSITION_ISSUES']))) {
+    return { ok: false, error: 'You do not have permission to transition this work item.' };
+  }
+  const result = await transitionToDone(issueKey);
+  return result?.ok ? { ok: true } : { ok: false, error: result?.error || 'No transition to a Done status is available.' };
+}
+
+const resolver = new Resolver();
+resolver.define('getState', safe('getState', handleGetState));
+resolver.define('getImage', safe('getImage', handleGetImage));
+resolver.define('requestBaseline', safe('requestBaseline', handleRequestBaseline));
+resolver.define('uploadAfterPhoto', safe('uploadAfterPhoto', handleUploadAfterPhoto));
+resolver.define('requestVerify', safe('requestVerify', handleRequestVerify));
+resolver.define('closeAsVerified', safe('closeAsVerified', handleCloseAsVerified));
+
+export const panelResolver = resolver.getDefinitions();
