@@ -122,5 +122,5 @@ export function formatCaseLine(c, { color = true, nameWidth = 22 } = {}) {
   const conf = Number.isFinite(c.confidence) ? `${c.confidence}%` : '';
   const flags = (c.flags || []).map((f) => f.code).join(',');
   const detail = c.error ? paint('red', c.error) : paint('dim', [flags && `flags:${flags}`, c.firstReason].filter(Boolean).join(' | '));
-  return `${mark} ${c.name.padEnd(nameWidth)} expected ${expected.padEnd(9)} got ${verdictBadge(actual, paint)} ${conf.padStart(4)} ${fmtMs(c.ms).padStart(6)} ${fmtUsd(c.costUsd).padStart(8)}  ${detail}`;
+  return `${mark} ${c.name.padEnd(nameWidth)} expected ${expected.padEnd(9)} got ${verdictBadge(actual, paint)}${' '.repeat(Math.max(0, 9 - String(actual || '').length))} ${conf.padStart(4)} ${fmtMs(c.ms).padStart(6)} ${fmtUsd(c.costUsd).padStart(8)}  ${detail}`;
 }

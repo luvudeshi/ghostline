@@ -34,7 +34,7 @@ Runs every fixtures/photos/<case>/ and history/<nn>/ that has before + after (or
   --threshold <n>        PASS confidence threshold
   --dir <dir>            fixtures folder (default: fixtures/photos)
   --out <dir>            output folder (default: tools/out/)
-  --no-cross             don't index the other cases' photos for the reuse check
+  --no-cross             skip the reuse check against earlier cases (history first, then live)
   --no-png               skip evidence PNGs
   --no-color             plain output
   -h, --help             this text`;

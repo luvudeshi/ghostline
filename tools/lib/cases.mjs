@@ -95,3 +95,46 @@ export function resolveReuse(cases) {
     return r;
   });
 }
+
+/**
+ * Order in which the cases would have reached Jira (history first, then live cases, each by name,
+ * with reuseAfterFrom / recurrenceOf targets moved ahead of the cases that depend on them).
+ * The reuse check of a case only sees photos of cases earlier in this order, like the live
+ * photo index, which only holds photos of issues processed before. Pure.
+ * @returns {string[]} case names
+ */
+export function indexOrder(cases) {
+  const isHistory = (c) => c.name.startsWith('history/') || c.meta?.history === true;
+  const sorted = [...cases].sort((a, b) => (isHistory(a) === isHistory(b) ? a.name.localeCompare(b.name) : isHistory(a) ? -1 : 1));
+  const byName = new Map(sorted.map((c) => [c.name, c]));
+  const out = [];
+  const seen = new Set();
+  const visit = (c, stack = new Set()) => {
+    if (!c || seen.has(c.name) || stack.has(c.name)) return;
+    stack.add(c.name);
+    for (const d of [c.meta?.reuseAfterFrom, c.meta?.recurrenceOf]) {
+      if (d) visit(byName.get(String(d).replace(/\/+$/, '')), stack);
+    }
+    seen.add(c.name);
+    out.push(c.name);
+  };
+  for (const c of sorted) visit(c);
+  return out;
+}
+
+/**
+ * Photos of the cases that precede `name` in `order`, shaped like the KVS photo index entries the
+ * verify job passes as otherPhotos. `loaded` maps case name -> { before:{ref}, after:{ref} }. Pure.
+ */
+export function otherPhotosFor(name, loaded, order) {
+  const own = order.indexOf(name);
+  const earlier = own < 0 ? [] : order.slice(0, own);
+  const out = [];
+  for (const other of earlier) {
+    const photos = loaded.get(other);
+    if (!photos) continue;
+    if (photos.before?.ref?.dhash) out.push({ issueKey: other, attachmentId: `${other}#before`, dhash: photos.before.ref.dhash });
+    if (photos.after?.ref?.dhash) out.push({ issueKey: other, attachmentId: `${other}#after`, dhash: photos.after.ref.dhash });
+  }
+  return out;
+}
