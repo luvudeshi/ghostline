@@ -183,15 +183,25 @@ export function CaptureFlow({ state, photos, onCancel, onUploaded, initialStep =
           source: shot.source,
         });
       } catch (err) {
-        if (!isNetworkError(err, !isOffline())) throw err;
-        setUploadStatus({ phase: 'checking', bytes: encoded.bytes });
+        // Any error, not only a dropped connection: the photo may be attached even though the reply
+        // says otherwise, and "Try again" would then attach the same photo a second time.
+        if (isNetworkError(err, !isOffline())) setUploadStatus({ phase: 'checking', bytes: encoded.bytes });
         const landed = await landedAnyway();
         if (!landed) throw err;
         res = { attachmentId: landed };
       }
       if (!res?.attachmentId) throw new Error('Jira did not return the uploaded photo.');
       uploadedRef.current = true;
-      onUploaded({ attachmentId: String(res.attachmentId), previewUrl: shot.previewUrl });
+      let queueError = null;
+      if (res.queued === false) {
+        // Attached, but the verification was not queued: ask for it once more, never re-upload.
+        try {
+          await api.requestVerify(res.attachmentId);
+        } catch (err) {
+          queueError = err?.message || res.queueError || 'The verification could not be started.';
+        }
+      }
+      onUploaded({ attachmentId: String(res.attachmentId), previewUrl: shot.previewUrl, queueError });
     } catch (err) {
       if (!signal.alive) return;
       const offline = isOffline();

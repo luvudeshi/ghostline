@@ -292,6 +292,7 @@ function tileAgreement(p, B, A, { gx = 5, gy = 4, minNcc = 0.4 } = {}) {
   const cell = (B.w * B.h) / n;
   let textured = 0;
   let inliers = 0;
+  const detail = [];
   for (let t = 0; t < n * 6; t += 6) {
     const c = S[t];
     if (c < cell * 0.5) continue; // mostly outside the after photo
@@ -303,8 +304,9 @@ function tileAgreement(p, B, A, { gx = 5, gy = 4, minNcc = 0.4 } = {}) {
     const den = Math.sqrt(va * vb) * c;
     const r = den > 1e-9 ? (S[t + 5] - (S[t + 1] * S[t + 2]) / c) / den : 0;
     if (r >= minNcc) inliers += 1;
+    detail.push([Math.round(r * 100) / 100, Math.round((va / gva) * 100) / 100, Math.round((vb / gvb) * 100) / 100]);
   }
-  return { inliers, textured, ratio: textured ? inliers / textured : 0 };
+  return { inliers, textured, ratio: textured ? inliers / textured : 0, detail };
 }
 
 /** Warp the after level onto the before level's grid (zero outside the after photo). */
@@ -734,3 +736,6 @@ function round(n, d) {
 function now() {
   return typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
 }
+
+/** Internals, exported for tests and debugging only. */
+export const _internals = { makeLevel, workingCopy, nccAt, tileAgreement, refine };

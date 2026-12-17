@@ -1,6 +1,6 @@
 import { Lozenge, PunchList, PunchRow, certaintyWord, toneState } from './ui.jsx';
 import { Photo } from './Photo.jsx';
-import { QUESTIONS, answerMeta, statusMeta, screenFor } from '../lib/status.js';
+import { QUESTIONS, hardFlagsOf, statusMeta, screenFor, verdictAnswer } from '../lib/status.js';
 import { sentenceCase } from './format.js';
 
 /** Compact view for the `jira:issueContext` module (right-hand context panel, about 300px wide). */
@@ -68,7 +68,7 @@ export function ContextView({ data }) {
       {verdict ? (
         <PunchList label="Answers">
           {QUESTIONS.map((q) => {
-            const m = answerMeta(verdict[q.key]);
+            const m = verdictAnswer(verdict, q.key);
             return (
               <PunchRow key={q.key} state={toneState(m.tone)} label={q.label}>
                 {m.text}
@@ -78,7 +78,7 @@ export function ContextView({ data }) {
         </PunchList>
       ) : null}
       {verdict?.reasons?.[0] ? <p className="gl-context-reason">{verdict.reasons[0]}</p> : null}
-      {certaintyWord(confidence) && verdict ? (
+      {certaintyWord(confidence) && verdict && !hardFlagsOf(verdict).length ? (
         <p className="gl-subtle" data-gl-numeric>
           Certainty: {certaintyWord(confidence)} {Math.round(Number(confidence))}%
         </p>

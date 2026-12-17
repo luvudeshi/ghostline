@@ -237,6 +237,18 @@ export async function analyzeBaseline({ issue, beforeMeta, model, beforeRef = nu
 // Verify
 // ---------------------------------------------------------------------------------------------
 
+/**
+ * Why a verdict question was never put to the model (`verdict.analysis.unanswered[key]`). Its answer
+ * field then holds the ANSWER.UNCERTAIN placeholder, which is not a model's "unsure".
+ */
+export const UNANSWERED = Object.freeze({
+  PHOTO_CHECK: 'photo-check-failed', // a hard forensic flag decided the verdict first
+  MODEL_UNAVAILABLE: 'model-unavailable', // no API key, or the model could not be reached
+  CHECK_FAILED: 'check-failed', // the visual check errored part-way
+  DIFFERENT_PLACE: 'different-place', // the after photo is clearly somewhere else
+  NO_COMMENT: 'no-comment', // no resolution comment to check the photo against
+});
+
 function unreadableVerdict({ afterRef, which, err, resolutionComment, model }) {
   return {
     verdict: VERDICT.UNCERTAIN,
@@ -367,8 +379,23 @@ export async function verifyFix({
   let remainingDefectBox = null;
   let claimApplicable = comment.length > 0;
   const notes = [];
+  // Which questions the model actually answered. An unanswered one keeps the ANSWER.UNCERTAIN
+  // placeholder in its field; `analysis.unanswered` says why it was never asked, so the UI can show
+  // "Not needed: a photo check failed" instead of an amber "Unsure" for a check that never ran.
+  const answered = new Set();
+  let stopReason = null;
 
-  const finish = (combined) => ({
+  const finish = (combined) => {
+    const unanswered = {};
+    for (const key of ['samePlace', 'defectResolved', 'claimSupported']) {
+      if (answered.has(key)) continue;
+      unanswered[key] =
+        stopReason !== UNANSWERED.PHOTO_CHECK && key === 'claimSupported' && !comment ? UNANSWERED.NO_COMMENT : stopReason || UNANSWERED.CHECK_FAILED;
+    }
+    analysis.unanswered = unanswered;
+    return finishWith(combined);
+  };
+  const finishWith = (combined) => ({
     verdict: combined.verdict,
     confidence: combined.confidence,
     samePlace: result.samePlace,
@@ -391,9 +418,11 @@ export async function verifyFix({
     forensics: { flags: flags.length, hard: hardFlag, codes: flags.map((f) => f?.code).filter(Boolean).slice(0, 6) },
   });
   if (hardFlag) {
+    stopReason = UNANSWERED.PHOTO_CHECK;
     return finish(combine({ flags }));
   }
   if (!hasApiKey()) {
+    stopReason = UNANSWERED.MODEL_UNAVAILABLE;
     return finish(combine({ flags, modelAvailable: false }));
   }
 
@@ -439,6 +468,7 @@ export async function verifyFix({
     );
     result.samePlace = pair.samePlace;
     result.samePlaceConfidence = pair.samePlaceConfidence;
+    answered.add('samePlace');
     analysis.samePlaceConfidence = pair.samePlaceConfidence;
     analysis.samePlaceReason = pair.samePlaceReason || '';
     analysis.viewpointChange = pair.viewpointChange || null;
@@ -455,6 +485,7 @@ export async function verifyFix({
     if (clearlyElsewhere) {
       // No point zooming into a different place; the verdict is already decided.
       claimApplicable = false;
+      stopReason = UNANSWERED.DIFFERENT_PLACE;
       analysis.observation = 'Not assessed: the after photo shows a different place.';
       analysis.claimReason = 'Not assessed: the after photo shows a different place.';
     } else {
@@ -527,6 +558,7 @@ export async function verifyFix({
       const cmp = useModel(cmpSettled.value);
       result.defectResolved = cmp.defectResolved;
       result.resolvedConfidence = cmp.resolvedConfidence;
+      answered.add('defectResolved');
       analysis.resolvedConfidence = cmp.resolvedConfidence;
       analysis.observation = cmp.observation || '';
       if (analysis.observation) notes.push(`Fixed? ${analysis.observation}`);
@@ -550,6 +582,7 @@ export async function verifyFix({
         const claim = useModel(claimSettled.value);
         result.claimSupported = claim.claimSupported;
         result.claimConfidence = claim.claimConfidence;
+        answered.add('claimSupported');
         analysis.claimConfidence = claim.claimConfidence;
         analysis.claimReason = claim.claimReason || '';
         analysis.claims = Array.isArray(claim.claims) ? claim.claims.slice(0, 10) : [];
@@ -570,6 +603,7 @@ export async function verifyFix({
     // for a verdict whose analysis has crop regions).
     analysis.beforeCropRegion = null;
     analysis.afterCropRegion = null;
+    stopReason = err instanceof ClaudeUnavailableError ? UNANSWERED.MODEL_UNAVAILABLE : UNANSWERED.CHECK_FAILED;
     return finish(combine({ flags, modelAvailable: false }));
   }
 

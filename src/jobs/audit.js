@@ -337,16 +337,11 @@ async function recurrenceFor(issue, result, state) {
   // Hash-only fallback (no model confirmation): only near-identical photos count (the admin's
   // "reused photo" distance; getSettings never throws and falls back to the contract default).
   const maxDistance = forensicThresholds(await getSettings()).DHASH_REUSED ?? THRESHOLDS.DHASH_REUSED;
-  const candidates = await findRecurrenceCandidates({ projectKey, beforeHash, excludeIssueKey: issueKey, maxDistance });
-  const created = Date.parse(issue?.fields?.created ?? '');
-  const ranked = [...(candidates ?? [])].sort((a, b) => a.distance - b.distance).slice(0, 3);
-  for (const c of ranked) {
-    if (!Number.isFinite(created)) return c.issueKey;
-    const other = await getIssue(c.issueKey, ['resolutiondate']).catch(() => null);
-    const resolved = Date.parse(other?.fields?.resolutiondate ?? '');
-    if (Number.isFinite(resolved) && resolved < created) return c.issueKey;
-  }
-  return null;
+  // findRecurrenceCandidates applies the shared rule: the earlier work item is Done in Jira and was
+  // resolved before this one was reported. Same-picture matches are recycled photos, not recurrences.
+  const candidates = await findRecurrenceCandidates({ projectKey, beforeHash, excludeIssueKey: issueKey, maxDistance, reportedAt: issue?.fields?.created });
+  const ranked = [...(candidates ?? [])].filter((c) => !(c.distance <= THRESHOLDS.DHASH_IDENTICAL)).sort((a, b) => a.distance - b.distance);
+  return ranked[0]?.issueKey ?? null;
 }
 
 /** Verifies one issue in audit mode and writes its audit_items row. Never throws. */

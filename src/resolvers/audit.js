@@ -15,7 +15,7 @@ import {
 } from '../store/sql.js';
 import { updateIssuePhotoStatus, getJob, listRecurrenceLinks } from '../store/kvs.js';
 import { isStaleVerifying, settledStatus, OVERRIDE_STATUSES } from '../jobs/status.js';
-import { createAccessCache, userPermissions, isJiraAdmin, REVIEWER_PERMISSION } from '../security/access.js';
+import { createAccessCache, userPermissions, isJiraAdmin, canBrowseIssue, visibleIssueKeys, redactInvisibleKeys, REVIEWER_PERMISSION } from '../security/access.js';
 import { publishEvidence } from '../graph/publish.js';
 import { certaintyText } from '../pipeline/verdict.js';
 import { handleGetGraphStatus, handlePublishEvidenceToGraph } from '../graph/backfill.js';
@@ -194,12 +194,41 @@ async function recordedRecurrenceLinks(projectKey) {
   }
 }
 
-export async function buildAuditReport(projectKey) {
+/**
+ * Security review: audit rows were collected as the app, so they can include work items hidden from
+ * the caller by an issue security level. Keeps only the items the calling user can see, clears
+ * references (recurrence, reused-photo sources in flag details) to items they cannot, and drops
+ * recurrence links touching hidden items. Aggregates are then computed over the visible items only.
+ */
+export async function visibleAuditView(items, links = [], cache = createAccessCache()) {
+  const refs = new Set();
+  for (const i of items) {
+    refs.add(i.issueKey);
+    for (const k of reusedFromKeys(i)) refs.add(k);
+    for (const k of recurrenceKeys(i)) refs.add(k);
+  }
+  for (const l of links || []) {
+    if (l?.issueKey) refs.add(l.issueKey);
+    if (l?.of) refs.add(l.of);
+  }
+  const visible = await visibleIssueKeys([...refs], cache);
+  const can = (k) => visible.has(String(k ?? '').toUpperCase());
+  const kept = items
+    .filter((i) => can(i.issueKey))
+    .map((i) => ({ ...i, recurrenceOf: i.recurrenceOf && can(i.recurrenceOf) ? i.recurrenceOf : null }));
+  const flags = await redactInvisibleKeys(kept.map((i) => i.flags ?? []), { cache });
+  return {
+    items: kept.map((i, n) => ({ ...i, flags: flags[n] })),
+    links: (links || []).filter((l) => can(l?.issueKey) && can(l?.of)),
+  };
+}
+
+export async function buildAuditReport(projectKey, { cache = createAccessCache() } = {}) {
   await ensureSchema();
   const run = await getLatestAuditRun(projectKey);
   if (!run) return { run: null, items: [], summary: summarizeAudit([]) };
-  const [rows, links] = await Promise.all([listAuditItems(run.id), recordedRecurrenceLinks(projectKey)]);
-  const items = dedupeItems(rows).map(normalizeItem);
+  const [rows, allLinks] = await Promise.all([listAuditItems(run.id), recordedRecurrenceLinks(projectKey)]);
+  const { items, links } = await visibleAuditView(dedupeItems(rows).map(normalizeItem), allLinks, cache);
   const summary = summarizeAudit(items);
   return { run, items, summary: { ...summary, recurrences: mergeRecurrences(summary.recurrences, links) } };
 }
@@ -225,9 +254,11 @@ export async function fetchReviewQueue(projectKey) {
     5,
     async (p) => access.set(p, await userHasPermissions({ projectKey: p }, ['BROWSE_PROJECTS']).catch(() => false)),
   );
-  const visible = issues
-    .filter((i) => access.get(i.fields?.project?.key ?? i.key.split('-')[0]))
-    .slice(0, REVIEW_QUEUE_LIMIT);
+  const inProjects = issues.filter((i) => access.get(i.fields?.project?.key ?? i.key.split('-')[0]));
+  // The search ran as the app: also apply issue-level security for the caller (security review).
+  const cache = createAccessCache();
+  const seen = await visibleIssueKeys(inProjects.map((i) => i.key), cache);
+  const visible = inProjects.filter((i) => seen.has(String(i.key).toUpperCase())).slice(0, REVIEW_QUEUE_LIMIT);
   const rows = await mapLimit(visible, 10, async (issue) => {
     const state = await getState(issue.key).catch(() => null);
     // The JQL index can lag behind the property: drop items that were already reviewed.
@@ -257,7 +288,8 @@ export async function fetchReviewQueue(projectKey) {
       updatedAt: state?.updatedAt ?? null,
     };
   });
-  return rows.filter(Boolean);
+  // Flag details can name other work items (e.g. the source of a reused photo): hide the ones the caller cannot see.
+  return redactInvisibleKeys(rows.filter(Boolean), { cache, allow: rows.filter(Boolean).map((r) => r.issueKey) });
 }
 
 /** Applies a reviewer decision: issue property, SQL calibration row, comment, labels, photo index. */
@@ -435,8 +467,13 @@ export async function handleGetAuditItem(req) {
   await ensureSchema();
   const run = runId ? await getAuditRun(String(runId)) : await getLatestAuditRun(key);
   if (!run || run.projectKey !== key) return { run: null, item: null };
+  // Issue security: the project check above does not cover a restricted work item (security review).
+  const cache = createAccessCache();
+  if (!(await canBrowseIssue(issueKey, cache))) return { run, item: null };
   const item = await getAuditItem(run.id, issueKey);
-  return { run, item: item ? normalizeItem(item) : null };
+  if (!item) return { run, item: null };
+  const { items } = await visibleAuditView([normalizeItem(item)], [], cache);
+  return { run, item: items[0] ?? null };
 }
 
 export async function handleListReviewQueue(req) {

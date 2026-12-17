@@ -5,7 +5,7 @@
 // item's photos are still hashed into the photo index (no AI) so recurrence detection can match a
 // later ticket's BEFORE photo against this "fixed" AFTER photo.
 import { GATE_ALLOWED_STATUSES, STATUS } from '../contracts.js';
-import { getIssue, getState } from '../pipeline/jira.js';
+import { getIssue, getState, setState, requestJiraRaw, route } from '../pipeline/jira.js';
 import { listImageAttachments, classifyPhotos } from '../pipeline/attachments.js';
 import { getJob } from '../store/kvs.js';
 import { enqueueVerify } from '../jobs/enqueue.js';
@@ -19,6 +19,30 @@ export const INDEX_ON_CLOSE_MS = 20 * 1000;
 export function statusChange(event) {
   const items = event?.changelog?.items || [];
   return items.find((i) => i && (i.field === 'status' || i.fieldId === 'status')) || null;
+}
+
+/** Status category key ('new' | 'indeterminate' | 'done') of a status id, or null. */
+async function statusCategoryOf(statusId) {
+  if (statusId == null || statusId === '') return null;
+  const res = await requestJiraRaw(route`/rest/api/3/status/${String(statusId)}`, { headers: { Accept: 'application/json' } });
+  if (!res?.ok) return null;
+  const body = await res.json().catch(() => null);
+  return body?.statusCategory?.key ?? null;
+}
+
+/**
+ * Security review: a work item moved OUT of Done (reopened) must not go back to Done on the old
+ * verdict. A passing status is reset to `baselined` and `reopenedAt` is stamped, so the gate blocks
+ * until a NEW after photo (taken after the reopen) is verified (see assertMayVerify in the panel).
+ */
+export async function reopenIfNeeded(ref, change) {
+  const state = await getState(ref);
+  if (!state || !GATE_ALLOWED_STATUSES.includes(state.status)) return { enqueued: false, reason: 'not-done' };
+  if ((await statusCategoryOf(change?.from)) !== 'done') return { enqueued: false, reason: 'not-done' };
+  const reopenedAt = new Date().toISOString();
+  const status = state.baseline?.before?.attachmentId ? STATUS.BASELINED : STATUS.NONE;
+  await setState(ref, { status, priorStatus: null, reopenedAt });
+  return { enqueued: false, reason: 'reopened', issueKey: ref };
 }
 
 /** @returns {Promise<{enqueued:boolean, reason:string, issueKey?:string}>} never throws */
@@ -37,7 +61,7 @@ export async function onIssueUpdated(event) {
       if (!issue) return { enqueued: false, reason: 'issue-not-found' };
       category = issue.fields?.status?.statusCategory?.key;
     }
-    if (category !== 'done') return { enqueued: false, reason: 'not-done' };
+    if (category !== 'done') return reopenIfNeeded(ref, change);
     const issueKey = issue?.key || ref;
 
     const [state, job] = await Promise.all([getState(issueKey), getJob(issueKey).catch(() => null)]);

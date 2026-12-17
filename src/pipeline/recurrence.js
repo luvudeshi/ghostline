@@ -4,11 +4,15 @@
 // Stage 1 (deterministic): perceptual-hash search over the project's KVS photo index. AFTER photos
 // get there from live verifications (pass/fail/uncertain), audits (the audit verdict), the Done
 // transition (status 'closed', see jobs/recurrenceSweep.js) and the sample-data installer. A ticket
-// closed as Done is a recurrence source whatever its verdict; for verdicts that do not imply Done
-// (fail/uncertain/override_fail) the earlier ticket's status category is checked in Jira.
-// Stage 2 (confirmation): near-identical hashes (<= DHASH_REUSED) are accepted outright; looser
-// candidates (<= DHASH_RECURRENCE_CANDIDATE) are only accepted when a Claude same-place check
-// (pairPrompt: new BEFORE vs the earlier verified AFTER) says "yes" with enough confidence.
+// closed as Done is a recurrence source whatever its verdict, but the index status is never proof of
+// that (a 'closed' or 'pass' ticket can be reopened): every candidate's status category and
+// resolution date are checked in Jira, and it must have been resolved before the new ticket was
+// reported. One rule for every caller (baseline, audit, Rovo, sweep).
+// Stage 2 (confirmation): close hashes (DHASH_IDENTICAL < d <= DHASH_REUSED) are accepted outright;
+// looser candidates (<= DHASH_RECURRENCE_CANDIDATE) are only accepted when a Claude same-place check
+// (pairPrompt: new BEFORE vs the earlier verified AFTER) says "yes" with enough confidence. A new
+// BEFORE ("broken") photo that is the same picture (<= DHASH_IDENTICAL) as an earlier AFTER ("fixed")
+// photo is not a recurrence but a recycled photo: it is never linked (see recycledBeforeMatches).
 import { STATUS, THRESHOLDS, ANSWER } from '../contracts.js';
 import { listPhotoIndex } from '../store/kvs.js';
 import { hamming } from './hash.js';
@@ -20,13 +24,13 @@ import { getIssue } from './jira.js';
 
 /** KVS photo-index status of a photo indexed when its work item was closed as Done (no verdict). */
 export const INDEX_STATUS_CLOSED = 'closed';
-/** Index statuses whose work item is known to have been closed as Done (or verified fixed). */
+/** Index statuses whose work item was closed as Done (or verified fixed) when it was indexed. */
 const DONE_STATUSES = new Set([STATUS.PASS, STATUS.OVERRIDDEN_PASS, INDEX_STATUS_CLOSED]);
-/** Verdict statuses an AFTER photo of a Done ticket can carry; Done-ness is checked in Jira. */
+/** Verdict statuses an AFTER photo of a Done ticket can carry. */
 const VERDICT_STATUSES = new Set([STATUS.FAIL, STATUS.UNCERTAIN, STATUS.OVERRIDDEN_FAIL]);
-/** AFTER-photo index statuses that can be the earlier half of a recurrence. */
+/** AFTER-photo index statuses that can be the earlier half of a recurrence (Done-ness is checked in Jira). */
 export const RECURRENCE_SOURCE_STATUSES = new Set([...DONE_STATUSES, ...VERDICT_STATUSES]);
-/** At most this many candidates get a Jira status lookup per search. */
+/** At most this many candidates (closest first) get a Jira status lookup per search. */
 export const MAX_DONE_LOOKUPS = 10;
 /** Model confirmations are expensive; only the closest few loose candidates are checked. */
 export const MAX_MODEL_CONFIRMATIONS = 3;
@@ -36,14 +40,16 @@ export const RECURRENCE_MIN_CONFIDENCE = 70;
 /**
  * AFTER photos of earlier work items closed as Done that resemble `beforeHash`.
  * @param {{projectKey:string, beforeHash:string, excludeIssueKey?:string, maxDistance?:number, index?:object[],
- *          requireDone?:boolean, reportedAt?:string|number|null}} args  `index` skips the KVS scan (a
- *          sweep reuses one scan); `requireDone: false` skips the Jira Done check of fail/uncertain
- *          candidates; `reportedAt` (when the new work item was reported) drops AFTER photos uploaded
- *          later, which cannot be a fix that "didn't hold" (looked up from excludeIssueKey if omitted).
- * @returns {Promise<{issueKey:string, attachmentId:string, distance:number, status:string}[]>} closest
- *          first, at most one entry (the closest photo) per earlier issue.
+ *          requireDone?:boolean, reportedAt?:string|number|null, lookup?:(issueKey:string)=>Promise<object|null>}} args
+ *          `index` skips the KVS scan (callers that already hold one); `requireDone: false` skips the
+ *          Jira Done check (tests, ranking only); `reportedAt` (when the new work item was reported,
+ *          pass `issue.fields.created`) drops AFTER photos uploaded later and earlier work items
+ *          resolved later, which cannot be a fix that "didn't hold" (looked up from excludeIssueKey
+ *          if omitted); `lookup` replaces the Jira status lookup (a sweep caches it).
+ * @returns {Promise<{issueKey:string, attachmentId:string, distance:number, status:string, resolved?:string|null}[]>}
+ *          closest first, at most one entry (the closest photo) per earlier issue.
  */
-export async function findRecurrenceCandidates({ projectKey, beforeHash, excludeIssueKey, maxDistance = THRESHOLDS.DHASH_RECURRENCE_CANDIDATE, index, requireDone = true, reportedAt }) {
+export async function findRecurrenceCandidates({ projectKey, beforeHash, excludeIssueKey, maxDistance = THRESHOLDS.DHASH_RECURRENCE_CANDIDATE, index, requireDone = true, reportedAt, lookup }) {
   if (!projectKey || !beforeHash) return [];
   const photos = index ?? (await listPhotoIndex(projectKey));
   let ranked = rankCandidates(photos, { beforeHash, excludeIssueKey, maxDistance });
@@ -54,30 +60,46 @@ export async function findRecurrenceCandidates({ projectKey, beforeHash, exclude
       .catch(() => null);
   }
   if (reportedAt) ranked = rankCandidates(photos, { beforeHash, excludeIssueKey, maxDistance, reportedAt });
-  return requireDone ? keepDone(ranked) : ranked;
+  return requireDone ? keepDone(ranked, { reportedAt, ...(lookup ? { lookup } : {}) }) : ranked;
 }
 
+/** Jira fields keepDone reads. */
+export const DONE_LOOKUP_FIELDS = ['status', 'resolutiondate'];
+
 /**
- * Drops candidates whose verdict status does not imply Done unless Jira says the work item is in the
- * Done status category (an open ticket's failed AFTER photo is not a "fix that didn't hold").
- * Lookups that fail drop the candidate. `lookup` is injectable for tests.
+ * Keeps candidates whose work item Jira says is in the Done status category now, and (with
+ * `reportedAt`) was resolved before the new work item was reported. The index status is never
+ * trusted on its own: a ticket indexed as 'closed' or 'pass' may have been reopened since (its fix
+ * did not hold, so it is still the open ticket for that fault, not an earlier fix).
+ * At most MAX_DONE_LOOKUPS candidates (closest first) are looked up; lookups that fail drop the
+ * candidate. `lookup` is injectable (tests, a sweep's cache).
  */
-export async function keepDone(candidates = [], { lookup = (k) => getIssue(k, ['status', 'resolutiondate']) } = {}) {
+export async function keepDone(candidates = [], { lookup = (k) => getIssue(k, DONE_LOOKUP_FIELDS), reportedAt = null } = {}) {
+  const reported = reportedAt == null ? NaN : typeof reportedAt === 'number' ? reportedAt : Date.parse(reportedAt);
   const out = [];
   let lookups = 0;
   for (const c of candidates) {
-    if (DONE_STATUSES.has(c.status)) {
-      out.push(c);
-      continue;
-    }
-    if (lookups >= MAX_DONE_LOOKUPS) continue;
+    if (lookups >= MAX_DONE_LOOKUPS) break;
     lookups++;
     const issue = await Promise.resolve()
       .then(() => lookup(c.issueKey))
       .catch(() => null);
-    if (issue?.fields?.status?.statusCategory?.key === 'done') out.push({ ...c, resolved: issue.fields.resolutiondate ?? null });
+    if (issue?.fields?.status?.statusCategory?.key !== 'done') continue;
+    const resolvedAt = issue.fields.resolutiondate ?? null;
+    const resolved = Date.parse(resolvedAt ?? '');
+    if (Number.isFinite(reported) && Number.isFinite(resolved) && resolved > reported) continue;
+    out.push({ ...c, resolved: resolvedAt });
   }
   return out;
+}
+
+/**
+ * Candidates whose AFTER ("fixed") photo is the same picture (<= DHASH_IDENTICAL) as the new BEFORE
+ * ("broken") photo: a recycled photo, not a new report of the same fault. Never linked as a
+ * recurrence; callers raise a warning for a reviewer instead.
+ */
+export function recycledBeforeMatches(candidates = []) {
+  return candidates.filter((c) => Number.isFinite(c?.distance) && c.distance <= THRESHOLDS.DHASH_IDENTICAL);
 }
 
 /** Pure ranking step of findRecurrenceCandidates (exported for tests). */
@@ -107,17 +129,25 @@ export function rankCandidates(index, { beforeHash, excludeIssueKey, maxDistance
  * @param {{issueKey:string, attachmentId:string, distance:number}[]} candidates
  * @param {(candidate) => Promise<boolean|{samePlace?:string, confirmed?:boolean}>} [confirm]
  *        optional same-place check for loose candidates; errors count as "not confirmed".
+ * @param {{deadline?:number}} [opts] no model check is started after `deadline` (epoch ms); the
+ *        result then carries `incomplete: true` (a non-enumerable flag) so a caller can retry later.
  * @returns {Promise<{issueKey:string, distance:number, attachmentId:string, method:'hash'|'model'}[]>}
+ *          Same-picture matches (<= DHASH_IDENTICAL, see recycledBeforeMatches) are never returned.
  */
-export async function confirmRecurrences(candidates = [], confirm) {
+export async function confirmRecurrences(candidates = [], confirm, { deadline = Infinity } = {}) {
   const out = [];
   let modelChecks = 0;
   for (const c of candidates) {
+    if (!Number.isFinite(c?.distance) || c.distance <= THRESHOLDS.DHASH_IDENTICAL) continue; // recycled photo, not a recurrence
     if (c.distance <= THRESHOLDS.DHASH_REUSED) {
       out.push({ issueKey: c.issueKey, distance: c.distance, attachmentId: c.attachmentId, method: 'hash' });
       continue;
     }
     if (typeof confirm !== 'function' || modelChecks >= MAX_MODEL_CONFIRMATIONS) continue;
+    if (Date.now() > deadline) {
+      Object.defineProperty(out, 'incomplete', { value: true });
+      continue;
+    }
     modelChecks++;
     try {
       const r = await confirm(c);

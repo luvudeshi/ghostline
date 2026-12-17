@@ -5,6 +5,7 @@ import {
   POLL_INTERVAL_MS,
   POLL_TIMEOUT_MS,
   STATUS,
+  currentReview,
   isStalledVerifying,
   jobInFlight,
   screenFor,
@@ -289,9 +290,15 @@ export default function App() {
       await load({ silent: true });
     });
 
-  const onUploaded = ({ attachmentId, previewUrl }) => {
+  const onUploaded = ({ attachmentId, previewUrl, queueError = null }) => {
     setMode('view');
     setClosedLocally(false);
+    if (queueError) {
+      // The photo is attached but no verification is running: say so, and offer to verify it.
+      setBanner({ tone: 'warning', title: 'Photo attached, but the check didn’t start', text: `${queueError} Select Verify attached photo to try again.` });
+      load({ silent: true });
+      return;
+    }
     startWaiting({ afterAttachmentId: attachmentId, previewUrl, afterId: attachmentId });
     load({ silent: true });
   };
@@ -440,7 +447,7 @@ export default function App() {
         <Header
           status={headerStatus}
           refreshing={refreshing}
-          checkedAt={wait ? null : data?.state?.review?.at || data?.state?.verdict?.createdAt}
+          checkedAt={wait ? null : currentReview(data?.state)?.at || data?.state?.verdict?.createdAt}
           onRefresh={() => {
             setBaselineTimedOut(false);
             load();

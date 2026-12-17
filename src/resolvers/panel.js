@@ -207,11 +207,17 @@ export async function assertMayVerify(issueKey, { state, after, newestAfterId })
   }
   const rejudge = modelJudged(state, after?.id);
   const older = newestAfterId != null && after?.id != null && String(after.id) !== String(newestAfterId);
-  if ((rejudge || older) && !(await canReview({ issueKey }))) {
+  // Reopened after Done: a photo taken before the reopen cannot prove the new round of work.
+  const reopened = Date.parse(state?.reopenedAt ?? '');
+  const taken = Date.parse(after?.created ?? '');
+  const stale = Number.isFinite(reopened) && (!Number.isFinite(taken) || taken < reopened);
+  if ((rejudge || older || stale) && !(await canReview({ issueKey }))) {
     throw new UserError(
       rejudge
         ? 'Ghostline already checked this after photo. Capture a new after photo to verify the fix again, or ask a reviewer.'
-        : 'Only the newest after photo can be verified. Capture a new after photo, or ask a reviewer.',
+        : stale
+          ? 'This work item was reopened after Done. Capture a new after photo of the repair to verify it again.'
+          : 'Only the newest after photo can be verified. Capture a new after photo, or ask a reviewer.',
     );
   }
 }
@@ -276,6 +282,10 @@ export async function handleGetCrops(req) {
   if (sameVerdict && verdict?.analysis && typeof verdict.analysis === 'object' && !verdict.analysis.afterCropRegion) {
     return { crops: null };
   }
+  // The job's own failure verdict (model 'none', no analysis, often no `after` yet) compared nothing:
+  // stored crops for the photo it was asked about are from an earlier run, not this verdict.
+  const failedRun = verdict && (verdict.model === 'none' || !verdict.analysis || typeof verdict.analysis !== 'object');
+  if (failedRun && (sameVerdict || !verdict.after?.attachmentId)) return { crops: null };
   // "What is still wrong" only on a settled fail; a reviewer approval or an uncertain verdict never
   // shows a red fail mark.
   const failed = [STATUS.FAIL, STATUS.OVERRIDDEN_FAIL].includes(settledStatus(state));
@@ -322,15 +332,26 @@ export async function handleUploadAfterPhoto(req) {
   const captureSource = source === 'camera' || source === 'file' ? source : null;
   // The capture record lets a later re-run (or an audit) still apply the LOW_ALIGNMENT check.
   const capture = { attachmentId: String(meta.id), alignmentScore: clamped, source: captureSource, at: new Date().toISOString() };
-  await queueVerify(
-    issueKey,
-    {
-      afterAttachmentId: String(meta.id),
-      ...(clamped != null ? { alignmentScore: clamped } : {}),
-      ...(captureSource ? { captureSource } : {}),
-    },
-    { capture },
-  );
+  try {
+    await queueVerify(
+      issueKey,
+      {
+        afterAttachmentId: String(meta.id),
+        ...(clamped != null ? { alignmentScore: clamped } : {}),
+        ...(captureSource ? { captureSource } : {}),
+      },
+      { capture },
+    );
+  } catch (err) {
+    // The photo is already attached: report it (not `{ error }`, which the panel would answer by
+    // uploading the same bytes again) and let the panel ask for the verification separately.
+    console.error(`[ghostline] after photo ${meta.id} on ${issueKey} uploaded but not queued:`, err);
+    return {
+      attachmentId: String(meta.id),
+      queued: false,
+      queueError: err?.message ? String(err.message) : 'The verification could not be queued.',
+    };
+  }
   return { attachmentId: String(meta.id), queued: true };
 }
 

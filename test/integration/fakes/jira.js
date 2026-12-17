@@ -19,10 +19,12 @@
  *   GET  /rest/api/3/mypermissions
  *   GET  /rest/api/3/project/search
  *   GET  /rest/api/3/serverInfo, /rest/api/3/myself
+ *   GET  /rest/api/3/status/{id|name}
  *   GET  /rest/api/3/project/{key|id}                      (permission-aware, 404 when unknown)
  *   POST /rest/api/3/project                               (global ADMINISTER, template availability)
  *   GET  /rest/api/3/issue/createmeta/{project}/issuetypes
  *   POST /rest/api/3/issue                                 (CREATE_ISSUES, labels-on-screen check)
+ *   POST /rest/api/3/issue/bulkfetch                       (asUser: issues the caller can see + issueErrors)
  *   GET  /rest/api/3/workflow/rule/config?types=validator  (validators configured by the test)
  *
  * Transitions: GET ?expand=transitions.fields adds the Done screen's `resolution` field (allowed
@@ -350,7 +352,13 @@ export class FakeJira {
   }
 
   canBrowse(accountId, issue) {
+    if (accountId !== APP_ACCOUNT_ID && issue.restrictedTo && !issue.restrictedTo.has(accountId)) return false; // issue security level
     return this.hasPermission(accountId, 'BROWSE_PROJECTS', issue.fields.project.key);
+  }
+
+  /** Issue security level: only these users (and the app) can see the work item. */
+  restrictIssue(issueKey, accountIds) {
+    this.mustIssue(issueKey).restrictedTo = new Set(accountIds);
   }
 
   /** Issue JSON as Jira returns it for a `fields` list. */
@@ -611,7 +619,7 @@ export class FakeJira {
       const issueKey = q.get('issueKey');
       if (issueKey) {
         const issue = this.issue(issueKey);
-        if (!issue) return jiraError(404, 'Issue does not exist.');
+        if (!issue || (principal === 'user' && !this.canBrowse(actor, issue))) return jiraError(404, 'Issue does not exist.');
         projectKey = issue.fields.project.key;
       }
       if (projectKey && !this.projects.has(projectKey)) return jiraError(404, `No project could be found with key '${projectKey}'.`);
@@ -623,6 +631,11 @@ export class FakeJira {
     }
 
     // ---- site info ----
+    if (p.startsWith('/rest/api/3/status/') && method === 'GET') {
+      const id = decodeURIComponent(p.slice('/rest/api/3/status/'.length));
+      const st = Object.values(STATUSES).find((x) => x.id === id || x.name === id);
+      return st ? json(200, clone(st)) : jiraError(404, `The status with id '${id}' does not exist.`);
+    }
     if (p === '/rest/api/3/serverInfo' && method === 'GET') {
       return json(200, { baseUrl: BASE, version: '1001.0.0', deploymentType: 'Cloud', serverTitle: 'Fake Jira' });
     }
@@ -692,6 +705,19 @@ export class FakeJira {
       }
       const issueTypes = ISSUE_TYPES.map((t) => ({ self: `${BASE}/rest/api/3/issuetype/${t.id}`, ...clone(t) }));
       return json(200, { startAt: 0, maxResults: Number(q.get('maxResults') || 50), total: issueTypes.length, issueTypes });
+    }
+    if (p === '/rest/api/3/issue/bulkfetch' && method === 'POST') {
+      const b = body();
+      const ids = b.issueIdsOrKeys || [];
+      if (!Array.isArray(ids) || ids.length > 100) return jiraError(400, 'issueIdsOrKeys must list 1-100 issues.');
+      const issues = [];
+      const issueErrors = [];
+      for (const k of ids) {
+        const issue = this.issue(String(k));
+        if (issue && (principal === 'app' || this.canBrowse(actor, issue))) issues.push(this.render(issue, (b.fields || []).join(',')));
+        else issueErrors.push(`Issue ${k} does not exist or you do not have permission to see it.`);
+      }
+      return json(200, { expand: '', issues, issueErrors });
     }
     if (p === '/rest/api/3/issue' && method === 'POST') {
       const b = body();

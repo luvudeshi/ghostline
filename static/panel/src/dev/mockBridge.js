@@ -2,7 +2,10 @@
  * Local preview stand-in for @forge/bridge (only bundled by `npm run dev:mock`, never in the Forge build).
  * Simulates the panel resolver contract from docs/INTERNAL_API.md with synthetic photos so every screen can be
  * exercised outside Jira:  http://localhost:5173/?scenario=baselined   (empty | needs-baseline | baselined |
- * verifying | pass | fail | uncertain | override_pass | nokey | context | sample)
+ * verifying | pass | fail | uncertain | override_pass | copied | nokey | context | sample)
+ *
+ *   copied  a hard photo-check fail (the after photo is a copy of the before photo): the real verify job
+ *           stops before the visual check, so the answers are unasked and no box is located
  *
  *   empty   no photos yet: what to do next, and the link to the sample data on the Ghostline Audit page
  *   sample  an open sample work item from "Load sample data" (live-02, the real sample photos) waiting for its
@@ -152,7 +155,29 @@ function verdictFor(kind, afterId = kind === 'fail' ? '1003' : '1002') {
     createdAt: new Date().toISOString(),
     evidenceAttachmentId: '1001',
     flags: [],
+    // Real verdicts carry the analysis: the crop region exists only when close-ups were compared, and
+    // `unanswered` names the questions the model was never asked (src/pipeline/analyze.js).
+    analysis: { afterCropRegion: { x1: 520, y1: 330, x2: 860, y2: 620 }, models: ['claude-opus-5-5'], unanswered: {} },
   };
+  if (kind === 'copied') {
+    return {
+      ...base,
+      verdict: 'fail',
+      confidence: 95,
+      samePlace: 'uncertain',
+      defectResolved: 'uncertain',
+      claimSupported: 'uncertain',
+      afterRegionBox: null,
+      remainingDefectBox: null,
+      reasons: ['The after photo is the same image as the before photo.'],
+      flags: [{ code: 'after_identical_to_before', hard: true, detail: 'dHash distance 0' }],
+      analysis: {
+        afterCropRegion: null,
+        models: [],
+        unanswered: { samePlace: 'photo-check-failed', defectResolved: 'photo-check-failed', claimSupported: 'photo-check-failed' },
+      },
+    };
+  }
   if (kind === 'pass') {
     return {
       ...base,
@@ -221,6 +246,7 @@ function sampleFailVerdict(afterId, size) {
     claimSupported: 'no',
     reasons: ['Same wall, socket and asset tag WAL-3-302, from a slightly different angle.', 'The diagonal crack below the asset tag is still there, at full length.'],
     flags: [],
+    analysis: { afterCropRegion: { x1: 560, y1: 440, x2: 975, y2: 765 }, models: ['claude-opus-5-5'], unanswered: {} },
   };
 }
 
@@ -239,6 +265,7 @@ if (scenario === 'needs-baseline') Object.assign(sim, { status: 'none', baseline
 if (['pass', 'fail', 'uncertain'].includes(scenario)) {
   Object.assign(sim, { status: scenario, verdict: verdictFor(scenario) });
 }
+if (scenario === 'copied') Object.assign(sim, { status: 'fail', verdict: verdictFor('copied', '1003') });
 if (scenario === 'fail') sim.recurrenceOf = [{ issueKey: 'FAC-7', distance: 9 }];
 if (scenario === 'override_pass') {
   Object.assign(sim, {
@@ -337,7 +364,8 @@ const handlers = {
   async getCrops() {
     const v = sim.verdict;
     const afterId = v?.after?.attachmentId;
-    if (!v || !afterId || !images[afterId] || !images['1001'] || v.samePlace === 'no') return { crops: null };
+    // Like the resolver: crops only for a verdict whose analysis compared close-ups.
+    if (!v || !afterId || !images[afterId] || !images['1001'] || !v.analysis?.afterCropRegion) return { crops: null };
     await delay(300);
     const reported = isSample ? SAMPLE_CRACK : DEFECT_BOX;
     const b = await mockCrop(images['1001'], reported);
@@ -382,7 +410,8 @@ const handlers = {
     const v = verdictFor(kind, id);
     v.after.analysedSize = { width: img.naturalWidth, height: img.naturalHeight };
     v.afterRegionBox = null;
-    simulateStages(v, 10000, () => Object.assign(sim, { status: kind, verdict: v, job: { kind: 'verify', state: 'done', at: new Date().toISOString() } }));
+    // A new verdict clears the reviewer decision on the previous one (src/jobs/verify.js: review: null).
+    simulateStages(v, 10000, () => Object.assign(sim, { status: kind, verdict: v, review: null, job: { kind: 'verify', state: 'done', at: new Date().toISOString() } }));
     return { attachmentId: id, queued: true };
   },
   async sampleUseAfterPhoto({ base64, mimeType = 'image/jpeg', comment }) {
@@ -400,14 +429,19 @@ const handlers = {
     console.info('[mock] sampleUseAfterPhoto', { id, comment });
     Object.assign(sim, { status: 'verifying', photosAfter: id, job: { kind: 'verify', state: 'queued', at: new Date().toISOString() } });
     const v = sampleFailVerdict(id, { width: img.naturalWidth, height: img.naturalHeight });
-    simulateStages(v, 10000, () => Object.assign(sim, { status: 'fail', verdict: v, job: { kind: 'verify', state: 'done', at: new Date().toISOString() } }));
+    simulateStages(v, 10000, () => Object.assign(sim, { status: 'fail', verdict: v, review: null, job: { kind: 'verify', state: 'done', at: new Date().toISOString() } }));
     return { attachmentId: id, uploaded: true, queued: true };
   },
-  async requestVerify() {
+  async requestVerify({ afterAttachmentId } = {}) {
+    // Like the resolver: a reviewer's decision on this after photo stands.
+    const decidedOn = sim.verdict?.after?.attachmentId;
+    if (['override_pass', 'override_fail'].includes(sim.status) && (afterAttachmentId == null || String(afterAttachmentId) === String(decidedOn))) {
+      return { error: 'A reviewer already decided on this after photo. Capture a new after photo to verify the fix again.' };
+    }
     Object.assign(sim, { status: 'verifying', job: { kind: 'verify', state: 'queued', at: new Date().toISOString() } });
     const kind = sim.verdict?.verdict || 'pass';
     const v = { ...verdictFor(kind), createdAt: new Date().toISOString() };
-    simulateStages(v, 9000, () => Object.assign(sim, { status: kind, verdict: v, job: { kind: 'verify', state: 'done', at: new Date().toISOString() } }));
+    simulateStages(v, 9000, () => Object.assign(sim, { status: kind, verdict: v, review: null, job: { kind: 'verify', state: 'done', at: new Date().toISOString() } }));
     return { queued: true };
   },
   async closeAsVerified() {

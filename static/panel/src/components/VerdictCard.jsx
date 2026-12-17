@@ -7,7 +7,7 @@ import { CloseUp, Photo, cropRect, usePhoto } from './Photo.jsx';
 import { Button, PunchList, PunchRow, certaintyWord, toneState } from './ui.jsx';
 import { CameraIcon, LockIcon, OpenIcon, RefreshIcon, UnlockIcon, VerdictGlyph } from './Icons.jsx';
 import { photoCaption, formatWhen } from './format.js';
-import { QUESTIONS, STATUS, TERMINAL_STATUSES, answerMeta, flagText, statusMeta } from '../lib/status.js';
+import { QUESTIONS, STATUS, TERMINAL_STATUSES, currentReview, flagText, hardFlagsOf, statusMeta, verdictAnswer } from '../lib/status.js';
 
 /** Sentence under the verdict word when the check gave no reason of its own. Never celebrates. */
 const VERDICT_TEXT = {
@@ -35,9 +35,9 @@ function scaleBox(box, from, to) {
   return { x1: box.x1 * kx, y1: box.y1 * ky, x2: box.x2 * kx, y2: box.y2 * ky };
 }
 
-function answerSentence(q, answer, verdict) {
-  const m = answerMeta(answer);
-  if (q.key === 'claimSupported' && verdict?.resolutionComment) {
+function answerSentence(q, verdict) {
+  const m = verdictAnswer(verdict, q.key);
+  if (q.key === 'claimSupported' && verdict?.resolutionComment && !m.notAsked) {
     return (
       <>
         {m.text}. <span className="gl-quote">&ldquo;{verdict.resolutionComment}&rdquo;</span>
@@ -56,7 +56,8 @@ export function VerdictCard({ state, photos, onCloseVerified, closing, alreadyDo
   const meta = statusMeta(status);
   const vstate = toneState(meta.tone);
   const baseline = state?.baseline || null;
-  const review = state?.review || null;
+  // Only the review that decided the shown status: a later verdict for a new after photo supersedes it.
+  const review = currentReview(state);
   const beforeId = baseline?.before?.attachmentId || photos?.before?.id;
   const afterId = verdict?.after?.attachmentId || photos?.after?.id;
   const flags = Array.isArray(verdict?.flags) ? verdict.flags : [];
@@ -74,11 +75,17 @@ export function VerdictCard({ state, photos, onCloseVerified, closing, alreadyDo
 
   // Marks: the reported problem on the before photo; the verdict region on the after photo.
   const markKindForAfter = isPass ? 'pass' : isFail ? 'fail' : 'uncertain';
+  const hardFlags = hardFlagsOf(verdict);
+  // The reported box scaled onto the after photo stands in only where the after photo is (or may be)
+  // the same place and the verdict doesn't claim anything is still visible: never on a fail (a red
+  // "Still visible" at a spot the model never located), a hard photo-check fail or a different place.
+  const fallbackBox =
+    !isFail && !hardFlags.length && verdict?.samePlace !== 'no' ? scaleBox(baseline?.defectBox, beforeSpace, afterSpace) : null;
   const afterBox =
     (isFail && verdict?.remainingDefectBox) ||
     verdict?.afterRegionBox ||
     verdict?.remainingDefectBox ||
-    scaleBox(baseline?.defectBox, beforeSpace, afterSpace);
+    fallbackBox;
   const beforeMarks = baseline?.defectBox ? [{ box: baseline.defectBox, kind: 'reported', label: 'Reported' }] : [];
   const afterMarks = afterBox ? [{ box: afterBox, kind: markKindForAfter, label: TAG_TEXT[markKindForAfter] }] : [];
 
@@ -90,11 +97,11 @@ export function VerdictCard({ state, photos, onCloseVerified, closing, alreadyDo
       : null;
 
   // Punch list.
-  const hardFlags = flags.filter((f) => f?.hard);
-  const allUnchecked = verdict && QUESTIONS.every((q) => answerMeta(verdict[q.key]).tone === 'neutral');
-  const stoppedEarly = hardFlags.length > 0 && allUnchecked;
-  // Stored crops exist only when the model compared close-ups (verdicts carry the crop region then).
-  const cropsExpected = verdict?.analysis && typeof verdict.analysis === 'object' ? Boolean(verdict.analysis.afterCropRegion) : !stoppedEarly;
+  // Any hard flag decides the verdict before the visual check (combine() short-circuits on it).
+  const stoppedEarly = hardFlags.length > 0;
+  // Stored crops exist only when the model compared close-ups (verdicts carry the crop region then);
+  // a verdict without analysis (the job's own failure verdict) compared nothing.
+  const cropsExpected = Boolean(verdict?.analysis?.afterCropRegion);
   const photoChecksState = hardFlags.length ? 'fail' : flags.length ? 'uncertain' : 'pass';
   const rows = [];
   if (verdict) {
@@ -120,8 +127,8 @@ export function VerdictCard({ state, photos, onCloseVerified, closing, alreadyDo
     });
     if (!stoppedEarly) {
       QUESTIONS.forEach((q) => {
-        const m = answerMeta(verdict[q.key]);
-        rows.push({ key: q.key, state: toneState(m.tone), label: q.label, answer: answerSentence(q, verdict[q.key], verdict) });
+        const m = verdictAnswer(verdict, q.key);
+        rows.push({ key: q.key, state: toneState(m.tone), label: q.label, answer: answerSentence(q, verdict) });
       });
     }
   }
@@ -285,9 +292,13 @@ export function VerdictCard({ state, photos, onCloseVerified, closing, alreadyDo
             {showEvidence ? 'Hide evidence image' : 'Show evidence image'}
           </Button>
         ) : null}
-        <Button appearance="link" icon={<RefreshIcon />} onClick={() => onRerun(afterId)} loading={rerunning} disabled={!afterId}>
-          Verify fix again
-        </Button>
+        {/* A reviewer's decision on this after photo stands (the resolver refuses to re-run it): a new
+            after photo is the way forward, offered above. */}
+        {isOverride ? null : (
+          <Button appearance="link" icon={<RefreshIcon />} onClick={() => onRerun(afterId)} loading={rerunning} disabled={!afterId}>
+            Verify fix again
+          </Button>
+        )}
         {isPass ? (
           <Button appearance="link" icon={<CameraIcon />} onClick={onRecapture}>
             New after photo

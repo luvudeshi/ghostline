@@ -34,6 +34,8 @@ export const api = {
   submitReview: (issueKey, decision, note) => call('submitReview', { issueKey, decision, note }),
   getCalibration: (projectKey) => call('getCalibration', { projectKey }),
   getImage: (attachmentId, maxEdge) => call('getImage', { attachmentId, maxEdge }),
+  /** Sample work items in a project ("Load sample data"); indexOnly: only what Jira search sees yet. */
+  sampleStatus: (projectKey, { indexOnly = false } = {}) => call('sampleStatus', indexOnly ? { projectKey, indexOnly: true } : { projectKey }),
 };
 
 /* ---------- image cache: data URLs are large, keep a small LRU and dedupe in-flight requests ---------- */

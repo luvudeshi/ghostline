@@ -525,7 +525,7 @@ describe('audit resolver', () => {
     ]);
     m.jira.getState.mockResolvedValue({ status: 'uncertain', verdict: { verdict: 'uncertain' } });
     m.requestJira.mockImplementation(async (r) =>
-      jsonRes({ permissions: { BROWSE_PROJECTS: { havePermission: r.value.includes('projectKey=FAC') } } }),
+      jsonRes({ permissions: { BROWSE_PROJECTS: { havePermission: /projectKey=FAC|issueKey=FAC-/.test(r.value) } } }),
     );
     const res = await call('listReviewQueue', {});
     expect(res.map((r) => r.issueKey)).toEqual(['FAC-4']);

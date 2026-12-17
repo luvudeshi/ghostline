@@ -8,8 +8,8 @@ import { getJob } from '../store/kvs.js';
 import { findRecurrenceCandidates } from '../pipeline/recurrence.js';
 import { recurrenceMaxDistance } from '../settings.js';
 import { startAudit, normalizeDays } from '../jobs/audit.js';
-import { photosForIssue, queueVerify, jobInFlight, reviewerDecided, modelJudged, userHasPermissions } from '../resolvers/panel.js';
-import { canReview, redactInvisibleKeys } from '../security/access.js';
+import { photosForIssue, queueVerify, jobInFlight, reviewerDecided, assertMayVerify, userHasPermissions } from '../resolvers/panel.js';
+import { redactInvisibleKeys } from '../security/access.js';
 import { OVERRIDE_STATUSES } from '../jobs/status.js';
 import { assertProjectAccess, buildAuditReport, fetchReviewQueue } from '../resolvers/audit.js';
 import { publishAuditReport } from './publishReport.js';
@@ -184,12 +184,11 @@ async function verifyFix(payload, inv) {
   if (!(await userHasPermissions({ issueKey }, ['BROWSE_PROJECTS', 'EDIT_ISSUES']))) {
     throw new ActionError(`You do not have permission to verify ${issueKey} (Edit work items is required). Use get-fix-evidence to read the result.`);
   }
-  if (modelJudged(current, after.id) && !(await canReview({ issueKey }))) {
-    return {
-      ...compactState(issueKey, current),
-      pending: false,
-      message: 'Ghostline already checked this AFTER photo; this is the stored result. Only a reviewer can re-run it; otherwise capture a new AFTER photo.',
-    };
+  try {
+    // Re-judging an already judged photo, or a photo older than a reopen, needs a reviewer.
+    await assertMayVerify(issueKey, { state: current, after, newestAfterId: after.id });
+  } catch (err) {
+    return { ...compactState(issueKey, current), pending: false, message: String(err?.message ?? err) };
   }
   const since = Date.now();
   const alreadyRunning = current?.status === STATUS.VERIFYING && jobInFlight(job) && job.kind === 'verify';
@@ -398,12 +397,20 @@ const HANDLERS = {
   'explain-verdict': explainVerdict,
 };
 
+/** Issue-level actions whose results can reference other work items. */
+const REDACTED_ACTIONS = new Set(['verify-fix', 'get-fix-evidence', 'explain-verdict']);
+
 export const rovoActions = async (payload, context) => {
   const key = resolveActionKey(payload, context);
   if (!key) return { error: `Unknown Ghostline action. Supported: ${ACTION_KEYS.join(', ')}.` };
   try {
     const inv = {};
-    const result = await HANDLERS[key](payload ?? {}, inv);
+    let result = await HANDLERS[key](payload ?? {}, inv);
+    if (REDACTED_ACTIONS.has(key) && result && typeof result === 'object' && !result.error) {
+      // Security review: recurrence keys and keys in flag details (e.g. a reused photo's source) may name
+      // work items the caller cannot see; hide those before the summary and links are built.
+      result = await redactInvisibleKeys(result, { allow: result.issueKey ? [result.issueKey] : [] });
+    }
     return await decorate(key, result, payload ?? {}, inv);
   } catch (err) {
     console.error(`[ghostline] action ${key} failed:`, err);

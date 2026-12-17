@@ -416,6 +416,8 @@ function wallScene(S, c) {
   const peel = noise(c.seed ^ 13, 2.4);
   const peel2 = fbm(c.seed ^ 14, 7, 2);
   const wave = fbm(c.seed ^ 15, 160, 2);
+  S.fine = (x, y) => 0.22 * peel(x, y) + 0.45 * peel2(x, y);
+  S.wallBottom = skirtTop;
   S.each(0, 0, S.w, skirtTop, (x, y, i) => {
     S.set(i, mul(paint, 1 + 0.03 * big(x, y) + 0.012 * mid(x, y)));
     S.hgt[i] = 0.22 * peel(x, y) + 0.45 * peel2(x, y) + 9 * wave(x, y);
@@ -532,7 +534,7 @@ function wallScene(S, c) {
       S.hgt[i] = 2;
     });
     const px = side < 0 ? fx + 280 + rng.range(90, 150) : fx - rng.range(200, 250);
-    const py = cy - rng.range(120, 60);
+    const py = cy - rng.range(230, 170);
     const panel = [px, py, px + 108, py + 250];
     castShadow(S, L, (x, y) => sdBox(x, y, ...panel, 4), panel, 6, 6, 0.4);
     raisedBox(S, ...panel, { r: 4, h: 4, bevel: 2, alb: (x, y) => mul(rgb(180, 184, 188), 1 + 0.05 * brush(x, y)), gloss: 0.6, metal: 0.85 });
@@ -557,7 +559,7 @@ function wallScene(S, c) {
     const side = rng.sign();
     const head = fixture === 'door-head' ? cy + rng.range(10, 90) : cy - hh - 200;
     const arch = 72;
-    const openX0 = side < 0 ? cx - hw - 420 : cx + hw - 230;
+    const openX0 = side < 0 ? cx - hw - 270 : cx + hw - 370;
     const openX1 = openX0 + 640;
     const doorAlb = fixture === 'cupboard' ? null : mat.pick(['oak', 'blue', 'grey']);
     const grain = noise(c.matSeed ^ 31, [3, 120]);
@@ -588,7 +590,7 @@ function wallScene(S, c) {
     keepOut.push([openX0, head, openX1, S.h]);
     // door sign
     const signW = 230;
-    const sx = (openX0 + openX1) / 2 - signW / 2;
+    const sx = (Math.max(openX0 + arch, cx - hw + 20) + Math.min(openX1 - arch, cx + hw - 20)) / 2 - signW / 2;
     const sy = Math.max(head + arch + 60, cy - 40);
     const sign = [sx, sy, sx + signW, sy + 92];
     if (fixture === 'door-head' || fixture === 'cupboard' || rng() < 0.5) {
@@ -612,8 +614,8 @@ function wallScene(S, c) {
   }
 
   // --- the crack
-  const main = crackPath(dr, start[0], start[1], angle, length, crackStyle === 'joint' ? { wander: 0.08, jitter: 0.5 } : {});
-  const paths = [{ pts: main, w0: crackStyle === 'joint' ? 4 : 6.5, w1: 1.6 }];
+  const main = crackPath(dr, start[0], start[1], angle, length, crackStyle === 'joint' ? { wander: 0.12, jitter: 1.2 } : {});
+  const paths = [{ pts: main, w0: crackStyle === 'joint' ? 6 : 6.5, w1: crackStyle === 'joint' ? 2.4 : 1.6 }];
   for (const f of crackStyle === 'joint' ? [0.5] : [0.3, 0.55, 0.75]) {
     const p = main[Math.floor(main.length * f)];
     paths.push({ pts: crackPath(dr, p[0], p[1], angle + dr.sign() * dr.range(0.5, 1.0), dr.range(50, 130), { step: 3 }), w0: 2.6, w1: 0.8 });
@@ -698,16 +700,25 @@ function paintWallDefect(S, c, field, paths, paint, dr) {
     });
   }
   if (state === 'repaired' || state === 'repaired2') {
-    // filled, sanded and painted: a wide feathered band of fresh, slightly whiter paint, smooth
-    const pf = crackField(paths.map((p) => ({ ...p, w0: 1, w1: 1 })), 80);
+    // filled and sanded along the crack (smooth, no roller texture), then a rectangle of fresh,
+    // slightly whiter paint rolled over the area
+    const pf = crackField(paths.map((p) => ({ ...p, w0: 1, w1: 1 })), 90);
     const edge = noise(c.defectSeed ^ 7, 16);
-    const fresh = mix(paint, rgb(252, 252, 250), 0.16);
-    S.each(pf.x0, pf.y0, pf.x0 + pf.bw, pf.y0 + pf.bh, (x, y, i) => {
-      const d = pf.sd[(y - pf.y0) * pf.bw + (x - pf.x0)] - 44 - 12 * edge(x, y);
-      if (d > 6) return;
-      const a = 1 - smooth(-14, 6, d);
-      S.blend(i, fresh, a * 0.9);
-      S.hgt[i] *= 1 - 0.7 * a; // sanded smooth
+    const fresh = mix(paint, rgb(250, 251, 253), 0.14);
+    const x0 = pf.x0 + 30;
+    const y0 = pf.y0 + 30;
+    const x1 = pf.x0 + pf.bw - 30;
+    const y1 = Math.min(pf.y0 + pf.bh - 30, (S.wallBottom ?? S.h) - 2);
+    S.each(x0 - 20, y0 - 20, x1 + 20, y1 + 20, (x, y, i) => {
+      const d = pf.at(x, y) - 24 - 8 * edge(x, y);
+      if (d < 4) {
+        const a = 1 - smooth(-6, 4, d);
+        S.hgt[i] -= a * 0.85 * (S.fine ? S.fine(x, y) : 0);
+      }
+      const r = sdBox(x, y, x0, y0, x1, y1, 10) + 6 * edge(x * 0.5, y * 3);
+      const a = (1 - smooth(-8, 3, r)) * (y < (S.wallBottom ?? S.h) ? 1 : 0);
+      if (a <= 0) return;
+      S.blend(i, fresh, a * 0.85);
       S.gloss[i] = S.gloss[i] * (1 - a) + 0.1 * a; // fresh eggshell sheen
     });
   }
@@ -739,14 +750,14 @@ function ceilingScene(S, c) {
   const dr = rngFrom(c.defectSeed);
   // fixtures: light panel and an air diffuser in cells around the view centre
   const [ci, cj] = cellOf(cx, cy);
-  const lightCell = [ci + rng.pick([-1, 0, 1]), cj + rng.pick([-1, 0])];
-  let ventCell = [lightCell[0] + rng.pick([-2, 2]), lightCell[1] + rng.pick([0, 1])];
-  // stain cell: next to the light (or at the view centre), never on a fixture
-  const nearLight = look.near === 'light';
-  let stainCell = nearLight ? [lightCell[0] + dr.pick([-1, 1]), lightCell[1] + dr.pick([0, 1])] : [ci + dr.pick([-1, 0, 1]), cj + dr.pick([0, 1])];
   const same = (a, b) => a[0] === b[0] && a[1] === b[1];
-  if (same(stainCell, lightCell)) stainCell = [stainCell[0] + 1, stainCell[1] + 1];
-  if (same(ventCell, stainCell)) ventCell = [ventCell[0], ventCell[1] - 1];
+  // stain cell near the view centre; the light right next to it when the ticket says so
+  const stainCell = cellOf(cx + dr.range(-130, 130), cy + dr.range(-40, 120));
+  const nearLight = look.near === 'light';
+  const lightCell = nearLight ? [stainCell[0] + rng.sign(), stainCell[1] + rng.pick([0, -1])] : [stainCell[0] + rng.pick([-2, 2]), stainCell[1] - 1];
+  let ventCell = [lightCell[0] + (lightCell[0] > stainCell[0] ? 1 : -1) * rng.pick([1, 2]), lightCell[1] + rng.pick([1, 2])];
+  if (look.near === 'vent') ventCell = [stainCell[0] + rng.sign(), stainCell[1] - 1];
+  if (same(ventCell, stainCell) || same(ventCell, lightCell)) ventCell = [ventCell[0] + 3, ventCell[1]];
   const big2 = look.large === true;
   if (c.state === 'repaired' || c.state === 'repaired2') {
     freshTiles.add(stainCell.join());
@@ -851,8 +862,18 @@ function ceilingScene(S, c) {
       if (d < 0.5) S.hgt[i] -= 1.5 * (0.5 - d); // slight sag where it soaked
     });
   }
-  const label = assetPlate(S, L, Math.min(sx1 + 40, cx + hw - 260), clamp(sy0 + s * 0.15, cy - hh + 60, cy + hh - 120), c.tag, { capH: 30, style: 'label' });
-  void label;
+  // asset label stuck on a plain tile next to the stain
+  const lw = textWidth(c.tag, 30) + 30;
+  const lh = 30 * 1.84 + 30 * 0.62;
+  const spots = [[1, 0], [-1, 0], [0, 1], [1, 1], [-1, 1], [0, -1], [1, -1], [-1, -1]]
+    .map(([a, b]) => [stainCell[0] + a, stainCell[1] + b])
+    .filter((cell) => !same(cell, lightCell) && !same(cell, ventCell))
+    .map((cell) => {
+      const [x0, y0] = cellBox(...cell);
+      return [x0 + (s - lw) / 2, y0 + s * 0.3];
+    });
+  const spot = spots.find(([x, y]) => x > cx - hw + 20 && x + lw < cx + hw - 20 && y > cy - hh + 20 && y + lh < cy + hh - 20) || spots[0];
+  assetPlate(S, L, spot[0], spot[1], c.tag, { capH: 30, style: 'label' });
 
   return {
     view: {
@@ -1016,9 +1037,10 @@ function tileScene(S, c) {
           S.hgt[i] = -0.8;
           S.gloss[i] = 0;
         } else {
-          const ridge = Math.sin((x * 0.7 + y * 0.7) * 0.42);
-          S.set(i, mul(rgb(128, 126, 120), 1 + 0.12 * ridge + 0.06 * jag(x * 4, y * 4)));
-          S.hgt[i] = -7 + 1.4 * ridge;
+          const ridge = Math.sin((x * 0.7 + y * 0.7) * 0.22 + 2 * jag(x * 0.5, y * 0.5));
+          const depthShade = smooth(0, 0.25, m); // darker right under the broken edge
+          S.set(i, mul(rgb(112, 108, 100), (0.55 + 0.45 * depthShade) * (1 + 0.1 * ridge + 0.08 * jag(x * 4, y * 4))));
+          S.hgt[i] = -7 + 1.2 * ridge;
           S.gloss[i] = 0;
           S.metal[i] = 0;
         }
@@ -1077,7 +1099,7 @@ function tileScene(S, c) {
   return {
     view: {
       cx: clamp((x0 + sz / 2 + cx) / 2, cx - 120, cx + 120),
-      cy: clamp((y0 + sz / 2 + cy) / 2 + 30, cy - 90, cy + 90),
+      cy: clamp(y0 + sz / 2 + 40, cy - 90, cy + 140),
       span: 1080 + rng.range(-30, 60),
       tv: rng.range(0.2, 0.3),
       th: rng.range(-0.05, 0.05),
@@ -1376,15 +1398,15 @@ function pipeScene(S, c) {
       const d = Math.hypot(x - pcx, (y - pcy) * 2.4) / rr;
       if (d > 1) return;
       const a = smooth(1, 0.93, d);
-      S.tint(i, [0.42, 0.44, 0.46], a);
-      if (d > 0.93 && d < 1) S.tint(i, [0.7, 0.7, 0.7], 0.5);
+      S.tint(i, [0.5, 0.5, 0.52], a);
+      if (d > 0.9 && d < 1) S.tint(i, [0.8, 0.8, 0.8], 0.6);
       // ripple rings under the drip
       const rr2 = Math.hypot(x - leakX, (y - pcy) * 2.4);
       if (a > 0.5 && Math.abs(Math.sin(rr2 * 0.22)) < 0.12 && rr2 < 90) S.emit[i] += 0.08;
-      S.gloss[i] = 0.25 + 0.75 * a;
+      S.gloss[i] = 0.25 + 0.35 * a;
       S.hgt[i] = S.hgt[i] * (1 - a);
     });
-    const env = (x, y) => 0.1 + 1.6 * Math.exp(-(((x - leakX - 60) / 260) ** 2) - ((y - pcy + 10) / 22) ** 2);
+    const env = (x, y) => 0.05 + 0.5 * Math.exp(-(((x - leakX - 60) / 200) ** 2) - ((y - pcy + 6) / 12) ** 2);
     S.env = env;
   }
 
@@ -1847,7 +1869,7 @@ export function planPhotos(cases, variants = {}) {
           render: {
             ...before,
             state: 'repaired',
-            shot: { ...jitter, dx: r.sign() * r.range(260, 320), dy: r.sign() * r.range(150, 200), zoom: 1.7, rot: r.pick([-24, 21, 27]), gain: 0.3, motion: [r.range(14, 22), r.range(-8, 8)], blur: 2 },
+            shot: { ...jitter, dx: r.sign() * r.range(260, 320), dy: r.sign() * r.range(150, 200), zoom: 1.7, rot: r.pick([-24, 21, 27]), gain: 0.4, motion: [r.range(14, 22), r.range(-8, 8)], blur: 2 },
           },
         };
         break;
