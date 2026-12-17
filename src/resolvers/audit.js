@@ -24,6 +24,7 @@ import {
   recurrenceKeys,
 } from '../jobs/audit.js';
 import { safe, UserError, userHasPermissions, loadImageDataUrl } from './panel.js';
+import { SAMPLE_RESOLVERS } from './sampleData.js';
 
 export const REVIEW_QUEUE_LIMIT = 50;
 export const REVIEW_LABEL = 'ghostline-review';
@@ -340,6 +341,8 @@ resolver.define('listReviewQueue', safe('listReviewQueue', handleListReviewQueue
 resolver.define('submitReview', safe('submitReview', handleSubmitReview));
 resolver.define('getCalibration', safe('getCalibration', handleGetCalibration));
 resolver.define('getImage', safe('getImage', handleGetImage));
+// One-click sample data installer (src/resolvers/sampleData.js).
+for (const [name, fn] of Object.entries(SAMPLE_RESOLVERS)) resolver.define(name, fn);
 
 export const auditResolver = resolver.getDefinitions();
 
