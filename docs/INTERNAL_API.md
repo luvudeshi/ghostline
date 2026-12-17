@@ -134,7 +134,10 @@ Backward-compatible additions (implemented):
 - `analyzeBaseline` / `verifyFix` accept precomputed `beforeRef`/`beforeImage`/`afterRef`/`afterImage` so jobs don't download twice; `analyzeBaseline` takes `model` (jobs pass `resolveModel(mode)` from claude.js, which honours `GHOSTLINE_MODEL_LIVE`/`GHOSTLINE_MODEL_AUDIT`).
 - `verifyFix` accepts `alignmentScore` and `captureSource` (forwarded to forensics).
 - `combine()` takes optional `claimApplicable = true`; verifyFix passes `false` when there is no resolution comment, so rule 5 needs only the two photo answers.
-- `claimPrompt` takes optional `images[]` (the two crops).
+- `claimPrompt` takes optional `images[]` (the two crops). `observation: null` with images = the crop comparison runs concurrently; the model reads the crops itself.
+- Live speed: the same-place step sends both photos downsized to `PAIR_EDGE` (1024; its boxes are mapped back to the analysed size), and the claim check runs **concurrently** with the crop comparison (both get the same crops; the verdict combines only after both settle). Reasoning effort per step lives in one table, `EFFORT = { baseline:'high', pair:'medium', compare:'high', claim:'medium' }`.
+- `verifyFix` accepts `onProgress(stage, partial)`: `stage` ∈ `VERIFY_STAGES` = `'forensics'|'baseline'|'same-place'|'fixed'|'claim'|'deciding'`; `partial` = answers known so far `{ forensics:{flags,hard,codes}, samePlace, samePlaceConfidence, samePlaceReason, defectResolved, resolvedConfidence, observation, claimSupported ('skipped' without a resolution comment), claimReason }` (reason snippets ≤160 chars). Fire-and-forget, errors swallowed.
+- `verifyFix` accepts `onCrops({ before, after })` (each `{ buffer, width, height, region }`, region in analysed-image pixels), called once when the two compared crops exist.
 - `Verdict.analysis` (extra): per-question confidences and reasoning, `claims[]`, `beforeBox` (before-image pixels, use it for the evidence card), `beforeCropRegion`, `afterCropRegion`, `models`, `threshold`. `Baseline` gains `defectVisible` and `analysisError`.
 
 ## src/pipeline/recurrence.js
@@ -146,8 +149,17 @@ findRecurrenceCandidates({ projectKey, beforeHash, excludeIssueKey }) -> Promise
 ```js
 indexPhoto({ projectKey, issueKey, attachmentId, role: 'before'|'after', dhash, status }) -> Promise<void>  // key: hash:<project>:<issue>:<attId>
 listPhotoIndex(projectKey) -> Promise<{issueKey, attachmentId, role, dhash, status}[]>
-setJob(issueKey, { kind, state: 'queued'|'running'|'done'|'error', error?, at }) / getJob(issueKey)
+setJob(issueKey, { kind, state: 'queued'|'running'|'done'|'error', error?, at, stage?, partial?, startedAt? }) / getJob(issueKey)
 ```
+- Live verify jobs write `stage` + `partial` (see `verifyFix` `onProgress`) as each step finishes, and `startedAt`; writes are chained so the final `done`/`error` is always last.
+
+## src/store/crops.js (@forge/kvs) — "what the AI saw"
+```js
+saveCrops(issueKey, afterAttachmentId, { before, after }) -> stored value   // key: crops:<issueKey>:<afterAttachmentId>
+getCrops(issueKey, afterAttachmentId) -> { before:{b64,width,height,region}, after:{...}, createdAt } | null
+encodeCrops(crops, { maxEdge=384, quality=70, maxBytes=MAX_CROPS_BYTES })  // JPEG thumbnails, downsized until the JSON value < 232 KiB (KVS cap 240 KiB)
+```
+The live verify job stores the crops while the model calls run (before the verdict lands); audit runs store none.
 
 ## src/store/sql.js (@forge/sql)
 ```js
@@ -185,11 +197,13 @@ Panel (`panelResolver`):
 |---|---|---|
 | `getState` | – | `{ issueKey, state, photos:{before, after}, job, hasApiKey, issueStatusCategory }` |
 | `getImage` | `{ attachmentId, maxEdge? = 1024 }` | `{ dataUrl, width, height }` |
+| `getCrops` | `{ afterAttachmentId? }` (default: the verdict's after photo) | `{ crops: null \| { afterAttachmentId, before:{dataUrl,width,height}, after:{dataUrl,width,height}, remainingDefectBox: {x1,y1,x2,y2} in 0..1 of the after crop \| null, createdAt } }` |
 | `requestBaseline` | – | `{ queued: true }` |
 | `uploadAfterPhoto` | `{ base64, mimeType, alignmentScore, source?: 'camera'\|'file' }` | `{ attachmentId, queued: true }` |
 | `requestVerify` | `{ afterAttachmentId? }` | `{ queued: true }` |
 | `closeAsVerified` | – | `{ ok, error? }` |
 
+`getState.job` carries the live verify progress (`stage`, `partial`, `startedAt`) while `state.status === 'verifying'`.
 `uploadAfterPhoto` stores the photo as `ghostline-after-<ts>.jpg`, writes `state.capture`, and enqueues verify.
 The panel writes a minimal EXIF block into captures (DateTimeOriginal in UTC with `OffsetTimeOriginal +00:00`; picked files keep their own date/GPS), so panel uploads are not flagged `NO_EXIF`.
 
