@@ -114,3 +114,23 @@ describe('ui-panel formatting', () => {
     expect(timeAgo('garbage', now)).toBe('');
   });
 });
+
+describe('ui-panel screenFor with failed jobs', () => {
+  const baseline = { defectLabel: 'leak' };
+  it('does not spin forever when the verify job errored', () => {
+    expect(screenFor({ state: { status: 'verifying', baseline }, job: { kind: 'verify', state: 'error' } })).toBe(
+      'baselined',
+    );
+    expect(
+      screenFor({
+        state: { status: 'verifying', baseline, verdict: { verdict: 'fail' } },
+        job: { kind: 'verify', state: 'error' },
+      }),
+    ).toBe('verdict');
+  });
+  it('falls back to needs-baseline when the baseline job errored', () => {
+    expect(screenFor({ state: { status: 'none' }, photos: { before: { id: '1' } }, job: { kind: 'baseline', state: 'error' } })).toBe(
+      'needs-baseline',
+    );
+  });
+});

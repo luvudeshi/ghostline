@@ -89,6 +89,8 @@ export function answerMeta(answer) {
 /**
  * Decide which screen the panel should show for a getState response.
  * @param {{state?:object|null, photos?:{before?:object|null, after?:object|null}, job?:object|null}} data
+ * A verify job that errored while the status still says `verifying` falls back to the previous screen
+ * (verdict or baselined) so the panel never spins forever; App shows the job error as a banner.
  * @returns {'empty'|'baselining'|'needs-baseline'|'baselined'|'verifying'|'verdict'}
  */
 export function screenFor(data) {
@@ -96,9 +98,11 @@ export function screenFor(data) {
   const status = state?.status || STATUS.NONE;
   const job = data?.job || null;
   const jobActive = job && (job.state === 'queued' || job.state === 'running');
-  if (status === STATUS.VERIFYING || (jobActive && job.kind === 'verify')) return 'verifying';
+  const verifyFailed = job?.state === 'error' && job.kind === 'verify';
+  if ((status === STATUS.VERIFYING && !verifyFailed) || (jobActive && job.kind === 'verify')) return 'verifying';
   if (TERMINAL_STATUSES.includes(status) && state?.verdict) return 'verdict';
   if (TERMINAL_STATUSES.includes(status) && state?.review) return 'verdict';
+  if (verifyFailed && state?.verdict?.verdict) return 'verdict';
   if (state?.baseline) return 'baselined';
   if (jobActive && job.kind === 'baseline') return 'baselining';
   if (data?.photos?.before) return 'needs-baseline';

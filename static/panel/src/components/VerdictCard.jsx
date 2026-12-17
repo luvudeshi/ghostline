@@ -13,7 +13,16 @@ import {
   ShieldIcon,
   WarningIcon,
 } from './Icons.jsx';
-import { QUESTIONS, STATUS, answerMeta, flagText, formatConfidence, statusMeta, timeAgo } from '../lib/status.js';
+import {
+  QUESTIONS,
+  STATUS,
+  TERMINAL_STATUSES,
+  answerMeta,
+  flagText,
+  formatConfidence,
+  statusMeta,
+  timeAgo,
+} from '../lib/status.js';
 
 const HERO_ICON = {
   success: <CheckIcon width={20} height={20} />,
@@ -52,9 +61,10 @@ function AnswerChip({ label, answer }) {
 /** Screen 5: the verdict. */
 export function VerdictCard({ state, photos, onCloseVerified, closing, onRecapture, onRerun, rerunning }) {
   const [showEvidence, setShowEvidence] = useState(false);
-  const status = state?.status;
-  const meta = statusMeta(status);
   const verdict = state?.verdict || null;
+  // If a re-run failed the stored status may still read `verifying`; show the last real verdict instead.
+  const status = TERMINAL_STATUSES.includes(state?.status) ? state.status : verdict?.verdict || state?.status;
+  const meta = statusMeta(status);
   const baseline = state?.baseline || null;
   const review = state?.review || null;
   const beforeId = baseline?.before?.attachmentId || photos?.before?.id;
