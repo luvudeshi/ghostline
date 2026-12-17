@@ -34,6 +34,8 @@ describe('ui-audit report helpers', () => {
     expect(normalizeFlags(['after_reused_from_other_issue'])[0].hard).toBe(true);
     expect(normalizeFlags('[{"code":"gps_mismatch"}]')).toEqual([{ code: 'gps_mismatch', hard: false, detail: '' }]);
     expect(normalizeFlags(null)).toEqual([]);
+    // the server may store string codes as hard:false; contracts decide hardness by code
+    expect(normalizeFlags([{ code: 'after_identical_to_before', hard: false }])[0].hard).toBe(true);
   });
 
   it('normalizes items (assignee objects, JSON reasons, recurrenceOf variants)', () => {
@@ -54,7 +56,7 @@ describe('ui-audit report helpers', () => {
       raw({ issueKey: 'A-1', verdict: 'fail' }),
       raw({ issueKey: 'A-2', verdict: 'pass' }),
       raw({ issueKey: 'A-3', verdict: 'uncertain' }),
-      raw({ issueKey: 'A-4', verdict: 'override_fail' }),
+      raw({ issueKey: 'A-4', verdict: 'override_fail', flags: [{ code: 'after_reused_from_other_issue', hard: false, detail: 'FAC-1' }] }),
       raw({ issueKey: 'A-5', verdict: 'skipped' }),
     ].map(normalizeItem);
     const h = computeHeadline({ run: { reusedPhotos: 1, recurrences: 0 }, items, summary: { recurrences: [{ issueKey: 'A-1', of: 'A-0' }] } });
@@ -70,8 +72,10 @@ describe('ui-audit report helpers', () => {
     expect(h.audited).toBe(10);
     expect(h.stillBroken).toBe(30);
     expect(h.upTo).toBe(40);
-    const h2 = computeHeadline({ run: null, items: [], summary: { stillBrokenRate: 0.25 } });
+    expect(h.reusedPhotos).toBe(0);
+    const h2 = computeHeadline({ run: null, items: [], summary: { stillBrokenRate: 0.25, reusedPhotos: 3 } });
     expect(h2.stillBroken).toBe(25);
+    expect(h2.reusedPhotos).toBe(3);
   });
 
   it('reports run progress', () => {
@@ -107,6 +111,7 @@ describe('ui-audit report helpers', () => {
     expect(filterItems(items, { verdict: 'fail' })).toHaveLength(2);
     expect(filterItems(items, { verdict: 'flagged' }).map((i) => i.issueKey)).toEqual(['A-3']);
     expect(filterItems(items, { verdict: 'recurring' }).map((i) => i.issueKey)).toEqual(['A-4']);
+    expect(filterItems(items, { verdict: 'reused' })).toHaveLength(0);
     expect(filterItems(items, { query: 'pump' }).map((i) => i.issueKey)).toEqual(['A-2']);
     expect(filterItems(items, { assignee: 'Nobody' })).toHaveLength(0);
   });

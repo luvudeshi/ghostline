@@ -28,6 +28,7 @@ const FILTERS = [
   { id: 'uncertain', label: VERDICT_META.uncertain.label },
   { id: 'pass', label: VERDICT_META.pass.label },
   { id: 'flagged', label: 'Forensic flags' },
+  { id: 'reused', label: 'Reused photo' },
   { id: 'recurring', label: 'Came back' },
   { id: 'skipped', label: VERDICT_META.skipped.label },
 ];
@@ -321,7 +322,7 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview }) {
         <Stat label="Verified fixed" value={counts.pass} tone="success" onClick={() => setFilter('pass')} />
         <Stat label="Still broken" value={counts.fail} tone="danger" onClick={() => setFilter('fail')} />
         <Stat label="Needs review" value={counts.uncertain} tone="warning" onClick={() => setFilter('uncertain')} />
-        <Stat label="Reused photos" value={headline.reusedPhotos} tone="discovery" hint="same image as proof twice" onClick={() => setFilter('flagged')} />
+        <Stat label="Reused photos" value={headline.reusedPhotos} tone="discovery" hint="recycled as proof of fix" onClick={() => setFilter('reused')} />
         <Stat label="Came back" value={headline.recurrences} tone="discovery" hint="recurrences" onClick={() => setFilter('recurring')} />
       </section>
 

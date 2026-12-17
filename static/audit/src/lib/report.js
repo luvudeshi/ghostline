@@ -81,7 +81,8 @@ export function normalizeFlags(flags) {
       if (!f) return null;
       if (typeof f === 'string') return { code: f, hard: HARD_CODES.has(f), detail: '' };
       const code = f.code || '';
-      return { code, hard: typeof f.hard === 'boolean' ? f.hard : HARD_CODES.has(code), detail: f.detail || '' };
+      // contracts decide hardness by code; a stored `hard: true` is also honoured
+      return { code, hard: f.hard === true || HARD_CODES.has(code), detail: f.detail || '' };
     })
     .filter((f) => f && f.code);
 }
@@ -193,10 +194,9 @@ export function computeHeadline({ run, items = [], summary = {} }) {
   if (stillBroken === null && summary?.stillBrokenRate != null) stillBroken = rateToPercent(summary.stillBrokenRate);
   const upTo = audited > 0 ? ((counts.fail + counts.uncertain) / audited) * 100 : stillBroken;
 
-  const reusedFromClusters = (summary?.reusedClusters || []).reduce((n, c) => n + (Array.isArray(c) ? c.length : 0), 0);
-  const reusedFromFlags = items.filter((it) =>
-    it.flags.some((f) => f.code === FLAGS.AFTER_REUSED_FROM_OTHER_ISSUE.code || f.code === FLAGS.AFTER_IDENTICAL_TO_BEFORE.code),
-  ).length;
+  const reusedFromFlags = items.filter(isReusedPhoto).length;
+  const reusedPhotos =
+    summary?.reusedPhotos != null && !fromItems ? Number(summary.reusedPhotos) : Math.max(reusedFromFlags, fromItems ? 0 : Number(run?.reusedPhotos) || 0);
   const recurrences = Math.max(
     Number(run?.recurrences) || 0,
     (summary?.recurrences || []).length,
@@ -208,9 +208,14 @@ export function computeHeadline({ run, items = [], summary = {} }) {
     audited,
     stillBroken,
     upTo,
-    reusedPhotos: Math.max(Number(run?.reusedPhotos) || 0, reusedFromClusters, reusedFromFlags),
+    reusedPhotos,
     recurrences,
   };
+}
+
+/** The after photo was recycled: reused from another work item, or identical to the before photo. */
+export function isReusedPhoto(it) {
+  return it.flags.some((f) => f.code === FLAGS.AFTER_REUSED_FROM_OTHER_ISSUE.code || f.code === FLAGS.AFTER_IDENTICAL_TO_BEFORE.code);
 }
 
 /** Run progress 0-100 (processed / eligible, falling back to total). */
@@ -269,6 +274,8 @@ export function filterItems(items, { verdict = 'all', query = '', assignee = nul
   return items.filter((it) => {
     if (verdict === 'flagged') {
       if (!it.flags.length) return false;
+    } else if (verdict === 'reused') {
+      if (!isReusedPhoto(it)) return false;
     } else if (verdict === 'recurring') {
       if (!it.recurrenceOf.length) return false;
     } else if (verdict !== 'all' && it.verdict !== verdict) return false;
