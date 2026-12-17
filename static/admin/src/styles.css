@@ -1168,3 +1168,25 @@ code {
   gap: 8px;
 }
 
+
+/* ---------- admin fixes: auto model card, calibration search, picker note ---------- */
+.model-card--auto {
+  border-style: dashed;
+}
+.model-card--auto.is-on {
+  border-style: solid;
+}
+.subhead__tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.search--sm {
+  height: 28px;
+  min-width: 160px;
+  font-size: 13px;
+}
+.picker__note {
+  margin: 8px 0 0;
+}

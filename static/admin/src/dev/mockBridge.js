@@ -19,7 +19,7 @@ const DEFAULTS = {
   version: 1,
   enforcement: { allProjects: true, projects: [], uncertainPolicy: 'block', exemptLabel: 'ghostline-exempt' },
   thresholds: { passMinConfidence: 70, dhashIdentical: 4, dhashReused: 8, dhashRecurrence: 18, gpsMaxMeters: 75 },
-  models: { live: 'claude-opus-5-5', audit: 'claude-sonnet-5-5' },
+  models: { live: null, audit: null }, // null = Forge variable / Ghostline default
   calibrationResets: {},
   updatedAt: null,
   updatedBy: null,
@@ -43,6 +43,8 @@ const PROJECTS = [
   { key: 'BLD', name: 'Building Works' },
   { key: 'MFG', name: 'Line 3 Manufacturing' },
   { key: 'HR', name: 'People Ops' },
+  // ?many=1: a large site (more projects than the calibration table loads at once).
+  ...(params.get('many') ? Array.from({ length: 45 }, (_, i) => ({ key: `SITE${i + 1}`, name: `Regional site ${i + 1}` })) : []),
 ];
 const CAL = {
   FAC: { total: 14, agreementRate: 0.714, raw: 74 },
@@ -50,13 +52,17 @@ const CAL = {
   BLD: { total: 2, agreementRate: 0.5, raw: 70 },
 };
 
+const CONTRACT_MODELS = { live: 'claude-opus-5-5', audit: 'claude-sonnet-5-5', fallback: 'claude-sonnet-5-5' };
+// ?env=1 simulates GHOSTLINE_MODEL_AUDIT being set as a Forge variable.
+const ENV_MODELS = { live: null, audit: params.get('env') ? 'claude-haiku-5-5' : null };
+
 function effectiveModels() {
-  const saved = Boolean(settings.updatedAt);
-  return {
-    live: { model: saved ? settings.models.live : 'claude-opus-5-5', source: saved ? 'settings' : 'default' },
-    audit: { model: saved ? settings.models.audit : 'claude-sonnet-5-5', source: saved ? 'settings' : 'default' },
-    fallback: 'claude-sonnet-5-5',
+  const pick = (mode) => {
+    if (settings.models[mode]) return { model: settings.models[mode], source: 'settings' };
+    if (ENV_MODELS[mode]) return { model: ENV_MODELS[mode], source: 'forge-variable' };
+    return { model: CONTRACT_MODELS[mode], source: 'default' };
   };
+  return { live: pick('live'), audit: pick('audit'), fallback: CONTRACT_MODELS.fallback };
 }
 
 function calibrationFor(key) {
@@ -94,11 +100,19 @@ const handlers = {
     defaults: DEFAULTS,
     limits: LIMITS,
     modelOptions: MODEL_OPTIONS,
-    envModels: { live: null, audit: null },
+    contractModels: CONTRACT_MODELS,
+    envModels: ENV_MODELS,
     effectiveModels: effectiveModels(),
     apiKeyConfigured: scenario !== 'nokey',
   }),
-  saveSettings: ({ settings: patch }) => {
+  saveSettings: ({ settings: patch, expectedUpdatedAt }) => {
+    // ?conflict=1: pretend another admin saved after this page loaded.
+    if (params.get('conflict') || (expectedUpdatedAt !== undefined && (expectedUpdatedAt ?? null) !== (settings.updatedAt ?? null))) {
+      return {
+        error: 'Another admin saved Ghostline settings after you opened this page. Reload to see their changes, then apply yours again.',
+        code: 'conflict',
+      };
+    }
     const next = { ...clone(settings), ...clone(patch), calibrationResets: settings.calibrationResets };
     next.thresholds = Object.fromEntries(Object.entries(next.thresholds).map(([k, v]) => [k, Number(v)]));
     const errors = validate(next);
@@ -142,13 +156,14 @@ const handlers = {
     const prevD = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1));
     const prev = `${prevD.getUTCFullYear()}-${String(prevD.getUTCMonth() + 1).padStart(2, '0')}`;
     if (scenario === 'fresh') {
-      const empty = (mo) => ({ month: mo, verifications: 0, calls: 0, avgLatencyMs: null, inputTokens: 0, outputTokens: 0, estimatedCostUsd: 0, costPerVerificationUsd: null, byModel: [], updatedAt: null });
+      const empty = (mo) => ({ month: mo, verifications: 0, auditItems: 0, calls: 0, avgLatencyMs: null, inputTokens: 0, outputTokens: 0, estimatedCostUsd: 0, costPerVerificationUsd: null, byModel: [], updatedAt: null });
       return { current: empty(month), previous: empty(prev) };
     }
     return {
       current: {
         month,
         verifications: 128,
+        auditItems: 42,
         calls: 471,
         avgLatencyMs: 23800,
         inputTokens: 2_910_000,

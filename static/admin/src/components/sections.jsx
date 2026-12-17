@@ -125,7 +125,7 @@ export function StatusSection({ data, toast }) {
 /* 2. Enforcement                                                                                 */
 /* ============================================================================================= */
 
-export function EnforcementSection({ draft, setDraft, data, projects, projectsError, errors }) {
+export function EnforcementSection({ draft, setDraft, data, projects, projectsError, errors, aside = null }) {
   const e = draft.enforcement;
   const [q, setQ] = useState('');
   const set = (patch) => setDraft((d) => ({ ...d, enforcement: { ...d.enforcement, ...patch } }));
@@ -143,6 +143,7 @@ export function EnforcementSection({ draft, setDraft, data, projects, projectsEr
       id="enforcement"
       title="Enforcement"
       description="Where the “Ghostline proof-of-fix” workflow validator blocks a transition until the repair photo is verified."
+      aside={aside}
     >
       <Field label="Projects that require proof-of-fix" error={errors.projects}>
         <div className="seg" role="radiogroup" aria-label="Enforced projects">
@@ -191,6 +192,10 @@ export function EnforcementSection({ draft, setDraft, data, projects, projectsEr
               {!filtered.length && !unknown.length && <li className="muted small picker__empty">No projects match “{q}”.</li>}
             </ul>
           )}
+          <p className="muted small picker__note">
+            Projects that are not enforced are still verified (and use Claude) whenever an AFTER photo is captured: technicians still see the verdict, but the
+            transition is never blocked. Enforcement scope does not reduce Claude spend.
+          </p>
         </div>
       )}
 
@@ -261,7 +266,10 @@ function NumberField({ id, label, hint, value, onChange, limits, unit, error }) 
   );
 }
 
-export function ThresholdsSection({ draft, setDraft, data, projects, savedPassMin, errors, toast }) {
+/** The calibration table loads at most this many projects at once (resolver MAX_CALIBRATION_PROJECTS). */
+export const CALIBRATION_PAGE = 30;
+
+export function ThresholdsSection({ draft, setDraft, data, projects, savedPassMin, errors, toast, aside = null }) {
   const t = draft.thresholds;
   const limits = data.limits;
   const set = (k, v) => setDraft((d) => ({ ...d, thresholds: { ...d.thresholds, [k]: v } }));
@@ -270,11 +278,23 @@ export function ThresholdsSection({ draft, setDraft, data, projects, savedPassMi
   const [calError, setCalError] = useState(null);
   const [busyKey, setBusyKey] = useState(null);
   const [confirmKey, setConfirmKey] = useState(null);
+  const [calQ, setCalQ] = useState('');
 
-  const candidateKeys = useMemo(() => {
-    const keys = draft.enforcement.allProjects ? (projects || []).map((p) => p.key) : draft.enforcement.projects;
-    return keys.slice(0, 30);
-  }, [draft.enforcement.allProjects, draft.enforcement.projects, projects]);
+  // Every enforced project, narrowed by the search box; the table shows CALIBRATION_PAGE at a time.
+  const allCandidateKeys = useMemo(
+    () => (draft.enforcement.allProjects ? (projects || []).map((p) => p.key) : draft.enforcement.projects),
+    [draft.enforcement.allProjects, draft.enforcement.projects, projects],
+  );
+  const matchingKeys = useMemo(() => {
+    const needle = calQ.trim().toLowerCase();
+    if (!needle) return allCandidateKeys;
+    return allCandidateKeys.filter((k) => {
+      const nm = projects?.find((p) => p.key === k)?.name || '';
+      return k.toLowerCase().includes(needle) || nm.toLowerCase().includes(needle);
+    });
+  }, [allCandidateKeys, calQ, projects]);
+  const candidateKeys = useMemo(() => matchingKeys.slice(0, CALIBRATION_PAGE), [matchingKeys]);
+  const truncated = matchingKeys.length > candidateKeys.length;
 
   const load = async () => {
     setCalError(null);
@@ -309,6 +329,7 @@ export function ThresholdsSection({ draft, setDraft, data, projects, savedPassMi
       id="thresholds"
       title="Thresholds"
       description="How sure Claude must be before Ghostline passes a fix on its own. Anything less confident goes to a human."
+      aside={aside}
     >
       <Field label="Minimum confidence to PASS" htmlFor="passMin" error={errors.passMinConfidence}>
         <div className="slider-row">
@@ -336,10 +357,31 @@ export function ThresholdsSection({ draft, setDraft, data, projects, savedPassMi
 
       <div className="subhead">
         <h3>Calibrated thresholds by project</h3>
-        <button type="button" className="btn btn--sm" onClick={load} disabled={!candidateKeys.length}>
-          {cals ? 'Refresh' : 'Load calibration'}
-        </button>
+        <span className="subhead__tools">
+          {allCandidateKeys.length > CALIBRATION_PAGE && (
+            <input
+              className="search search--sm"
+              type="search"
+              placeholder="Find a project"
+              value={calQ}
+              onChange={(ev) => setCalQ(ev.target.value)}
+              onKeyDown={(ev) => {
+                if (ev.key === 'Enter') load();
+              }}
+              aria-label="Find a project to show its calibration"
+            />
+          )}
+          <button type="button" className="btn btn--sm" onClick={load} disabled={!candidateKeys.length}>
+            {cals ? 'Refresh' : 'Load calibration'}
+          </button>
+        </span>
       </div>
+      {truncated && (
+        <p className="muted small">
+          Showing {candidateKeys.length} of {matchingKeys.length} {calQ.trim() ? 'matching' : 'enforced'} projects. Search by key or name to see the others.
+        </p>
+      )}
+      {calQ.trim() && !matchingKeys.length && <p className="muted small">No enforced project matches “{calQ}”.</p>}
       {passMin !== Number(savedPassMin) && cals && <p className="muted small">Values below use the saved minimum ({savedPassMin}%). Save to recalculate.</p>}
       {calError && <p className="field__error">{calError.message}</p>}
       {!cals ? (
@@ -468,17 +510,37 @@ export function ThresholdsSection({ draft, setDraft, data, projects, savedPassMi
 /* 4. Models                                                                                      */
 /* ============================================================================================= */
 
-export function ModelsSection({ draft, setDraft, data }) {
+export function ModelsSection({ draft, setDraft, data, aside = null }) {
   const set = (mode, id) => setDraft((d) => ({ ...d, models: { ...d.models, [mode]: id } }));
   const env = data.envModels || {};
+  const contract = data.contractModels || {};
+  const optionLabel = (id) => data.modelOptions.find((o) => o.id === id)?.label || id;
   return (
-    <Section id="models" title="Models" description="Which Claude model verifies fixes. Live verification runs when a technician captures an AFTER photo; retro audits re-check closed work in bulk.">
-      {['live', 'audit'].map((mode) => (
+    <Section
+      id="models"
+      title="Models"
+      description="Which Claude model verifies fixes. Live verification runs when a technician captures an AFTER photo; retro audits re-check closed work in bulk."
+      aside={aside}
+    >
+      {['live', 'audit'].map((mode) => {
+        const chosen = draft.models[mode] ?? null;
+        const variable = mode === 'audit' ? 'GHOSTLINE_MODEL_AUDIT' : 'GHOSTLINE_MODEL_LIVE';
+        const autoModel = env[mode] || contract[mode] || null;
+        const autoOption = data.modelOptions.find((o) => o.id === autoModel);
+        const autoEst = autoOption ? estimateVerificationCost(autoOption) : null;
+        return (
         <Field key={mode} label={ROLE_LABEL[mode]}>
           <div className="model-cards" role="radiogroup" aria-label={`${ROLE_LABEL[mode]} model`}>
+            <label className={`model-card model-card--auto ${chosen === null ? 'is-on' : ''}`}>
+              <input type="radio" name={`model-${mode}`} value="" checked={chosen === null} onChange={() => set(mode, null)} />
+              <span className="model-card__name">{env[mode] ? 'Use Forge variable' : 'Ghostline default'}</span>
+              <span className="model-card__tier">{autoModel ? optionLabel(autoModel) : 'Default model'}</span>
+              <span className="model-card__price small muted">{env[mode] ? 'Set with forge variables' : 'Follows Ghostline updates'}</span>
+              {autoEst != null && <span className="model-card__est small">≈ {fmtUsd(autoEst, autoEst < 0.01 ? 4 : 3)} per {mode === 'audit' ? 'item' : 'verification'}</span>}
+            </label>
             {data.modelOptions.map((o) => {
               const est = estimateVerificationCost(o);
-              const on = draft.models[mode] === o.id;
+              const on = chosen === o.id;
               return (
                 <label key={o.id} className={`model-card ${on ? 'is-on' : ''}`}>
                   <input type="radio" name={`model-${mode}`} value={o.id} checked={on} onChange={() => set(mode, o.id)} />
@@ -494,11 +556,19 @@ export function ModelsSection({ draft, setDraft, data }) {
           </div>
           {env[mode] && (
             <p className="field__hint">
-              Forge variable <code>{mode === 'audit' ? 'GHOSTLINE_MODEL_AUDIT' : 'GHOSTLINE_MODEL_LIVE'}</code> = <code>{env[mode]}</code> is set; the choice saved here takes precedence.
+              Forge variable <code>{variable}</code> = <code>{env[mode]}</code>
+              {chosen === null ? ' is in use.' : '. The model picked here overrides it; choose “Use Forge variable” to follow it again.'}
+            </p>
+          )}
+          {data.effectiveModels?.[mode] && (
+            <p className="field__hint">
+              Currently in use: <strong>{optionLabel(data.effectiveModels[mode].model)}</strong> ({SOURCE_LABEL[data.effectiveModels[mode].source] || data.effectiveModels[mode].source})
+              {chosen !== (data.effectiveModels[mode].source === 'settings' ? data.effectiveModels[mode].model : null) ? ' · changes after you save' : ''}.
             </p>
           )}
         </Field>
-      ))}
+        );
+      })}
       <p className="muted small">
         If the chosen model is unavailable, Ghostline retries on {data.modelOptions.find((o) => o.id === data.effectiveModels?.fallback)?.label || 'the fallback model'}. Per-verification prices are
         estimates for a typical photo pair; the Usage section shows real spend.
@@ -546,7 +616,7 @@ export function UsageSection({ usage, usageError, onReload, modelOptions }) {
         <>
           <div className="stat-row">
             <div className="stat">
-              <div className="stat__label">Verifications</div>
+              <div className="stat__label">Live verifications</div>
               <div className="stat__value">{fmtInt(cur.verifications)}</div>
               <Delta now={cur.verifications} before={prev?.verifications} />
             </div>
@@ -556,9 +626,14 @@ export function UsageSection({ usage, usageError, onReload, modelOptions }) {
               <Delta now={cur.avgLatencyMs} before={prev?.avgLatencyMs} invert fmt={fmtMs} />
             </div>
             <div className="stat">
+              <div className="stat__label">Retro-audit items</div>
+              <div className="stat__value">{fmtInt(cur.auditItems || 0)}</div>
+              <span className="muted small">counted apart from live verifications</span>
+            </div>
+            <div className="stat">
               <div className="stat__label">Estimated Claude cost</div>
               <div className="stat__value">{fmtUsd(cur.estimatedCostUsd)}</div>
-              <span className="muted small">{cur.costPerVerificationUsd != null ? `${fmtUsd(cur.costPerVerificationUsd, 3)} per verification` : 'list prices'}</span>
+              <span className="muted small">{cur.costPerVerificationUsd != null ? `${fmtUsd(cur.costPerVerificationUsd, 3)} per verdict (live + audit)` : 'list prices'}</span>
             </div>
             <div className="stat">
               <div className="stat__label">Model calls</div>
@@ -594,6 +669,7 @@ export function UsageSection({ usage, usageError, onReload, modelOptions }) {
           ) : (
             <p className="muted small">No Claude calls recorded this month yet. Counters start with the first verification.</p>
           )}
+          {cur.partial && <p className="muted small">Very busy month: totals include the first {fmtInt(4000)} recorded jobs only.</p>}
           <p className="muted small">Costs are estimated from token counts at Anthropic list prices; your Anthropic invoice is authoritative.</p>
         </>
       )}
@@ -661,13 +737,13 @@ export function SetupSection({ setup, setupError, onReload }) {
       ok: items.sampleData?.ok ?? null,
       title: 'Work items with photos to verify',
       body: items.sampleData?.ok ? (
-        items.sampleData.seeded ? 'Sample data is loaded (label ghostline-seed).' : 'Ghostline has already verified work items on this site.'
+        items.sampleData.seeded ? 'Sample data is loaded (label ghostline-sample or ghostline-seed).' : 'Ghostline has already verified work items on this site.'
       ) : items.sampleData?.error ? (
         items.sampleData.error
       ) : (
         <>
-          Attach a BEFORE photo to a work item and capture the AFTER photo in the Ghostline panel, or load the demo set with{' '}
-          <code>node scripts/seed-demo.mjs</code> (see docs/JUDGES.md).
+          Attach a BEFORE photo to a work item and capture the AFTER photo in the Ghostline panel, or open <strong>Ghostline Audit</strong> →{' '}
+          <strong>Load sample data</strong> to install a ready-made demo project.
         </>
       ),
     },
