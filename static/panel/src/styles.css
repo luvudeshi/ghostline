@@ -462,11 +462,11 @@ body {
   min-width: 0;
 }
 
+/* The mat is the frame's own background (it shows only where a photo is letterboxed). The wrapper stays
+   transparent so a photo narrower than its column ends at its own edge instead of trailing a vellum band. */
 .gl-photo-mat {
   display: flex;
   justify-content: flex-start;
-  border-radius: var(--gl-radius-container);
-  background: var(--gl-mat);
   min-width: 0;
 }
 
@@ -1101,8 +1101,6 @@ body {
 .gl-stage-wrap {
   display: flex;
   justify-content: flex-start;
-  border-radius: var(--gl-radius-container);
-  background: var(--gl-mat);
 }
 
 .gl-stage {

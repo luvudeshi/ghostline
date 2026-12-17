@@ -58,6 +58,6 @@ export function progressRows(job, rows) {
 
     // Running now? same-place first; then the close-up comparison and the claim check run together.
     const running = r.key === 'samePlace' ? reached('same-place') : reached('fixed');
-    return running ? { key: r.key, state: 'pending', text: r.detail, done: false } : { key: r.key, state: 'idle', text: 'Next', done: false };
+    return running ? { key: r.key, state: 'pending', text: r.detail, done: false } : { key: r.key, state: 'idle', text: 'Waiting', done: false };
   });
 }

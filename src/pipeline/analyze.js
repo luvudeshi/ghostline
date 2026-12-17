@@ -274,7 +274,8 @@ function unreadableVerdict({ afterRef, which, err, resolutionComment, model }) {
  *        now running (VERIFY_STAGES) and the answers known so far ({samePlace, defectResolved, ...}).
  *        Fire-and-forget: it must not throw or block (errors are swallowed).
  * @param {(crops:{before:object, after:object})=>void} [args.onCrops]  called once with the two crops
- *        the model compares ({buffer,width,height,region} each, region in analysed-image pixels).
+ *        the model compared, after both calls succeeded ({buffer,width,height,region} each, region in
+ *        analysed-image pixels; before.defectBox = the reported defect in the same pixel space).
  * @returns {Promise<import('../contracts.js').Verdict>}
  */
 export async function verifyFix({
@@ -489,6 +490,9 @@ export async function verifyFix({
         });
         return cmp;
       });
+      // If building the claim call throws synchronously, the outer catch returns while the comparison
+      // is still in flight: never let its later rejection go unhandled (allSettled awaits it normally).
+      comparePromise.catch(() => {});
       // 6. Matches the claim? It needs only the comment, the baseline, the same-place finding and the
       //    crops, so it does not wait for the comparison's observation: it reads the crops itself.
       const claimPromise = claimApplicable
@@ -513,16 +517,6 @@ export async function verifyFix({
           })
         : null;
       if (!claimApplicable) progress('fixed', { claimSupported: 'skipped' });
-      if (typeof onCrops === 'function') {
-        try {
-          onCrops({
-            before: { buffer: bc.buffer, width: bc.width, height: bc.height, region: analysis.beforeCropRegion },
-            after: { buffer: ac.buffer, width: ac.width, height: ac.height, region: analysis.afterCropRegion },
-          });
-        } catch {
-          /* persisting the crops is best effort */
-        }
-      }
       // Wait for both (allSettled, so a failure of one never leaves the other mutating the result later).
       const [cmpSettled, claimSettled] = await Promise.allSettled([comparePromise, claimPromise]);
       if (cmpSettled.status === 'rejected') throw cmpSettled.reason;
@@ -536,6 +530,18 @@ export async function verifyFix({
       if (analysis.observation) notes.push(`Defect area: ${analysis.observation}`);
       if (cmp.defectResolved === ANSWER.NO) {
         remainingDefectBox = mapCropBoxToImage(cmp.remainingDefectBox, ac, afterSize);
+      }
+      // "What the AI saw": handed over only once both model calls actually judged these crops, with
+      // the reported defect box in the same (analysed BEFORE image) pixel space as the crop region.
+      if (typeof onCrops === 'function') {
+        try {
+          onCrops({
+            before: { buffer: bc.buffer, width: bc.width, height: bc.height, region: analysis.beforeCropRegion, defectBox: beforeBox },
+            after: { buffer: ac.buffer, width: ac.width, height: ac.height, region: analysis.afterCropRegion },
+          });
+        } catch {
+          /* persisting the crops is best effort */
+        }
       }
 
       if (claimApplicable) {
@@ -558,6 +564,10 @@ export async function verifyFix({
     notes.push(`Detail: ${errMessage(err)}`);
     afterRegionBox = null;
     remainingDefectBox = null;
+    // Nothing was compared: the verdict must not point at crops (the panel shows stored crops only
+    // for a verdict whose analysis has crop regions).
+    analysis.beforeCropRegion = null;
+    analysis.afterCropRegion = null;
     return finish(combine({ flags, modelAvailable: false }));
   }
 

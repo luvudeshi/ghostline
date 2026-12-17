@@ -212,8 +212,8 @@ modules:
       function: rovo-actions
       actionVerb: CREATE
       description: >
-        Publish a project's latest Ghostline audit as a Confluence "Fix Quality Report" page (still-broken rate,
-        real fix rate by assignee, still-broken items, reused photos, recurrences). Same-day re-publish updates it.
+        Publish a project's latest Ghostline audit as a Confluence "Fix Quality Report" page. NOT enabled on this
+        site yet (Jira-only install): do not call it; tell the user and share get-audit-report's summary instead.
       inputs:
         projectKey:
           title: Project key

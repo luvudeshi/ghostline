@@ -13,17 +13,18 @@ import { certaintyWord, cleanDetail, flagWords } from './copy.js';
  * because the decision tunes Ghostline and the UI must not steer it.
  * Shortcuts: A approve, R reject, J/K next/previous, arrow keys move the wipe.
  */
-/** The verification questions, in the order the model answers them. */
+/** The three questions, worded exactly as in the issue panel's punch list (glossary, design system 11). */
 const CHECKS = [
-  ['samePlace', 'Same place and asset as the before photo?'],
-  ['defectResolved', 'Is the reported problem gone?'],
-  ['claimSupported', 'Does the photo back up the technician’s comment?'],
+  ['samePlace', 'Same place?'],
+  ['defectResolved', 'Fixed?'],
+  ['claimSupported', 'Matches the comment?'],
 ];
 const ANSWER_WORDS = {
   yes: { word: 'Yes', tone: 'pass' },
   no: { word: 'No', tone: 'fail' },
-  uncertain: { word: 'Unclear', tone: 'uncertain' },
+  uncertain: { word: 'Unsure', tone: 'uncertain' },
 };
+const NOT_CHECKED = { word: 'Not checked', tone: 'skipped' };
 
 export function ReviewTab({ projectKey, projects, ready = true, toast, onCountChange }) {
   const [scope, setScope] = useState(projectKey || '');
@@ -320,28 +321,26 @@ function ReviewDetail({ item, busy, onDecide, note, onNoteChange, stageRef, acti
             </dd>
           </div>
         )}
+        {CHECKS.map(([field, label]) => {
+          const answer = ANSWER_WORDS[item[field]] || NOT_CHECKED;
+          if (field === 'claimSupported' && !item.resolutionComment && !ANSWER_WORDS[item[field]]) return null;
+          return (
+            <div className="punch__row" key={field}>
+              <dt>{label}</dt>
+              <dd>
+                <span className={`answer answer--${answer.tone}`}>
+                  <VerdictGlyph verdict={answer.tone} />
+                  {answer.word}
+                </span>
+                {field === 'claimSupported' && item.resolutionComment ? (
+                  <span className="answer__quote"> &ldquo;{item.resolutionComment}&rdquo;</span>
+                ) : null}
+              </dd>
+            </div>
+          );
+        })}
         <div className="punch__row">
-          <dt>The three checks</dt>
-          <dd>
-            <ul className="punch__checks">
-              {CHECKS.map(([field, question]) => {
-                const answer = ANSWER_WORDS[item[field]] || ANSWER_WORDS.uncertain;
-                if (field === 'claimSupported' && !item.resolutionComment && item[field] !== 'yes' && item[field] !== 'no') return null;
-                return (
-                  <li key={field}>
-                    <span className={`answer answer--${answer.tone}`}>
-                      <VerdictGlyph verdict={answer.tone} />
-                      {answer.word}
-                    </span>
-                    <span>{question}</span>
-                  </li>
-                );
-              })}
-            </ul>
-          </dd>
-        </div>
-        <div className="punch__row">
-          <dt>Fixed?</dt>
+          <dt>Certainty</dt>
           <dd>
             <ConfidenceMeter value={item.confidence} />
           </dd>

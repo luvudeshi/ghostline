@@ -121,15 +121,18 @@ async function announceRecurrences(issueKey, recurrences) {
 
 /**
  * Analyse the BEFORE photo of an issue and store the Baseline.
- * @param {{issueKey:string, issue?:object, force?:boolean, mode?:'live'|'audit'}} args
+ * @param {{issueKey:string, issue?:object, force?:boolean, mode?:'live'|'audit', recordJob?:boolean}} args
  *        `issue` may be passed by the verify job to avoid a second fetch; audit mode is silent
- *        (no comments or links on historical tickets).
+ *        (no comments or links on historical tickets). `recordJob: false` (the verify job running
+ *        the baseline inline) leaves the work item's job record to the caller, so its live
+ *        `{kind:'verify', stage:'baseline'}` progress is not replaced by a `kind:'baseline'` record.
  * @returns {Promise<{ok:boolean, issueKey:string, state?:object, baseline?:object, recurrenceOf?:object[], skipped?:string, error?:string}>}
  */
-export async function runBaseline({ issueKey, issue: givenIssue, force = false, mode = 'live' } = {}) {
+export async function runBaseline({ issueKey, issue: givenIssue, force = false, mode = 'live', recordJob = true } = {}) {
   if (!issueKey) return { ok: false, issueKey, error: 'issueKey is required' };
   const quiet = mode === 'audit';
-  await setJob(issueKey, { kind: 'baseline', state: 'running' }).catch(() => {});
+  const record = recordJob ? (value) => setJob(issueKey, value) : async () => {};
+  await record({ kind: 'baseline', state: 'running' }).catch(() => {});
   try {
     const issue = givenIssue || (await getIssue(issueKey));
     if (!issue) throw new Error(`Work item ${issueKey} was not found or the app cannot see it`);
@@ -137,12 +140,12 @@ export async function runBaseline({ issueKey, issue: givenIssue, force = false, 
     const { before } = classify(issue);
     if (!before) {
       if (!current) await setState(issueKey, { status: STATUS.NONE });
-      await setJob(issueKey, { kind: 'baseline', state: 'done' });
+      await record({ kind: 'baseline', state: 'done' });
       return { ok: true, issueKey, skipped: 'no-before-photo' };
     }
     // A baseline stored while the model was unavailable is re-derived once an API key is set.
     if (!force && current?.baseline?.before?.attachmentId === String(before.id) && !baselineNeedsAnalysis(current.baseline)) {
-      await setJob(issueKey, { kind: 'baseline', state: 'done' });
+      await record({ kind: 'baseline', state: 'done' });
       return { ok: true, issueKey, skipped: 'already-baselined', state: current, baseline: current.baseline, recurrenceOf: current.recurrenceOf || [] };
     }
 
@@ -178,13 +181,13 @@ export async function runBaseline({ issueKey, issue: givenIssue, force = false, 
       );
     }
 
-    await setJob(issueKey, { kind: 'baseline', state: 'done' });
+    await record({ kind: 'baseline', state: 'done' });
     // beforePhoto lets an inline caller (the verify job) reuse the downloaded, normalised photo.
     return { ok: true, issueKey, state, baseline, recurrenceOf, beforePhoto: { ref: beforeRef, image: beforeImage } };
   } catch (e) {
     const error = errMsg(e);
     console.error(`[ghostline] baseline failed for ${issueKey}: ${error}`);
-    await setJob(issueKey, { kind: 'baseline', state: 'error', error }).catch(() => {});
+    await record({ kind: 'baseline', state: 'error', error }).catch(() => {});
     return { ok: false, issueKey, error };
   }
 }

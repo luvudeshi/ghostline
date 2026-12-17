@@ -25,10 +25,13 @@ adfText(paragraphs: string[]) -> object                              // helper b
 
 ## src/pipeline/attachments.js
 ```js
-isImage(att) -> boolean                         // mimeType image/jpeg|png|webp|heic, not ghostline-evidence-*
+isImage(att) -> boolean                         // image/jpeg|png|heic|heif|webp (or octet-stream + matching extension), not ghostline-evidence-*
 toMeta(jiraAttachment) -> AttachmentMeta        // {id, filename, mimeType, size, created, authorAccountId}
 listImageAttachments(issue) -> AttachmentMeta[] // from issue.fields.attachment (pure)
-downloadAttachment(id) -> Promise<Buffer>       // GET /rest/api/3/attachment/content/{id} (follows redirect), arrayBuffer
+downloadAttachment(id, { maxBytes? }) -> Promise<Buffer>  // GET /rest/api/3/attachment/content/{id}?redirect=false; Content-Length > maxBytes throws AttachmentTooLargeError (code 'TOO_LARGE') unread
+downloadAttachmentThumbnail(id, { width=1600, height=1600 }) -> Promise<{buffer, mimeType}>
+                                                // GET /rest/api/3/attachment/thumbnail/{id}?redirect=false&fallbackToDefault=false&width&height (Jira-rendered JPEG/PNG; no EXIF; 404 instead of a generic icon)
+downloadAttachmentHead(id, bytes=512KB) -> Promise<Buffer>  // Range: bytes=0-N of the original (EXIF of oversized files)
 uploadAttachment(issueKey, filename, buffer, mimeType) -> Promise<AttachmentMeta>
 classifyPhotos({ attachments, reporterAccountId, issueCreated, preferredAfterId? })
   -> { before: AttachmentMeta|null, after: AttachmentMeta|null }   // pure
@@ -41,6 +44,16 @@ classifyPhotos({ attachments, reporterAccountId, issueCreated, preferredAfterId?
   - `preferredAfterId` if given;
   - else the latest image whose name starts with `ghostline-after-`;
   - else the latest image created after `before` that is not `before`.
+
+## src/pipeline/photoSource.js — decodable pixels for real phone photos
+```js
+downloadAttachmentDecodable(metaOrId, { decode?, maxOriginalBytes = 15 MB, thumbnailEdge = 1600 })
+  -> Promise<{ buffer, mimeType, source:'original'|'thumbnail', exifBytes: Buffer|null, decoded?, reason? }>
+sniffImageFormat(buf) -> 'jpeg'|'png'|'gif'|'bmp'|'tiff'|'heic'|'avif'|'webp'|null ; isThumbnailOnlyFormat(meta) -> boolean
+```
+- Uses Jira's rendered thumbnail when the attachment is HEIC / HEIF / WebP (declared MIME/extension or sniffed bytes), larger than 15 MB (`meta.size` or Content-Length; the original is then never read whole), or when `decode` (e.g. `image.normalize`) throws on the original.
+- `exifBytes` is always from the ORIGINAL (whole file, or its first 512 KB for oversized files): pass it to `readExif`, never the thumbnail. If Jira has no thumbnail the original is used as before (decode errors keep their message).
+- Every caller that needs pixels uses it: `analyze.loadPhoto`, `baseline.buildPhotoRef`, panel/audit `getImage`, the evidence card (`effects.uploadEvidence`) and the recurrence confirmer. `analysedSize` is the size of whichever bytes were decoded, so boxes stay consistent across the panel and audit overlays.
 
 ## src/pipeline/exif.js
 ```js
@@ -166,9 +179,24 @@ The live verify job stores the crops while the model calls run (before the verdi
 ensureSchema() -> Promise<void>    // idempotent CREATE TABLE IF NOT EXISTS (memoised per invocation)
 recordReview(ReviewDecision) ; recentReviews(projectKey, n=6) ; calibration(projectKey) -> { threshold, agreementRate, total, decided, uncertainReviewed, uncertainApproved }
 createAuditRun({projectKey, days}) -> AuditRun ; updateAuditRun(id, patch) ; getLatestAuditRun(projectKey)
-addAuditItem({ runId, issueKey, summary, assignee, verdict, confidence, flags, reasons, beforeId, afterId, recurrenceOf })
-listAuditItems(runId)
+addAuditItem({ runId, issueKey, summary, assignee, verdict, confidence, flags, reasons, beforeId, afterId, recurrenceOf, evidence? })
+                                   // evidence: AuditItemEvidence -> upsert, null -> delete, omitted -> untouched
+setAuditItemEvidence(runId, issueKey, evidence|null) ; getAuditItem(runId, issueKey) -> item|null
+listAuditItems(runId)              // items carry `evidence: AuditItemEvidence|null` (LEFT JOIN audit_item_evidence)
 ```
+Table `audit_item_evidence (run_id, issue_key, evidence TEXT, PRIMARY KEY(run_id, issue_key))`: a separate table (plain `CREATE TABLE IF NOT EXISTS`, no `ALTER`) so the migration is additive and idempotent. Items written before it existed have `evidence: null`.
+
+`AuditItemEvidence` (built by the pure `buildItemEvidence({ verdict, baseline })` in src/jobs/audit.js):
+```js
+{ v: 1,
+  answers:     { samePlace, defectResolved, claimSupported },      // 'yes'|'no'|'uncertain'|null
+  confidences: { samePlace, defectResolved, claimSupported },      // 0..100 | null (null when the stored verdict has no analysis)
+  defectLabel: string|null,
+  before: { attachmentId, analysedSize:{width,height}|null, defectBox: BBox|null },
+  after:  { attachmentId, analysedSize:{width,height}|null, afterRegionBox: BBox|null, remainingDefectBox: BBox|null },
+  reasons: string[≤3], flags: [{code, hard, detail}] (≤8), model, verdictAt }
+```
+Boxes are integer pixels `{x1,y1,x2,y2}` in that photo's `analysedSize` space: to overlay on a `getImage` data URL scale x by `width / analysedSize.width` and y by `height / analysedSize.height`.
 Calibration rule (`computeCalibration`, last 50 decisions):
 - `threshold = clamp(70 + A + U, 55, 90)`.
 - `A = (0.8 - agreementRate) * 50`, used once ≥3 decisions were on a model PASS / FAIL call. `agreementRate` is measured over those calls only. Agreement means the reviewer approved a model pass, or rejected a model fail. It is `null` while there are none.
@@ -212,7 +240,8 @@ Audit page (`auditResolver`):
 |---|---|---|
 | `listProjects` | – | `[{key, name}]` |
 | `startAudit` | `{ projectKey, days = 180 }` | `{ run }` (run also carries `batches`) |
-| `getAuditReport` | `{ projectKey }` | `{ run, items, summary:{ stillBrokenRate, byAssignee:[{name, total, fail}], reusedClusters:[[issueKey]], recurrences:[{issueKey, of}] } }` |
+| `getAuditReport` | `{ projectKey }` | `{ run, items, summary:{ stillBrokenRate, byAssignee:[{name, total, fail}], reusedClusters:[[issueKey]], recurrences:[{issueKey, of}] } }`; each item also has `evidence: AuditItemEvidence\|null` |
+| `getAuditItem` | `{ projectKey, issueKey, runId? }` (default: latest run) | `{ run, item }`: one item with `evidence` for the drill-down (`item: null` if not in the run) |
 | `listReviewQueue` | `{ projectKey? }` | `[{ issueKey, summary, projectKey, verdict, confidence, reasons, flags, beforeId, afterId }]` (via JQL `ghostlineStatus = uncertain`) |
 | `submitReview` | `{ issueKey, decision:'approve'|'reject', note }` | `{ ok }` |
 | `getCalibration` | `{ projectKey }` | `{ threshold, agreementRate, total, decided, uncertainReviewed, uncertainApproved, recent }` |

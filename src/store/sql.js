@@ -1,5 +1,7 @@
 // Ghostline Forge SQL store (@forge/sql, module `sql: main`, MySQL-compatible engine).
-// Tables: review_decisions (calibration + few-shot exemplars), audit_runs, audit_items.
+// Tables: review_decisions (calibration + few-shot exemplars), audit_runs, audit_items and
+// audit_item_evidence (per-item answers + boxes for the audit drill-down; added later as its own
+// table so the migration is a plain idempotent CREATE TABLE IF NOT EXISTS, never an ALTER).
 // JSON-ish columns are stored as TEXT and (de)serialised here. Timestamps are ISO-8601 strings,
 // which sort chronologically as text.
 import { sql } from '@forge/sql';
@@ -51,6 +53,14 @@ export const SCHEMA = [
     created_at VARCHAR(32) NOT NULL,
     UNIQUE KEY uq_audit_item (run_id, issue_key),
     INDEX idx_audit_items_run (run_id, id)
+  )`,
+  // One row per audit item (same run_id + issue_key key); evidence is the AuditItemEvidence JSON
+  // (docs/INTERNAL_API.md). Rows written before this table existed simply have no evidence.
+  `CREATE TABLE IF NOT EXISTS audit_item_evidence (
+    run_id VARCHAR(64) NOT NULL,
+    issue_key VARCHAR(64) NOT NULL,
+    evidence TEXT,
+    PRIMARY KEY (run_id, issue_key)
   )`,
 ];
 
@@ -326,8 +336,12 @@ export async function recountAuditRun(id) {
 // Audit items
 // ---------------------------------------------------------------------------------------------
 
-const ITEM_COLUMNS = `id, run_id AS runId, issue_key AS issueKey, summary, assignee, verdict, confidence, flags, reasons,
-  before_id AS beforeId, after_id AS afterId, recurrence_of AS recurrenceOf, created_at AS createdAt`;
+const ITEM_COLUMNS = `i.id AS id, i.run_id AS runId, i.issue_key AS issueKey, i.summary AS summary, i.assignee AS assignee,
+  i.verdict AS verdict, i.confidence AS confidence, i.flags AS flags, i.reasons AS reasons, i.before_id AS beforeId,
+  i.after_id AS afterId, i.recurrence_of AS recurrenceOf, i.created_at AS createdAt, e.evidence AS evidence`;
+const ITEM_FROM = `audit_items i LEFT JOIN audit_item_evidence e ON e.run_id = i.run_id AND e.issue_key = i.issue_key`;
+/** Upper bound of the stored evidence JSON (TEXT holds 64 KB; real rows are ~1 KB). */
+const MAX_EVIDENCE_CHARS = 16 * 1024;
 
 /**
  * Audit items store a reviewer's decision as override_pass / override_fail. Readers get the
@@ -353,11 +367,12 @@ export function rowToItem(r) {
     afterId: r.afterId || null,
     recurrenceOf: parseJson(r.recurrenceOf, null),
     createdAt: r.createdAt,
+    evidence: parseJson(r.evidence, null),
   };
 }
 
 /** Upsert one audit item (re-running a batch for the same issue overwrites, never duplicates). */
-export async function addAuditItem({ runId, issueKey, summary, assignee, verdict, confidence, flags, reasons, beforeId, afterId, recurrenceOf }) {
+export async function addAuditItem({ runId, issueKey, summary, assignee, verdict, confidence, flags, reasons, beforeId, afterId, recurrenceOf, evidence }) {
   if (!runId || !issueKey) throw new Error('addAuditItem requires runId and issueKey');
   const rec = recurrenceOf == null || (Array.isArray(recurrenceOf) && recurrenceOf.length === 0) ? null : JSON.stringify(recurrenceOf);
   await run(
@@ -381,6 +396,31 @@ export async function addAuditItem({ runId, issueKey, summary, assignee, verdict
       nowIso(),
     ],
   );
+  // `evidence` omitted -> leave any stored evidence alone; null -> clear it (e.g. a re-run skipped the item).
+  if (evidence !== undefined) await setAuditItemEvidence(runId, issueKey, evidence);
+}
+
+/** Upsert (or, for null, delete) the AuditItemEvidence of one audit item. */
+export async function setAuditItemEvidence(runId, issueKey, evidence) {
+  if (!runId || !issueKey) throw new Error('setAuditItemEvidence requires runId and issueKey');
+  if (evidence == null) {
+    await run(`DELETE FROM audit_item_evidence WHERE run_id = ? AND issue_key = ?`, [runId, issueKey]);
+    return;
+  }
+  let json = JSON.stringify(evidence);
+  if (json.length > MAX_EVIDENCE_CHARS) json = JSON.stringify({ ...evidence, reasons: (evidence.reasons || []).slice(0, 1), flags: [] });
+  if (json.length > MAX_EVIDENCE_CHARS) return; // pathological: never store a truncated (invalid) JSON
+  await run(
+    `INSERT INTO audit_item_evidence (run_id, issue_key, evidence) VALUES (?, ?, ?)
+     ON DUPLICATE KEY UPDATE evidence = VALUES(evidence)`,
+    [runId, issueKey, json],
+  );
+}
+
+/** One audit item of a run (with its evidence), or null. */
+export async function getAuditItem(runId, issueKey) {
+  const rows = await run(`SELECT ${ITEM_COLUMNS} FROM ${ITEM_FROM} WHERE i.run_id = ? AND i.issue_key = ? LIMIT 1`, [runId, issueKey]);
+  return rows[0] ? rowToItem(rows[0]) : null;
 }
 
 /** All items of a run, read in keyset-paginated pages to stay under the 5s SELECT limit. */
@@ -389,7 +429,7 @@ export async function listAuditItems(runId) {
   let lastId = 0;
   while (out.length < MAX_ITEMS) {
     const rows = await run(
-      `SELECT ${ITEM_COLUMNS} FROM audit_items WHERE run_id = ? AND id > ? ORDER BY id ASC LIMIT ${PAGE}`,
+      `SELECT ${ITEM_COLUMNS} FROM ${ITEM_FROM} WHERE i.run_id = ? AND i.id > ? ORDER BY i.id ASC LIMIT ${PAGE}`,
       [runId, lastId],
     );
     for (const r of rows) out.push(rowToItem(r));

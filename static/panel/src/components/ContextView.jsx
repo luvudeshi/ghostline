@@ -80,7 +80,7 @@ export function ContextView({ data }) {
       {verdict?.reasons?.[0] ? <p className="gl-context-reason">{verdict.reasons[0]}</p> : null}
       {certaintyWord(confidence) && verdict ? (
         <p className="gl-subtle" data-gl-numeric>
-          Certainty: {certaintyWord(confidence).toLowerCase()} ({Math.round(Number(confidence))}%)
+          Certainty: {certaintyWord(confidence)} {Math.round(Number(confidence))}%
         </p>
       ) : null}
       {next ? <p className="gl-subtle">{next}</p> : null}

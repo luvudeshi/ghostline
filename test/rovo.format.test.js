@@ -15,17 +15,34 @@ beforeEach(() => {
 });
 
 describe('site base URL and links', () => {
-  it('prefers the invocation context, then a non-gateway self link, then cached /serverInfo', async () => {
+  it('prefers the invocation context, then a non-gateway self link, then /serverInfo cached per cloudId', async () => {
     expect(await f.resolveSiteBase({ context: { jira: { url: 'https://acme.atlassian.net/browse/FAC-1?x=1' } } })).toBe('https://acme.atlassian.net');
     expect(await f.resolveSiteBase({}, { self: 'https://acme.atlassian.net/rest/api/3/issue/10001' })).toBe('https://acme.atlassian.net');
     expect(m.requestJira).not.toHaveBeenCalled();
 
     m.requestJira.mockResolvedValue({ ok: true, json: async () => ({ baseUrl: 'https://site.atlassian.net' }) });
     const gateway = { self: 'https://api.atlassian.com/ex/jira/abc/rest/api/3/issue/1' };
-    expect(await f.resolveSiteBase({}, gateway)).toBe('https://site.atlassian.net');
-    expect(await f.resolveSiteBase({}, gateway)).toBe('https://site.atlassian.net');
+    const ctxA = { context: { cloudId: 'cloud-a' } };
+    expect(await f.resolveSiteBase(ctxA, gateway)).toBe('https://site.atlassian.net');
+    expect(await f.resolveSiteBase(ctxA, gateway)).toBe('https://site.atlassian.net');
     expect(m.requestJira).toHaveBeenCalledTimes(1);
     expect(m.requestJira.mock.calls[0][0].value).toBe('/rest/api/3/serverInfo');
+
+    // Another installation sharing a warm container never gets site A's base.
+    m.requestJira.mockResolvedValue({ ok: true, json: async () => ({ baseUrl: 'https://other.atlassian.net' }) });
+    expect(await f.resolveSiteBase({ context: { cloudId: 'cloud-b' } }, gateway)).toBe('https://other.atlassian.net');
+    expect(await f.resolveSiteBase(ctxA, gateway)).toBe('https://site.atlassian.net');
+    // Without a cloudId nothing is cached.
+    expect(await f.resolveSiteBase({}, gateway)).toBe('https://other.atlassian.net');
+    expect(m.requestJira).toHaveBeenCalledTimes(3);
+  });
+
+  it('remembers a failed /serverInfo lookup briefly instead of retrying every call', async () => {
+    m.requestJira.mockRejectedValue(new Error('offline'));
+    const ctx = { context: { cloudId: 'cloud-x' } };
+    expect(await f.resolveSiteBase(ctx)).toBeNull();
+    expect(await f.resolveSiteBase(ctx)).toBeNull();
+    expect(m.requestJira).toHaveBeenCalledTimes(1);
   });
 
   it('returns null (no guessed links) when the site is unknown', async () => {
@@ -129,7 +146,27 @@ describe('audit views', () => {
       '32% of 25 audited Done work items still show the problem (up to 40% including 2 needing review); worst real fix rate: Northside Plumbing 33.3% (3 of 9).',
     );
     expect(f.auditHeadline('FAC', { state: 'running', processed: 25, eligible: 40 }, summary, [])).toMatch(/\. Partial: 25 of 40 processed so far\.$/);
-    expect(f.auditHeadline('FAC', { state: 'running', processed: 0, eligible: 40 }, { judged: 0 })).toBe('FAC: audit running, no work items judged yet (0 of 40 processed).');
+    expect(f.auditHeadline('FAC', { state: 'running', processed: 0, eligible: 40 }, { judged: 0 })).toBe('Audit running, no work items judged yet (0 of 40 processed).');
+    expect(f.auditHeadline('FAC', { state: 'error', processed: 3, eligible: 40 }, summary, ranked)).toMatch(/Partial: the audit stopped with an error after 3 of 40/);
+    expect(f.auditHeadline('FAC', { state: 'error', processed: 0, eligible: 40 }, { judged: 0 })).toMatch(/^The audit stopped with an error/);
+  });
+
+  it('the summary does not repeat the project key while nothing is judged yet', () => {
+    const text = f.auditSummaryText({ projectKey: 'FAC', run: { state: 'running', days: 180, processed: 0, eligible: 10 }, summary: { judged: 0 }, ranked: [], worst: [], clusters: [], chains: [] });
+    expect(text.split('\n')[0]).toBe('FAC, last 180 days: Audit running, no work items judged yet (0 of 10 processed).');
+  });
+
+  it('"Unassigned" is never the worst contractor: ranked last and left out of the headline', () => {
+    const r = f.rankAssignees([{ name: 'Unassigned', total: 3, fail: 3, uncertain: 0 }, ...byAssignee]);
+    expect(r.at(-1)).toMatchObject({ name: 'Unassigned', unassigned: true, realFixRatePercent: 0 });
+    expect(f.worstContractor(r)).toMatchObject({ name: 'Northside Plumbing' });
+    const summary = { judged: 28, stillBrokenRate: 0.4, stillBrokenUpperBound: 0.45, counts: {} };
+    expect(f.auditHeadline('FAC', { state: 'done' }, summary, r)).toMatch(/worst real fix rate: Northside Plumbing 33\.3%/);
+    const onlyUnassigned = f.rankAssignees([{ name: 'Unassigned', total: 3, fail: 3, uncertain: 0 }]);
+    expect(f.worstContractor(onlyUnassigned)).toBeNull();
+    expect(f.auditHeadline('FAC', { state: 'done' }, { judged: 3, stillBrokenRate: 1, counts: {} }, onlyUnassigned)).not.toMatch(/Unassigned/);
+    // Everyone at 100%: no worst contractor (same rule as the headline).
+    expect(f.worstContractor(f.rankAssignees([{ name: 'Priya', total: 4, fail: 0, uncertain: 0 }]))).toBeNull();
   });
 
   it('worst offenders carry reasons (hard flags explained), assignee and flags; clusters list assignees', () => {
@@ -182,7 +219,7 @@ describe('explain-verdict narrative', () => {
       defectBox: { x1: 1, y1: 1, x2: 5, y2: 5 },
       before: { attachmentId: '1', filename: 'before.jpg', dhash: '0000000000000000', gps: { lat: 51.5, lon: -0.1 }, capturedAt: '2026-12-01T10:00:00Z' },
     },
-    capture: { alignmentScore: 0.72 },
+    capture: { attachmentId: '2', alignmentScore: 0.72 },
     verdict: {
       verdict: 'uncertain',
       confidence: 55,
@@ -268,6 +305,113 @@ describe('explain-verdict narrative', () => {
     expect(e.questions[2]).toMatchObject({ answer: 'not applicable', confidence: null });
     expect(e.forensics[2]).toMatchObject({ result: 'passed', detail: 'taken 2026-12-02T09:00:00Z' });
     expect(e.forensics[3]).toMatchObject({ result: 'passed', detail: '11 m apart' });
+  });
+});
+
+describe('rovo review fixes: soft reuse flag, missing comment, different place, flag text', () => {
+  const base = (over = {}) => ({
+    status: 'uncertain',
+    baseline: { defectLabel: 'water leak', before: { attachmentId: '1', dhash: '0000000000000000' } },
+    capture: { attachmentId: '2', alignmentScore: 0.8 },
+    verdict: {
+      verdict: 'uncertain',
+      confidence: 60,
+      samePlace: 'yes',
+      defectResolved: 'yes',
+      claimSupported: 'uncertain',
+      reasons: [],
+      flags: [],
+      after: { attachmentId: '2', dhash: 'ffff000000000000' },
+      resolutionComment: null,
+      analysis: { samePlaceConfidence: 80, resolvedConfidence: 60, claimReason: 'no resolution comment', threshold: 70 },
+      ...over,
+    },
+  });
+  const similar = {
+    code: 'after_similar_to_other_issue',
+    hard: false,
+    detail: 'The after photo closely resembles a photo on FAC-7 (attachment 9, hash distance 7/64). It may be the same asset photographed again for another ticket, or a recycled photo.',
+  };
+
+  it('after_similar_to_other_issue is reported as a soft reuse flag, in the narrative and the checklist', () => {
+    const e = f.explainVerdict('FAC-12', base({ flags: [similar] }));
+    expect(e.forensics[1]).toMatchObject({ result: 'flagged (soft)' });
+    expect(e.forensics[1].detail).toMatch(/closely resembles a photo on FAC-7/);
+    expect(e.narrative[0]).toMatch(/1 check flagged: The after photo closely resembles a photo on FAC-7.*soft flag/);
+    expect(e.narrative[0]).not.toMatch(/no check flagged anything/);
+    expect(e.reviewerChecklist.some((l) => /^Open FAC-7 and compare its photo/.test(l))).toBe(true);
+    expect(f.FLAG_TEXT.after_similar_to_other_issue).toMatch(/closely resembles/);
+    const c = { issueKey: 'FAC-12', status: 'uncertain', verdict: 'uncertain', confidence: 60, flags: [similar], claimApplicable: false };
+    const text = f.issueSummary(c);
+    expect(text).toMatch(/Forensics: The after photo closely resembles a photo on FAC-7/);
+    expect(text).toMatch(/Next: a reviewer should open the work item named in the photo-similarity flag/);
+  });
+
+  it('no resolution comment: the claim is not applicable, so the low-confidence reason is given', () => {
+    const st = base();
+    expect(f.decisionRule(st)).toBe('Not every condition for PASS was met (confidence below the 70% pass threshold), so it went to a human reviewer instead of guessing.');
+    const c = { issueKey: 'FAC-12', status: 'uncertain', verdict: 'uncertain', confidence: 60, samePlace: 'yes', defectResolved: 'yes', claimSupported: 'uncertain', flags: [], claimApplicable: false };
+    const text = f.issueSummary(c);
+    expect(text).toMatch(/Checks: same place: yes; defect gone: yes\./);
+    expect(text).not.toMatch(/resolution comment/);
+    expect(f.nextStep(c)).toMatch(/reviewer should approve or reject/);
+    expect(f.issueSummary({ ...c, status: 'pass', verdict: 'pass' })).not.toMatch(/matches resolution comment/);
+    expect(f.claimApplies(st.verdict)).toBe(false);
+    expect(f.claimApplies({ resolutionComment: 'Fixed', analysis: { claimReason: 'ok' } })).toBe(true);
+  });
+
+  it('a different-place FAIL says the crops and the claim were not assessed (no 0% answers)', () => {
+    const st = base({
+      verdict: 'fail',
+      confidence: 90,
+      samePlace: 'no',
+      defectResolved: 'uncertain',
+      resolutionComment: 'Fixed the leak',
+      analysis: {
+        samePlaceConfidence: 90,
+        resolvedConfidence: 0,
+        observation: 'Not assessed: the after photo shows a different place.',
+        claimReason: 'Not assessed: the after photo shows a different place.',
+        threshold: 70,
+      },
+    });
+    st.status = 'fail';
+    const e = f.explainVerdict('FAC-12', st);
+    expect(e.narrative[1]).toMatch(/^2\. Claude compared the full photos and judged that the AFTER photo shows a different place/);
+    expect(e.narrative[1]).not.toMatch(/found the same spot/);
+    expect(e.narrative[2]).toBe('3. Answers: same place: no (90%); defect gone: not assessed; claim supported: not assessed.');
+    expect(e.questions.slice(1).map((q) => [q.answer, q.confidence, q.asked])).toEqual([
+      ['not assessed', null, false],
+      ['not assessed', null, false],
+    ]);
+    expect(e.questions[0].asked).toBe(true);
+    expect(e.reviewerChecklist.some((l) => /Zoom into the boxed region/.test(l))).toBe(false);
+    const c = { issueKey: 'FAC-12', status: 'fail', verdict: 'fail', confidence: 90, samePlace: 'no', defectResolved: 'uncertain', claimSupported: 'uncertain', flags: [], defectAssessed: false, claimApplicable: false };
+    expect(f.issueSummary(c).split('\n')[1]).toBe('Checks: same place: NO.');
+  });
+
+  it('flag text uses the pipeline sentence alone (no nested parentheses or doubled period)', () => {
+    const reused = { code: 'after_reused_from_other_issue', hard: true, detail: 'The after photo matches a photo already attached to FAC-7 (attachment 9, hash distance 1/64).' };
+    expect(f.flagText(reused)).toBe('The after photo matches a photo already attached to FAC-7 (attachment 9, hash distance 1/64)');
+    const text = f.issueSummary({ issueKey: 'FAC-12', status: 'fail', verdict: 'fail', confidence: 95, flags: [reused] });
+    expect(text).toMatch(/Forensics: The after photo matches a photo already attached to FAC-7 \(attachment 9, hash distance 1\/64\)\.\n/);
+    expect(text).not.toMatch(/\)\.\)/);
+    expect(f.flagText({ code: 'after_reused_from_other_issue', detail: 'FAC-7' })).toBe('the AFTER photo matches a photo already attached to another work item (FAC-7)');
+    expect(f.flagText('some_new_flag')).toBe('some new flag');
+  });
+
+  it('titles with $ patterns are inserted literally', () => {
+    const text = f.issueSummary({ issueKey: 'FAC-1', status: 'none', message: 'x' }, { title: "Leak $& in roof $$ $' $`" });
+    expect(text.split('\n')[0]).toBe("FAC-1 (Leak $& in roof $$ $' $`): NOT VERIFIED (no photo evidence analysed yet).");
+  });
+
+  it('a panel capture for a different AFTER photo does not count as alignment evidence', () => {
+    const st = base();
+    st.capture = { attachmentId: '99', alignmentScore: 0.85 };
+    const e = f.explainVerdict('FAC-12', st);
+    expect(e.forensics[4]).toMatchObject({ result: 'not checkable', detail: 'the photo was not captured through the Ghostline panel' });
+    st.capture.attachmentId = 2; // numeric id from storage still matches '2'
+    expect(f.explainVerdict('FAC-12', st).forensics[4]).toMatchObject({ result: 'passed', detail: '85% aligned' });
   });
 });
 

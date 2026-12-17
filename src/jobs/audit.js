@@ -245,6 +245,73 @@ export async function runAuditScan({ auditRunId, projectKey, days }) {
   }
 }
 
+const EVIDENCE_REASONS = 3;
+const EVIDENCE_FLAGS = 8;
+
+/** Integer pixel box {x1,y1,x2,y2} or null (boxes live in the analysed image space). */
+function evidenceBox(b) {
+  if (!b || typeof b !== 'object') return null;
+  const v = ['x1', 'y1', 'x2', 'y2'].map((k) => Number(b[k]));
+  if (!v.every(Number.isFinite)) return null;
+  const [x1, y1, x2, y2] = v.map((n) => Math.round(n));
+  return x2 > x1 && y2 > y1 ? { x1, y1, x2, y2 } : null;
+}
+
+function evidenceSize(s) {
+  const width = Math.round(Number(s?.width));
+  const height = Math.round(Number(s?.height));
+  return width > 0 && height > 0 ? { width, height } : null;
+}
+
+const evidenceConfidence = (c) => (c == null || c === '' || !Number.isFinite(Number(c)) ? null : Math.max(0, Math.min(100, Math.round(Number(c)))));
+const ANSWERS = new Set(['yes', 'no', 'uncertain']);
+const evidenceAnswer = (a) => (ANSWERS.has(a) ? a : null);
+
+/**
+ * Pure: the AuditItemEvidence stored per audit item (docs/INTERNAL_API.md) so the audit drill-down
+ * can show the three answers and draw the boxes over the before/after photos without re-running
+ * verification. Boxes are in each photo's analysedSize pixel space: scale by displayedWidth /
+ * analysedSize.width (and height) when overlaying them on the getImage data URL.
+ * @param {{verdict:object, baseline?:object|null}} args
+ */
+export function buildItemEvidence({ verdict, baseline = null } = {}) {
+  if (!verdict || typeof verdict !== 'object') return null;
+  const a = verdict.analysis && typeof verdict.analysis === 'object' ? verdict.analysis : {};
+  const before = baseline?.before ?? null;
+  return {
+    v: 1,
+    answers: {
+      samePlace: evidenceAnswer(verdict.samePlace),
+      defectResolved: evidenceAnswer(verdict.defectResolved),
+      claimSupported: evidenceAnswer(verdict.claimSupported),
+    },
+    confidences: {
+      samePlace: evidenceConfidence(a.samePlaceConfidence ?? verdict.samePlaceConfidence),
+      defectResolved: evidenceConfidence(a.resolvedConfidence ?? verdict.resolvedConfidence),
+      claimSupported: evidenceConfidence(a.claimConfidence ?? verdict.claimConfidence),
+    },
+    defectLabel: typeof baseline?.defectLabel === 'string' ? baseline.defectLabel.slice(0, 120) : null,
+    before: {
+      attachmentId: before?.attachmentId ? String(before.attachmentId) : null,
+      analysedSize: evidenceSize(before?.analysedSize),
+      defectBox: evidenceBox(baseline?.defectBox) ?? evidenceBox(a.beforeBox),
+    },
+    after: {
+      attachmentId: verdict.after?.attachmentId ? String(verdict.after.attachmentId) : null,
+      analysedSize: evidenceSize(verdict.after?.analysedSize),
+      afterRegionBox: evidenceBox(verdict.afterRegionBox),
+      remainingDefectBox: evidenceBox(verdict.remainingDefectBox),
+    },
+    reasons: (Array.isArray(verdict.reasons) ? verdict.reasons : []).slice(0, EVIDENCE_REASONS).map((r) => String(r).slice(0, 300)),
+    flags: (Array.isArray(verdict.flags) ? verdict.flags : [])
+      .filter((f) => f && (typeof f === 'string' || f.code))
+      .slice(0, EVIDENCE_FLAGS)
+      .map((f) => (typeof f === 'string' ? { code: f, hard: false, detail: '' } : { code: String(f.code), hard: Boolean(f.hard), detail: String(f.detail ?? '').slice(0, 200) })),
+    model: verdict.model ?? null,
+    verdictAt: verdict.createdAt ?? null,
+  };
+}
+
 function pickVerdict(result, state) {
   const candidates = [result?.verdict, result, state?.verdict];
   for (const c of candidates) {
@@ -320,6 +387,7 @@ export async function auditOne(auditRunId, issueKey) {
       beforeId: pair.before?.id ?? null,
       afterId: verdict.after?.attachmentId ?? pair.after?.id ?? null,
       recurrenceOf,
+      evidence: buildItemEvidence({ verdict, baseline: result?.baseline ?? result?.state?.baseline ?? state?.baseline ?? null }),
     };
     await addAuditItem(item);
     return item;
@@ -337,6 +405,7 @@ export async function auditOne(auditRunId, issueKey) {
       beforeId: pair.before?.id ?? null,
       afterId: pair.after?.id ?? null,
       recurrenceOf: null,
+      evidence: null,
     };
     try {
       await addAuditItem(item);

@@ -9,7 +9,9 @@ import {
   recentReviews,
   calibration,
   getLatestAuditRun,
+  getAuditRun,
   listAuditItems,
+  getAuditItem,
 } from '../store/sql.js';
 import { updateIssuePhotoStatus, getJob } from '../store/kvs.js';
 import { isStaleVerifying } from '../jobs/status.js';
@@ -324,6 +326,23 @@ export async function handleGetAuditReport(req) {
   return buildAuditReport(key);
 }
 
+/**
+ * Item drill-down: one audit item with its AuditItemEvidence (answers, confidences, boxes,
+ * analysed sizes). Payload { projectKey, issueKey, runId? } (runId defaults to the latest run).
+ */
+export async function handleGetAuditItem(req) {
+  const { projectKey, issueKey, runId } = req.payload ?? {};
+  const key = await assertProjectAccess(projectKey);
+  if (typeof issueKey !== 'string' || !ISSUE_KEY_RE.test(issueKey) || issueKey.split('-')[0].toUpperCase() !== key.toUpperCase()) {
+    throw new UserError('issueKey must be a work item of the selected project.');
+  }
+  await ensureSchema();
+  const run = runId ? await getAuditRun(String(runId)) : await getLatestAuditRun(key);
+  if (!run || run.projectKey !== key) return { run: null, item: null };
+  const item = await getAuditItem(run.id, issueKey);
+  return { run, item: item ? normalizeItem(item) : null };
+}
+
 export async function handleListReviewQueue(req) {
   return fetchReviewQueue(req.payload?.projectKey || null);
 }
@@ -360,6 +379,7 @@ const resolver = new Resolver();
 resolver.define('listProjects', safe('listProjects', handleListProjects));
 resolver.define('startAudit', safe('startAudit', handleStartAudit));
 resolver.define('getAuditReport', safe('getAuditReport', handleGetAuditReport));
+resolver.define('getAuditItem', safe('getAuditItem', handleGetAuditItem));
 resolver.define('listReviewQueue', safe('listReviewQueue', handleListReviewQueue));
 resolver.define('submitReview', safe('submitReview', handleSubmitReview));
 resolver.define('getCalibration', safe('getCalibration', handleGetCalibration));

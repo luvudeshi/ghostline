@@ -192,15 +192,20 @@ async function verifyWithinBudget({ issueKey, afterAttachmentId, mode = 'live', 
   // Writes are chained so a late stage update can never overwrite the final 'done'/'error'.
   const startedIso = new Date(startedAt).toISOString();
   let jobChain = Promise.resolve();
+  // Once 'done'/'error' is written, late stage updates (e.g. a model call still settling after an
+  // early exit) are dropped instead of putting a finished job back to 'running'.
+  let jobFinished = false;
   const job = (state, error, extra = {}) => {
     if (!live) return Promise.resolve();
+    if (jobFinished && state === 'running') return jobChain;
+    if (state === 'done' || state === 'error') jobFinished = true;
     jobChain = jobChain
       .then(() => setJob(issueKey, { kind: 'verify', state, startedAt: startedIso, ...extra, ...(error ? { error } : {}) }))
       .catch(() => {});
     return jobChain;
   };
   // Live progress for the panel: the stage now running and the answers known so far.
-  const onProgress = live ? (stage, partial) => void job('running', null, { stage, partial }) : null;
+  const onProgress = live ? (stage, partial) => void (jobFinished ? null : job('running', null, { stage, partial })) : null;
   await job('running');
 
   let afterRef = null;
@@ -225,7 +230,9 @@ async function verifyWithinBudget({ issueKey, afterAttachmentId, mode = 'live', 
         afterPrefetch.promise.catch(() => {}); // awaited (and its error surfaced) below, if used
       }
       await job('running', null, { stage: 'baseline', partial: {} });
-      const b = await runBaseline({ issueKey, issue, mode, force: Boolean(state?.baseline?.before?.attachmentId) });
+      // recordJob: false keeps this job's live { kind:'verify', stage:'baseline' } record (the panel's
+      // progress rows and the duplicate-upload check read it); audit runs write no job record at all.
+      const b = await runBaseline({ issueKey, issue, mode, force: Boolean(state?.baseline?.before?.attachmentId), recordJob: false });
       if (!b.ok) throw new Error(`Baseline failed: ${b.error}`);
       state = b.state || (await getState(issueKey));
       beforePhoto = b.beforePhoto || null;
@@ -347,8 +354,14 @@ async function verifyWithinBudget({ issueKey, afterAttachmentId, mode = 'live', 
 
     // 5. Persist (live only). The photo index always learns the AFTER photo's hash; its status is the
     //    live one when the work item has a decided verdict, else the audit's.
+    let latencyMs = null;
     if (live) {
       state = await setState(issueKey, { status, confidence: Number.isFinite(verdict.confidence) ? verdict.confidence : null, verdict, priorStatus: null });
+      // The verdict is settled: release the panel now. The evidence card render/upload, comment,
+      // labels and Teamwork Graph publish below take seconds and never change the status (the Done
+      // gate reads the status, already final here). applyVerdictEffects never throws.
+      latencyMs = Date.now() - startedAt;
+      await job('done');
     }
     const liveStatus = settledStatus(state);
     const indexStatus = live || [STATUS.NONE, STATUS.BASELINED].includes(liveStatus) ? status : liveStatus;
@@ -371,10 +384,10 @@ async function verifyWithinBudget({ issueKey, afterAttachmentId, mode = 'live', 
       }
     }
 
-    await job('done');
-    // Live verifications feed "verifications" and "time to verdict"; retro-audit items are counted
-    // separately so a bulk audit does not inflate the technician-facing numbers. Never throws.
-    await incrementUsage(live ? { verifications: 1, latencyMs: Date.now() - startedAt } : { auditItems: 1 });
+    // Live verifications feed "verifications" and "time to verdict" (verdict stored, effects excluded);
+    // retro-audit items are counted separately so a bulk audit does not inflate the technician-facing
+    // numbers. Never throws.
+    await incrementUsage(live ? { verifications: 1, latencyMs: latencyMs ?? Date.now() - startedAt } : { auditItems: 1 });
     return {
       ok: true,
       issueKey,

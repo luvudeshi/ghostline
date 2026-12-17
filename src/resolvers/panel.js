@@ -204,7 +204,7 @@ export function boxInRegion(box, region) {
 
 /**
  * "What Ghostline compared": the two crops the model judged for an AFTER photo (default: the one the
- * current verdict is about), as small JPEG data URLs. On a fail, `remainingDefectBox` is the
+ * current verdict is about), as small JPEG data URLs. On a settled fail, `remainingDefectBox` is the
  * remaining defect in fractions (0..1) of the AFTER crop; `reportedBox` is the baseline defect in
  * fractions of the BEFORE crop. `{ crops: null }` when none are stored.
  */
@@ -221,14 +221,23 @@ export async function handleGetCrops(req) {
   const c = await readCrops(issueKey, afterId);
   if (!c) return { crops: null };
   const sameVerdict = String(verdict?.after?.attachmentId ?? '') === afterId;
+  // Crops are keyed by AFTER photo only: a later run on the same photo that compared nothing (hard
+  // forensic flag, a different place, the model unavailable) must not show the earlier run's crops.
+  if (sameVerdict && verdict?.analysis && typeof verdict.analysis === 'object' && !verdict.analysis.afterCropRegion) {
+    return { crops: null };
+  }
+  // "What is still wrong" only on a settled fail; a reviewer approval or an uncertain verdict never
+  // shows a red fail mark.
+  const failed = [STATUS.FAIL, STATUS.OVERRIDDEN_FAIL].includes(settledStatus(state));
   const image = (x) => ({ dataUrl: `data:image/jpeg;base64,${x.b64}`, width: x.width, height: x.height });
   return {
     crops: {
       afterAttachmentId: afterId,
       before: image(c.before),
       after: image(c.after),
-      remainingDefectBox: sameVerdict ? boxInRegion(verdict.remainingDefectBox, c.after.region) : null,
-      reportedBox: boxInRegion(state?.baseline?.defectBox, c.before.region),
+      remainingDefectBox: sameVerdict && failed ? boxInRegion(verdict.remainingDefectBox, c.after.region) : null,
+      // Stored with the crops in the crop region's own pixel space; older crops fall back to the baseline box.
+      reportedBox: boxInRegion(c.before.defectBox || state?.baseline?.defectBox, c.before.region),
       createdAt: c.createdAt || null,
     },
   };

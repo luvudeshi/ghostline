@@ -3,6 +3,7 @@
 // Key
 //   crops:<issueKey>:<afterAttachmentId> -> { before: CropImage, after: CropImage, createdAt }
 //   CropImage = { b64 (JPEG), width, height, region: {x1,y1,x2,y2} | null }   region: analysed-image pixels
+//   before.defectBox (optional): the reported defect, in the same pixel space as before.region
 //
 // A Forge KVS value is capped at 240 KiB: encodeCrops downsizes until the JSON value fits.
 import { kvs } from '@forge/kvs';
@@ -34,7 +35,13 @@ export async function encodeCrops(crops, { maxEdge = CROP_STORE_EDGE, quality = 
   for (let attempt = 0; attempt < 8; attempt++) {
     const [b, a] = await Promise.all([normalize(crops.before.buffer, { maxEdge: edge, quality: q }), normalize(crops.after.buffer, { maxEdge: edge, quality: q })]);
     const value = {
-      before: { b64: Buffer.from(b.buffer).toString('base64'), width: b.width, height: b.height, region: box(crops.before.region) },
+      before: {
+        b64: Buffer.from(b.buffer).toString('base64'),
+        width: b.width,
+        height: b.height,
+        region: box(crops.before.region),
+        ...(box(crops.before.defectBox) ? { defectBox: box(crops.before.defectBox) } : {}),
+      },
       after: { b64: Buffer.from(a.buffer).toString('base64'), width: a.width, height: a.height, region: box(crops.after.region) },
       createdAt: now.toISOString(),
     };

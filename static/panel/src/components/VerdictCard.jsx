@@ -141,7 +141,7 @@ export function VerdictCard({ state, photos, onCloseVerified, closing, alreadyDo
           {sentence ? <p>{sentence}</p> : null}
           {certainty && !stoppedEarly && !isOverride ? (
             <p className="gl-verdict-meta" data-gl-numeric>
-              Certainty: {certainty.toLowerCase()} ({Math.round(Number(confidence))}%)
+              Certainty: {certainty} {Math.round(Number(confidence))}%
             </p>
           ) : null}
         </div>

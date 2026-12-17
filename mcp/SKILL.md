@@ -33,7 +33,7 @@ The app exposes its tools through Atlassian's remote MCP gateway. Every call run
 | `list-review-queue` | `projectKey` (string, optional) | Uncertain verifications: `count` and `items[{issueKey, summary, confidence, defect, topReason, flags[codes]}]`. |
 | `find-recurrences` | `issueKey` (string, required) | Earlier Done work items whose verified AFTER photo resembles this item's BEFORE photo: `recurrences[{issueKey, distance, confirmed, summary, status}]` and a `message`. Lower distance means more similar; only items the caller can see are returned. |
 | `explain-verdict` | `issueKey` (string, required) | How the verdict was reached, in plain language: `narrative[]` (forensics → localize/crop/compare → answers → decision), `forensics[{check, result: passed/flagged/not checkable, detail}]`, `questions[{key, question, answer, confidence, reason, claims?}]`, `compared` (photos, defect, zoomed crops, models, pass threshold), `decisionRule`, `reviewerChecklist[]`. Read-only. |
-| `publish-audit-report` | `projectKey` (string, required), `spaceKey` (string, optional) | Publishes the latest audit as a Confluence "Fix Quality Report" page as the signed-in user: `url`, `pageId`, `title`, `spaceKey`, `action` (`created`/`updated`), `version`, `message`. Without `spaceKey` it uses the first space the user can create pages in. Re-publishing on the same day updates the same page. Needs Ghostline connected to Confluence on the site. |
+| `publish-audit-report` | `projectKey` (string, required), `spaceKey` (string, optional) | Publishes the latest audit as a Confluence "Fix Quality Report" page as the signed-in user: `url`, `pageId`, `title`, `spaceKey`, `action` (`created`/`updated`), `version`, `message`. Without `spaceKey` nothing is published: it returns `needsSpaceKey: true` and the `spaces` the user can write to; ask which one, then call again. Re-publishing on the same day updates the same page. **Not enabled on the current Jira-only install** (Confluence support is switched off in the manifest), so it returns an error there; do not offer it. |
 
 Every successful result also has **`summary`**, 2 to 5 lines written for a human (verdict or headline, key evidence, one next step), and **`links`**, a map of work item key → Jira browse URL (`publish-audit-report` links the Confluence page). Lead with `summary`; use `links` to make keys clickable.
 
@@ -60,13 +60,13 @@ Errors come back as `{ "error": "..." }`, for example when there is no access, t
 `find-recurrences {issueKey: "FAC-88"}`, then `get-fix-evidence` on each earlier key to see how it was closed.
 
 **"Write up the FAC audit for the ops director in Confluence."**
-`get-audit-report {projectKey: "FAC"}` to check a finished run exists, then `publish-audit-report {projectKey: "FAC", spaceKey: "OPS"}` and share the returned `url`. Only publish when the user asks for it.
+Confluence publishing is not enabled on the current Jira-only install: say so, and share the `get-audit-report {projectKey: "FAC"}` summary and links instead. (Once Confluence is connected: `publish-audit-report {projectKey: "FAC", spaceKey: "OPS"}` and share the returned `url`. Only publish when the user asks for it.)
 
 ## Interpreting results
 
 - **Verified** means only `pass` or `override_pass` (a reviewer approved it). Everything else is *not verified*. Never report a fix as confirmed without one of those statuses.
 - `fail` blocks the Jira Done transition. `uncertain` waits for a human in the review queue. `override_fail` means a reviewer rejected the fix.
-- **Hard forensic flags** force `fail` without calling the model: `after_identical_to_before`, `after_reused_from_other_issue` (the detail names the other key), `after_captured_before_ticket`, `after_captured_before_before`. **Soft flags** only lower confidence: `gps_mismatch` (> 75 m apart), `no_exif`, `low_alignment` (the panel capture matched the ghost overlay at under 35%).
+- **Hard forensic flags** force `fail` without calling the model: `after_identical_to_before`, `after_reused_from_other_issue` (the detail names the other key), `after_captured_before_ticket`, `after_captured_before_before`. **Soft flags** only lower confidence: `after_similar_to_other_issue` (the after photo closely resembles a photo on another work item named in the detail; have a reviewer compare them), `gps_mismatch` (> 75 m apart), `no_exif`, `low_alignment` (the panel capture matched the ghost overlay at under 35%).
 - Flags show what happened, not why. Say "the after photo is reused from FAC-7", not "fraud".
 - Confidence runs from 0 to 100. The per-project pass threshold starts at 70 and adapts from reviewer decisions (55 to 90).
 - `stillBrokenPercent` is the share of judged Done work items (pass + fail + uncertain) that the audit found not fixed; `stillBrokenUpperBoundPercent` also counts uncertain ones. Always give the denominator (`run.processed` of `run.eligible`). Partial runs are partial: say so.

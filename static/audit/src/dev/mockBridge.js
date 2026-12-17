@@ -77,7 +77,7 @@ const ROWS = [
   [143, 'AC not cooling — Server room, Level 1', NORTHSIDE, 'fail', 99, 'vent', {
     sameAsBefore: true,
     flags: [{ code: 'after_identical_to_before', hard: true, detail: 'Perceptual hash distance 0 (byte-identical image).' }],
-    reasons: ['The "after" photo is the same file as the "before" photo.', 'Hard forensic flag: the verdict was set to fail without asking the model.'],
+    reasons: ['The "after" photo is the same file as the "before" photo.', 'Stopped before the visual check: a photo check failed.'],
   }],
   [145, 'Dead downlight — Lift lobby, Level 3', SPARK, 'pass', 94, 'light'],
   [147, 'Rust stains on wall — Car park B2, pillar 14', ELENA, 'pass', 81, 'damp', { tint: TINT.rust }],
@@ -85,7 +85,7 @@ const ROWS = [
   [152, 'Blocked supply grille — Open office, Level 2 east', NORTHSIDE, 'fail', 97, 'vent', {
     reuseOf: 118,
     flags: [{ code: 'after_reused_from_other_issue', hard: true, detail: 'Matches the after photo on FAC-118 (hash distance 2).' }],
-    reasons: ['The "after" photo is the same image as the after photo on FAC-118 (Plant room, Level 5).', 'Hard forensic flag: the verdict was set to fail without asking the model.'],
+    reasons: ['The "after" photo is the same image as the after photo on FAC-118 (Plant room, Level 5).', 'Stopped before the visual check: a photo check failed.'],
   }],
   [155, 'Graffiti on wall — Car park entrance ramp', PRIYA, 'pass', 95, 'damp', { tint: TINT.graffiti }],
   [158, 'Burst flexi hose under sink — Café', RAPID, 'pass', 93, 'tap'],
@@ -104,7 +104,7 @@ const ROWS = [
   [171, 'Slow-draining basin — Accessible WC, Level 1', RAPID, 'fail', 95, 'tile', {
     reuseOf: 126,
     flags: [{ code: 'after_reused_from_other_issue', hard: true, detail: 'Matches the after photo on FAC-126 (hash distance 3).' }],
-    reasons: ['The "after" photo is the same image as the after photo on FAC-126 (Gym showers).', 'Hard forensic flag: the verdict was set to fail without asking the model.'],
+    reasons: ['The "after" photo is the same image as the after photo on FAC-126 (Gym showers).', 'Stopped before the visual check: a photo check failed.'],
   }],
   [176, 'Water dripping from ceiling AC unit — Meeting room 4.12', NORTHSIDE, 'fail', 84, 'vent', {
     recurrenceOf: ['FAC-109'],
@@ -136,7 +136,7 @@ const ROWS = [
   [198, 'Rattling diffuser — Reception ceiling', NORTHSIDE, 'fail', 96, 'vent', {
     reuseOf: 118,
     flags: [{ code: 'after_reused_from_other_issue', hard: true, detail: 'Matches the after photo on FAC-118 and FAC-152 (hash distance 2).' }],
-    reasons: ['The "after" photo is the same image used to close FAC-118 and FAC-152.', 'Hard forensic flag: the verdict was set to fail without asking the model.'],
+    reasons: ['The "after" photo is the same image used to close FAC-118 and FAC-152.', 'Stopped before the visual check: a photo check failed.'],
   }],
   [202, 'Loose carpet tile trip hazard — Open office, Level 3', MARCUS, 'override_pass', 63, 'tile', {
     dark: true,
@@ -152,7 +152,7 @@ const ROWS = [
       { code: 'after_reused_from_other_issue', hard: true, detail: 'Matches the after photo on FAC-140 (hash distance 1).' },
       { code: 'after_captured_before_ticket', hard: true, detail: 'Captured 41 days before the ticket was opened.' },
     ],
-    reasons: ['The "after" photo was taken 41 days before this ticket existed and is the photo used to close FAC-140.', 'Hard forensic flag: the verdict was set to fail without asking the model.'],
+    reasons: ['The "after" photo was taken 41 days before this ticket existed and is the photo used to close FAC-140.', 'Stopped before the visual check: a photo check failed.'],
   }],
   [219, 'Peeling paint — Reception feature wall', PRIYA, 'pass', 84, 'damp', { tint: TINT.paint }],
   [223, 'Dripping pipe joint — Basement riser', RAPID, 'pass', 80, 'pipe'],

@@ -212,7 +212,7 @@ function simulateStages(v, totalMs, onDone) {
 }
 
 if (scenario === 'verifying') {
-  Object.assign(sim, { status: 'verifying', job: { kind: 'verify', state: 'queued', at: new Date().toISOString() } });
+  Object.assign(sim, { status: 'verifying', photosAfter: '1002', job: { kind: 'verify', state: 'queued', at: new Date().toISOString() } });
   const v = verdictFor('pass');
   simulateStages(v, 12000, () => Object.assign(sim, { status: 'pass', verdict: v, job: { kind: 'verify', state: 'done', at: new Date().toISOString() } }));
 }

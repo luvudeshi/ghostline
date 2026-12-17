@@ -1955,7 +1955,18 @@ kbd {
 }
 
 .punch__checks li > .gl-icon {
+  flex: 0 0 auto;
   margin-top: 2px;
+}
+
+/* A bare glyph keeps its sentence beside it, even in the narrow detail column (a chip may still wrap). */
+.punch__checks li:has(> .gl-icon:first-child) {
+  flex-wrap: nowrap;
+}
+
+.punch__checks li:has(> .gl-icon:first-child) > span:last-child {
+  flex: 1 1 0;
+  min-width: 0;
 }
 
 .punch__ok {
@@ -2546,6 +2557,13 @@ kbd {
 }
 .answer--uncertain {
   color: var(--gl-uncertain);
+}
+.answer--skipped {
+  color: var(--gl-text-subtle);
+  font: var(--gl-font-body);
+}
+.answer__quote {
+  color: var(--gl-text-subtle);
 }
 
 /* Region marks over the compare stage (review queue: real boxes from the verification). */
