@@ -1,5 +1,5 @@
 // Audit page resolver (global page): retroactive audit, human review queue and calibration.
-import Resolver from '@forge/resolver';
+import ResolverModule from '@forge/resolver';
 import api, { route } from '@forge/api';
 import { STATUS, VERDICT } from '../contracts.js';
 import { searchJql, getState, setState, addComment, addLabels, removeLabels, adfText } from '../pipeline/jira.js';
@@ -330,6 +330,8 @@ export async function handleGetImage(req) {
   return loadImageDataUrl(attachmentId, maxEdge);
 }
 
+// @forge/resolver is CommonJS: native Node ESM sees `{ default: Resolver }`, bundlers see the class.
+const Resolver = ResolverModule.default ?? ResolverModule;
 const resolver = new Resolver();
 resolver.define('listProjects', safe('listProjects', handleListProjects));
 resolver.define('startAudit', safe('startAudit', handleStartAudit));

@@ -1,6 +1,6 @@
 // Issue panel resolver (Custom UI `invoke`). Resolvers have a 25s budget, so they only read state,
 // move small payloads and enqueue jobs; all AI work happens in queue consumers.
-import Resolver from '@forge/resolver';
+import ResolverModule from '@forge/resolver';
 import api, { route } from '@forge/api';
 import { STATUS, GATE_ALLOWED_STATUSES, THRESHOLDS } from '../contracts.js';
 import { getIssue, getState as readState, setState, transitionToDone } from '../pipeline/jira.js';
@@ -220,6 +220,8 @@ export async function handleCloseAsVerified(req) {
   return result?.ok ? { ok: true } : { ok: false, error: result?.error || 'No transition to a Done status is available.' };
 }
 
+// @forge/resolver is CommonJS: native Node ESM sees `{ default: Resolver }`, bundlers see the class.
+const Resolver = ResolverModule.default ?? ResolverModule;
 const resolver = new Resolver();
 resolver.define('getState', safe('getState', handleGetState));
 resolver.define('getImage', safe('getImage', handleGetImage));
