@@ -78,6 +78,8 @@ export class FakeJira {
     this.requests = [];
     this.unhandled = [];
     this.validators = []; // async ({issue, transition, actorAccountId}) => {result, errorMessage}
+    /** Some sites refuse notifyUsers=false from apps (403); src must retry without it. */
+    this.rejectNotifyUsersFalse = false;
     this.denied = new Map(); // accountId -> Set(permission | `${perm}:${projectKey}`)
     this.nextIssueId = 10000;
     this.nextAttachmentId = 50000;
@@ -451,6 +453,9 @@ export class FakeJira {
       }
       if (method === 'PUT') {
         if (!issue) return jiraError(404, 'Issue does not exist.');
+        if (this.rejectNotifyUsersFalse && q.get('notifyUsers') === 'false') {
+          return jiraError(403, 'To discard the user notification either admin or project admin permissions are required.');
+        }
         const b = body();
         const before = [...issue.fields.labels];
         for (const op of b?.update?.labels || []) {

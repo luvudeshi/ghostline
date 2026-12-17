@@ -23,6 +23,7 @@ const { APP_ACCOUNT_ID } = await import('./fakes/jira.js');
 const { photoSet, scene, decodeBitmap, darkRegion, crackBox, SAFE_SEEDS } = await import('./fakes/images.js');
 const app = await import('../../src/index.js');
 const { clientConfig } = await import('../../src/pipeline/claude.js');
+const { AUDIT_BATCH_SIZE } = await import('../../src/jobs/enqueue.js');
 
 const REPORTER = 'u-reporter';
 const TECH = 'u-tech';
@@ -337,6 +338,7 @@ describe('Ghostline e2e (real handlers, fake Forge + Jira + Claude)', () => {
     const p = await photosFor(seed);
     const issue = await baselinedIssue('FAIL', seed);
     world.jira.addCommentAs(issue.key, TECH, 'Fixed.');
+    world.jira.rejectNotifyUsersFalse = true; // label edits must fall back to a plain PUT
 
     await uploadAfter(issue.key, p.afterBroken);
     await drain();
@@ -517,7 +519,11 @@ describe('Ghostline e2e (real handlers, fake Forge + Jira + Claude)', () => {
     const started = await audit('startAudit', { projectKey: 'AUD', days: 180 });
     expect(started.error).toBeUndefined();
     expect(started.run).toMatchObject({ projectKey: 'AUD', state: 'running', total: 13, eligible: 12 });
-    expect(world.queue.map((q) => q.body.issueKeys.length)).toEqual([10, 2]);
+    // Every eligible key is queued exactly once, in events of at most AUDIT_BATCH_SIZE keys, oldest AFTER photo first.
+    const queuedKeys = world.queue.flatMap((q) => q.body.issueKeys);
+    expect([...queuedKeys].sort()).toEqual([...keys].sort());
+    expect(world.queue.every((q) => q.queueKey === 'ghostline-audit' && q.body.issueKeys.length <= AUDIT_BATCH_SIZE)).toBe(true);
+    expect(queuedKeys.indexOf(keys[0])).toBeLessThan(queuedKeys.indexOf(keys[11]));
 
     await drain();
     const report = await audit('getAuditReport', { projectKey: 'AUD' });
@@ -551,6 +557,37 @@ describe('Ghostline e2e (real handlers, fake Forge + Jira + Claude)', () => {
     expect(keys.map((k) => world.jira.comments(k).length)).toEqual(commentsBefore);
     for (const k of keys) expect(labels(k).filter((l) => l.startsWith('ghostline-'))).toEqual([]);
   }, 240000);
+
+  it('6b. audit of a reviewer-approved, closed work item never touches its live state', async () => {
+    const seed = SAFE_SEEDS[31];
+    const marker = 'mk6blive';
+    world.claude.when(marker, { compare: { defectResolved: 'yes', resolvedConfidence: 50 } });
+    const issue = await baselinedIssue('LIVE', seed, { summary: `Cracked panel ${marker}` });
+    await uploadAfter(issue.key, (await photosFor(seed)).afterFixed);
+    await drain();
+    expect(state(issue.key).status).toBe('uncertain');
+    expect((await audit('submitReview', { issueKey: issue.key, decision: 'approve', note: 'ok on site' })).ok).toBe(true);
+    const t = await world.jira.transitionAs(TECH, issue.key, 'done');
+    expect(t.status).toBe(204);
+    await drain();
+    const before = state(issue.key);
+    const comments = world.jira.comments(issue.key).length;
+    const lbls = [...labels(issue.key)];
+
+    const started = await audit('startAudit', { projectKey: 'LIVE', days: 30 });
+    expect(started.run).toMatchObject({ eligible: 1 });
+    await drain();
+    const after = state(issue.key);
+    expect(after.status).toBe('override_pass');
+    expect(after.review).toEqual(before.review);
+    expect(after.verdict.after.attachmentId).toBe(before.verdict.after.attachmentId);
+    expect(world.jira.comments(issue.key).length).toBe(comments);
+    expect(labels(issue.key)).toEqual(lbls);
+    expect(await gate(issue.key)).toEqual({ result: true });
+    const report = await audit('getAuditReport', { projectKey: 'LIVE' });
+    expect(report.items.map((i) => i.issueKey)).toEqual([issue.key]);
+    expect(report.run.state).toBe('done');
+  }, 60000);
 
   it('7. Rovo actions: get-fix-evidence, run-fix-audit, get-audit-report, list-review-queue, find-recurrences', async () => {
     const [s1, s2, s3, s4] = [SAFE_SEEDS[22], SAFE_SEEDS[23], SAFE_SEEDS[24], SAFE_SEEDS[25]];
