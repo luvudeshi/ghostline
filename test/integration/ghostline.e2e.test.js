@@ -393,8 +393,13 @@ describe('Ghostline e2e (real handlers, fake Forge + Jira + Claude)', () => {
     expect(world.claude.count).toBe(calls); // forensics decided; no model call
     expect(labels(b.key)).toContain('ghostline-fail');
     expect((await gate(b.key)).result).toBe(false);
-    // The honest original stays verified.
+    // The honest original stays verified, even when it is re-verified after the copy was indexed.
     expect(state(a.key).status).toBe('pass');
+    const again = await panel('requestVerify', { afterAttachmentId: state(a.key).verdict.after.attachmentId }, a.key);
+    expect(again).toEqual({ queued: true });
+    await drain();
+    expect(state(a.key).status, state(a.key).verdict.reasons.join(' | ')).toBe('pass');
+    expect(state(a.key).verdict.flags.map((f) => f.code)).not.toContain('after_reused_from_other_issue');
 
     // Same issue: the BEFORE photo re-uploaded as the AFTER photo.
     const pc = await photosFor(sc);
@@ -506,6 +511,10 @@ describe('Ghostline e2e (real handlers, fake Forge + Jira + Claude)', () => {
     for (let i = 0; i <= 7; i++) expect(byKey[keys[i]].verdict, `${keys[i]} genuinely fixed: ${byKey[keys[i]].reasons.join(' | ')}`).toBe('pass');
     for (let i = 8; i <= 10; i++) expect(byKey[keys[i]].verdict, `${keys[i]} still broken: ${byKey[keys[i]].reasons.join(' | ')}`).toBe('fail');
     expect(byKey[keys[11]].verdict).toBe('fail');
+    // The recycled copy (uploaded later) is the one flagged, never the honest original.
+    expect(byKey[keys[11]].flags.map((f) => f.code)).toContain('after_reused_from_other_issue');
+    expect(byKey[keys[0]].flags.map((f) => f.code)).not.toContain('after_reused_from_other_issue');
+    expect(report.summary.reusedClusters).toEqual([[keys[0], keys[11]]]);
     expect(report.summary.counts).toEqual({ pass: 8, fail: 4, uncertain: 0, skipped: 0 });
     expect(report.summary.stillBrokenRate).toBeCloseTo(4 / 12, 4);
     expect(report.summary.byAssignee.reduce((n, a) => n + a.total, 0)).toBe(12);
