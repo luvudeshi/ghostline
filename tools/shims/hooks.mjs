@@ -1,8 +1,9 @@
 /**
- * ESM loader hooks (runs on the loader thread). Redirects Forge runtime packages to local shims.
- * Only exact specifiers and their subpaths are redirected (e.g. '@forge/api' and '@forge/api/x').
+ * ESM resolve hook that redirects Forge runtime packages to local shims. Synchronous so it works
+ * both with module.registerHooks() (in-thread, Node >= 22.15) and module.register() (loader thread).
+ * Exact specifiers and their subpaths are redirected (e.g. '@forge/api' and '@forge/api/x').
  */
-const SHIMS = {
+export const SHIMS = {
   '@forge/api': './forge-api.mjs',
   '@forge/kvs': './forge-kvs.mjs',
   '@forge/sql': './forge-sql.mjs',
@@ -10,7 +11,7 @@ const SHIMS = {
   '@forge/resolver': './forge-resolver.mjs',
 };
 
-export async function resolve(specifier, context, nextResolve) {
+export function resolve(specifier, context, nextResolve) {
   for (const [pkg, file] of Object.entries(SHIMS)) {
     if (specifier === pkg || specifier.startsWith(`${pkg}/`)) {
       return { url: new URL(file, import.meta.url).href, shortCircuit: true };
