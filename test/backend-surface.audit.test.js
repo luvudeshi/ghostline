@@ -176,7 +176,7 @@ describe('startAudit', () => {
     expect(() => auditJql('FAC" OR 1=1', 90)).toThrow();
   });
 
-  it('filters to issues with a before+after pair and enqueues 23 keys as 3 batches', async () => {
+  it('filters to issues with a before+after pair and enqueues one event per key under a run concurrency limit', async () => {
     m.sql.createAuditRun.mockResolvedValue({ id: 'run-1', projectKey: 'FAC', days: 180, state: 'queued', total: 0, eligible: 0 });
     const issues = [...Array.from({ length: 23 }, (_, i) => doneIssue(i + 1)), doneIssue(90, false), doneIssue(91, false)];
     m.jira.searchJql.mockResolvedValue(issues);
@@ -187,13 +187,14 @@ describe('startAudit', () => {
       ['attachment', 'reporter', 'created', 'summary', 'assignee'],
       1000,
     );
-    expect(run).toMatchObject({ id: 'run-1', total: 25, eligible: 23, state: 'running', batches: 3 });
+    expect(run).toMatchObject({ id: 'run-1', total: 25, eligible: 23, state: 'running', batches: 23 });
     expect(m.sql.updateAuditRun).toHaveBeenCalledWith('run-1', { total: 25, eligible: 23, state: 'running' });
     expect(m.push).toHaveBeenCalledTimes(1);
     const [queueKey, events] = m.push.mock.calls[0];
     expect(queueKey).toBe('ghostline-audit');
-    expect(events.map((e) => e.body.issueKeys.length)).toEqual([10, 10, 3]);
+    expect(events.map((e) => e.body.issueKeys.length)).toEqual(Array(23).fill(1));
     expect(events.every((e) => e.body.auditRunId === 'run-1')).toBe(true);
+    expect(events.every((e) => e.concurrency?.key === 'audit-run-1' && e.concurrency.limit >= 1 && e.concurrency.limit <= 5)).toBe(true);
     expect(events.flatMap((e) => e.body.issueKeys)).not.toContain('FAC-90');
   });
 
@@ -206,10 +207,41 @@ describe('startAudit', () => {
   });
 
   it('reuses a fresh in-flight run instead of starting a parallel one', async () => {
-    const live = { id: 'run-0', state: 'running', days: 180, startedAt: new Date().toISOString() };
+    const live = { id: 'run-0', state: 'running', days: 180, eligible: 4, startedAt: new Date().toISOString() };
     m.sql.getLatestAuditRun.mockResolvedValue(live);
     expect(await startAudit({ projectKey: 'FAC' })).toBe(live);
     expect(m.sql.createAuditRun).not.toHaveBeenCalled();
+  });
+
+  it('does not reuse a stale queued run (a start that died) and starts a new one', async () => {
+    m.sql.getLatestAuditRun.mockResolvedValue({ id: 'run-old', state: 'queued', days: 180, eligible: 0, startedAt: new Date(Date.now() - 10 * 60e3).toISOString() });
+    m.sql.createAuditRun.mockResolvedValue({ id: 'run-new', projectKey: 'FAC', days: 180, state: 'queued' });
+    m.jira.searchJql.mockResolvedValue([doneIssue(1)]);
+    expect(await startAudit({ projectKey: 'FAC' })).toMatchObject({ id: 'run-new', state: 'running' });
+  });
+
+  it('hands a scan that does not fit in the resolver budget to the audit consumer', async () => {
+    vi.useFakeTimers();
+    try {
+      m.sql.createAuditRun.mockResolvedValue({ id: 'run-9', projectKey: 'FAC', days: 180, state: 'queued' });
+      m.jira.searchJql.mockReturnValue(new Promise(() => {})); // never finishes in time
+      const p = startAudit({ projectKey: 'FAC' });
+      await vi.advanceTimersByTimeAsync(auditJobs.START_SCAN_BUDGET_MS + 10);
+      expect(await p).toMatchObject({ id: 'run-9', state: 'queued' });
+      expect(m.push).toHaveBeenCalledWith('ghostline-audit', { body: { auditRunId: 'run-9', scan: { projectKey: 'FAC', days: 180 } } });
+    } finally {
+      vi.useRealTimers();
+    }
+    // The consumer runs the scan and enqueues the work items.
+    m.push.mockClear();
+    m.sql.getAuditRun.mockResolvedValue({ id: 'run-9', projectKey: 'FAC', days: 180, state: 'queued' });
+    m.jira.searchJql.mockResolvedValue([doneIssue(1), doneIssue(2)]);
+    const res = await auditJob({ body: { auditRunId: 'run-9', scan: { projectKey: 'FAC', days: 180 } } });
+    expect(res).toMatchObject({ scanned: true, run: { state: 'running', eligible: 2 } });
+    expect(m.push.mock.calls[0][1].map((e) => e.body.issueKeys)).toEqual([['FAC-1'], ['FAC-2']]);
+    // A redelivered scan event does nothing.
+    m.sql.getAuditRun.mockResolvedValue({ id: 'run-9', state: 'running' });
+    expect((await auditJob({ body: { auditRunId: 'run-9', scan: { projectKey: 'FAC', days: 180 } } })).scanned).toBe(false);
   });
 
   it('records an error state when the search fails', async () => {
@@ -305,6 +337,55 @@ describe('auditJob', () => {
     await auditJob({ body: { auditRunId: 'run-1', issueKeys: ['FAC-1'] } });
     expect(rows[0].recurrenceOf).toBeNull();
     expect(m.recurrence.findRecurrenceCandidates).not.toHaveBeenCalled();
+  });
+
+  it('records the reviewer decision, not a fresh model answer, for a reviewed item', async () => {
+    m.jira.getIssue.mockResolvedValue({ ...doneIssue(1), key: 'FAC-1' });
+    m.verify.runVerify.mockResolvedValue({
+      ok: true,
+      verdict: { verdict: 'uncertain', confidence: 55, flags: [], reasons: ['blurry'] },
+      state: { status: 'override_pass', review: { note: 'Checked on site' } },
+    });
+    const rows = [];
+    m.sql.addAuditItem.mockImplementation(async (r) => rows.push(r));
+    m.sql.listAuditItems.mockImplementation(async () => rows);
+    m.sql.getAuditRun.mockResolvedValue({ id: 'run-1', eligible: 1 });
+    await auditJob({ body: { auditRunId: 'run-1', issueKeys: ['FAC-1'] } });
+    expect(rows[0].verdict).toBe('override_pass');
+    expect(rows[0].reasons[0]).toMatch(/Reviewer approved this fix: "Checked on site"/);
+  });
+
+  it('skips keys already recorded for the run (redelivered event)', async () => {
+    m.sql.listAuditItems.mockResolvedValue([{ runId: 'run-1', issueKey: 'FAC-1', verdict: 'pass' }]);
+    m.sql.getAuditRun.mockResolvedValue({ id: 'run-1', eligible: 1 });
+    const res = await auditJob({ body: { auditRunId: 'run-1', issueKeys: ['FAC-1'] } });
+    expect(res.processed).toBe(0);
+    expect(m.verify.runVerify).not.toHaveBeenCalled();
+    expect(res.run.state).toBe('done');
+  });
+
+  it('re-queues the keys it has no time left for instead of being killed mid-batch', async () => {
+    let now = Date.parse('2026-12-17T12:00:00Z');
+    const spy = vi.spyOn(Date, 'now').mockImplementation(() => now);
+    try {
+      m.jira.getIssue.mockImplementation(async (key) => ({ ...doneIssue(Number(key.split('-')[1])), key }));
+      m.verify.runVerify.mockImplementation(async () => {
+        now += 300 * 1000; // each verification takes 5 minutes
+        return { ok: true, verdict: { verdict: 'pass', confidence: 90, flags: [], reasons: [] } };
+      });
+      const rows = [];
+      m.sql.addAuditItem.mockImplementation(async (r) => rows.push(r));
+      m.sql.listAuditItems.mockImplementation(async () => rows);
+      m.sql.getAuditRun.mockResolvedValue({ id: 'run-1', eligible: 3 });
+      const res = await auditJob({ body: { auditRunId: 'run-1', issueKeys: ['FAC-1', 'FAC-2', 'FAC-3'] } });
+      expect(res.processed).toBe(1);
+      expect(res.deferred).toBe(2);
+      const requeued = m.push.mock.calls.flatMap(([, events]) => events.map((e) => e.body.issueKeys)).flat();
+      expect(requeued).toEqual(['FAC-2', 'FAC-3']);
+      expect(res.run.state).toBe('running');
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('ignores malformed events without throwing', async () => {

@@ -1,59 +1,85 @@
 import React, { useState } from 'react';
-import { formatPct } from '../lib/report.js';
+import { share } from './copy.js';
 
 /**
- * Horizontal stacked bars per assignee / vendor (pure CSS, no chart lib).
- * Each bar = 100% of that person's audited tickets: verified | needs review | still broken.
- * Sorted worst real-fix-rate first. Clicking a row filters the item table to that assignee.
+ * Where the gap is: one bar per assignee or contractor on a 0 to 100% ruler.
+ * The bar's outline is everything they closed as Done (what Jira reports as fixed). Inside it, the solid
+ * viridian part is what the photos verify; the ochre stipple needs a reviewer; the redline hatch still shows
+ * the problem. Patterns carry the meaning without color. Worst first. Clicking a row filters the list.
  */
 export function AssigneeChart({ rows, selected, onSelect, limit = 8 }) {
   const [showAll, setShowAll] = useState(false);
-  if (!rows.length) return <p className="muted">No assignee data yet.</p>;
+  if (!rows.length) return <p className="muted">No assignee has a checked work item yet.</p>;
   const visible = showAll ? rows : rows.slice(0, limit);
-  const maxTotal = Math.max(...rows.map((r) => r.total));
 
   return (
-    <div className="achart">
-      <div className="achart__legend" aria-hidden="true">
-        <span><i className="sw sw--success" /> Verified fixed</span>
-        <span><i className="sw sw--warning" /> Needs review</span>
-        <span><i className="sw sw--danger" /> Still broken</span>
-      </div>
-      <ul className="achart__rows">
+    <div className="gap">
+      <p className="gap__legend">
+        <span>
+          <i className="key key--verified" aria-hidden="true" />
+          Verified
+        </span>
+        <span>
+          <i className="key key--review" aria-hidden="true" />
+          Needs review
+        </span>
+        <span>
+          <i className="key key--broken" aria-hidden="true" />
+          Still broken
+        </span>
+        <span>
+          <i className="key key--reported" aria-hidden="true" />
+          Closed as Done
+        </span>
+      </p>
+      <ul className="gap__rows">
         {visible.map((r) => {
           const isSel = selected === r.name;
+          const pct = (n) => `${(n / r.total) * 100}%`;
           return (
             <li key={r.name}>
               <button
                 type="button"
-                className={`achart__row ${isSel ? 'is-selected' : ''}`}
+                className={`gap__row ${isSel ? 'is-selected' : ''}`}
                 onClick={() => onSelect?.(isSel ? null : r.name)}
                 aria-pressed={isSel}
-                title={`${r.name}: ${r.pass} verified, ${r.uncertain} need review, ${r.fail} still broken of ${r.total} audited`}
+                aria-label={`${r.name}: ${r.pass} of ${r.total} verified, ${r.uncertain} need review, ${r.fail} still broken. ${isSel ? 'Show everyone' : 'Show only their work items'}`}
               >
-                <span className="achart__name">{r.name}</span>
-                <span className="achart__barwrap">
-                  {/* bar width scales with volume so big vendors read as big */}
-                  <span className="achart__bar" style={{ width: `${Math.max(18, (r.total / maxTotal) * 100)}%` }}>
-                    {r.pass > 0 && <span className="seg-fill seg-fill--success" style={{ flexGrow: r.pass }} />}
-                    {r.uncertain > 0 && <span className="seg-fill seg-fill--warning" style={{ flexGrow: r.uncertain }} />}
-                    {r.fail > 0 && <span className="seg-fill seg-fill--danger" style={{ flexGrow: r.fail }} />}
-                  </span>
+                <span className="gap__name">{r.name}</span>
+                <span className="gap__bar" aria-hidden="true">
+                  {r.pass > 0 && <span className="gap__seg gap__seg--verified" style={{ width: pct(r.pass) }} />}
+                  {r.uncertain > 0 && <span className="gap__seg gap__seg--review" style={{ width: pct(r.uncertain) }} />}
+                  {r.fail > 0 && <span className="gap__seg gap__seg--broken" style={{ width: pct(r.fail) }} />}
                 </span>
-                <span className="achart__rate">
-                  <strong>{formatPct(r.fixRate)}</strong>
-                  <small>{r.total} audited</small>
+                <span className="gap__value" data-gl-numeric>
+                  {share(r.pass, r.total)}
+                  <span className="gap__sub">{r.fail ? `${r.fail} still broken` : 'none broken'}</span>
                 </span>
               </button>
             </li>
           );
         })}
       </ul>
+      <Ruler className="gap__ruler" />
       {rows.length > limit && (
         <button type="button" className="btn btn--link" onClick={() => setShowAll((v) => !v)}>
           {showAll ? 'Show fewer' : `Show all ${rows.length}`}
         </button>
       )}
+    </div>
+  );
+}
+
+/** 0 to 100% ruler: minor ticks every 10, labels only at 0, 50 and 100. */
+export function Ruler({ className = '', labels = ['0', '50', '100%'] }) {
+  return (
+    <div className={`ruler ${className}`} aria-hidden="true">
+      <span className="ruler__ticks" />
+      <span className="ruler__labels">
+        <span>{labels[0]}</span>
+        <span>{labels[1]}</span>
+        <span>{labels[2]}</span>
+      </span>
     </div>
   );
 }

@@ -1,7 +1,7 @@
 import { router } from '@forge/bridge';
-import { WarningIcon } from './Icons.jsx';
+import { LoopIcon } from './Icons.jsx';
 
-/** Warns when this work item repeats an earlier one that was closed as fixed (state.recurrenceOf). */
+/** "Came back": this work item repeats an earlier one that was closed as fixed (state.recurrenceOf). */
 export function RecurrenceNote({ recurrenceOf }) {
   const items = Array.isArray(recurrenceOf) ? recurrenceOf.filter((r) => r?.issueKey) : [];
   if (!items.length) return null;
@@ -9,13 +9,15 @@ export function RecurrenceNote({ recurrenceOf }) {
     router.open({ target: 'issue', issueKey }).catch(() => {});
   };
   return (
-    <div className="gl-recurrence">
-      <WarningIcon width={16} height={16} />
-      <div>
-        <strong>Possible recurrence.</strong> This looks like the same spot as{' '}
+    <div className="gl-note gl-note-fail">
+      <span className="gl-note-icon">
+        <LoopIcon />
+      </span>
+      <p>
+        <strong>Came back.</strong> The before photo matches the spot on{' '}
         {items.slice(0, 3).map((r, i) => (
           <span key={r.issueKey}>
-            {i ? ', ' : ''}
+            {i ? (i === Math.min(items.length, 3) - 1 && items.length <= 3 ? ' and ' : ', ') : ''}
             <button type="button" className="gl-link" onClick={() => open(r.issueKey)}>
               {r.issueKey}
             </button>
@@ -23,7 +25,7 @@ export function RecurrenceNote({ recurrenceOf }) {
         ))}
         {items.length > 3 ? ` and ${items.length - 3} more` : ''}, which {items.length > 1 ? 'were' : 'was'} closed as
         fixed.
-      </div>
+      </p>
     </div>
   );
 }

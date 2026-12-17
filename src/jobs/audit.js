@@ -1,6 +1,6 @@
 // Retroactive fix audit: finds Done work items with a before/after photo pair and verifies each one
 // in a queue consumer (audit mode: no comments, labels or evidence uploads on the audited items).
-import { FLAGS, VERDICT } from '../contracts.js';
+import { FLAGS, VERDICT, STATUS, THRESHOLDS } from '../contracts.js';
 import { searchJql, getIssue, getState } from '../pipeline/jira.js';
 import { listImageAttachments, classifyPhotos } from '../pipeline/attachments.js';
 import {
@@ -12,15 +12,24 @@ import {
   addAuditItem,
   listAuditItems,
 } from '../store/sql.js';
-import { enqueueAuditBatches } from './enqueue.js';
+import { enqueueAuditBatches, enqueueAuditScan, AUDIT_BATCH_SIZE } from './enqueue.js';
 import { runVerify } from './verify.js';
+import { withDeadline } from '../pipeline/claude.js';
 import { findRecurrenceCandidates } from '../pipeline/recurrence.js';
 
-export const AUDIT_BATCH_SIZE = 10;
+export { AUDIT_BATCH_SIZE };
 export const AUDIT_FIELDS = ['attachment', 'reporter', 'created', 'summary', 'assignee'];
 export const MAX_AUDIT_DAYS = 3650;
-/** A run still queued/running and younger than this is reused instead of starting a parallel one. */
+/** A run still running (with work enqueued) and younger than this is reused instead of starting a parallel one. */
 export const RUN_REUSE_MS = 20 * 60 * 1000;
+/** A run still 'queued' (its scan was handed to the consumer) is only reused for this long. */
+export const QUEUED_REUSE_MS = 5 * 60 * 1000;
+/** Time the resolver/action spends on the JQL scan before handing it to the audit consumer (25s limit). */
+export const START_SCAN_BUDGET_MS = 12 * 1000;
+/** Wall-clock budget of one audit event; the consumer is killed by Forge at 900s. */
+export const AUDIT_EVENT_BUDGET_MS = 720 * 1000;
+/** Do not start another work item in an event with less than this left (one verification's budget). */
+export const AUDIT_ITEM_MIN_MS = 500 * 1000;
 export const SKIPPED = 'skipped';
 
 const PROJECT_KEY_RE = /^[A-Za-z][A-Za-z0-9_]{0,49}$/;
@@ -137,9 +146,57 @@ export function deriveProgress(items, eligible) {
   };
 }
 
+/** Finds the Done work items of a project with a usable before/after pair, oldest AFTER photo first. */
+export async function scanEligible(projectKey, days) {
+  const issues = await searchJql(auditJql(projectKey, days), AUDIT_FIELDS, 1000);
+  const eligible_ = [];
+  for (const issue of issues ?? []) {
+    const { before, after } = classifyIssue(issue);
+    if (before && after && before.id !== after.id) eligible_.push({ key: issue.key, at: Date.parse(after.created ?? '') || 0 });
+  }
+  // Oldest AFTER photo first: the original of a recycled photo gets indexed before its copy, so the
+  // copy is the one flagged as reused (the JQL returns newest-resolved first).
+  const eligibleKeys = eligible_.sort((a, b) => a.at - b.at).map((e) => e.key);
+  return { total: issues?.length ?? 0, eligibleKeys };
+}
+
+/** Records the scan result on the run and enqueues one audit event per work item. */
+async function launchScanned(run, { total, eligibleKeys }) {
+  const eligible = eligibleKeys.length;
+  if (eligible === 0) {
+    const finishedAt = new Date().toISOString();
+    await updateAuditRun(run.id, { total, eligible, processed: 0, state: 'done', finishedAt });
+    return { ...run, total, eligible, processed: 0, state: 'done', finishedAt };
+  }
+  await updateAuditRun(run.id, { total, eligible, state: 'running' });
+  const { batches } = (await enqueueAuditBatches(run.id, eligibleKeys)) ?? {};
+  return { ...run, total, eligible, state: 'running', batches: batches ?? chunk(eligibleKeys).length };
+}
+
+async function failRun(runId, err, fallback) {
+  await updateAuditRun(runId, {
+    state: 'error',
+    error: err?.message ?? fallback,
+    finishedAt: new Date().toISOString(),
+  }).catch(() => {});
+}
+
+/** An in-flight run of the same window that should be shown instead of starting a parallel one. */
+export function reusableRun(latest, window, now = Date.now()) {
+  if (!latest || Number(latest.days) !== window) return null;
+  const started = Date.parse(latest.startedAt);
+  if (!Number.isFinite(started)) return null;
+  const age = now - started;
+  if (latest.state === 'running' && Number(latest.eligible) > 0 && age < RUN_REUSE_MS) return latest;
+  if (latest.state === 'queued' && age < QUEUED_REUSE_MS) return latest;
+  return null;
+}
+
 /**
- * Starts an audit: creates the run, finds eligible issues and enqueues batches of ≤10 keys.
- * Runs inside a resolver/action, so it only does JQL + pure classification (no image work).
+ * Starts an audit: creates the run, finds eligible issues and enqueues one event per work item.
+ * Runs inside a resolver/action (25s / 55s), so it only does JQL + pure classification, and only
+ * for START_SCAN_BUDGET_MS: a project too large to scan in that time is scanned by the audit
+ * consumer instead (the run stays 'queued' until then).
  * @returns {Promise<import('../contracts.js').AuditRun>}
  */
 export async function startAudit({ projectKey, days = 180 } = {}) {
@@ -147,41 +204,43 @@ export async function startAudit({ projectKey, days = 180 } = {}) {
   const window = normalizeDays(days);
   await ensureSchema();
 
-  const latest = await getLatestAuditRun(key);
-  if (latest && ['queued', 'running'].includes(latest.state) && Number(latest.days) === window) {
-    const started = Date.parse(latest.startedAt);
-    if (Number.isFinite(started) && Date.now() - started < RUN_REUSE_MS) return latest;
-  }
+  const reuse = reusableRun(await getLatestAuditRun(key), window);
+  if (reuse) return reuse;
 
   const run = await createAuditRun({ projectKey: key, days: window });
   try {
-    const issues = await searchJql(auditJql(key, window), AUDIT_FIELDS, 1000);
-    const eligible_ = [];
-    for (const issue of issues ?? []) {
-      const { before, after } = classifyIssue(issue);
-      if (before && after && before.id !== after.id) eligible_.push({ key: issue.key, at: Date.parse(after.created ?? '') || 0 });
+    const scan = scanEligible(key, window);
+    let timer;
+    const timedOut = new Promise((resolve) => {
+      timer = setTimeout(() => resolve(null), START_SCAN_BUDGET_MS);
+    });
+    const scanned = await Promise.race([scan, timedOut]).finally(() => clearTimeout(timer));
+    if (scanned === null) {
+      scan.catch(() => {}); // the consumer repeats the scan; this one's result is not needed
+      await enqueueAuditScan(run.id, key, window);
+      return { ...run, state: 'queued' };
     }
-    // Oldest AFTER photo first: the original of a recycled photo gets indexed before its copy, so the
-    // copy is the one flagged as reused (the JQL returns newest-resolved first).
-    const eligibleKeys = eligible_.sort((a, b) => a.at - b.at).map((e) => e.key);
-    const total = issues?.length ?? 0;
-    const eligible = eligibleKeys.length;
-    if (eligible === 0) {
-      const finishedAt = new Date().toISOString();
-      await updateAuditRun(run.id, { total, eligible, processed: 0, state: 'done', finishedAt });
-      return { ...run, total, eligible, processed: 0, state: 'done', finishedAt };
-    }
-    await updateAuditRun(run.id, { total, eligible, state: 'running' });
-    // enqueueAuditBatches splits into events of ≤AUDIT_BATCH_SIZE keys and pushes ≤50 events per call.
-    const { batches } = (await enqueueAuditBatches(run.id, eligibleKeys)) ?? {};
-    return { ...run, total, eligible, state: 'running', batches: batches ?? chunk(eligibleKeys).length };
+    return await launchScanned(run, scanned);
   } catch (err) {
-    await updateAuditRun(run.id, {
-      state: 'error',
-      error: err?.message ?? 'audit failed to start',
-      finishedAt: new Date().toISOString(),
-    }).catch(() => {});
+    await failRun(run.id, err, 'audit failed to start');
     throw err;
+  }
+}
+
+/** Consumer side of a handed-off scan. Never throws. */
+export async function runAuditScan({ auditRunId, projectKey, days }) {
+  try {
+    const run = await getAuditRun(auditRunId);
+    if (!run) return { scanned: false, error: 'audit run not found' };
+    if (run.state !== 'queued') return { scanned: false, skipped: `run is ${run.state}` }; // redelivered event
+    const key = assertProjectKey(projectKey || run.projectKey);
+    const window = normalizeDays(days ?? run.days);
+    const launched = await launchScanned(run, await scanEligible(key, window));
+    return { scanned: true, run: launched };
+  } catch (err) {
+    console.error(`[ghostline] audit scan for run ${auditRunId} failed:`, err);
+    await failRun(auditRunId, err, 'audit scan failed');
+    return { scanned: false, error: err?.message ?? 'audit scan failed' };
   }
 }
 
@@ -200,11 +259,13 @@ function pickVerdict(result, state) {
 async function recurrenceFor(issue, result, state) {
   const issueKey = issue?.key;
   const explicit = result?.recurrenceOf ?? state?.recurrenceOf;
-  if (Array.isArray(explicit) && explicit.length > 0) return explicit[0]?.issueKey ?? explicit[0];
+  // Verification already ran the (model-confirmed) recurrence check: an empty list means "none".
+  if (Array.isArray(explicit)) return explicit[0]?.issueKey ?? explicit[0] ?? null;
   const beforeHash = result?.baseline?.before?.dhash ?? state?.baseline?.before?.dhash;
   if (!beforeHash || !issueKey) return null;
   const projectKey = issueKey.split('-')[0];
-  const candidates = await findRecurrenceCandidates({ projectKey, beforeHash, excludeIssueKey: issueKey });
+  // Hash-only fallback (no model confirmation): only near-identical photos count.
+  const candidates = await findRecurrenceCandidates({ projectKey, beforeHash, excludeIssueKey: issueKey, maxDistance: THRESHOLDS.DHASH_REUSED });
   const created = Date.parse(issue?.fields?.created ?? '');
   const ranked = [...(candidates ?? [])].sort((a, b) => a.distance - b.distance).slice(0, 3);
   for (const c of ranked) {
@@ -236,15 +297,23 @@ export async function auditOne(auditRunId, issueKey) {
     } catch (err) {
       console.warn(`[ghostline] audit recurrence lookup failed for ${issueKey}:`, err?.message);
     }
+    // A reviewer's decision on this work item outranks any model verdict (the model's reasons stay
+    // as context). Stored as override_pass / override_fail so reports can mark it as reviewed.
+    const liveStatus = result?.state?.status ?? state?.status;
+    const reviewed = liveStatus === STATUS.OVERRIDDEN_PASS || liveStatus === STATUS.OVERRIDDEN_FAIL;
+    const review = result?.state?.review ?? state?.review;
+    const reviewNote = reviewed
+      ? `Reviewer ${liveStatus === STATUS.OVERRIDDEN_PASS ? 'approved' : 'rejected'} this fix${review?.note ? `: "${review.note}"` : '.'}`
+      : null;
     const item = {
       runId: auditRunId,
       issueKey,
       summary: issue?.fields?.summary ?? '',
       assignee: issue?.fields?.assignee?.displayName ?? 'Unassigned',
-      verdict: verdict.verdict,
+      verdict: reviewed ? liveStatus : verdict.verdict,
       confidence: Number.isFinite(verdict.confidence) ? verdict.confidence : null,
       flags: verdict.flags ?? [],
-      reasons: verdict.reasons ?? [],
+      reasons: reviewNote ? [reviewNote, ...(verdict.reasons ?? [])] : verdict.reasons ?? [],
       beforeId: pair.before?.id ?? null,
       afterId: verdict.after?.attachmentId ?? pair.after?.id ?? null,
       recurrenceOf,
@@ -292,20 +361,54 @@ export async function refreshRunProgress(auditRunId, eligible) {
   return progress;
 }
 
-/** Queue consumer body: `{ auditRunId, issueKeys }` with at most 10 keys. */
-export async function runAuditBatch({ auditRunId, issueKeys } = {}) {
+/** Reads the run's eligible count; without the run row completion cannot be known. */
+async function eligibleOf(auditRunId) {
+  const run = await getAuditRun(auditRunId).catch(() => null);
+  return run && Number.isFinite(Number(run.eligible)) ? Number(run.eligible) : Number.MAX_SAFE_INTEGER;
+}
+
+/**
+ * Queue consumer body: `{ auditRunId, issueKeys }` (normally one key) or `{ auditRunId, scan }`.
+ * Runs under a wall-clock budget: keys it has no time left for are pushed back as a new event, so a
+ * slow model never leaves work items without an audit_items row (and the run stuck 'running').
+ * Keys already recorded for the run (a redelivered event) are not verified again.
+ */
+export async function runAuditBatch({ auditRunId, issueKeys, scan } = {}) {
+  if (auditRunId && scan && typeof scan === 'object') return runAuditScan({ auditRunId, ...scan });
   if (!auditRunId || !Array.isArray(issueKeys) || issueKeys.length === 0) {
     console.warn('[ghostline] audit batch ignored: missing auditRunId or issueKeys');
     return { processed: 0 };
   }
-  const keys = issueKeys.slice(0, AUDIT_BATCH_SIZE * 5);
+  const startedAt = Date.now();
+  const deadline = startedAt + AUDIT_EVENT_BUDGET_MS;
+  const keys = [...new Set(issueKeys)].slice(0, 50);
+  const recorded = new Set(dedupeItems(await listAuditItems(auditRunId).catch(() => [])).map((i) => i.issueKey));
+  const eligible = await eligibleOf(auditRunId);
+
   const results = [];
-  for (const key of keys) results.push(await auditOne(auditRunId, key));
-  const run = await getAuditRun(auditRunId).catch(() => null);
-  // Without the run row we cannot know when it is complete; still keep counters consistent.
-  const eligible = run && Number.isFinite(Number(run.eligible)) ? Number(run.eligible) : Number.MAX_SAFE_INTEGER;
-  const progress = await refreshRunProgress(auditRunId, eligible);
-  return { processed: results.length, run: progress };
+  let progress = null;
+  let deferred = [];
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i];
+    if (recorded.has(key)) continue;
+    if (results.length > 0 && deadline - Date.now() < AUDIT_ITEM_MIN_MS) {
+      deferred = keys.slice(i).filter((k) => !recorded.has(k));
+      break;
+    }
+    results.push(await withDeadline(deadline, () => auditOne(auditRunId, key)));
+    // Progress after every item, so the UI moves even if this invocation is cut short later.
+    progress = await refreshRunProgress(auditRunId, eligible).catch((e) => {
+      console.warn(`[ghostline] audit progress refresh failed for ${auditRunId}:`, e?.message);
+      return progress;
+    });
+  }
+  if (deferred.length) {
+    await enqueueAuditBatches(auditRunId, deferred).catch((e) =>
+      console.error(`[ghostline] could not re-queue ${deferred.length} audit item(s) of ${auditRunId}:`, e),
+    );
+  }
+  if (!progress) progress = await refreshRunProgress(auditRunId, eligible);
+  return { processed: results.length, deferred: deferred.length, run: progress };
 }
 
 export const auditJob = async (event) => {

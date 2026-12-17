@@ -1,73 +1,59 @@
-import { CameraIcon, GhostIcon, ShieldIcon, SpinnerIcon } from './Icons.jsx';
-import { AnnotatedImage } from './AnnotatedImage.jsx';
-import { Button } from './ui.jsx';
+import { Photo } from './Photo.jsx';
+import { Button, PunchList, PunchRow } from './ui.jsx';
 
-const STEPS = [
-  { icon: <CameraIcon width={16} height={16} />, title: 'Attach a before photo', text: 'Photograph the problem and attach it to this work item.' },
-  { icon: <GhostIcon size={16} />, title: 'Capture the after photo', text: 'Line up the fix with a ghost of the before photo, right here.' },
-  { icon: <ShieldIcon width={16} height={16} />, title: 'Get a verdict', text: 'Forensic checks + AI vision decide if it is really fixed.' },
-];
-
-/** Screen 1: no photos yet. */
+/** Screen 1: no before photo yet. One invitation, and a picture of what will appear. */
 export function EmptyState() {
   return (
-    <section className="gl-empty">
-      <div className="gl-empty-hero">
-        <div className="gl-ghost-float" aria-hidden="true">
-          <GhostIcon size={40} />
-        </div>
-        <div>
-          <h2>No before photo yet</h2>
-          <p>
-            Attach a photo of the problem to this work item (drag it into <em>Attachments</em>). Ghostline uses it as
-            the baseline and will ask for a matching after photo when the work is done.
-          </p>
-        </div>
+    <section className="gl-stack gl-empty">
+      <div className="gl-empty-mat" aria-hidden="true">
+        <svg viewBox="0 0 320 180" preserveAspectRatio="xMinYMid meet" className="gl-empty-art">
+          <rect className="gl-empty-ghost" x="24" y="22" width="190" height="128" />
+          <rect className="gl-empty-print" x="52" y="38" width="190" height="128" />
+          <g className="gl-empty-brackets">
+            <path d="M150 88h-12v12M196 88h12v12M150 142h-12v-12M196 142h12v-12" />
+          </g>
+        </svg>
       </div>
-      <ol className="gl-steps">
-        {STEPS.map((s, i) => (
-          <li key={s.title}>
-            <span className="gl-step-num">{i + 1}</span>
-            <span className="gl-step-icon">{s.icon}</span>
-            <div>
-              <strong>{s.title}</strong>
-              <span>{s.text}</span>
-            </div>
-          </li>
-        ))}
-      </ol>
-      <p className="gl-muted gl-small">Tip: a photo named with "before" is always treated as the baseline.</p>
+      <div className="gl-prose">
+        <h2 className="gl-h2">Ghostline needs a photo of the problem</h2>
+        <p>
+          Attach a photo of the problem to this work item. It appears here as the before photo, with the reported
+          problem marked, and the technician lines up the after photo with it.
+        </p>
+        <p className="gl-subtle">A file with &ldquo;before&rdquo; in its name is always used as the before photo.</p>
+      </div>
     </section>
   );
 }
 
-/** Before photo exists but has not been analysed yet (or analysis is running / failed). */
+/** Before photo exists but has not been read yet (or reading is running / failed). */
 export function PendingBaseline({ beforeId, running, failed, onAnalyse, busy }) {
   return (
     <section className="gl-stack">
-      <AnnotatedImage
+      <Photo
         attachmentId={beforeId}
-        badge="BEFORE"
-        caption={
-          running ? (
-            <span className="gl-inline">
-              <SpinnerIcon size={12} /> Locating the defect in the before photo…
-            </span>
-          ) : failed ? (
-            'The defect could not be located automatically.'
-          ) : (
-            'Before photo found. Analyse it to set the baseline.'
-          )
-        }
+        role="before"
+        caption="Before"
+        marks={running ? [{ box: { x1: 22, y1: 24, x2: 78, y2: 76 }, kind: 'pending' }] : []}
+        space={running ? { width: 100, height: 100 } : null}
       />
+      <PunchList label="Reading the before photo">
+        <PunchRow state={running ? 'pending' : failed ? 'fail' : 'idle'} label="Reported problem">
+          {running
+            ? 'Finding the reported problem in the photo'
+            : failed
+              ? 'Ghostline couldn’t find the reported problem in this photo.'
+              : 'Not read yet'}
+        </PunchRow>
+      </PunchList>
       {!running ? (
         <div className="gl-actions">
           <Button appearance="primary" loading={busy} onClick={onAnalyse}>
-            {failed ? 'Retry analysis' : 'Analyse before photo'}
+            {failed ? 'Try again' : 'Read before photo'}
           </Button>
         </div>
       ) : (
-        <div className="gl-scan" aria-hidden="true" />
+        <p className="gl-subtle">Usually under 30 seconds. You can leave this page.</p>
       )}
     </section>
   );

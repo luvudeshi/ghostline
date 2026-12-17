@@ -1,33 +1,32 @@
 import React, { useEffect, useState } from 'react';
-import { VERDICT_META, flagLabel, flagExplain } from '../lib/report.js';
 import { openIssue } from '../lib/api.js';
+import { certaintyWord, cleanDetail, flagWords, verdictWord } from './copy.js';
+import { CloseIcon, GhostGlyph, VerdictGlyph } from './Icons.jsx';
 
-export function GhostMark({ size = 28 }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden="true" className="ghost-mark">
-      <rect x="3" y="7" width="18" height="18" rx="4" className="ghost-mark__before" />
-      <rect x="11" y="3" width="18" height="18" rx="4" className="ghost-mark__after" />
-      <path d="M15 12.5l3 3 6-6" className="ghost-mark__tick" />
-    </svg>
-  );
+/** Wordmark mark: the ghost glyph (two offset frames, the back one in blueline). Kept as GhostMark for existing callers. */
+export function GhostMark({ size = 20 }) {
+  return <GhostGlyph size={size} />;
 }
 
+/** Jira-shaped lozenge: shape glyph, then the word. Sentence case, 3px radius, tint background. */
 export function VerdictPill({ verdict, override = false, size = 'md' }) {
-  const meta = VERDICT_META[verdict] || VERDICT_META.skipped;
+  const v = ['pass', 'fail', 'uncertain'].includes(verdict) ? verdict : 'skipped';
   return (
-    <span className={`pill pill--${meta.tone} pill--${size}`} title={override ? 'Decided by a reviewer' : undefined}>
-      <span className="pill__dot" aria-hidden="true" />
-      {meta.label}
-      {override && <span className="pill__override">reviewed</span>}
+    <span className={`lozenge lozenge--${v} lozenge--${size}`} title={override ? 'Decided by a reviewer' : undefined}>
+      <VerdictGlyph verdict={v} size={size === 'sm' ? 14 : 16} />
+      {verdictWord(v, override)}
     </span>
   );
 }
 
+/** A photo check (forensic flag) as a small tag. Hard checks fail the fix on their own and carry the square glyph. */
 export function FlagChip({ flag }) {
+  const w = flagWords(flag);
+  const detail = cleanDetail(flag.detail);
   return (
-    <span className={`flag ${flag.hard ? 'flag--hard' : ''}`} title={flagExplain(flag)}>
-      {flag.hard && <span className="flag__hard" aria-label="Hard flag: forces a fail" />}
-      {flagLabel(flag.code)}
+    <span className={`check-tag ${flag.hard ? 'check-tag--hard' : ''}`} title={[w.sentence, detail].filter(Boolean).join(' ')}>
+      <VerdictGlyph verdict={flag.hard ? 'fail' : 'uncertain'} size={14} />
+      {w.label}
     </span>
   );
 }
@@ -48,18 +47,19 @@ export function IssueKey({ issueKey, className = '' }) {
   );
 }
 
+/** Pending indicator: a dotted circle being traced. Not a spinner. */
 export function Spinner({ label = 'Loading' }) {
   return (
-    <span className="spinner" role="status" aria-label={label}>
-      <span className="spinner__ring" />
+    <span className="tracing" role="status" aria-label={label}>
+      <VerdictGlyph verdict="pending" />
     </span>
   );
 }
 
-export function LoadingBlock({ label = 'Loading…' }) {
+export function LoadingBlock({ label = 'Loading' }) {
   return (
-    <div className="loading-block">
-      <Spinner label={label} />
+    <div className="loading-line" role="status">
+      <VerdictGlyph verdict="pending" />
       <span>{label}</span>
     </div>
   );
@@ -69,9 +69,10 @@ export function ErrorBanner({ error, onRetry }) {
   if (!error) return null;
   return (
     <div className="banner banner--error" role="alert">
-      <strong>Something went wrong.</strong> <span>{String(error.message || error)}</span>
+      <VerdictGlyph verdict="fail" />
+      <span className="banner__text">{String(error.message || error)}</span>
       {onRetry && (
-        <button type="button" className="btn btn--subtle btn--sm" onClick={onRetry}>
+        <button type="button" className="btn btn--sm" onClick={onRetry}>
           Try again
         </button>
       )}
@@ -79,62 +80,56 @@ export function ErrorBanner({ error, onRetry }) {
   );
 }
 
-export function EmptyState({ title, children, illustration = 'ghost', action }) {
+/** Empty states invite one action and say what will appear. Left aligned, no illustration. */
+export function EmptyState({ title, children, action }) {
   return (
     <div className="empty">
-      <div className="empty__art" aria-hidden="true">
-        {illustration === 'check' ? <CheckArt /> : <PairArt />}
-      </div>
-      <h3 className="empty__title">{title}</h3>
+      <h2 className="empty__title">{title}</h2>
       <div className="empty__body">{children}</div>
       {action && <div className="empty__action">{action}</div>}
     </div>
   );
 }
 
-function PairArt() {
-  return (
-    <svg viewBox="0 0 160 96" width="160" height="96">
-      <rect x="8" y="14" width="80" height="64" rx="8" className="art-before" />
-      <rect x="64" y="6" width="80" height="64" rx="8" className="art-after" />
-      <circle cx="40" cy="48" r="10" className="art-defect" />
-      <circle cx="96" cy="40" r="10" className="art-defect art-defect--ghost" />
-      <path d="M90 40l4 4 8-8" className="art-tick" />
-    </svg>
-  );
-}
-
-function CheckArt() {
-  return (
-    <svg viewBox="0 0 96 96" width="96" height="96">
-      <circle cx="48" cy="48" r="36" className="art-after" />
-      <path d="M32 49l11 11 22-24" className="art-tick art-tick--big" />
-    </svg>
-  );
-}
-
+/**
+ * Ruler progress: a 0 to 100 ruler with minor ticks every 10, filled in graphite. Never faked:
+ * when there is no denominator yet it shows an empty dotted ruler.
+ */
 export function ProgressBar({ value, label, indeterminate = false }) {
+  const v = Math.max(0, Math.min(100, Number(value) || 0));
   return (
-    <div className="progress" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(value)} aria-label={label}>
-      <div className={`progress__fill ${indeterminate ? 'progress__fill--indeterminate' : ''}`} style={{ width: `${Math.max(2, value)}%` }} />
+    <div
+      className={`ruler-progress ${indeterminate ? 'ruler-progress--waiting' : ''}`}
+      role="progressbar"
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={indeterminate ? undefined : Math.round(v)}
+      aria-label={label}
+    >
+      <div className="ruler-progress__track">{!indeterminate && <div className="ruler-progress__fill" style={{ width: `${v}%` }} />}</div>
+      <div className="ruler-progress__ticks" aria-hidden="true" />
     </div>
   );
 }
 
-export function ConfidenceMeter({ value }) {
-  if (value === null || value === undefined) return <span className="muted">–</span>;
-  const tone = value >= 80 ? 'high' : value >= 60 ? 'mid' : 'low';
+/** Certainty in words first, the number second. */
+export function ConfidenceMeter({ value, showNumber = true }) {
+  const word = certaintyWord(value);
+  if (!word) return <span className="muted">Not rated</span>;
   return (
-    <span className="conf" title={`Model confidence ${value}%`}>
-      <span className="conf__track">
-        <span className={`conf__fill conf__fill--${tone}`} style={{ width: `${Math.min(100, Math.max(0, value))}%` }} />
-      </span>
-      <span className="conf__num">{value}%</span>
+    <span className="certainty" title={`Certainty of the visual check: ${value}%`}>
+      {word}
+      {showNumber && (
+        <span className="certainty__num" data-gl-numeric>
+          {' '}
+          {value}%
+        </span>
+      )}
     </span>
   );
 }
 
-/** Small toast stack; `toasts` is [{id, tone, text}]. */
+/** Small toast stack outside Jira; inside Jira, App uses native flags. `toasts` is [{id, tone, text}]. */
 export function Toasts({ toasts, onDismiss }) {
   return (
     <div className="toasts" aria-live="polite">
@@ -150,11 +145,13 @@ function Toast({ toast, onDismiss }) {
     const h = setTimeout(() => onDismiss(toast.id), toast.tone === 'error' ? 7000 : 4000);
     return () => clearTimeout(h);
   }, [toast.id, toast.tone, onDismiss]);
+  const glyph = toast.tone === 'error' ? 'fail' : toast.tone === 'success' ? 'pass' : 'pending';
   return (
     <div className={`toast toast--${toast.tone || 'info'}`} role="status">
+      <VerdictGlyph verdict={glyph} />
       <span>{toast.text}</span>
       <button type="button" className="toast__close" aria-label="Dismiss" onClick={() => onDismiss(toast.id)}>
-        ×
+        <CloseIcon />
       </button>
     </div>
   );
