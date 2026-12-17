@@ -400,7 +400,7 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview }) {
                       <ConfidenceMeter value={it.confidence} />
                     </td>
                     <td className="cell-reason" title={it.topReason}>
-                      {it.topReason || <span className="muted">–</span>}
+                      {it.topReason ? <div className="clamp-2">{it.topReason}</div> : <span className="muted">–</span>}
                     </td>
                     <td>
                       <div className="flags">

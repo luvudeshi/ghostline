@@ -827,7 +827,7 @@ p {
   gap: 10px;
 }
 .search {
-  min-width: 220px;
+  min-width: 260px;
 }
 .active-filter {
   flex-basis: 100%;
@@ -891,8 +891,11 @@ p {
   max-width: 340px;
 }
 .cell-reason {
+  min-width: 200px;
   max-width: 320px;
   color: var(--c-subtle);
+}
+.clamp-2 {
   overflow: hidden;
   display: -webkit-box;
   -webkit-line-clamp: 2;
