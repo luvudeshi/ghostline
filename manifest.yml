@@ -180,6 +180,25 @@ modules:
           type: string
           required: true
           description: The Jira work item key, e.g. FAC-123
+    - key: publish-audit-report
+      name: Publish audit report to Confluence
+      function: rovo-actions
+      actionVerb: CREATE
+      description: >
+        Publish the latest Ghostline audit of a project as a Confluence "Fix Quality Report" page: headline still-broken
+        rate, real fix rate by assignee or contractor, still-broken work items, reused photos, recurrences and methodology.
+        Re-publishing on the same day updates the page. Returns the page URL.
+      inputs:
+        projectKey:
+          title: Project key
+          type: string
+          required: true
+          description: The Jira project key, e.g. FAC
+        spaceKey:
+          title: Confluence space key
+          type: string
+          required: false
+          description: Confluence space to publish into, e.g. OPS (default is the first space the user can create pages in)
 
   rovo:skill:
     - key: ghostline-verifier
@@ -193,6 +212,7 @@ modules:
           - get-audit-report
           - list-review-queue
           - find-recurrences
+          - publish-audit-report
 
   rovo:agent:
     - key: fix-auditor
@@ -210,6 +230,7 @@ modules:
         - get-audit-report
         - list-review-queue
         - find-recurrences
+        - publish-audit-report
       skills:
         - ghostline-verifier
 
@@ -223,6 +244,7 @@ modules:
         - get-audit-report
         - list-review-queue
         - find-recurrences
+        - publish-audit-report
 
   sql:
     - key: main
@@ -297,6 +319,10 @@ permissions:
     - read:object:jira
     - write:object:jira
     - delete:object:jira
+    # Confluence "Fix Quality Report" (src/confluence/publish.js, REST v2 as the user)
+    - read:space:confluence
+    - read:page:confluence
+    - write:page:confluence
   external:
     fetch:
       backend:
