@@ -20,6 +20,7 @@ import {
 import { AssigneeChart } from './AssigneeChart.jsx';
 import { ItemDetail } from './ItemDetail.jsx';
 import { RecurrenceChains, ReusedClusters } from './Insights.jsx';
+import { PublishReportButton } from './PublishReportButton.jsx';
 import { ConfidenceMeter, EmptyState, ErrorBanner, FlagChip, IssueKey, LoadingBlock, ProgressBar, VerdictPill, useNow } from './ui.jsx';
 
 const FILTERS = [
@@ -198,6 +199,7 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview }) {
           Last run {relativeTime(run.finishedAt || run.startedAt, now)} · {run.days} days · {run.total ?? 0} closed work items found
         </span>
       )}
+      {run && !active && <PublishReportButton projectKey={projectKey} toast={toast} />}
     </div>
   );
 
