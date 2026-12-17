@@ -94,7 +94,8 @@ describe('buildEvidenceObject', () => {
     expect(o.id).toBe('ghostline-evidence-10042');
     expect(o.updateSequenceNumber).toBe(1765000000000);
     expect(o.url).toBe('https://acme.atlassian.net/browse/FAC-12');
-    expect(o.displayName).toBe('Proof-of-fix evidence FAC-12 Oil leak under pump 3: Verified fix');
+    expect(o.displayName).toBe('Proof-of-fix evidence FAC-12 Oil leak under pump 3: Verified');
+    expect(o.description).toBe('Ghostline result for FAC-12: Verified (sure, 91%). The Ghostline Done gate lets this work item move to Done.');
     expect(o.createdAt).toBe('2026-12-01T10:05:00.000Z');
     expect(o.lastUpdatedAt).toBe('2026-12-02T09:00:05.000Z');
     expect(o.permissions).toEqual([{ accessControls: [{ principals: [{ type: 'ATLASSIAN_WORKSPACE' }] }] }]);
@@ -102,7 +103,7 @@ describe('buildEvidenceObject', () => {
     const doc = o['atlassian:document'];
     expect(doc.type).toEqual({ category: 'DOCUMENT', mimeType: 'text/plain', fileExtension: 'txt' });
     expect(doc.content.mimeType).toBe('text/plain');
-    expect(doc.content.text).toContain('VERIFIED FIX');
+    expect(doc.content.text).toContain('Result: Verified (the visual check said Verified, sure, 91%). The Ghostline Done gate lets this work item move to Done.');
     expect(doc.labels).toContain('ghostline-pass');
   });
 
@@ -120,7 +121,7 @@ describe('buildEvidenceObject', () => {
       baseUrl: 'https://acme.atlassian.net',
     });
     expect(o.lastUpdatedAt).toBe('2026-12-03T00:00:00.000Z');
-    expect(o.displayName).toMatch(/approved by reviewer/);
+    expect(o.displayName).toBe('Proof-of-fix evidence FAC-12 Oil leak under pump 3: Approved by a reviewer');
     const weird = buildEvidenceObject({ issue, state: mkState({ updatedAt: '2020-01-01T00:00:00Z' }), baseUrl: 'https://x' });
     expect(Date.parse(weird.lastUpdatedAt)).toBeGreaterThanOrEqual(Date.parse(weird.createdAt));
   });
@@ -150,16 +151,16 @@ describe('buildEvidenceText', () => {
         review: { decision: 'reject', note: 'still dripping', at: '2026-12-03T00:00:00Z' },
       }),
     );
-    expect(t).toContain('FIX NOT VERIFIED');
-    expect(t).toContain('Is the defect gone? No');
-    expect(t).toContain('[hard fail] after_reused_from_other_issue: matches FAC-3');
-    expect(t).toContain('Human review: rejected on 2026-12-03');
-    expect(t).toContain('previously closed as Done in FAC-3');
+    expect(t).toContain('Result: Not fixed (the visual check said Not fixed, sure, 91%). The Ghostline Done gate keeps this work item out of Done.');
+    expect(t).toContain('- Fixed? No');
+    expect(t).toContain('- Failed: The after photo is already attached to another work item (matches FAC-3)');
+    expect(t).toContain('Reviewer decision: rejected on 2026-12-03');
+    expect(t).toContain('Came back: this problem was closed as Done before in FAC-3 (same asset, matched by photo similarity).');
     expect(t).toContain('Rita Contractor');
     expect(t).toContain('Replaced gasket');
   });
-  it('says no forensic flags were raised when clean', () => {
-    expect(buildEvidenceText(issue, mkState())).toContain('none raised');
+  it('says no photo check raised anything when clean', () => {
+    expect(buildEvidenceText(issue, mkState())).toContain('Photo checks (capture time, reused photo, location): nothing raised.');
   });
 });
 

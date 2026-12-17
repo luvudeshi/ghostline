@@ -54,8 +54,24 @@ function openUrl(url, e) {
   router.open(url).catch(() => window.open(url, '_blank', 'noopener'));
 }
 
+/**
+ * Can this install reach Confluence? Asked once per page load (getConfluenceStatus): the app ships
+ * Jira-only, so on most sites every Confluence call fails and the button must not be offered.
+ */
+let statusPromise = null;
+function confluenceEnabled() {
+  if (!statusPromise) {
+    statusPromise = call('getConfluenceStatus', {})
+      .then((r) => r?.enabled !== false)
+      // An older backend without the resolver: keep the previous behaviour (offer the button).
+      .catch(() => true);
+  }
+  return statusPromise;
+}
+
 /** "Publish to Confluence" for the current audit: space picker → publish → link to the page. */
 export function PublishReportButton({ projectKey, disabled = false, toast }) {
+  const [available, setAvailable] = useState(null); // null = not known yet
   const [open, setOpen] = useState(false);
   const [spaces, setSpaces] = useState(null); // null = not loaded
   const [choice, setChoice] = useState(''); // a space key, or OTHER
@@ -76,6 +92,14 @@ export function PublishReportButton({ projectKey, disabled = false, toast }) {
     setResult(null);
     setError(null);
   }, [projectKey, spaceKey]);
+
+  useEffect(() => {
+    let cancelled = false;
+    confluenceEnabled().then((ok) => !cancelled && setAvailable(ok));
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Load spaces the first time the popover opens.
   useEffect(() => {
@@ -136,6 +160,9 @@ export function PublishReportButton({ projectKey, disabled = false, toast }) {
     setSpaces(null);
     setLoadError(null);
   };
+
+  // Confluence is not connected to this site (or not yet known): offer nothing rather than a dead button.
+  if (!available) return null;
 
   return (
     <div className="publish" ref={rootRef}>

@@ -1,7 +1,7 @@
 // Retroactive fix audit: finds Done work items with a before/after photo pair and verifies each one
 // in a queue consumer (audit mode: no comments, labels or evidence uploads on the audited items).
 import { FLAGS, VERDICT, STATUS, THRESHOLDS } from '../contracts.js';
-import { searchJql, getIssue, getState } from '../pipeline/jira.js';
+import { searchJql, getIssue, getState, setState } from '../pipeline/jira.js';
 import { listImageAttachments, classifyPhotos } from '../pipeline/attachments.js';
 import {
   ensureSchema,
@@ -314,6 +314,30 @@ export function buildItemEvidence({ verdict, baseline = null } = {}) {
   };
 }
 
+/**
+ * Writes an uncertain audit verdict to the work item's `ghostline` property when it has no verdict of
+ * its own (never over a live verdict or a reviewer's decision). Best effort: the audit row is the
+ * record; a failed write only means the item is not in the review queue.
+ */
+export async function queueAuditItemForReview(issueKey, verdict, result, known = null) {
+  try {
+    const live = known ?? (await getState(issueKey));
+    if (live?.verdict || ![undefined, null, STATUS.NONE, STATUS.BASELINED].includes(live?.status)) return false;
+    await setState(issueKey, {
+      status: STATUS.UNCERTAIN,
+      confidence: Number.isFinite(verdict.confidence) ? verdict.confidence : null,
+      verdict,
+      baseline: live?.baseline ?? result?.baseline ?? null,
+      priorStatus: null,
+      review: null,
+    });
+    return true;
+  } catch (err) {
+    console.warn(`[ghostline] could not queue audited ${issueKey} for review:`, err?.message);
+    return false;
+  }
+}
+
 function pickVerdict(result, state) {
   const candidates = [result?.verdict, result, state?.verdict];
   for (const c of candidates) {
@@ -369,6 +393,9 @@ export async function auditOne(auditRunId, issueKey) {
     const liveStatus = result?.state?.status ?? state?.status;
     const reviewed = liveStatus === STATUS.OVERRIDDEN_PASS || liveStatus === STATUS.OVERRIDDEN_FAIL;
     const review = result?.state?.review ?? state?.review;
+    // An uncertain audit verdict needs a person, like a live one: put it on the work item so the
+    // review queue (ghostlineStatus = uncertain) lists it and a reviewer can decide it.
+    if (!reviewed && verdict.verdict === VERDICT.UNCERTAIN) await queueAuditItemForReview(issueKey, verdict, result, state);
     const reviewNote = reviewed
       ? `Reviewer ${liveStatus === STATUS.OVERRIDDEN_PASS ? 'approved' : 'rejected'} this fix${review?.note ? `: "${review.note}"` : '.'}`
       : null;

@@ -139,6 +139,23 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview, filter 
     if ((prev === 'running' || prev === 'queued') && run?.state === 'error') toast?.('error', `The audit of ${projectKey} stopped early. Run it again to finish.`);
   }, [run?.state, projectKey, toast]);
 
+  // The recurrence sweep runs right after a run is marked done, so its "Came back" links land after
+  // polling stops: reload quietly twice more once a watched run finishes.
+  const [watchedDone, setWatchedDone] = useState(null);
+  const wasActive = useRef(false);
+  useEffect(() => {
+    if (polling) wasActive.current = true;
+    else if (wasActive.current && run?.state === 'done') {
+      wasActive.current = false;
+      setWatchedDone(run.id);
+    }
+  }, [polling, run?.state, run?.id]);
+  useEffect(() => {
+    if (!watchedDone) return undefined;
+    const timers = [6000, 20000].map((ms) => setTimeout(() => load({ quiet: true }), ms));
+    return () => timers.forEach(clearTimeout);
+  }, [watchedDone, load]);
+
   useEffect(() => {
     if (run?.days && WINDOWS.includes(Number(run.days))) setDays(Number(run.days));
   }, [run?.id, run?.days]);
@@ -160,6 +177,15 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview, filter 
 
   const items = useMemo(() => sortItems((report?.items || []).map(normalizeItem)), [report?.items]);
   const itemsByKey = useMemo(() => new Map(items.map((it) => [it.issueKey, it])), [items]);
+  // "Came back" links to work items outside the audit (open ones the sweep found) carry a stub to draw.
+  const stubsByKey = useMemo(() => {
+    const m = new Map();
+    for (const r of report?.summary?.recurrences || []) {
+      if (r?.issue?.issueKey) m.set(r.issue.issueKey, r.issue);
+      if (r?.ofIssue?.issueKey) m.set(r.ofIssue.issueKey, r.ofIssue);
+    }
+    return m;
+  }, [report?.summary?.recurrences]);
   const headline = useMemo(() => computeHeadline({ run, items, summary: report?.summary || {} }), [run, items, report?.summary]);
   const assignees = useMemo(() => assigneeBreakdown(items, report?.summary?.byAssignee), [items, report?.summary?.byAssignee]);
   const chains = useMemo(() => buildRecurrenceChains(report?.summary?.recurrences, items), [report?.summary?.recurrences, items]);
@@ -435,7 +461,7 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview, filter 
                   <LoopIcon /> Came back
                 </h2>
               </header>
-              <RecurrenceChains chains={chains} itemsByKey={itemsByKey} onOpen={revealItem} />
+              <RecurrenceChains chains={chains} itemsByKey={itemsByKey} stubsByKey={stubsByKey} onOpen={revealItem} />
             </section>
             <section className="block">
               <header className="block__head">

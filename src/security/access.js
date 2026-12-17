@@ -143,8 +143,9 @@ const isKeyLike = (k) => !NOT_A_PROJECT.has(k.split('-')[0]);
 export async function redactInvisibleKeys(value, { allow = [], placeholder = 'another work item', cache = null } = {}) {
   const found = new Set();
   const walk = (v) => {
-    if (typeof v === 'string') for (const k of v.match(KEY_IN_TEXT_RE) ?? []) if (isKeyLike(k)) found.add(k);
-    else if (Array.isArray(v)) v.forEach(walk);
+    if (typeof v === 'string') {
+      for (const k of v.match(KEY_IN_TEXT_RE) ?? []) if (isKeyLike(k)) found.add(k);
+    } else if (Array.isArray(v)) v.forEach(walk);
     else if (v && typeof v === 'object') Object.values(v).forEach(walk);
   };
   walk(value);

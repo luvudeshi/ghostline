@@ -185,6 +185,22 @@ export async function findMyPersonalSpace(accountId) {
  * not checked: only the first MAX_PERMISSION_PROBES are probed). Also returns the site base URL and
  * whether the list was truncated.
  */
+/**
+ * Can this install reach Confluence at all? The manifest ships Jira-only (no Confluence compatibility
+ * or scopes), so Forge throws on every call (status 0) or Confluence answers 401/403. The audit page
+ * hides "Publish to Confluence" then instead of offering a button that fails on every click.
+ * Other failures (rate limit, 5xx) still report enabled: the publish flow explains those itself.
+ */
+export async function confluenceStatus() {
+  try {
+    await confluence(route`/wiki/api/v2/spaces?${new URLSearchParams({ limit: '1' })}`, 'list spaces');
+    return { enabled: true };
+  } catch (err) {
+    if (err instanceof ConfluenceError && [0, 401, 403].includes(err.status)) return { enabled: false, reason: err.message };
+    return { enabled: true };
+  }
+}
+
 export async function listSpaces({ probe = true } = {}) {
   const [global, accountId] = await Promise.all([fetchSpacesOfType('global', MAX_SPACES), currentAccountId()]);
   let truncated = global.truncated;

@@ -9,6 +9,7 @@ import {
   encodeForUpload,
   grayTemplate,
   loadImageElement,
+  newUploadId,
 } from '../../lib/capture.js';
 import { CameraStage } from './CameraStage.jsx';
 import { FilePicker } from './FilePicker.jsx';
@@ -22,6 +23,11 @@ const DEFAULT_OPACITY = 0.45;
 
 /** After this long, the upload status says the connection is slow (it is never a fake percentage). */
 const SLOW_UPLOAD_MS = 8000;
+/** The resolver answered `{ pending: true }` (the first send is still running): poll getState this long. */
+const PENDING_POLL_MS = 30000;
+const PENDING_POLL_EVERY_MS = 2000;
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function isOffline() {
   return typeof navigator !== 'undefined' && navigator.onLine === false;
@@ -130,7 +136,8 @@ export function CaptureFlow({ state, photos, onCancel, onUploaded, initialStep =
 
   const accept = useCallback((s) => {
     encodedRef.current = null;
-    setShot({ ...s, previewUrl: canvasPreviewUrl(s.canvas) });
+    // One uploadId per captured photo: every send of it (and each "Try again") reuses it.
+    setShot({ ...s, previewUrl: canvasPreviewUrl(s.canvas), uploadId: newUploadId() });
     setUploadError(null);
     setStep('confirm');
   }, []);
@@ -155,6 +162,17 @@ export function CaptureFlow({ state, photos, onCancel, onUploaded, initialStep =
     }
   };
 
+  /** The server is still attaching this photo from an earlier send: wait until getState shows it. */
+  const waitForPendingUpload = async (signal) => {
+    const deadline = Date.now() + PENDING_POLL_MS;
+    while (signal.alive && Date.now() < deadline) {
+      await sleep(PENDING_POLL_EVERY_MS);
+      const landed = await landedAnyway();
+      if (landed) return landed;
+    }
+    return null;
+  };
+
   const upload = async () => {
     if (!shot || uploadingRef.current || uploadedRef.current) return;
     uploadingRef.current = true;
@@ -174,14 +192,16 @@ export function CaptureFlow({ state, photos, onCancel, onUploaded, initialStep =
         if (!signal.alive) return;
       }
       setUploadStatus({ phase: 'uploading', bytes: encoded.bytes, startedAt: Date.now() });
+      const payload = {
+        base64: encoded.base64,
+        mimeType: encoded.mimeType,
+        alignmentScore: Number.isFinite(shot.alignment?.score) ? Number(shot.alignment.score.toFixed(3)) : null,
+        source: shot.source,
+        uploadId: shot.uploadId,
+      };
       let res;
       try {
-        res = await api.uploadAfterPhoto({
-          base64: encoded.base64,
-          mimeType: encoded.mimeType,
-          alignmentScore: Number.isFinite(shot.alignment?.score) ? Number(shot.alignment.score.toFixed(3)) : null,
-          source: shot.source,
-        });
+        res = await api.uploadAfterPhoto(payload);
       } catch (err) {
         // Any error, not only a dropped connection: the photo may be attached even though the reply
         // says otherwise, and "Try again" would then attach the same photo a second time.
@@ -189,6 +209,17 @@ export function CaptureFlow({ state, photos, onCancel, onUploaded, initialStep =
         const landed = await landedAnyway();
         if (!landed) throw err;
         res = { attachmentId: landed };
+      }
+      // An earlier send of this same photo (same uploadId) is still being attached: never send it as a
+      // new photo; wait for it, then ask once more (the server then answers with that send's result).
+      for (let round = 0; res?.pending && round < 2; round += 1) {
+        setUploadStatus({ phase: 'checking', bytes: encoded.bytes });
+        const landed = await waitForPendingUpload(signal);
+        if (!signal.alive) return;
+        res = landed ? { attachmentId: landed } : await api.uploadAfterPhoto(payload);
+      }
+      if (res?.pending) {
+        throw new Error('Ghostline is still receiving this photo. Wait a moment, then try again; the same photo is sent.');
       }
       if (!res?.attachmentId) throw new Error('Jira did not return the uploaded photo.');
       uploadedRef.current = true;

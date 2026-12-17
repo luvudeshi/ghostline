@@ -80,3 +80,133 @@ describe('security: the ghostline issue property is not trusted on its own', () 
     expect(t).toBeTruthy();
   }, 60000);
 });
+
+describe('security: issue-level visibility (issue security levels)', () => {
+  async function restrictedAudit() {
+    const pub = world.jira.createIssue({ projectKey: 'SECV', summary: 'Lobby light', reporter: h.REPORTER, assignee: TECH, status: 'done' });
+    const secret = world.jira.createIssue({ projectKey: 'SECV', summary: 'Exec suite CCTV fault', reporter: h.REPORTER, assignee: REVIEWER, status: 'done' });
+    world.jira.restrictIssue(secret.key, [REVIEWER, ADMIN]);
+    const store = await import('../../src/store/sql.js');
+    const run = await store.createAuditRun({ projectKey: 'SECV', days: 180 });
+    await store.updateAuditRun(run.id, { state: 'done' });
+    const reused = { code: 'after_reused_from_other_issue', hard: true, detail: `Same photo as ${secret.key}` };
+    await store.addAuditItem({ runId: run.id, issueKey: pub.key, summary: 'Lobby light', assignee: 'Tom Technician', verdict: 'fail', confidence: 90, flags: [reused], reasons: ['reused'], recurrenceOf: [secret.key] });
+    await store.addAuditItem({ runId: run.id, issueKey: secret.key, summary: 'Exec suite CCTV fault', assignee: 'Secret Sam', verdict: 'fail', confidence: 95, flags: [], reasons: ['camera still dead'] });
+    return { pub, secret, run };
+  }
+
+  it('F4/SEC-5: audit report, item drill-down and Rovo get-audit-report hide restricted work items', async () => {
+    const { pub, secret } = await restrictedAudit();
+    const report = await audit('getAuditReport', { projectKey: 'SECV' }, TECH);
+    expect(report.error).toBeUndefined();
+    expect(report.items.map((i) => i.issueKey)).toEqual([pub.key]);
+    expect(JSON.stringify(report)).not.toContain(secret.key);
+    expect(JSON.stringify(report)).not.toContain('Secret Sam');
+    expect(JSON.stringify(report)).not.toContain('CCTV');
+    expect(await audit('getAuditItem', { projectKey: 'SECV', issueKey: secret.key }, TECH)).toMatchObject({ item: null });
+    const rovoReport = await h.rovo('get-audit-report', { projectKey: 'SECV' }, TECH);
+    expect(JSON.stringify(rovoReport)).not.toContain(secret.key);
+    // Someone inside the security level still sees everything.
+    const full = await audit('getAuditReport', { projectKey: 'SECV' }, REVIEWER);
+    expect(full.items.map((i) => i.issueKey).sort()).toEqual([pub.key, secret.key].sort());
+    expect((await audit('getAuditItem', { projectKey: 'SECV', issueKey: secret.key }, REVIEWER)).item.issueKey).toBe(secret.key);
+    await drain();
+  }, 60000);
+
+  it('F4/SEC-5: the review queue and Rovo issue results hide restricted work items', async () => {
+    const pub = world.jira.createIssue({ projectKey: 'SECQ', summary: 'Door closer', reporter: h.REPORTER, status: 'inprogress' });
+    const secret = world.jira.createIssue({ projectKey: 'SECQ', summary: 'Vault lock', reporter: h.REPORTER, status: 'inprogress' });
+    world.jira.restrictIssue(secret.key, [REVIEWER, ADMIN]);
+    const unsure = { status: 'uncertain', verdict: { verdict: 'uncertain', confidence: 60, reasons: ['glare'], flags: [] } };
+    world.jira.issue(secret.key).properties.ghostline = unsure;
+    world.jira.issue(pub.key).properties.ghostline = {
+      ...unsure,
+      recurrenceOf: [{ issueKey: secret.key }],
+      verdict: { ...unsure.verdict, flags: [{ code: 'after_similar_to_other_issue', hard: false, detail: `Looks like the photo on ${secret.key}` }] },
+    };
+    world.jira.reindex?.();
+    const q = await audit('listReviewQueue', { projectKey: 'SECQ' }, TECH);
+    expect(q.map((r) => r.issueKey)).toEqual([pub.key]);
+    expect(JSON.stringify(q)).not.toContain(secret.key);
+    const all = await audit('listReviewQueue', { projectKey: 'SECQ' }, REVIEWER);
+    expect(all.map((r) => r.issueKey).sort()).toEqual([pub.key, secret.key].sort());
+    const ev = await h.rovo('get-fix-evidence', { issueKey: pub.key }, TECH);
+    expect(ev.error).toBeUndefined();
+    expect(JSON.stringify(ev)).not.toContain(secret.key);
+    await drain();
+  }, 60000);
+});
+
+describe('security: who can (re-)run verification', () => {
+  it('F6/F7: a browse-only viewer cannot queue verification or baselines (panel or Rovo)', async () => {
+    const issue = await uncertainIssue('SECP', 9);
+    world.jira.deny(h.REPORTER, 'EDIT_ISSUES');
+    const calls = world.claude.count;
+    expect((await h.panel('requestVerify', {}, issue.key, h.REPORTER)).error).toMatch(/permission/i);
+    expect((await h.panel('requestBaseline', {}, issue.key, h.REPORTER)).error).toMatch(/permission/i);
+    expect((await h.rovo('verify-fix', { issueKey: issue.key, force: true }, h.REPORTER)).error).toMatch(/permission/i);
+    expect(state(issue.key).status).toBe('uncertain');
+    expect(world.queue).toEqual([]);
+    expect(world.claude.count).toBe(calls);
+  }, 60000);
+
+  it('F6/F7: the technician cannot re-roll a judged photo or verify an older photo; a reviewer can re-run', async () => {
+    const issue = await uncertainIssue('SECR', 10);
+    world.jira.deny(TECH, 'ADMINISTER_PROJECTS');
+    const firstAfter = state(issue.key).verdict.after.attachmentId;
+    const calls = world.claude.count;
+    expect((await h.panel('requestVerify', {}, issue.key, TECH)).error).toMatch(/already checked/);
+    const r = await h.rovo('verify-fix', { issueKey: issue.key, force: true }, TECH);
+    expect(r).toMatchObject({ status: 'uncertain', pending: false });
+    expect(r.message).toMatch(/already checked/);
+    expect(world.claude.count).toBe(calls);
+    expect(state(issue.key).status).toBe('uncertain');
+
+    // A new capture is verified normally; picking the older photo again is refused.
+    await uploadAfter(issue.key, (await photosFor(SAFE_SEEDS[10])).afterFixed);
+    await drain();
+    expect(String(state(issue.key).verdict.after.attachmentId)).not.toBe(String(firstAfter));
+    expect((await h.panel('requestVerify', { afterAttachmentId: String(firstAfter) }, issue.key, TECH)).error).toMatch(/newest after photo/);
+
+    // A reviewer (project admin) may re-run the check.
+    expect(await h.panel('requestVerify', {}, issue.key, REVIEWER)).toEqual({ queued: true });
+    await drain();
+  }, 60000);
+});
+
+describe('security: a reopened work item needs new proof', () => {
+  it('F3(gate): reopening a verified work item resets the gate; the old photo cannot pass it again', async () => {
+    const seed = SAFE_SEEDS[11];
+    const issue = await baselinedIssue('SECO', seed);
+    await uploadAfter(issue.key, (await photosFor(seed)).afterFixed);
+    await drain();
+    expect(state(issue.key).status).toBe('pass');
+    expect((await world.jira.transitionAs(TECH, issue.key, 'done')).status).toBe(204);
+    await drain();
+    // The problem came back: the manager reopens it.
+    expect((await world.jira.transitionAs(h.REPORTER, issue.key, 'inprogress')).status).toBe(204);
+    await drain();
+    const s = state(issue.key);
+    expect(s.status).toBe('baselined');
+    expect(s.reopenedAt).toEqual(expect.any(String));
+    // Straight back to Done with no new work: blocked.
+    expect((await world.jira.transitionAs(TECH, issue.key, 'done')).status).toBe(400);
+    world.jira.deny(TECH, 'ADMINISTER_PROJECTS');
+    expect((await h.panel('requestVerify', {}, issue.key, TECH)).error).toMatch(/reopened/);
+    expect(world.queue).toEqual([]);
+  }, 60000);
+});
+
+describe('security: starting audits', () => {
+  it('F5/F6(audit): only a project admin can start an audit; windows snap to the UI presets', async () => {
+    world.jira.createIssue({ projectKey: 'SECU', summary: 'Old ticket', reporter: h.REPORTER, status: 'done' });
+    world.jira.deny(TECH, 'ADMINISTER_PROJECTS');
+    expect((await audit('startAudit', { projectKey: 'SECU', days: 3000 }, TECH)).error).toMatch(/Administer Projects/);
+    expect((await h.rovo('run-fix-audit', { projectKey: 'SECU', days: 3001 }, TECH)).error).toMatch(/Administer Projects/);
+    const r = await audit('startAudit', { projectKey: 'SECU', days: 3000 }, REVIEWER);
+    expect(r.error).toBeUndefined();
+    expect(r.run.days).toBe(365);
+    expect((await audit('startAudit', { projectKey: 'SECU', days: 7 }, REVIEWER)).run.days).toBe(30);
+    await drain();
+  }, 60000);
+});

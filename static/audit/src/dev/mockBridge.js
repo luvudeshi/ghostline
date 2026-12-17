@@ -17,6 +17,7 @@
  *   ?scenario=done&project=FAC&assignee=Northside%20HVAC%20Ltd&status=broken   (status: broken | review | verified |
  *   flagged | reused | came-back | not-checked; tab: review | calibration)
  * Report items carry `evidence` (region boxes in the 960x720 analysed space) and `resolvedAt`, like the resolver.
+ * ?confluence=on shows "Publish to Confluence" (off by default, like the real Jira-only install).
  */
 
 const MOCK_TAG = 'ghostline-audit-mock';
@@ -345,6 +346,19 @@ function summarize(items) {
   }
   const recurrences = [];
   for (const i of items) for (const of of i.recurrenceOf) if (keys.has(of)) recurrences.push({ issueKey: i.issueKey, of });
+  // Like the resolver: the recurrence sweep links an OPEN work item (not an audit item) to a closed one,
+  // with an `issue` stub (summary, photo ids, status) so the page can still draw and open it.
+  const failed = items.find((i) => norm(i.verdict) === 'fail' && i.afterId);
+  if (failed) {
+    const openKey = `${failed.issueKey.split('-')[0]}-${900 + (Number(failed.issueKey.split('-')[1]) || 0)}`;
+    recurrences.push({
+      issueKey: openKey,
+      of: failed.issueKey,
+      distance: 3,
+      source: 'sweep',
+      issue: { issueKey: openKey, summary: `Reported again: ${failed.summary}`, beforeId: failed.afterId, afterId: null, status: 'baselined', open: true },
+    });
+  }
   return {
     stillBrokenRate: audited.length ? fails / audited.length : null,
     byAssignee: [...by.values()],
@@ -480,6 +494,7 @@ function calibration(projectKey) {
 /* ------------------------------------------------------------- teamwork graph -------------------------------------------------------------- */
 
 // Teamwork Graph strip (src/graph/backfill.js): ?twg=connected (default) | off | error
+const confluenceScenario = params.get('confluence') === 'on' ? 'on' : 'off';
 const twgScenario = ['connected', 'off', 'error'].includes(params.get('twg')) ? params.get('twg') : 'connected';
 const TWG_BACKLOG = { FAC: 236, HSE: 41, FIT: 0 };
 const twgPublished = { FAC: 100 };
@@ -695,7 +710,14 @@ const handlers = {
     if (!spec) return { error: 'Attachment not found or you do not have access to it.' };
     return paint(spec, maxEdge);
   },
-  // Confluence "Fix Quality Report" (src/resolvers/confluence.js)
+  // Confluence "Fix Quality Report" (src/resolvers/confluence.js). The real manifest ships Jira-only, so
+  // the real getConfluenceStatus answers enabled:false and the button is hidden; ?confluence=on shows it.
+  async getConfluenceStatus() {
+    await delay(200);
+    return confluenceScenario === 'on'
+      ? { enabled: true }
+      : { enabled: false, reason: 'Ghostline could not reach Confluence. Make sure Confluence is on this site and Ghostline is connected to it.' };
+  },
   async listConfluenceSpaces() {
     await delay(400);
     return {
@@ -723,7 +745,7 @@ export async function invoke(name, payload) {
 }
 
 /** Mock-only URL parameters: kept in the address bar, hidden from the app's route. */
-const MOCK_PARAMS = ['scenario', 'twg'];
+const MOCK_PARAMS = ['scenario', 'twg', 'confluence'];
 const appSearch = () => {
   const p = new URLSearchParams(window.location.search);
   for (const k of MOCK_PARAMS) p.delete(k);

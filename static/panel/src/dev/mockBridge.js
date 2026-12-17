@@ -117,6 +117,9 @@ const images = {
 };
 
 let uploadAttempts = 0;
+// Like src/store/uploads.js: uploadId -> stored result, and the ids whose first send is still running.
+const uploadsById = new Map();
+const uploadsInFlight = new Set();
 const isSample = scenario === 'sample';
 if (isSample) images[1001] = () => sampleBeforeUrl;
 
@@ -346,6 +349,7 @@ const handlers = {
         verdict: sim.verdict,
         review: sim.review,
         recurrenceOf: sim.recurrenceOf,
+        capture: sim.capture ?? null,
         updatedAt: new Date().toISOString(),
       },
       photos: photos(),
@@ -386,17 +390,30 @@ const handlers = {
     setTimeout(() => Object.assign(sim, { status: 'baselined', baseline, job: { kind: 'baseline', state: 'done', at: new Date().toISOString() } }), 5000);
     return { queued: true };
   },
-  async uploadAfterPhoto({ base64, mimeType, alignmentScore }) {
+  async uploadAfterPhoto({ base64, mimeType, alignmentScore, source, uploadId }) {
     if (!base64 || base64.length > 500 * 1024) return { error: 'Photo is too large (max 500 KB). Please retake it.' };
     // ?upload=slow (a 3G-like 12 s upload) | fail-once (the first attempt loses the network)
+    //   | lost-reply (the first attempt attaches the photo but its reply is lost: "Try again" must not
+    //     attach it twice, the resolver answers from its uploadId record)
     const uploadMode = params.get('upload');
     uploadAttempts += 1;
-    console.info('[mock] uploadAfterPhoto attempt', uploadAttempts, { chars: base64.length });
+    console.info('[mock] uploadAfterPhoto attempt', uploadAttempts, { chars: base64.length, uploadId });
+    if (uploadId && uploadsById.has(uploadId)) {
+      await delay(400);
+      console.info('[mock] uploadAfterPhoto duplicate', uploadId);
+      return { ...uploadsById.get(uploadId), uploadId, duplicate: true };
+    }
+    if (uploadId && uploadsInFlight.has(uploadId)) return { pending: true, uploadId, retryAfterMs: 25000 };
     if (uploadMode === 'fail-once' && uploadAttempts === 1) {
       await delay(1500);
       throw new Error('Network request failed');
     }
-    await delay(uploadMode === 'slow' ? 12000 : 600);
+    if (uploadId) uploadsInFlight.add(uploadId);
+    try {
+      await delay(uploadMode === 'slow' ? 12000 : 600);
+    } finally {
+      if (uploadId) uploadsInFlight.delete(uploadId);
+    }
     const id = String(nextId++);
     const img = await new Promise((resolve) => {
       const el = new Image();
@@ -405,14 +422,21 @@ const handlers = {
     });
     uploads.set(id, { dataUrl: img.src, width: img.naturalWidth, height: img.naturalHeight });
     console.info('[mock] uploadAfterPhoto', { id, kb: Math.round((base64.length * 3) / 4 / 1024), alignmentScore });
-    Object.assign(sim, { status: 'verifying', photosAfter: id, job: { kind: 'verify', state: 'queued', at: new Date().toISOString() } });
+    Object.assign(sim, {
+      status: 'verifying',
+      photosAfter: id,
+      capture: { attachmentId: id, alignmentScore: alignmentScore ?? null, source: source ?? null, at: new Date().toISOString() },
+      job: { kind: 'verify', state: 'queued', at: new Date().toISOString() },
+    });
+    if (uploadId) uploadsById.set(uploadId, { attachmentId: id, queued: true });
     const kind = alignmentScore != null && alignmentScore < 0.35 ? 'uncertain' : 'pass';
     const v = verdictFor(kind, id);
     v.after.analysedSize = { width: img.naturalWidth, height: img.naturalHeight };
     v.afterRegionBox = null;
     // A new verdict clears the reviewer decision on the previous one (src/jobs/verify.js: review: null).
     simulateStages(v, 10000, () => Object.assign(sim, { status: kind, verdict: v, review: null, job: { kind: 'verify', state: 'done', at: new Date().toISOString() } }));
-    return { attachmentId: id, queued: true };
+    if (uploadMode === 'lost-reply' && uploadAttempts === 1) throw new Error('Network request failed');
+    return { attachmentId: id, queued: true, ...(uploadId ? { uploadId } : {}) };
   },
   async sampleUseAfterPhoto({ base64, mimeType = 'image/jpeg', comment }) {
     if (!isSample) return { error: 'Only the open work items from "Load sample data" have a sample after photo.' };

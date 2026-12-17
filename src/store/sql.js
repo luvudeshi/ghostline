@@ -403,6 +403,20 @@ export async function addAuditItem({ runId, issueKey, summary, assignee, verdict
   if (evidence !== undefined) await setAuditItemEvidence(runId, issueKey, evidence);
 }
 
+/**
+ * Records a reviewer's decision on an audit item: `verdict` is the raw override_pass / override_fail
+ * (readers see pass/fail + override: true) and `reasons` replaces the stored list.
+ */
+export async function setAuditItemReview(runId, issueKey, verdict, reasons) {
+  if (!runId || !issueKey) throw new Error('setAuditItemReview requires runId and issueKey');
+  await run(`UPDATE audit_items SET verdict = ?, reasons = ? WHERE run_id = ? AND issue_key = ?`, [
+    verdict,
+    JSON.stringify(reasons || []),
+    runId,
+    issueKey,
+  ]);
+}
+
 /** Upsert the AuditItemEvidence of one audit item (null clears it). */
 export async function setAuditItemEvidence(runId, issueKey, evidence) {
   if (!runId || !issueKey) throw new Error('setAuditItemEvidence requires runId and issueKey');

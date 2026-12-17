@@ -242,12 +242,13 @@ Panel (`panelResolver`):
 | `getImage` | `{ attachmentId, maxEdge? = 1024 }` | `{ dataUrl, width, height }` |
 | `getCrops` | `{ afterAttachmentId? }` (default: the verdict's after photo) | `{ crops: null \| { afterAttachmentId, before:{dataUrl,width,height}, after:{dataUrl,width,height}, remainingDefectBox: {x1,y1,x2,y2} in 0..1 of the after crop \| null, reportedBox: baseline defect in 0..1 of the before crop \| null, createdAt } }` |
 | `requestBaseline` | – | `{ queued: true }` |
-| `uploadAfterPhoto` | `{ base64, mimeType, alignmentScore, source?: 'camera'\|'file' }` | `{ attachmentId, queued: true }` |
+| `uploadAfterPhoto` | `{ base64, mimeType, alignmentScore, source?: 'camera'\|'file', uploadId?: string }` | `{ attachmentId, queued: true, uploadId? }`; `{ attachmentId, queued: false, queueError }` when attached but not queued; with `uploadId` also `{ ..., duplicate: true }` (repeat) or `{ pending: true, uploadId, retryAfterMs }` (first send still running) |
 | `requestVerify` | `{ afterAttachmentId? }` | `{ queued: true }` |
 | `closeAsVerified` | – | `{ ok, error? }` |
 
 `getState.job` carries the live verify progress (`stage`, `partial`, `startedAt`) while `state.status === 'verifying'`.
 `uploadAfterPhoto` stores the photo as `ghostline-after-<ts>.jpg`, writes `state.capture`, and enqueues verify.
+- Idempotency (`uploadId`, optional, `[A-Za-z0-9-]{8,64}`, the panel sends `crypto.randomUUID()` once per captured photo and reuses it on "Try again"): the file is named `ghostline-after-<ts>-<uploadId>.jpg` and the result is stored in KVS `upload:<issueKey>` (`src/store/uploads.js`: `{ entries: [{ id, state: 'pending'|'done', attachmentId?, queued?, queueError?, at }] }`, newest 20, done records kept 1 h) before the reply. A repeat `uploadId` returns the stored result with `duplicate: true` (no second attachment, no second verify); a repeat within 25 s of a still-running first call returns `{ pending: true }` and the panel polls `getState` until `state.capture.attachmentId` shows the photo; with no record, an existing `ghostline-after-*` attachment whose filename embeds the `uploadId` counts as done (verify is queued for it only if the first call never did). Without `uploadId` the behaviour is unchanged.
 The panel writes a minimal EXIF block into captures (DateTimeOriginal in UTC with `OffsetTimeOriginal +00:00`; picked files keep their own date/GPS), so panel uploads are not flagged `NO_EXIF`.
 
 Audit page (`auditResolver`):

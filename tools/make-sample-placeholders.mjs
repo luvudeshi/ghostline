@@ -1443,7 +1443,7 @@ function lightFor(seed, scene, placeSeed = seed, turn = 0) {
     color: mix([0.95, 1.0, 1.07], [1.07, 1.0, 0.88], warm),
     // weak daylight gradient (turns with the time of day) + light pools from the place's own fittings
     grad: { ang: place.range(0, Math.PI * 2) + turn + r.range(-0.4, 0.4), k: r.range(0.06, 0.13) },
-    pools: [0, 1].map(() => ({ x: FRAME.cx + place.range(-620, 620), y: FRAME.cy + place.range(-460, 460), r: place.range(260, 520), k: place.range(0.12, 0.3) * r.range(0.8, 1.2) })),
+    pools: [0, 1].map(() => ({ x: FRAME.cx + place.range(-1000, 1000), y: FRAME.cy + place.range(-760, 760), r: place.range(380, 760), k: place.range(0.15, 0.35) * r.range(0.8, 1.2) })),
   };
 }
 
@@ -1783,7 +1783,7 @@ export async function renderPhoto({ scene, seed, matSeed, state, tag, look, defe
   const img = photograph(rad, S.w, S.h, W, H, quad, { motion: shot.motion ?? null });
   const target = { wall: 0.56, ceiling: 0.58, tile: 0.48, pipe: 0.46 }[scene];
   const vr = rngFrom((shot.grainSeed ?? 1) ^ 0x7e7);
-  return develop(img, W, H, { gain: shot.gain ?? 1, target, vignette: vr.range(0.08, 0.16), noise: vr.range(0.009, 0.014), seed: shot.grainSeed ?? 1, blur: shot.blur ?? 0 });
+  return develop(img, W, H, { gain: shot.gain ?? 1, target, vignette: vr.range(0.03, 0.08), noise: vr.range(0.009, 0.014), seed: shot.grainSeed ?? 1, blur: shot.blur ?? 0 });
 }
 
 /** Asset tag of the neighbouring asset (last number + 4): FLR-2-208 -> FLR-2-212, AHU-2-CND -> AHU-6-CND. */
@@ -1909,7 +1909,11 @@ export const PHOTO_HASH_RULES = Object.freeze({
   afterVsOtherCase: 12, // > this: an after photo never looks reused from an unrelated ticket
   beforeVsOtherCase: 18, // > this: unrelated tickets are never recurrence candidates
   beforeVsAfter: 10, // >= this for rendered afters: never "identical to before" (DHASH_IDENTICAL 4), with margin
-  recurrenceBeforeVsSourceAfter: 18, // <= this: the came-back ticket is found as a candidate
+  // The came-back ticket's before photo vs the earlier ticket's after photo: linked on the hash alone
+  // (no model) needs DHASH_IDENTICAL < d <= DHASH_REUSED; at <= DHASH_IDENTICAL it is the same picture
+  // (a recycled photo, which Ghostline never links as a recurrence).
+  recurrenceBeforeVsSourceAfterMin: 5,
+  recurrenceBeforeVsSourceAfter: 8,
 });
 
 /** Cases whose photos are meant to match (recurrence pair). */
@@ -1937,6 +1941,9 @@ export function photoHashProblems(c, { before: hb, after: ha }, hashes, casesByI
     }
     if (related && c.meta?.recurrenceOf === id && which === 'after' && db > R.recurrenceBeforeVsSourceAfter) {
       problems.push(`${c.id}/before vs ${k} = ${db} (recurrence not detectable)`);
+    }
+    if (related && c.meta?.recurrenceOf === id && which === 'after' && db < R.recurrenceBeforeVsSourceAfterMin) {
+      problems.push(`${c.id}/before vs ${k} = ${db} (same picture: a recycled photo, not a recurrence)`);
     }
   }
   if (ha && !['identical', 'reused'].includes(c.scenario)) {

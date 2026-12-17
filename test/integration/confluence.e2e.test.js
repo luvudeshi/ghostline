@@ -112,8 +112,8 @@ describe('Confluence Fix Quality Report e2e', () => {
 
     const body = page.body;
     expect(() => assertWellFormedXhtml(body)).not.toThrow();
-    // Headline: 2 of 5 audited Done tickets still broken.
-    expect(body).toContain('40% of Done tickets still show the problem');
+    // Headline: 2 of 5 audited Done work items still broken.
+    expect(body).toContain('<ac:parameter ac:name="title">40% of Done work items still show the problem</ac:parameter>');
     expect(body).toContain('<strong>2 of 5</strong>');
     expect(body).toContain('AUD Facilities &amp; Grounds (AUD)');
     // Every still-broken ticket is linked to Jira; genuinely fixed ones are not listed as broken.
@@ -202,7 +202,7 @@ describe('Confluence Fix Quality Report e2e', () => {
     expect(created.links).toEqual({ 'Confluence report': created.url });
     expect(created.summary).toMatch(/^Published "Ghostline Fix Quality Report — AUD — .*" in Confluence space Operations: https:\/\//);
     const body = storageOf('OPS').body;
-    expect(body).toContain('33.3% of Done tickets still show the problem');
+    expect(body).toContain('<ac:parameter ac:name="title">33.3% of Done work items still show the problem</ac:parameter>');
     expect(body).toContain(`<a href="${SITE}/browse/${keys.broken[0]}">${keys.broken[0]}</a>`);
     expect(body).toContain('UTC'); // Rovo has no browser time zone
 

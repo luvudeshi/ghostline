@@ -12,6 +12,8 @@ import {
   getAuditRun,
   listAuditItems,
   getAuditItem,
+  setAuditItemReview,
+  recountAuditRun,
 } from '../store/sql.js';
 import { updateIssuePhotoStatus, getJob, listRecurrenceLinks } from '../store/kvs.js';
 import { isStaleVerifying, settledStatus, OVERRIDE_STATUSES } from '../jobs/status.js';
@@ -232,7 +234,51 @@ export async function buildAuditReport(projectKey, { cache = createAccessCache()
   const [rows, allLinks] = await Promise.all([listAuditItems(run.id), recordedRecurrenceLinks(projectKey)]);
   const { items, links } = await visibleAuditView(dedupeItems(rows).map(normalizeItem), allLinks, cache);
   const summary = summarizeAudit(items);
-  return { run, items, summary: { ...summary, recurrences: mergeRecurrences(summary.recurrences, links) } };
+  const recurrences = await withRecurrenceStubs(mergeRecurrences(summary.recurrences, links), items);
+  return { run, items, summary: { ...summary, recurrences } };
+}
+
+/** Most work items outside the audit a report describes for "Came back" (one getIssue + getState each). */
+export const MAX_RECURRENCE_STUBS = 20;
+
+/**
+ * Sweep links usually name OPEN work items (a new report of an old problem), which are not audit items,
+ * so the page has nothing to draw for them. Adds `issue` (the newer key) / `ofIssue` (the older key)
+ * with just enough to show and open them: summary, before/after photo ids, Ghostline status, open/done.
+ * The links were already filtered to work items the caller can see (visibleAuditView).
+ */
+export async function withRecurrenceStubs(recurrences = [], items = []) {
+  const known = new Set(items.map((i) => i.issueKey));
+  const keys = [
+    ...new Set(
+      recurrences
+        .filter((r) => r?.source === 'sweep')
+        .flatMap((r) => [r.issueKey, r.of])
+        .filter((k) => typeof k === 'string' && !known.has(k)),
+    ),
+  ].slice(0, MAX_RECURRENCE_STUBS);
+  if (!keys.length) return recurrences;
+  const stubs = new Map();
+  await mapLimit(keys, 5, async (key) => {
+    const [issue, state] = await Promise.all([
+      Promise.resolve().then(() => getIssue(key, ['summary', 'status'])).catch(() => null),
+      Promise.resolve().then(() => getState(key)).catch(() => null),
+    ]);
+    if (!issue && !state) return;
+    stubs.set(key, {
+      issueKey: key,
+      summary: issue?.fields?.summary ?? '',
+      beforeId: state?.baseline?.before?.attachmentId ?? null,
+      afterId: state?.verdict?.after?.attachmentId ?? null,
+      status: state?.status ?? null,
+      open: issue ? issue.fields?.status?.statusCategory?.key !== 'done' : null,
+    });
+  });
+  return recurrences.map((r) =>
+    r?.source !== 'sweep'
+      ? r
+      : { ...r, ...(stubs.has(r.issueKey) ? { issue: stubs.get(r.issueKey) } : {}), ...(stubs.has(r.of) ? { ofIssue: stubs.get(r.of) } : {}) },
+  );
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -292,6 +338,19 @@ export async function fetchReviewQueue(projectKey) {
   });
   // Flag details can name other work items (e.g. the source of a reused photo): hide the ones the caller cannot see.
   return redactInvisibleKeys(rows.filter(Boolean), { cache, allow: rows.filter(Boolean).map((r) => r.issueKey) });
+}
+
+/** Marks the work item's row in the project's latest audit as reviewed (override_pass / override_fail). */
+export async function recordReviewOnAudit(projectKey, issueKey, status, review) {
+  const run = await getLatestAuditRun(projectKey);
+  if (!run?.id) return false;
+  const item = await getAuditItem(run.id, issueKey);
+  if (!item) return false;
+  const note = `Reviewer ${status === STATUS.OVERRIDDEN_PASS ? 'approved' : 'rejected'} this fix${review?.note ? `: "${review.note}"` : '.'}`;
+  const reasons = [note, ...(item.reasons ?? []).filter((r) => !/^Reviewer (approved|rejected) this fix/.test(String(r)))];
+  await setAuditItemReview(run.id, issueKey, status, reasons);
+  await recountAuditRun(run.id);
+  return true;
 }
 
 /** Applies a reviewer decision: issue property, SQL calibration row, comment, labels, photo index. */
@@ -368,6 +427,8 @@ export async function applyReview({ issueKey, decision, note, reviewerAccountId 
     removeLabels(issueKey, decision === 'approve' ? [REVIEW_LABEL, FAIL_LABEL] : [REVIEW_LABEL]),
     decision === 'reject' ? addLabels(issueKey, [FAIL_LABEL]) : null,
     updateIssuePhotoStatus(issueKey, status, { role: 'after' }),
+    // The latest audit shows the decision now, not only after the next audit run.
+    recordReviewOnAudit(projectKey, issueKey, status, review),
     // Capped so the review resolver always answers inside the 25s platform limit.
     publishEvidence(issueKey, { ...state, status, review }, { timeoutMs: 8000 }),
   ].filter(Boolean);
