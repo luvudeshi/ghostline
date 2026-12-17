@@ -128,7 +128,7 @@ function typesetter(image, fonts) {
     const st = style(s);
     const t = String(text ?? '');
     if (!t) return 0;
-    return vector ? measureVector(fonts[st.face], t, { size: st.size }) : measurePixelText(t.toUpperCase(), pixelScale(st));
+    return vector ? measureVector(fonts[st.face], t, { size: st.size }) : measurePixelText(t.replace(/…/g, '...'), pixelScale(st));
   };
   const draw = (text, x, y, s, color) => {
     const st = style(s);
@@ -138,7 +138,7 @@ function typesetter(image, fonts) {
       image.print({ font: fonts[st.face], size: st.size, x: Math.round(x), y: Math.round(y), text: t, color });
     } else {
       const sc = pixelScale(st);
-      drawPixelText(image.bitmap, t.toUpperCase(), x, y + Math.max(0, (st.size - 7 * sc) / 2), { scale: sc, color: hexToRgba(color) });
+      drawPixelText(image.bitmap, t.replace(/…/g, '...').toUpperCase(), x, y + Math.max(0, (st.size - 7 * sc) / 2), { scale: sc, color: hexToRgba(color) });
     }
   };
   /** Longest prefix (with an ellipsis) that fits `max` px. */

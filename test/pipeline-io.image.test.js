@@ -15,6 +15,9 @@ import {
   drawText,
   COLORS,
 } from '../src/pipeline/image.js';
+import { cardLayout, VERDICT_STYLE, CARD_COLORS } from '../src/pipeline/card.js';
+
+const hexRgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
 
 const rgba = (img, x, y) => {
   const c = img.getPixelColor(x, y);
@@ -148,14 +151,15 @@ describe('sideBySide', () => {
     return { img, header: rgba(img, img.bitmap.width - 4, 4) };
   };
 
-  it('colours the header bar by verdict', async () => {
-    expect(near((await verdictColorAt('pass')).header, COLORS.green, 3)).toBe(true);
-    expect(near((await verdictColorAt({ verdict: 'fail', confidence: 95 })).header, COLORS.red, 3)).toBe(true);
-    expect(near((await verdictColorAt({ verdict: 'uncertain' })).header, COLORS.amber, 3)).toBe(true);
-    expect(near((await verdictColorAt(undefined)).header, COLORS.amber, 3)).toBe(true);
+  it('colours the header band by verdict (design-system verdict fills)', async () => {
+    const fill = (k) => hexRgb(VERDICT_STYLE[k].fill);
+    expect(near((await verdictColorAt('pass')).header, fill('pass'), 3)).toBe(true);
+    expect(near((await verdictColorAt({ verdict: 'fail', confidence: 95 })).header, fill('fail'), 3)).toBe(true);
+    expect(near((await verdictColorAt({ verdict: 'uncertain' })).header, fill('uncertain'), 3)).toBe(true);
+    expect(near((await verdictColorAt(undefined)).header, fill('uncertain'), 3)).toBe(true);
   });
 
-  it('lays out both photos and draws boxes rescaled from the analysed space', async () => {
+  it('lays out both photos and draws marks rescaled from the analysed space', async () => {
     const before = await marked({ w: 1600, h: 1200, mx: 800, my: 600, ms: 80, mime: JimpMime.jpeg });
     const after = await marked({ w: 1600, h: 1200, mx: 0, my: 0, ms: 1, color: 0x0000ffff, mime: JimpMime.jpeg });
     const png = await sideBySide({
@@ -167,13 +171,20 @@ describe('sideBySide', () => {
       verdict: { verdict: 'fail', confidence: 88, reasons: ['Defect still visible in the after photo', 'Second reason'] },
     });
     const img = await Jimp.fromBuffer(png);
-    // Two 640x480 panels + margins/gap: 24*2 + 640*2 + 24.
-    expect(img.bitmap.width).toBe(24 * 2 + 640 * 2 + 24);
-    // Panel 1 origin (24, 72+24+40=136); source 1600 -> 640 => scale 0.4: marker 320..352 x 240..272.
-    const ox = 24;
-    const oy = 136;
-    expect(near(rgba(img, ox + 336, oy + 256), [255, 0, 0], 60)).toBe(true); // marker visible
-    expect(near(rgba(img, ox + 321, oy + 256), COLORS.red, 30)).toBe(true); // red box edge on the marker border
+    const L = cardLayout();
+    expect([img.bitmap.width, img.bitmap.height]).toEqual([L.width, L.height]);
+    // The 4:3 photo is fitted into the 744x440 slot: scale 440/1200, width 587, centred.
+    const s = L.slots[0];
+    const k = 440 / 1200;
+    const ox = s.x + Math.floor((s.w - Math.round(1600 * k)) / 2);
+    const oy = s.y;
+    const at = (v) => Math.round(v * k);
+    // Marker centre (840, 640) is untouched by the mark (regions are never filled).
+    expect(near(rgba(img, ox + at(840), oy + at(640)), [255, 0, 0], 60)).toBe(true);
+    // The top-left corner bracket of the reported-problem mark sits on the marker's corner in ghost blue.
+    expect(near(rgba(img, ox + at(800), oy + at(600) + 6), hexRgb(CARD_COLORS.markGhost), 40)).toBe(true);
+    // Away from the marker the photo is unchanged.
+    expect(near(rgba(img, ox + 40, oy + 40), [0x77, 0x77, 0x77], 12)).toBe(true);
   });
 
   it('rejects when a photo cannot be decoded', async () => {

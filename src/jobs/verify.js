@@ -365,7 +365,7 @@ async function verifyWithinBudget({ issueKey, afterAttachmentId, mode = 'live', 
     // 6. Visible effects (live only).
     let effects = null;
     if (live) {
-      effects = await applyVerdictEffects(issueKey, state);
+      effects = await applyVerdictEffects(issueKey, state, { summary: issue?.fields?.summary ?? null });
       if (effects?.evidenceAttachmentId) {
         state = { ...state, verdict: { ...state.verdict, evidenceAttachmentId: effects.evidenceAttachmentId } };
       }

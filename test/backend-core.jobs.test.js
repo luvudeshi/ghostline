@@ -269,7 +269,7 @@ describe('runVerify', () => {
     expect(st).toMatchObject({ status: 'pass', confidence: 90 });
     expect(st.verdict.after.dhash).toBe('ffffffffffffffff');
     expect(indexPhoto).toHaveBeenCalledWith(expect.objectContaining({ attachmentId: '200', role: 'after', status: 'pass' }));
-    expect(applyVerdictEffects).toHaveBeenCalledWith('FAC-1', expect.objectContaining({ status: 'pass' }));
+    expect(applyVerdictEffects).toHaveBeenCalledWith('FAC-1', expect.objectContaining({ status: 'pass' }), { summary: 'Oil leak under pump 3' });
     expect(r.verdict.evidenceAttachmentId).toBe('999');
     expect(db.jobs.get('FAC-1').state).toBe('done');
     // went through 'verifying' on the way

@@ -114,6 +114,23 @@ describe('applyVerdictEffects', () => {
     expect(addLabels).toHaveBeenCalledWith('FAC-1', [LABELS.VERIFIED]);
   });
 
+  it('passes the evidence card its header, answers, reasons, flags and times', async () => {
+    await applyVerdictEffects('FAC-1', mkState(), { summary: 'Oil leak under pump 3, plant room' });
+    expect(sideBySide).toHaveBeenCalledWith(
+      expect.objectContaining({
+        issueKey: 'FAC-1',
+        summary: 'Oil leak under pump 3, plant room',
+        answers: { samePlace: 'yes', defectResolved: 'yes', claimSupported: 'yes' },
+        reasons: ['Pump base is dry'],
+        flags: [],
+      }),
+    );
+    vi.clearAllMocks();
+    // Without a summary the defect label heads the card.
+    await applyVerdictEffects('FAC-1', mkState());
+    expect(sideBySide).toHaveBeenCalledWith(expect.objectContaining({ summary: 'oil leak under pump 3' }));
+  });
+
   it('FAIL labels ghostline-fail and still comments if the image step fails', async () => {
     sideBySide.mockRejectedValueOnce(new Error('HEIC photos cannot be decoded'));
     const r = await applyVerdictEffects('FAC-1', mkState({ verdict: 'fail' }));

@@ -137,8 +137,11 @@ export function evidenceBoxes(verdict, baseline) {
   return { beforeBoxes, afterBoxes };
 }
 
-/** Render and upload the side-by-side evidence PNG. @returns {Promise<{id:string, filename:string}>} */
-export async function uploadEvidence(issueKey, state) {
+/**
+ * Render and upload the evidence card PNG. `ctx.summary` is the work item summary for the header.
+ * @returns {Promise<{id:string, filename:string}>}
+ */
+export async function uploadEvidence(issueKey, state, { summary = null } = {}) {
   const { verdict, baseline } = state;
   const beforeId = baseline?.before?.attachmentId;
   const afterId = verdict?.after?.attachmentId;
@@ -154,6 +157,14 @@ export async function uploadEvidence(issueKey, state) {
     verdict,
     beforeSize: baseline?.before?.analysedSize || null,
     afterSize: verdict?.after?.analysedSize || null,
+    issueKey,
+    summary: summary || baseline?.defectLabel || null,
+    answers: { samePlace: verdict?.samePlace, defectResolved: verdict?.defectResolved, claimSupported: verdict?.claimSupported },
+    reasons: verdict?.reasons ?? null,
+    flags: verdict?.flags ?? null,
+    createdAt: verdict?.createdAt || null,
+    beforeAt: baseline?.before?.capturedAt || baseline?.before?.created || null,
+    afterAt: verdict?.after?.capturedAt || verdict?.after?.created || null,
   });
   const filename = `ghostline-evidence-${Date.now()}.png`;
   const meta = await uploadAttachment(issueKey, filename, png, 'image/png');
@@ -183,7 +194,7 @@ export function planEffects(state) {
  * Apply comment / evidence PNG / labels for the verdict in `state` (live mode only).
  * Never throws. @returns {Promise<{actions:string[], errors:string[], evidenceAttachmentId:string|null}>}
  */
-export async function applyVerdictEffects(issueKey, state) {
+export async function applyVerdictEffects(issueKey, state, { summary = null } = {}) {
   const actions = [];
   const errors = [];
   let evidenceAttachmentId = null;
@@ -204,7 +215,7 @@ export async function applyVerdictEffects(issueKey, state) {
 
   let evidenceFilename = null;
   if (plan.evidence) {
-    const ev = await step('evidence', () => uploadEvidence(issueKey, state));
+    const ev = await step('evidence', () => uploadEvidence(issueKey, state, { summary }));
     if (ev?.id) {
       evidenceAttachmentId = ev.id;
       evidenceFilename = ev.filename;
