@@ -1,0 +1,151 @@
+/**
+ * Pure presentation logic for the panel: which screen to show, verdict styling, friendly flag text and
+ * the "is the verification I asked for finished?" test used by the poller.
+ * Status/flag codes mirror src/contracts.js (the Custom UI bundle cannot import backend files).
+ */
+
+export const STATUS = {
+  NONE: 'none',
+  BASELINED: 'baselined',
+  VERIFYING: 'verifying',
+  PASS: 'pass',
+  FAIL: 'fail',
+  UNCERTAIN: 'uncertain',
+  OVERRIDDEN_PASS: 'override_pass',
+  OVERRIDDEN_FAIL: 'override_fail',
+};
+
+export const TERMINAL_STATUSES = [
+  STATUS.PASS,
+  STATUS.FAIL,
+  STATUS.UNCERTAIN,
+  STATUS.OVERRIDDEN_PASS,
+  STATUS.OVERRIDDEN_FAIL,
+];
+
+export const POLL_INTERVAL_MS = 2500;
+export const POLL_TIMEOUT_MS = 4 * 60 * 1000;
+
+/** Visual tone + copy per status. `tone` maps to CSS classes (success/danger/warning/neutral/info). */
+export const STATUS_META = {
+  none: { tone: 'neutral', label: 'No photos', title: 'Waiting for a before photo' },
+  baselined: { tone: 'info', label: 'Baselined', title: 'Ready for an after photo' },
+  verifying: { tone: 'info', label: 'Verifying', title: 'Verifying the fix' },
+  pass: { tone: 'success', label: 'Verified', title: 'Fix verified' },
+  fail: { tone: 'danger', label: 'Not fixed', title: 'Fix not verified' },
+  uncertain: { tone: 'warning', label: 'Needs review', title: 'Needs a human reviewer' },
+  override_pass: { tone: 'success', label: 'Approved', title: 'Approved by reviewer' },
+  override_fail: { tone: 'danger', label: 'Rejected', title: 'Rejected by reviewer' },
+};
+
+export function statusMeta(status) {
+  return STATUS_META[status] || STATUS_META.none;
+}
+
+/** Friendly copy for forensic flags (codes from FLAGS in src/contracts.js). */
+export const FLAG_TEXT = {
+  after_identical_to_before: { label: 'Same photo as before', help: 'The after photo is the before photo again.' },
+  after_reused_from_other_issue: {
+    label: 'Photo reused',
+    help: 'This after photo already appears on another work item.',
+  },
+  after_captured_before_ticket: {
+    label: 'Taken before the ticket',
+    help: 'The camera timestamp is earlier than when the problem was reported.',
+  },
+  after_captured_before_before: {
+    label: 'Older than the before photo',
+    help: 'The after photo was taken before the before photo.',
+  },
+  gps_mismatch: { label: 'Different location', help: 'GPS tags of the two photos are far apart.' },
+  no_exif: { label: 'No camera metadata', help: 'No capture time or location could be read from the photo.' },
+  low_alignment: { label: 'Angle differs', help: 'The after photo was not lined up with the ghost of the before photo.' },
+};
+
+export function flagText(flag) {
+  const code = typeof flag === 'string' ? flag : flag?.code;
+  const known = FLAG_TEXT[code];
+  const detail = typeof flag === 'object' && flag?.detail ? String(flag.detail) : '';
+  if (known) return { ...known, detail, hard: Boolean(flag?.hard) };
+  const label = String(code || 'Unknown check')
+    .replace(/_/g, ' ')
+    .replace(/^\w/, (c) => c.toUpperCase());
+  return { label, help: detail, detail, hard: Boolean(flag?.hard) };
+}
+
+export const QUESTIONS = [
+  { key: 'samePlace', label: 'Same place?', progress: 'Matching the scene' },
+  { key: 'defectResolved', label: 'Fixed?', progress: 'Zooming into the defect' },
+  { key: 'claimSupported', label: 'Matches claim?', progress: 'Checking the resolution comment' },
+];
+
+export function answerMeta(answer) {
+  if (answer === 'yes') return { tone: 'success', text: 'Yes' };
+  if (answer === 'no') return { tone: 'danger', text: 'No' };
+  if (answer === 'uncertain') return { tone: 'warning', text: 'Unsure' };
+  return { tone: 'neutral', text: 'Not checked' };
+}
+
+/**
+ * Decide which screen the panel should show for a getState response.
+ * @param {{state?:object|null, photos?:{before?:object|null, after?:object|null}, job?:object|null}} data
+ * @returns {'empty'|'baselining'|'needs-baseline'|'baselined'|'verifying'|'verdict'}
+ */
+export function screenFor(data) {
+  const state = data?.state || null;
+  const status = state?.status || STATUS.NONE;
+  const job = data?.job || null;
+  const jobActive = job && (job.state === 'queued' || job.state === 'running');
+  if (status === STATUS.VERIFYING || (jobActive && job.kind === 'verify')) return 'verifying';
+  if (TERMINAL_STATUSES.includes(status) && state?.verdict) return 'verdict';
+  if (TERMINAL_STATUSES.includes(status) && state?.review) return 'verdict';
+  if (state?.baseline) return 'baselined';
+  if (jobActive && job.kind === 'baseline') return 'baselining';
+  if (data?.photos?.before) return 'needs-baseline';
+  return 'empty';
+}
+
+/**
+ * Has the verification we are waiting for finished?
+ * @param {object} next        latest getState response
+ * @param {{afterAttachmentId?:string|null, prevVerdictAt?:string|null, sawActive?:boolean}} waitFor
+ * @returns {'done'|'error'|'pending'}
+ */
+export function verificationProgress(next, waitFor = {}) {
+  const job = next?.job;
+  if (job?.state === 'error' && job.kind !== 'baseline') return 'error';
+  const state = next?.state;
+  const status = state?.status;
+  if (!TERMINAL_STATUSES.includes(status)) return 'pending';
+  const verdict = state?.verdict;
+  const jobActive = job && (job.state === 'queued' || job.state === 'running');
+  if (jobActive) return 'pending';
+  if (
+    waitFor.afterAttachmentId != null &&
+    verdict?.after?.attachmentId != null &&
+    String(verdict.after.attachmentId) === String(waitFor.afterAttachmentId)
+  ) {
+    return 'done';
+  }
+  if (waitFor.sawActive) return 'done';
+  if (verdict?.createdAt && verdict.createdAt !== waitFor.prevVerdictAt) return 'done';
+  return 'pending';
+}
+
+export function formatConfidence(c) {
+  if (c == null || !Number.isFinite(Number(c))) return '–';
+  return `${Math.round(Number(c))}%`;
+}
+
+export function timeAgo(iso, now = Date.now()) {
+  const t = new Date(iso).getTime();
+  if (!Number.isFinite(t)) return '';
+  const s = Math.max(0, Math.round((now - t) / 1000));
+  if (s < 45) return 'just now';
+  const m = Math.round(s / 60);
+  if (m < 60) return `${m} min ago`;
+  const h = Math.round(m / 60);
+  if (h < 24) return `${h} h ago`;
+  const d = Math.round(h / 24);
+  return `${d} d ago`;
+}
