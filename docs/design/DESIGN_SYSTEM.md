@@ -2,6 +2,8 @@
 
 Owner: design director (#16). Status: v1, Dec 17 2026. Tokens: [static/shared/ghostline-tokens.css](../../static/shared/ghostline-tokens.css) (how to import: [static/shared/README.md](../../static/shared/README.md)). Process rules: [FRONTEND_DESIGN_GUIDELINES.md](FRONTEND_DESIGN_GUIDELINES.md).
 
+**v2 elevation plan:** [BLUELINE_V2.md](BLUELINE_V2.md) adds one signature graphic per surface and a shared kit. Where it and this doc differ, v2 wins.
+
 This is the brief for every agent redesigning a Ghostline surface. Read sections 0 to 2 before touching CSS. Then read the section for your surface in 10, and the glossary in 11.
 
 ---
