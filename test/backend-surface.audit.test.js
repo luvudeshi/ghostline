@@ -278,10 +278,11 @@ describe('auditJob', () => {
         ? { ...doneIssue(1), key }
         : { key, fields: { resolutiondate: key === 'FAC-OLD-1' ? '2026-01-01T00:00:00Z' : '2026-11-30T00:00:00Z' } },
     );
-    m.verify.runVerify.mockResolvedValue({ ok: true, verdict: { verdict: 'pass', confidence: 90 }, baseline: { before: { dhash: 'ff' } }, recurrenceOf: [] });
+    // No recurrence field from verify at all -> hash-only fallback, capped at the "reused" distance.
+    m.verify.runVerify.mockResolvedValue({ ok: true, verdict: { verdict: 'pass', confidence: 90 }, baseline: { before: { dhash: 'ff' } } });
     m.recurrence.findRecurrenceCandidates.mockResolvedValue([
       { issueKey: 'FAC-50', distance: 3 },
-      { issueKey: 'FAC-OLD-1', distance: 9 },
+      { issueKey: 'FAC-OLD-1', distance: 6 },
     ]);
     const rows = [];
     m.sql.addAuditItem.mockImplementation(async (r) => rows.push(r));
@@ -289,6 +290,21 @@ describe('auditJob', () => {
     m.sql.getAuditRun.mockResolvedValue({ id: 'run-1', eligible: 1 });
     await auditJob({ body: { auditRunId: 'run-1', issueKeys: ['FAC-1'] } });
     expect(rows[0].recurrenceOf).toBe('FAC-OLD-1');
+    expect(m.recurrence.findRecurrenceCandidates).toHaveBeenCalledWith(expect.objectContaining({ maxDistance: 8 }));
+  });
+
+  it('trusts verify\'s (model-confirmed) empty recurrence list instead of a loose hash lookup', async () => {
+    m.jira.getIssue.mockImplementation(async (key) => ({ ...doneIssue(1), key }));
+    m.verify.runVerify.mockResolvedValue({ ok: true, verdict: { verdict: 'pass', confidence: 90 }, baseline: { before: { dhash: 'ff' } }, recurrenceOf: [] });
+    m.recurrence.findRecurrenceCandidates.mockClear();
+    m.recurrence.findRecurrenceCandidates.mockResolvedValue([{ issueKey: 'FAC-50', distance: 3 }]);
+    const rows = [];
+    m.sql.addAuditItem.mockImplementation(async (r) => rows.push(r));
+    m.sql.listAuditItems.mockImplementation(async () => rows);
+    m.sql.getAuditRun.mockResolvedValue({ id: 'run-1', eligible: 1 });
+    await auditJob({ body: { auditRunId: 'run-1', issueKeys: ['FAC-1'] } });
+    expect(rows[0].recurrenceOf).toBeNull();
+    expect(m.recurrence.findRecurrenceCandidates).not.toHaveBeenCalled();
   });
 
   it('ignores malformed events without throwing', async () => {
