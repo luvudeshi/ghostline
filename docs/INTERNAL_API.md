@@ -1,0 +1,197 @@
+# Internal API: function-level contracts between modules
+
+Code against these signatures exactly. Data shapes (`Baseline`, `Verdict`, `GhostlineIssueState`, `STATUS`, `FLAGS`, `THRESHOLDS`, `MODELS`, `QUEUES`) live in `src/contracts.js`. All modules are ESM (`"type": "module"`). Backend code runs on Forge `nodejs24.x` with 1024 MB of memory. Use `Buffer` for image bytes.
+
+Rules for every module:
+- **Unit tests:** pure modules must be unit-testable without network. Modules that touch the network take their dependencies via imports from `src/pipeline/jira.js` or `src/pipeline/claude.js`, so tests can `vi.mock` them.
+- **Errors:** never let an exception reach the user from a resolver or action. Return `{ error: string }` instead.
+
+---
+
+## src/pipeline/jira.js — thin Jira REST helpers (all `api.asApp()` unless noted)
+```js
+getIssue(issueKey, fields = ['summary','description','reporter','assignee','created','resolutiondate','status','project','labels','attachment','comment'])
+  -> Promise<object|null>   // raw Jira issue JSON (v3), null on 404
+getIssueAsUser(issueKey) -> Promise<object|null> // api.asUser(); null if the user can't see it (authorization check for Rovo actions)
+getState(issueKey) -> Promise<GhostlineIssueState|null>          // GET issue property 'ghostline'
+setState(issueKey, patch) -> Promise<GhostlineIssueState>        // read-merge-write, sets updatedAt
+addComment(issueKey, adfDoc) -> Promise<{id}>
+addLabels(issueKey, labels[]) / removeLabels(issueKey, labels[])
+transitionToDone(issueKey) -> Promise<{ok:boolean, error?:string}>  // finds the transition whose to.statusCategory.key === 'done'
+searchJql(jql, fields[], maxResults=100) -> Promise<object[]>       // POST /rest/api/3/search/jql, follows nextPageToken, caps at 1000
+linkIssues(inwardKey, outwardKey, typeName='Relates') -> Promise<void>
+adfText(paragraphs: string[]) -> object                              // helper building a simple ADF doc
+```
+
+## src/pipeline/attachments.js
+```js
+isImage(att) -> boolean                         // mimeType image/jpeg|png|webp|heic, not ghostline-evidence-*
+toMeta(jiraAttachment) -> AttachmentMeta        // {id, filename, mimeType, size, created, authorAccountId}
+listImageAttachments(issue) -> AttachmentMeta[] // from issue.fields.attachment (pure)
+downloadAttachment(id) -> Promise<Buffer>       // GET /rest/api/3/attachment/content/{id} (follows redirect), arrayBuffer
+uploadAttachment(issueKey, filename, buffer, mimeType) -> Promise<AttachmentMeta>
+classifyPhotos({ attachments, reporterAccountId, issueCreated, preferredAfterId? })
+  -> { before: AttachmentMeta|null, after: AttachmentMeta|null }   // pure
+```
+`classifyPhotos` rules:
+- **Excluded:** `ghostline-evidence-*` files.
+- **Filename hints:** names containing `before` or `after` win.
+- **before:** the earliest image by the reporter, or the earliest image within 15 min of issue creation. Otherwise, the earliest image.
+- **after:**
+  - `preferredAfterId` if given;
+  - else the latest image whose name starts with `ghostline-after-`;
+  - else the latest image created after `before` that is not `before`.
+
+## src/pipeline/exif.js
+```js
+readExif(buffer) -> Promise<{ capturedAt: string|null, gps: {lat,lon}|null, make: string|null, model: string|null }>
+distanceMeters(a, b) -> number   // haversine
+```
+
+## src/pipeline/hash.js
+```js
+dhash(buffer) -> Promise<string>   // 64-bit difference hash, 16 hex chars, 9x8 grayscale
+hamming(hexA, hexB) -> number
+```
+
+## src/pipeline/image.js (jimp, pure JS — no sharp/native modules)
+```js
+normalize(buffer, { maxEdge = THRESHOLDS.MAX_IMAGE_EDGE } = {}) -> Promise<{ buffer, width, height, mimeType: 'image/jpeg' }>  // applies EXIF orientation
+crop(buffer, box, { pad = 0.2, size = 768 } = {}) -> Promise<{ buffer, width, height, offset:{x,y}, scale:number }>  // box in buffer pixel space; returns mapping to convert crop coords back
+annotate(buffer, boxes: {box, color:'red'|'green'|'amber', label?}[]) -> Promise<Buffer>  // PNG with drawn rectangles
+sideBySide({ before, after, beforeBoxes = [], afterBoxes = [], verdict }) -> Promise<Buffer>  // PNG evidence card, verdict-colored header bar
+toBase64(buffer) -> string
+toDataUrl(buffer, mimeType) -> string
+```
+
+## src/pipeline/forensics.js (pure)
+```js
+runForensics({ before: PhotoRef, after: PhotoRef, issueCreated: string, otherPhotos: {issueKey, attachmentId, dhash}[] })
+  -> { code, hard, detail }[]     // codes from FLAGS
+```
+Rules:
+- Hamming(before, after) ≤ `DHASH_IDENTICAL` → `AFTER_IDENTICAL_TO_BEFORE`.
+- After within `DHASH_REUSED` of another issue's photo → `AFTER_REUSED_FROM_OTHER_ISSUE`, with the issueKey in the detail.
+- After capturedAt earlier than issueCreated by more than 1h → `AFTER_CAPTURED_BEFORE_TICKET`.
+- After capturedAt earlier than before.capturedAt → `AFTER_CAPTURED_BEFORE_BEFORE`.
+- GPS distance > `GPS_MAX_METERS` → `GPS_MISMATCH`.
+- No EXIF on after → `NO_EXIF`.
+
+## src/pipeline/claude.js
+```js
+class ClaudeUnavailableError extends Error {}
+hasApiKey() -> boolean                       // process.env.ANTHROPIC_API_KEY
+callClaude({ model, system, content, schema, effort = 'high', maxTokens = 4000 }) -> Promise<object>
+```
+- `content` is an Anthropic content-block array: text and image blocks (base64).
+- Uses `fetch` from `@forge/api` with `POST https://api.anthropic.com/v1/messages`.
+- Headers: `x-api-key`, `anthropic-version: 2023-06-01`, and `content-type`.
+- Structured output via `output_config: { format: { type: 'json_schema', schema } , effort }`. Parse the first text block as JSON.
+- Retries 429/5xx/overloaded 2× with backoff, then falls back once to `MODELS.FALLBACK`.
+- Throws `ClaudeUnavailableError` when there is no key, on a refusal (`stop_reason === 'refusal'`), or when retries are exhausted.
+
+## src/pipeline/prompts.js (pure: returns {system, content, schema})
+```js
+baselinePrompt({ imageB64, width, height, summary, description })
+  -> schema { defectLabel, defectDescription, defectVisible: 'yes'|'no'|'uncertain', defectBox: {x1,y1,x2,y2}|null, sceneDescription }
+pairPrompt({ beforeB64, afterB64, beforeSize, afterSize, baseline, summary })
+  -> schema { samePlace, samePlaceConfidence (0-100 int), samePlaceReason, afterRegionBox|null, viewpointChange: 'small'|'moderate'|'large' }
+cropComparePrompt({ beforeCropB64, afterCropB64, cropSize, defectLabel, exemplars = [] })
+  -> schema { defectResolved, resolvedConfidence, observation, remainingDefectBox|null (crop coords) }
+claimPrompt({ resolutionComment, defectLabel, observation, samePlaceReason })
+  -> schema { claimSupported, claimConfidence, claimReason }
+```
+- Every image is preceded by a text label: "Image 1 — BEFORE (reporter)".
+- Boxes are absolute pixel coordinates in the image *as sent*. Width and height are stated in the prompt.
+- `exemplars` are recent reviewer corrections, as `{defectLabel, modelVerdict, decision, note}`, rendered as text.
+
+## src/pipeline/verdict.js (pure)
+```js
+combine({ flags, samePlace, samePlaceConfidence, defectResolved, resolvedConfidence, claimSupported, claimConfidence, threshold = THRESHOLDS.PASS_MIN_CONFIDENCE, modelAvailable = true })
+  -> { verdict: 'pass'|'fail'|'uncertain', confidence: number, reasons: string[] }
+```
+1. Any hard flag → fail (confidence 95).
+2. If `!modelAvailable` → uncertain.
+3. If `samePlace === 'no'` (conf ≥ 60) → fail.
+4. If `defectResolved === 'no'` (conf ≥ 60) → fail.
+5. If all three are 'yes' and min(confidences) ≥ threshold, with no soft flags or at most one → pass.
+6. Otherwise → uncertain.
+
+`claimSupported === 'no'` with all other answers 'yes' → uncertain, with the reason "photo doesn't support the resolution claim".
+
+## src/pipeline/analyze.js — orchestration (network via jira/claude modules)
+```js
+analyzeBaseline({ issue, beforeMeta }) -> Promise<Baseline>
+verifyFix({ issue, baseline, beforeMeta, afterMeta, resolutionComment, otherPhotos, calibration: {threshold, exemplars}, model })
+  -> Promise<Verdict>   // runs forensics; if hard flag -> skip model; else pairPrompt -> crop both (before: baseline.defectBox, after: afterRegionBox) -> cropComparePrompt -> claimPrompt -> combine
+                        // maps remainingDefectBox from crop coords back to after-image coords
+```
+Both functions degrade without a key or when Claude fails: the verdict is `uncertain` with the reason "AI analysis unavailable".
+
+## src/pipeline/recurrence.js
+```js
+findRecurrenceCandidates({ projectKey, beforeHash, excludeIssueKey }) -> Promise<{issueKey, attachmentId, distance}[]>  // KVS index, role 'after', status pass/override_pass, distance <= DHASH_RECURRENCE_CANDIDATE
+```
+
+## src/store/kvs.js (@forge/kvs)
+```js
+indexPhoto({ projectKey, issueKey, attachmentId, role: 'before'|'after', dhash, status }) -> Promise<void>  // key: hash:<project>:<issue>:<attId>
+listPhotoIndex(projectKey) -> Promise<{issueKey, attachmentId, role, dhash, status}[]>
+setJob(issueKey, { kind, state: 'queued'|'running'|'done'|'error', error?, at }) / getJob(issueKey)
+```
+
+## src/store/sql.js (@forge/sql)
+```js
+ensureSchema() -> Promise<void>    // idempotent CREATE TABLE IF NOT EXISTS (memoised per invocation)
+recordReview(ReviewDecision) ; recentReviews(projectKey, n=6) ; calibration(projectKey) -> { threshold, agreementRate, total }
+createAuditRun({projectKey, days}) -> AuditRun ; updateAuditRun(id, patch) ; getLatestAuditRun(projectKey)
+addAuditItem({ runId, issueKey, summary, assignee, verdict, confidence, flags, reasons, beforeId, afterId, recurrenceOf })
+listAuditItems(runId)
+```
+Calibration rule:
+- `threshold = clamp(70 + (0.8 - agreementRate) * 50, 55, 90)`.
+- Agreement means the reviewer approved a model pass, or rejected a model fail. An uncertain verdict counts as a disagreement for that direction.
+- With fewer than 3 decisions, use 70.
+
+## src/jobs/*.js (queue consumers; handler signature `async (event) => {}`; payload in `event.body`)
+```js
+baseline.js  runBaseline({ issueKey })                     // QUEUES.BASELINE
+verify.js    runVerify({ issueKey, afterAttachmentId?, mode: 'live'|'audit', auditRunId? })  // QUEUES.VERIFY
+audit.js     startAudit({ projectKey, days }) -> AuditRun  (called from resolver/action; enqueues batches)
+             runAuditBatch({ auditRunId, issueKeys[] })     // QUEUES.AUDIT, ≤10 keys per event
+effects.js   applyVerdictEffects(issueKey, state)           // comments, evidence PNG, labels (live mode only)
+enqueue.js   enqueueBaseline(issueKey) ; enqueueVerify(issueKey, opts) ; enqueueAuditBatches(runId, keys)
+```
+
+## Resolver API (Custom UI `invoke(name, payload)`)
+The issue key comes from `req.context.extension.issue.key`.
+
+Panel (`panelResolver`):
+| name | payload | returns |
+|---|---|---|
+| `getState` | – | `{ issueKey, state, photos:{before, after}, job, hasApiKey }` |
+| `getImage` | `{ attachmentId, maxEdge? = 1024 }` | `{ dataUrl, width, height }` |
+| `requestBaseline` | – | `{ queued: true }` |
+| `uploadAfterPhoto` | `{ base64, mimeType, alignmentScore }` | `{ attachmentId, queued: true }` |
+| `requestVerify` | `{ afterAttachmentId? }` | `{ queued: true }` |
+| `closeAsVerified` | – | `{ ok, error? }` |
+
+`uploadAfterPhoto` stores the photo as `ghostline-after-<ts>.jpg` and enqueues verify.
+
+Audit page (`auditResolver`):
+| name | payload | returns |
+|---|---|---|
+| `listProjects` | – | `[{key, name}]` |
+| `startAudit` | `{ projectKey, days = 180 }` | `{ run }` |
+| `getAuditReport` | `{ projectKey }` | `{ run, items, summary:{ stillBrokenRate, byAssignee:[{name, total, fail}], reusedClusters:[[issueKey]], recurrences:[{issueKey, of}] } }` |
+| `listReviewQueue` | `{ projectKey? }` | `[{ issueKey, summary, projectKey, verdict, confidence, reasons, flags, beforeId, afterId }]` (via JQL `ghostlineStatus = uncertain`) |
+| `submitReview` | `{ issueKey, decision:'approve'|'reject', note }` | `{ ok }` |
+| `getCalibration` | `{ projectKey }` | `{ threshold, agreementRate, total, recent }` |
+| `getImage` | (same as panel) | |
+
+`submitReview` sets `override_pass` or `override_fail`, records the review, and adds a comment.
+
+## Rovo actions (`rovoActions(payload, context)`)
+- Dispatch on `context.moduleKey`, which is one of the 6 action keys. Each returns compact JSON.
+- Authorize with `getIssueAsUser` / project browse as the user.
+- `verify-fix` enqueues and waits up to 40s by polling state, then returns the current state. `run-fix-audit` returns a runId immediately.

@@ -4,6 +4,8 @@ Ghostline is a Forge app for **Codegeist 2026**. **Category:** Apps for Speciali
 
 **Hard deadline:** Tue **Dec 22 2026, 12:00 PT**. Internal freeze: **Dec 22, 09:00 PT**.
 
+**New here? Read [docs/PROJECT_BRIEF.md](docs/PROJECT_BRIEF.md) (rules, judging, product, verified platform facts, timeline) and [docs/INTERNAL_API.md](docs/INTERNAL_API.md) (module contracts) before your first task.**
+
 Two agent teams share this repo and must never duplicate or overwrite each other's work. The **GitHub Project board "Ghostline — Codegeist 2026"** is the single source of truth for who is doing what.
 
 | Owner label | Who | Scope |
