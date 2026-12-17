@@ -22,6 +22,7 @@ import { execSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import yaml from 'js-yaml';
 
 const require = createRequire(import.meta.url);
@@ -29,7 +30,7 @@ const args = process.argv.slice(2);
 const flag = (f) => args.includes(f);
 const opt = (f, d) => (args.includes(f) ? args[args.indexOf(f) + 1] : d);
 
-const repoRoot = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const manifestArg = path.resolve(opt('--manifest', path.join(repoRoot, 'manifest.yml')));
 const appRoot = path.dirname(manifestArg);
 const manifestName = path.basename(manifestArg);
