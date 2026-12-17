@@ -44,6 +44,8 @@ export async function call(name, payload) {
 export const api = {
   getState: () => call('getState'),
   getImage: (attachmentId, maxEdge = 1024) => call('getImage', { attachmentId: String(attachmentId), maxEdge }),
+  /** The two crops the model compared for an AFTER photo (default: the verdict's), or { crops: null }. */
+  getCrops: (afterAttachmentId) => call('getCrops', afterAttachmentId != null ? { afterAttachmentId: String(afterAttachmentId) } : {}),
   requestBaseline: () => call('requestBaseline'),
   uploadAfterPhoto: ({ base64, mimeType, alignmentScore, source }) =>
     call('uploadAfterPhoto', { base64, mimeType, alignmentScore, source }),

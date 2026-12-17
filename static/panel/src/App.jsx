@@ -330,6 +330,7 @@ export default function App() {
         }}
         hasApiKey={data.hasApiKey !== false}
         baseline={data.state?.baseline}
+        job={data.job}
       />
     );
   } else if (screen === 'empty') {

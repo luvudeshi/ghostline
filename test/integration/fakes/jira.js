@@ -55,6 +55,14 @@ const STATUSES = {
   inprogress: { id: '3', name: 'In Progress', statusCategory: { id: 4, key: 'indeterminate', name: 'In Progress' } },
   done: { id: '10001', name: 'Done', statusCategory: { id: 3, key: 'done', name: 'Done' } },
 };
+/** Work types every fake project offers (createmeta): an epic and a subtask src must skip. */
+const ISSUE_TYPES = [
+  { id: '10000', name: 'Epic', subtask: false, hierarchyLevel: 1 },
+  { id: '10003', name: 'Subtask', subtask: true, hierarchyLevel: -1 },
+  { id: '10002', name: 'Story', subtask: false, hierarchyLevel: 0 },
+  { id: '10001', name: 'Task', subtask: false, hierarchyLevel: 0 },
+  { id: '10004', name: 'Bug', subtask: false, hierarchyLevel: 0 },
+];
 const RESOLUTIONS = [
   { id: '10000', name: 'Done' },
   { id: '10001', name: "Won't Do" },
@@ -103,6 +111,9 @@ export class FakeJira {
     this.availableTemplates = null;
     /** Workflow transition rule configs returned by GET /workflow/rule/config (test-seeded). */
     this.workflowRules = [];
+    /** Search-index lag: when on, issues created through REST stay invisible to JQL until reindex(). */
+    this.indexLag = false;
+    this.unindexed = new Set();
     this.addUser({ accountId: APP_ACCOUNT_ID, displayName: 'Ghostline', accountType: 'app' });
   }
 
@@ -267,6 +278,11 @@ export class FakeJira {
       issue: this.eventIssue(issue),
       changelog: { items: [{ field: 'labels', fieldId: 'labels', fromString: from, toString: labels.join(' ') }] },
     });
+  }
+
+  /** The search index catches up with every issue created while `indexLag` was on. */
+  reindex() {
+    this.unindexed.clear();
   }
 
   // -------------------------------------------------------------------------------------------
@@ -625,6 +641,118 @@ export class FakeJira {
       const values = visible.slice(startAt, startAt + maxResults).map((pr) => ({ ...pr, self: `${BASE}/rest/api/3/project/${pr.id}` }));
       return json(200, { startAt, maxResults, total: visible.length, isLast: startAt + values.length >= visible.length, values });
     }
+    if ((m = p.match(/^\/rest\/api\/3\/project\/([^/]+)$/)) && method === 'GET') {
+      const ref = decodeURIComponent(m[1]);
+      const pr = this.projects.get(ref) || [...this.projects.values()].find((x) => x.id === ref);
+      if (!pr || (principal === 'user' && !this.hasPermission(actor, 'BROWSE_PROJECTS', pr.key))) {
+        return jiraError(404, `No project could be found with key '${ref}'.`);
+      }
+      return json(200, this.publicProject(pr));
+    }
+    if (p === '/rest/api/3/project' && method === 'POST') {
+      if (!this.hasPermission(actor, 'ADMINISTER', null)) return jiraError(403, 'You must have global administrator rights in order to create projects.');
+      const b = body();
+      const errors = {};
+      if (!/^[A-Z][A-Z0-9]{1,9}$/.test(String(b.key || ''))) errors.projectKey = 'Project keys must start with an uppercase letter, followed by one or more uppercase alphanumeric characters.';
+      else if (this.projects.has(b.key)) errors.projectKey = `Project '${b.key}' uses this project key.`;
+      if (!String(b.name || '').trim()) errors.projectName = 'You must specify a valid project name.';
+      else if ([...this.projects.values()].some((x) => x.name.toLowerCase() === String(b.name).trim().toLowerCase())) errors.projectName = 'A project with that name already exists.';
+      if (!b.leadAccountId || !this.users.has(b.leadAccountId)) errors.projectLead = 'The project lead specified does not exist.';
+      const TEMPLATE_STYLES = {
+        'com.pyxis.greenhopper.jira:gh-simplified-kanban-classic': { projectTypeKey: 'software', style: 'classic', resolutionScreen: true },
+        'com.pyxis.greenhopper.jira:gh-simplified-agility-kanban': { projectTypeKey: 'software', style: 'next-gen', resolutionOnDone: false },
+        'com.atlassian.jira-core-project-templates:jira-core-simplified-task-tracking': { projectTypeKey: 'business', style: 'classic', resolutionOnDone: true },
+      };
+      const tpl = TEMPLATE_STYLES[b.projectTemplateKey];
+      if (!Object.keys(errors).length) {
+        if (!tpl || (this.availableTemplates && !this.availableTemplates.includes(b.projectTemplateKey))) {
+          errors.projectTemplateKey = 'The project template specified is not valid for this site.';
+        } else if (tpl.projectTypeKey !== b.projectTypeKey) {
+          errors.projectTypeKey = 'The project type does not match the template.';
+        }
+      }
+      if (Object.keys(errors).length) return json(400, { errorMessages: [], errors });
+      const pr = this.addProject(b.key, String(b.name).trim(), {
+        projectTypeKey: tpl.projectTypeKey,
+        style: tpl.style,
+        lead: b.leadAccountId,
+        resolutionScreen: tpl.resolutionScreen === true,
+        resolutionOnDone: tpl.resolutionOnDone !== false,
+        templateKey: b.projectTemplateKey,
+      });
+      return json(201, { self: `${BASE}/rest/api/3/project/${pr.id}`, id: Number(pr.id), key: pr.key });
+    }
+
+    // ---- create issue ----
+    if ((m = p.match(/^\/rest\/api\/3\/issue\/createmeta\/([^/]+)\/issuetypes$/)) && method === 'GET') {
+      const ref = decodeURIComponent(m[1]);
+      const pr = this.projects.get(ref) || [...this.projects.values()].find((x) => x.id === ref);
+      if (!pr || (principal === 'user' && !this.hasPermission(actor, 'CREATE_ISSUES', pr.key))) {
+        return jiraError(404, `No project could be found with key '${ref}'.`);
+      }
+      const issueTypes = ISSUE_TYPES.map((t) => ({ self: `${BASE}/rest/api/3/issuetype/${t.id}`, ...clone(t) }));
+      return json(200, { startAt: 0, maxResults: Number(q.get('maxResults') || 50), total: issueTypes.length, issueTypes });
+    }
+    if (p === '/rest/api/3/issue' && method === 'POST') {
+      const b = body();
+      const f = b?.fields || {};
+      const pr = this.projects.get(f.project?.key) || [...this.projects.values()].find((x) => x.id === String(f.project?.id));
+      if (!pr) return json(400, { errorMessages: [], errors: { project: 'Specify a valid project ID or key' } });
+      if (!this.hasPermission(actor, 'CREATE_ISSUES', pr.key) || !this.hasPermission(actor, 'BROWSE_PROJECTS', pr.key)) {
+        return json(400, { errorMessages: [], errors: { project: 'You do not have permission to create issues in this project.' } });
+      }
+      const errors = {};
+      const type = ISSUE_TYPES.find((t) => t.id === String(f.issuetype?.id ?? '') || (f.issuetype?.name && t.name === f.issuetype.name));
+      if (!type) errors.issuetype = 'Specify an issue type';
+      else if (type.subtask) errors.parent = 'Given parent work item does not belong to appropriate hierarchy.';
+      if (typeof f.summary !== 'string' || !f.summary.trim()) errors.summary = 'You must specify a summary of the issue.';
+      else if (f.summary.length > 255) errors.summary = 'Summary must be less than 255 characters.';
+      const known = new Set(['project', 'issuetype', 'summary', 'description', 'labels', 'assignee', 'reporter']);
+      for (const k of Object.keys(f)) {
+        if (!known.has(k)) {
+          this.unhandledNote(`create issue with unsupported field: ${k}`);
+          errors[k] = `Field '${k}' cannot be set. It is not on the appropriate screen, or unknown.`;
+        }
+      }
+      if (f.labels !== undefined) {
+        if (!this.projectConfig(pr.key).labelsOnCreateScreen) errors.labels = "Field 'labels' cannot be set. It is not on the appropriate screen, or unknown.";
+        else if (!Array.isArray(f.labels) || f.labels.some((l) => typeof l !== 'string' || /\s/.test(l) || l.length > 255)) errors.labels = 'Labels cannot contain spaces.';
+      }
+      if (f.description != null) {
+        try {
+          if (f.description.type !== 'doc') throw new Error('description must be an ADF doc');
+          assertAdf(f.description);
+        } catch (e) {
+          errors.description = `Operation value must be an Atlassian Document (${e.message}).`;
+        }
+      }
+      if (Object.keys(errors).length) return json(400, { errorMessages: [], errors });
+      const issue = this.createIssue({
+        projectKey: pr.key,
+        summary: f.summary,
+        descriptionAdf: f.description || null,
+        reporter: f.reporter?.accountId || actor,
+        assignee: f.assignee?.accountId || null,
+        labels: f.labels || [],
+        issuetype: { id: type.id, name: type.name, subtask: false },
+      });
+      if (this.indexLag) this.unindexed.add(issue.key);
+      return json(201, { id: issue.id, key: issue.key, self: `${BASE}/rest/api/3/issue/${issue.id}` });
+    }
+
+    // ---- workflow rules (admin setup checklist) ----
+    if (p === '/rest/api/3/workflow/rule/config' && method === 'GET') {
+      if (principal !== 'app') return jiraError(403, 'Only Connect and Forge apps can read workflow rule configurations.');
+      const types = String(q.get('types') || '').split(',');
+      if (!types.includes('validator')) {
+        this.unhandledNote(`workflow rule config types=${q.get('types')}`);
+        return jiraError(400, 'types is required');
+      }
+      const startAt = Number(q.get('startAt') || 0);
+      const maxResults = Number(q.get('maxResults') || 50);
+      const values = this.workflowRules.slice(startAt, startAt + maxResults).map(clone);
+      return json(200, { startAt, maxResults, total: this.workflowRules.length, isLast: startAt + values.length >= this.workflowRules.length, values });
+    }
 
     const what = `${principal} ${method} ${path}`;
     this.unhandled.push(what);
@@ -640,7 +768,7 @@ export class FakeJira {
       this.unhandled.push(`JQL: ${msg} in «${jql}»`);
       throw new Error(`FakeJira: unsupported JQL (${msg}): ${jql}`);
     });
-    let list = [...this.issues.values()].filter((i) => where(i, this));
+    let list = [...this.issues.values()].filter((i) => !this.unindexed.has(i.key) && where(i, this));
     if (userAccountId) list = list.filter((i) => this.canBrowse(userAccountId, i));
     if (orderBy.length) {
       list.sort((a, b) => {

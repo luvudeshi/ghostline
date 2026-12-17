@@ -199,7 +199,7 @@ export function ReviewTab({ projectKey, projects, ready = true, toast, onCountCh
                 <li key={item.issueKey}>
                   <button type="button" className={`queue-row ${on ? 'is-on' : ''}`} aria-current={on ? 'true' : undefined} onClick={() => setSelectedKey(item.issueKey)}>
                     <Thumb attachmentId={item.afterId} alt="" className="queue-row__thumb">
-                      <Marks kind="cloud" tone="uncertain" inset={{ t: 0.2, r: 0.2, b: 0.2, l: 0.2 }} />
+                      <Marks kind="cloud" tone="uncertain" scallop={10} inset={{ t: 0.22, r: 0.22, b: 0.22, l: 0.22 }} />
                     </Thumb>
                     <span className="queue-row__text">
                       <span className="queue-row__key">

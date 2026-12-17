@@ -203,7 +203,8 @@ export function boxInRegion(box, region) {
 /**
  * "What Ghostline compared": the two crops the model judged for an AFTER photo (default: the one the
  * current verdict is about), as small JPEG data URLs. On a fail, `remainingDefectBox` is the
- * remaining defect in fractions (0..1) of the AFTER crop. `{ crops: null }` when none are stored.
+ * remaining defect in fractions (0..1) of the AFTER crop; `reportedBox` is the baseline defect in
+ * fractions of the BEFORE crop. `{ crops: null }` when none are stored.
  */
 export async function handleGetCrops(req) {
   const issueKey = issueKeyFromContext(req);
@@ -225,6 +226,7 @@ export async function handleGetCrops(req) {
       before: image(c.before),
       after: image(c.after),
       remainingDefectBox: sameVerdict ? boxInRegion(verdict.remainingDefectBox, c.after.region) : null,
+      reportedBox: boxInRegion(state?.baseline?.defectBox, c.before.region),
       createdAt: c.createdAt || null,
     },
   };

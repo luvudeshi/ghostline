@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { router } from '@forge/bridge';
 import { RecurrenceNote } from './RecurrenceNote.jsx';
 import { CompareStage } from './CompareStage.jsx';
+import { ComparedCrops } from './ComparedCrops.jsx';
 import { CloseUp, Photo, cropRect, usePhoto } from './Photo.jsx';
 import { Button, PunchList, PunchRow, certaintyWord, toneState } from './ui.jsx';
 import { CameraIcon, LockIcon, OpenIcon, RefreshIcon, UnlockIcon, VerdictGlyph } from './Icons.jsx';
@@ -123,7 +124,8 @@ export function VerdictCard({ state, photos, onCloseVerified, closing, alreadyDo
     }
   }
   const markDelay = animate ? `calc(${ROW_STAGGER} * ${rows.length + 1})` : '0ms';
-  const sentence = review?.note && !reasons.length ? null : reasons[0] || VERDICT_TEXT[status] || '';
+  const isOverride = status === STATUS.OVERRIDDEN_PASS || status === STATUS.OVERRIDDEN_FAIL;
+  const sentence = isOverride ? VERDICT_TEXT[status] : reasons[0] || VERDICT_TEXT[status] || '';
   const certainty = certaintyWord(confidence);
 
   const openQueue = () => {
@@ -137,7 +139,7 @@ export function VerdictCard({ state, photos, onCloseVerified, closing, alreadyDo
         <div className="gl-verdict-text">
           <h2 className="gl-verdict-word">{meta.label}</h2>
           {sentence ? <p>{sentence}</p> : null}
-          {certainty && !stoppedEarly ? (
+          {certainty && !stoppedEarly && !isOverride ? (
             <p className="gl-verdict-meta" data-gl-numeric>
               Certainty: {certainty.toLowerCase()} ({Math.round(Number(confidence))}%)
             </p>
@@ -145,87 +147,95 @@ export function VerdictCard({ state, photos, onCloseVerified, closing, alreadyDo
         </div>
       </div>
 
-      <div className="gl-hero">
-        {afterPhoto.image || beforePhoto.image ? (
-          <CompareStage
-            before={{ image: beforePhoto.image, space: beforeSpace }}
-            after={{ image: afterPhoto.image, space: afterSpace }}
-            beforeMarks={beforeMarks}
-            afterMarks={afterMarks}
-            animate={animate}
-            rule={afterPhoto.image ? vstate : 'before'}
-            maxHeight={400}
-          />
-        ) : (
-          <Photo attachmentId={afterId || beforeId} role="after" rule={vstate} />
-        )}
-        <p className="gl-caption">
-          {photoCaption('After', verdict?.after?.capturedAt || verdict?.after?.created)}
-        </p>
-      </div>
-
-      {beforeCrop && afterCrop ? (
-        <figure className="gl-closeups">
-          <div className="gl-closeup-pair">
-            <CloseUp image={beforePhoto.image} crop={beforeCrop} role="before" mark={{ kind: 'reported' }} alt="Close-up of the reported area, before" />
-            <CloseUp
-              image={afterPhoto.image}
-              crop={afterCrop}
-              role="after"
-              rule={vstate}
-              mark={{ kind: markKindForAfter }}
-              alt="Close-up of the reported area, after"
+      <div className="gl-split gl-verdict-split">
+        <div className="gl-hero">
+          {afterPhoto.image || beforePhoto.image ? (
+            <CompareStage
+              before={{ image: beforePhoto.image, space: beforeSpace }}
+              after={{ image: afterPhoto.image, space: afterSpace }}
+              beforeMarks={beforeMarks}
+              afterMarks={afterMarks}
+              animate={animate}
+              rule={afterPhoto.image ? vstate : 'before'}
+              maxHeight={400}
             />
-          </div>
-          <figcaption className="gl-caption">Close-up of the reported area, before and after</figcaption>
-        </figure>
-      ) : null}
-
-      {review ? (
-        <div className={`gl-note gl-note-${review.decision === 'approve' ? 'pass' : 'fail'}`}>
-          <span className="gl-note-icon">
-            <VerdictGlyph state={review.decision === 'approve' ? 'pass' : 'fail'} />
-          </span>
-          <p>
-            <strong>{review.decision === 'approve' ? 'Fix approved' : 'Fix rejected'} by a reviewer</strong>
-            {review.at ? `, ${formatWhen(review.at)}` : ''}
-            {review.note ? (
-              <>
-                : <span className="gl-quote">&ldquo;{review.note}&rdquo;</span>
-              </>
-            ) : (
-              '.'
-            )}
-            {verdict ? (
-              <span className="gl-subtle"> Ghostline&rsquo;s own check said {statusMeta(verdict.verdict).label.toLowerCase()}.</span>
-            ) : null}
+          ) : (
+            <Photo attachmentId={afterId || beforeId} role="after" rule={vstate} />
+          )}
+          <p className="gl-caption">
+            {photoCaption('After', verdict?.after?.capturedAt || verdict?.after?.created)}
           </p>
         </div>
-      ) : null}
 
-      {rows.length ? (
-        <PunchList label="What Ghostline checked">
-          {rows.map((r, i) => (
-            <PunchRow key={r.key} state={r.state} label={r.label} index={i} animate={animate} glyphTitle={statusWord(r.state)}>
-              {r.answer}
-            </PunchRow>
-          ))}
-          {stoppedEarly ? (
-            <li className="gl-punch-note">Stopped before the visual check: a photo check failed.</li>
+        <div className="gl-split-detail">
+          {/* The model's own crops when stored; the client-side close-ups otherwise. */}
+          <ComparedCrops afterId={verdict ? afterId : null} verdictKey={verdict?.createdAt} vstate={vstate}>
+          {beforeCrop && afterCrop ? (
+            <figure className="gl-closeups">
+              <div className="gl-closeup-pair">
+                <CloseUp image={beforePhoto.image} crop={beforeCrop} role="before" mark={{ kind: 'reported' }} alt="Close-up of the reported area, before" />
+                <CloseUp
+                  image={afterPhoto.image}
+                  crop={afterCrop}
+                  role="after"
+                  rule={vstate}
+                  mark={{ kind: markKindForAfter }}
+                  alt="Close-up of the reported area, after"
+                />
+              </div>
+              <figcaption className="gl-caption">Close-up of the reported area, before and after</figcaption>
+            </figure>
           ) : null}
-        </PunchList>
-      ) : null}
+          </ComparedCrops>
 
-      {reasons.length > 1 ? (
-        <div className="gl-why">
-          <h3 className="gl-h3">Why</h3>
-          <ul>
-            {reasons.slice(1).map((r, i) => (
-              <li key={i}>{r}</li>
-            ))}
-          </ul>
+          {review ? (
+            <div className={`gl-note gl-note-${review.decision === 'approve' ? 'pass' : 'fail'}`}>
+              <span className="gl-note-icon">
+                <VerdictGlyph state={review.decision === 'approve' ? 'pass' : 'fail'} />
+              </span>
+              <p>
+                <strong>{review.decision === 'approve' ? 'Fix approved' : 'Fix rejected'} by a reviewer</strong>
+                {review.at ? `, ${formatWhen(review.at)}` : ''}
+                {review.note ? (
+                  <>
+                    : <span className="gl-quote">&ldquo;{review.note}&rdquo;</span>
+                  </>
+                ) : (
+                  '.'
+                )}
+                {verdict ? (
+                  <span className="gl-subtle"> Ghostline&rsquo;s own check said {statusMeta(verdict.verdict).label.toLowerCase()}.</span>
+                ) : null}
+              </p>
+            </div>
+          ) : null}
+
+          {rows.length ? (
+            <PunchList label="What Ghostline checked">
+              {rows.map((r, i) => (
+                <PunchRow key={r.key} state={r.state} label={r.label} index={i} animate={animate} glyphTitle={statusWord(r.state)}>
+                  {r.answer}
+                </PunchRow>
+              ))}
+              {stoppedEarly ? (
+                <li className="gl-punch-note">Stopped before the visual check: a photo check failed.</li>
+              ) : null}
+            </PunchList>
+          ) : null}
+
+          {reasons.length > 1 ? (
+            <div className="gl-why">
+              <h3 className="gl-h3">Why</h3>
+              <ul>
+                {reasons.slice(1).map((r, i) => (
+                  <li key={i}>{r}</li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+
         </div>
-      ) : null}
+      </div>
 
       <RecurrenceNote recurrenceOf={state?.recurrenceOf} />
 

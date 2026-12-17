@@ -111,12 +111,13 @@ const STYLES = {
   key: { face: 'strong', size: 26 },
   summary: { face: 'body', size: 26 },
   heading: { face: 'display', size: 26 },
-  body: { face: 'body', size: 21, line: 29 },
-  strong: { face: 'strong', size: 21 },
-  caption: { face: 'strong', size: 19 },
-  captionMeta: { face: 'body', size: 19 },
-  small: { face: 'body', size: 17 },
-  tag: { face: 'strong', size: 18 },
+  body: { face: 'body', size: 22, line: 30 },
+  strong: { face: 'strong', size: 22 },
+  caption: { face: 'strong', size: 20 },
+  captionMeta: { face: 'body', size: 20 },
+  small: { face: 'body', size: 19 },
+  sub: { face: 'body', size: 21 },
+  tag: { face: 'strong', size: 20 },
 };
 
 /** Text drawing on top of the vector fonts, or the pixel font when they are unavailable. */
@@ -303,7 +304,7 @@ function drawMark(img, T, b, kind, label, clip) {
   const prefix = kind === 'pass' ? 'check' : kind === 'uncertain' ? 'question' : null;
   const icon = prefix === 'check' ? 20 : prefix ? 9 : 0;
   const padX = 10;
-  const tagH = 32;
+  const tagH = 34;
   const tagText = T.fit(text, Math.min(320, clip.x2 - clip.x1 - 2 * padX - icon - 12), 'tag');
   const tagW = Math.round(T.width(tagText, 'tag') + 2 * padX + (icon ? icon + 6 : 0));
   const lift = 18; // leader length
@@ -328,7 +329,7 @@ function drawMark(img, T, b, kind, label, clip) {
   img.drawRect({ x: tx, y: ty, w: tagW, h: tagH, fill: color, radius: 3 });
   let textX = tx + padX;
   if (prefix === 'check') {
-    line(img, `M ${textX + 1} ${ty + 16} L ${textX + 7} ${ty + 22} L ${textX + 18} ${ty + 10}`, CARD_COLORS.markLabelText, 3, { cap: 'square' });
+    line(img, `M ${textX + 1} ${ty + 17} L ${textX + 7} ${ty + 23} L ${textX + 18} ${ty + 11}`, CARD_COLORS.markLabelText, 3, { cap: 'square' });
     textX += icon + 6;
   } else if (prefix === 'question') {
     T.draw('?', textX, ty + 5, 'tag', CARD_COLORS.markLabelText);
@@ -467,7 +468,7 @@ export async function renderEvidenceCard({
       const lines = T.wrap(title, midW - keyW, 'summary', 1);
       T.draw(lines[0], midX + keyW, 30, 'summary', V.onFill);
     }
-    T.draw(subtitle, midX, 72, 'small', V.onFill);
+    T.draw(T.fit(subtitle, midW, 'sub'), midX, 74, 'sub', V.onFill);
   } else {
     T.draw(subtitle, midX, 52, 'key', V.onFill);
   }
@@ -568,15 +569,16 @@ export async function renderEvidenceCard({
   const why = (reasons ?? verdict?.reasons ?? []).filter(Boolean).map(String);
   T.draw('Why', col2.x, top, 'heading', C.graphite);
   let wy = top + 44;
-  const bottom = top + 44 + 5 * 29 + 6; // room for five lines of reasons
+  const LH = STYLES.body.line;
+  const bottom = top + 44 + 5 * LH + 6; // room for five lines of reasons
   if (!why.length) T.draw('No reasons were recorded.', col2.x, wy, 'body', C.textSubtlest);
   for (const r of why) {
-    const linesLeft = Math.floor((bottom - wy) / 29);
+    const linesLeft = Math.floor((bottom - wy) / LH);
     if (linesLeft < 1) break;
     const lines = T.wrap(sentence(r), col2.w - 22, 'body', Math.min(3, linesLeft));
     card.drawRect({ x: col2.x + 2, y: wy + 12, w: 7, h: 7, fill: V.text });
-    lines.forEach((ln, j) => T.draw(ln, col2.x + 22, wy + j * 29, 'body', C.graphite));
-    wy += lines.length * 29 + 8;
+    lines.forEach((ln, j) => T.draw(ln, col2.x + 22, wy + j * LH, 'body', C.graphite));
+    wy += lines.length * LH + 8;
   }
 
   // Forensic checks.
@@ -598,12 +600,12 @@ export async function renderEvidenceCard({
       const st = VERDICT_STYLE[k];
       glyph(card, T, k, col3.x + 12, fy + 15, 24, { stroke: st.text, fill: st.bg, strokeWidth: 2.25 });
       const lines = T.wrap(f.text, col3.w - 38, 'body', shown.length > 2 ? 1 : 2);
-      lines.forEach((ln, j) => T.draw(ln, col3.x + 38, fy + j * 29, 'body', C.graphite));
-      fy += lines.length * 29;
+      lines.forEach((ln, j) => T.draw(ln, col3.x + 38, fy + j * LH, 'body', C.graphite));
+      fy += lines.length * LH;
       if (f.detail && shown.length <= 2) {
         const detail = T.wrap(f.detail, col3.w - 38, 'small', shown.length === 1 ? 2 : 1);
-        detail.forEach((ln, j) => T.draw(ln, col3.x + 38, fy + 2 + j * 23, 'small', C.textSubtlest));
-        fy += detail.length * 23 + 3;
+        detail.forEach((ln, j) => T.draw(ln, col3.x + 38, fy + 2 + j * 25, 'small', C.textSubtlest));
+        fy += detail.length * 25 + 3;
       }
       fy += 10;
     }

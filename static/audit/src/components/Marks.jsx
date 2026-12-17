@@ -12,7 +12,7 @@ import React, { useLayoutEffect, useRef, useState } from 'react';
  * draw:  play the draw-in (stroke-dashoffset): brackets extend from their corners, then the tag fades in. `index`
  *        staggers it by --gl-stagger. Durations come from tokens, so reduced motion makes it instant.
  */
-export function Marks({ kind = 'brackets', tone = 'fail', inset = { t: 0.12, r: 0.12, b: 0.12, l: 0.12 }, dashed = false, draw = false, index = 0, tag, tagGlyph }) {
+export function Marks({ kind = 'brackets', tone = 'fail', inset = { t: 0.12, r: 0.12, b: 0.12, l: 0.12 }, dashed = false, draw = false, index = 0, scallop = 16, tag, tagGlyph }) {
   const ref = useRef(null);
   const [size, setSize] = useState(null);
 
@@ -38,7 +38,7 @@ export function Marks({ kind = 'brackets', tone = 'fail', inset = { t: 0.12, r: 
     const x2 = Math.round(size.w * (1 - inset.r)) - 0.5;
     const y2 = Math.round(size.h * (1 - inset.b)) - 0.5;
     region = { x1, y1, x2, y2 };
-    paths = kind === 'cloud' ? [cloudPath(x1, y1, x2, y2)] : bracketPaths(x1, y1, x2, y2);
+    paths = kind === 'cloud' ? [cloudPath(x1, y1, x2, y2, scallop)] : bracketPaths(x1, y1, x2, y2);
   }
 
   const style = draw ? { '--mark-i': index } : undefined;
@@ -93,8 +93,7 @@ function bracketPaths(x1, y1, x2, y2) {
 }
 
 /** Revision cloud: walk each edge clockwise in semicircular scallops (about 7 to 10px radius) that bulge outward. */
-function cloudPath(x1, y1, x2, y2) {
-  const target = 16;
+function cloudPath(x1, y1, x2, y2, target = 16) {
   const edge = (len) => Math.max(2, Math.round(len / target));
   const w = x2 - x1;
   const h = y2 - y1;

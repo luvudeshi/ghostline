@@ -82,6 +82,9 @@ export class FakeClaude {
     this.rules = [];
     this.anomalies = [];
     this.byKind = { baseline: 0, pair: 0, compare: 0, claim: 0 };
+    this.modelLookups = [];
+    this.unavailableModels = new Set();
+    this.rejectedKeys = new Set();
   }
 
   /** Steer outcomes for prompts containing `marker`. Later rules win. */
@@ -100,6 +103,8 @@ export class FakeClaude {
 
   async fetch(url, init = {}) {
     const headers = new Headers(init.headers || {});
+    const models = String(url).match(/^https:\/\/api\.anthropic\.com\/v1\/models\/([^/?#]+)$/);
+    if (models && String(init.method || 'GET').toUpperCase() === 'GET') return this.getModel(decodeURIComponent(models[1]), headers);
     const body = JSON.parse(init.body);
     const schema = body?.output_config?.format?.schema;
     const kind = kindOf(schema);
@@ -194,6 +199,24 @@ export class FakeClaude {
     const errs = validateAgainstSchema(out, schema);
     if (errs.length) this.anomalies.push(`fake ${kind} output violates schema: ${errs.join('; ')}`);
     return this.respond(body.model, out, 'end_turn');
+  }
+
+  /**
+   * GET /v1/models/{id} (admin "Test connection"). Models in `unavailableModels` answer 404; a key
+   * listed in `rejectedKeys` answers 401. Not counted as a messages call.
+   */
+  getModel(id, headers) {
+    this.modelLookups.push(id);
+    const err = (status, type, message) =>
+      new Response(JSON.stringify({ type: 'error', error: { type, message } }), { status, headers: { 'content-type': 'application/json' } });
+    if (headers.get('anthropic-version') !== '2023-06-01') this.anomalies.push('models: anthropic-version');
+    const key = headers.get('x-api-key');
+    if (!key || this.rejectedKeys.has(key)) return err(401, 'authentication_error', 'invalid x-api-key');
+    if (this.unavailableModels.has(id) || !/^claude-/.test(id)) return err(404, 'not_found_error', `model: ${id}`);
+    return new Response(JSON.stringify({ type: 'model', id, display_name: id.replace(/^claude-/, 'Claude ').replace(/-/g, ' '), created_at: '2026-01-01T00:00:00Z' }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
   }
 
   respond(model, out, stopReason) {

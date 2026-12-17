@@ -18,6 +18,7 @@ import path from 'node:path';
 import { FakeJira, APP_ACCOUNT_ID } from './jira.js';
 import { FakeClaude } from './claude.js';
 import { FakeSql } from './sql.js';
+import { FakeConfluence } from './confluence.js';
 
 const require = createRequire(import.meta.url);
 const forgeApiDir = path.dirname(require.resolve('@forge/api'));
@@ -117,6 +118,7 @@ export const world = {
   claude: new FakeClaude(),
   kvs: new FakeKvs(),
   sql: new FakeSql(),
+  confluence: new FakeConfluence(),
   /** Pending queue events in push order: { queueKey, body, concurrency, jobId } */
   queue: [],
   pushes: [],
@@ -131,6 +133,7 @@ export function resetWorld() {
   world.claude.reset();
   world.kvs.reset();
   world.sql.reset();
+  world.confluence.reset();
   world.queue.length = 0;
   world.pushes.length = 0;
   world.currentUser = null;
@@ -172,8 +175,14 @@ function requester(principal) {
       }
       return world.jira.handle({ principal, accountId, path: r.value, init });
     },
-    async requestConfluence() {
-      throw new Error('FakeForge: requestConfluence is not implemented (Ghostline should not call it)');
+    async requestConfluence(r, init = {}) {
+      if (!isRoute(r)) throw new Error("You must create your route using the 'route' export from '@forge/api'.");
+      let accountId = APP_ACCOUNT_ID;
+      if (principal === 'user') {
+        if (!world.currentUser) throw new NeedsAuthenticationError();
+        accountId = world.currentUser;
+      }
+      return world.confluence.handle({ principal, accountId, path: r.value, init });
     },
     async requestGraph() {
       throw new Error('FakeForge: requestGraph is not implemented');

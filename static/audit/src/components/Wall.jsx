@@ -81,10 +81,6 @@ export function GhostWall({ count = 8 }) {
             <span className="tile__photo">
               <Marks kind="brackets" tone="ghost" dashed inset={{ t: 0.16, r: 0.16, b: 0.16, l: 0.16 }} />
             </span>
-            <span className="tile__caption">
-              <span className="tile__bar" />
-              <span className="tile__bar tile__bar--short" />
-            </span>
           </span>
         </li>
       ))}

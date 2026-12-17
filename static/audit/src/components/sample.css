@@ -1,50 +1,57 @@
 /* Sample data installer (SampleDataInstaller.jsx). Uses the tokens defined in styles.css. */
 
 .pill--sm {
-  font-size: 10.5px;
-  padding: 1px 6px;
+  font-size: var(--gl-size-12);
+  padding: 0 6px;
 }
 .pill--discovery {
   background: var(--c-disc-bg);
   color: var(--c-disc-text);
 }
 
-/* ---------- empty-state CTA ---------- */
+/* ---------- empty-state CTA: a quiet ruled strip, not a promo card ---------- */
 .sample-cta {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  gap: 16px;
-  border-style: dashed;
-  border-color: var(--c-disc);
-  background: linear-gradient(100deg, var(--c-disc-bg), var(--c-raised) 55%);
+  gap: var(--gl-space-4);
+  margin-top: var(--gl-space-4);
+  padding: var(--gl-space-3) var(--gl-space-4);
+  border: 1px solid var(--gl-pending-border);
+  border-radius: var(--gl-radius-container);
+  background: var(--gl-pending-bg);
+}
+.sample-cta__art {
+  display: grid;
+  place-items: center;
 }
 .sample-cta h2 {
-  font-size: 15px;
-  margin-bottom: 4px;
+  font: var(--gl-font-h3);
+  margin: 0 0 2px;
 }
 .sample-cta p {
   margin: 0;
-  max-width: 760px;
+  max-width: var(--gl-measure);
 }
 .sample-cta__actions {
   display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 6px;
+  align-items: center;
+  gap: var(--gl-space-2);
 }
 @media (max-width: 760px) {
   .sample-cta {
     grid-template-columns: 1fr;
   }
-  .sample-cta__actions {
-    flex-direction: row;
+  .sample-cta__art {
+    display: none;
   }
 }
 
 /* ---------- installer ---------- */
 .sample {
-  border-top: 3px solid var(--c-disc);
+  margin-top: var(--gl-space-4);
+  padding: var(--gl-space-4);
+  border-top: 2px solid var(--gl-pending-border);
 }
 .sample__title {
   display: flex;
@@ -114,16 +121,11 @@
   width: 100%;
 }
 .field__label {
-  font-size: 11px;
-  font-weight: 700;
-  color: var(--c-subtlest);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  font: var(--gl-font-body-strong);
+  color: var(--gl-text-subtle);
 }
 .sample-key {
   width: 96px;
-  font-family: var(--mono);
-  text-transform: uppercase;
 }
 .sample-key[aria-invalid='true'] {
   border-color: var(--c-danger);
@@ -247,8 +249,8 @@
   width: 18px;
   height: 18px;
   border-radius: 50%;
-  font-size: 11px;
-  font-weight: 800;
+  font-size: var(--gl-size-12);
+  font-weight: 600;
   border: 2px solid var(--c-neutral-hover);
   color: var(--c-on-bold);
 }

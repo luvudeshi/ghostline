@@ -404,7 +404,7 @@ textarea::placeholder {
   border: 0;
   border-radius: 3px;
   background: transparent;
-  color: var(--gl-text-subtle);
+  color: var(--gl-text);
   font: var(--gl-weight-medium) var(--gl-size-14) / var(--gl-leading-14) var(--gl-family-body);
   cursor: pointer;
   white-space: nowrap;
@@ -929,16 +929,12 @@ kbd {
   background: var(--gl-pending-border);
 }
 
-.tile__bar {
-  display: block;
-  width: 3.5rem;
-  height: 8px;
-  margin-top: var(--gl-space-1);
-  background: var(--gl-neutral-fill);
-}
-
-.tile__bar--short {
-  width: 6rem;
+/* Placeholder wall: one row of dashed blueline brackets, where findings will land. */
+.wall--ghost {
+  grid-template-rows: auto;
+  grid-auto-rows: 0;
+  row-gap: 0;
+  overflow: hidden;
 }
 
 /* ---------- Blueline print: the before photo traced in non-photo blue ---------- */
@@ -1389,7 +1385,7 @@ kbd {
 /* ---------- Where the gap is ---------- */
 .gap {
   --name-w: 11rem;
-  --value-w: 8rem;
+  --value-w: 6.5rem;
 }
 
 .gap__legend {
@@ -1949,8 +1945,13 @@ kbd {
 
 .punch__checks li {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
-  gap: var(--gl-space-2);
+  gap: var(--gl-space-1) var(--gl-space-2);
+}
+
+.punch__checks li > span:last-child {
+  flex: 1 1 12rem;
 }
 
 .punch__checks li > .gl-icon {
@@ -2094,6 +2095,40 @@ kbd {
 
 .review__detail {
   min-width: 0;
+}
+
+@container app (min-width: 1000px) {
+  .review__detail {
+    display: grid;
+    grid-template-columns: minmax(0, 3fr) minmax(280px, 2fr);
+    column-gap: var(--gl-space-5);
+    align-items: start;
+  }
+  .review__head {
+    grid-column: 1 / -1;
+  }
+  .review__detail > .compare {
+    grid-column: 1;
+    grid-row: 2 / span 2;
+  }
+  .review__detail > .punch {
+    grid-column: 2;
+    grid-row: 2;
+    margin-top: 0;
+  }
+  .review__detail > .decision {
+    grid-column: 2;
+    grid-row: 3;
+  }
+  .review__detail .punch__row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+  .review__detail .punch dt {
+    font: var(--gl-font-caption);
+    font-weight: var(--gl-weight-semibold);
+    color: var(--gl-text-subtle);
+  }
 }
 
 .review__head {

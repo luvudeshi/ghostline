@@ -176,7 +176,7 @@ export function RegionMarks({ width, height, space, marks = [], animate = false 
                 <path
                   key={`h${k}`}
                   d={d}
-                  className={`gl-mark-halo${dashed ? ' gl-mark-march' : drawCls}`}
+                  className={`gl-mark-halo${dashed ? '' : drawCls}`}
                   pathLength={dashed ? undefined : 1}
                 />
               ))}

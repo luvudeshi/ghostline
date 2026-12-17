@@ -675,6 +675,7 @@ body {
 /* ------------------------------------------------------------------ punch list */
 
 .gl-punch {
+  container: gl-punch / inline-size;
   list-style: none;
   margin: 0;
   padding: 0;
@@ -725,7 +726,7 @@ body {
   gap: var(--gl-space-1);
 }
 
-@container gl-app (max-width: 519px) {
+@container gl-punch (max-width: 479px) {
   .gl-punch-row {
     grid-template-columns: 16px minmax(0, 1fr);
     gap: var(--gl-space-0-5) var(--gl-space-3);
@@ -818,6 +819,12 @@ body {
 .gl-hero {
   display: grid;
   gap: var(--gl-space-2);
+  align-content: start;
+  min-width: 0;
+}
+
+.gl-verdict-split .gl-split-detail {
+  gap: var(--gl-space-4);
 }
 
 .gl-why ul {

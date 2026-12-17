@@ -205,7 +205,7 @@ function StripPlot({ recent, threshold, learning }) {
             </span>
           </div>
         ))}
-        <span className="strip__needle" style={{ '--t': `${threshold}%` }} aria-hidden="true">
+        <span className="strip__needle" style={{ '--t-num': threshold / 100 }} aria-hidden="true">
           <span className="strip__needle-label" data-gl-numeric>
             Threshold {threshold}%{learning ? ', default' : ''}
           </span>

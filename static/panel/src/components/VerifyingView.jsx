@@ -2,10 +2,12 @@ import { useEffect, useState } from 'react';
 import { Banner, Button, PunchList, PunchRow } from './ui.jsx';
 import { Photo } from './Photo.jsx';
 import { QUESTIONS } from '../lib/status.js';
+import { progressRows } from '../lib/progress.js';
 
 /**
- * The verify job does not stream progress, so nothing here pretends to know which step is running:
- * every row shows what is being checked, with the pending tracing circle. Answers ink in on the verdict.
+ * The verify job streams its stage and the answers known so far (job.stage / job.partial): each row
+ * inks in its real answer as soon as that step finishes. Without live progress (older job records,
+ * still queued) every row shows what is being checked, with the pending tracing circle.
  */
 const ROWS = [
   { key: 'forensics', label: 'Photo checks', detail: 'Capture time, reuse on other work items, location' },
@@ -27,8 +29,9 @@ function clock(s) {
 }
 
 /** Screen 4: verification in progress (polling happens in App). */
-export function VerifyingView({ since, previewUrl, afterId, beforeId, timedOut, onCheckAgain, onRerun, rerunning, onRecapture, hasApiKey, baseline }) {
+export function VerifyingView({ since, previewUrl, afterId, beforeId, timedOut, onCheckAgain, onRerun, rerunning, onRecapture, hasApiKey, baseline, job }) {
   const elapsed = useElapsed(since);
+  const live = timedOut ? null : progressRows(job, ROWS);
   const box = baseline?.defectBox || null;
   const space = baseline?.before?.analysedSize || null;
   const pendingMark = box && space ? [{ box, kind: 'pending' }] : [];
@@ -49,6 +52,14 @@ export function VerifyingView({ since, previewUrl, afterId, beforeId, timedOut, 
 
       <PunchList label="Checks">
         {ROWS.map((r, i) => {
+          const row = live?.[i];
+          if (row) {
+            return (
+              <PunchRow key={r.key} state={row.state} label={r.label} animate={row.done && row.state !== 'idle'}>
+                {row.text}
+              </PunchRow>
+            );
+          }
           const skipped = !hasApiKey && i > 0;
           return (
             <PunchRow key={r.key} state={timedOut || skipped ? 'idle' : 'pending'} label={r.label}>

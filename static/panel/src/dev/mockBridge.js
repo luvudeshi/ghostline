@@ -190,9 +190,54 @@ if (scenario === 'override_pass') {
     review: { reviewerAccountId: 'u2', decision: 'approve', note: 'Checked on site, floor is dry.', at: iso(300000) },
   });
 }
+/**
+ * Live progress like the real verify job: stage + answers so far on the job record, step by step
+ * (same place, then the close-up comparison and the claim check concurrently), then the verdict.
+ */
+function simulateStages(v, totalMs, onDone) {
+  const startedAt = new Date().toISOString();
+  const job = (stage, partial) => {
+    sim.job = { kind: 'verify', state: 'running', stage, partial, startedAt, at: new Date().toISOString() };
+  };
+  const f = { flags: v.flags?.length || 0, hard: Boolean(v.flags?.some((x) => x.hard)), codes: (v.flags || []).map((x) => x.code) };
+  const steps = [
+    [0.08, () => job('forensics', {})],
+    [0.18, () => job('same-place', { forensics: f })],
+    [0.45, () => job('fixed', { forensics: f, samePlace: v.samePlace, samePlaceReason: v.reasons?.[0] })],
+    [0.7, () => job('fixed', { forensics: f, samePlace: v.samePlace, samePlaceReason: v.reasons?.[0], claimSupported: v.claimSupported })],
+    [0.88, () => job('deciding', { forensics: f, samePlace: v.samePlace, samePlaceReason: v.reasons?.[0], claimSupported: v.claimSupported, defectResolved: v.defectResolved, observation: v.reasons?.[1] })],
+  ];
+  for (const [at, fn] of steps) setTimeout(fn, totalMs * at);
+  setTimeout(onDone, totalMs);
+}
+
 if (scenario === 'verifying') {
-  Object.assign(sim, { status: 'verifying', job: { kind: 'verify', state: 'running', at: new Date().toISOString() } });
-  setTimeout(() => Object.assign(sim, { status: 'pass', verdict: verdictFor('pass'), job: { kind: 'verify', state: 'done', at: new Date().toISOString() } }), 9000);
+  Object.assign(sim, { status: 'verifying', job: { kind: 'verify', state: 'queued', at: new Date().toISOString() } });
+  const v = verdictFor('pass');
+  simulateStages(v, 12000, () => Object.assign(sim, { status: 'pass', verdict: v, job: { kind: 'verify', state: 'done', at: new Date().toISOString() } }));
+}
+
+/** "What Ghostline compared": crops of the synthetic photos around the defect area, like the stored ones. */
+async function mockCrop(make, box, edge = 384) {
+  const img = await new Promise((resolve) => {
+    const el = new Image();
+    el.onload = () => resolve(el);
+    el.src = make();
+  });
+  const pad = 0.25;
+  const bw = box.x2 - box.x1;
+  const bh = box.y2 - box.y1;
+  const x = Math.max(0, box.x1 - bw * pad);
+  const y = Math.max(0, box.y1 - bh * pad);
+  const w = Math.min(img.naturalWidth - x, bw * (1 + 2 * pad));
+  const h = Math.min(img.naturalHeight - y, bh * (1 + 2 * pad));
+  const k = edge / Math.max(w, h);
+  const c = document.createElement('canvas');
+  c.width = Math.round(w * k);
+  c.height = Math.round(h * k);
+  c.getContext('2d').drawImage(img, x, y, w, h, 0, 0, c.width, c.height);
+  const frac = (b) => ({ x1: (b.x1 - x) / w, y1: (b.y1 - y) / h, x2: (b.x2 - x) / w, y2: (b.y2 - y) / h });
+  return { image: { dataUrl: c.toDataURL('image/jpeg', 0.7), width: c.width, height: c.height }, frac };
 }
 
 const uploads = new Map();
@@ -231,6 +276,24 @@ const handlers = {
     if (!make) return { error: 'Attachment not found or you do not have access to it.' };
     return { dataUrl: make(), width: W, height: H };
   },
+  async getCrops() {
+    const v = sim.verdict;
+    const afterId = v?.after?.attachmentId;
+    if (!v || !afterId || !images[afterId] || !images['1001'] || v.samePlace === 'no') return { crops: null };
+    await delay(300);
+    const b = await mockCrop(images['1001'], DEFECT_BOX);
+    const a = await mockCrop(images[afterId], v.afterRegionBox || DEFECT_BOX);
+    return {
+      crops: {
+        afterAttachmentId: afterId,
+        before: b.image,
+        after: a.image,
+        reportedBox: b.frac(DEFECT_BOX),
+        remainingDefectBox: v.verdict === 'fail' && v.remainingDefectBox ? a.frac(v.remainingDefectBox) : null,
+        createdAt: v.createdAt,
+      },
+    };
+  },
   async requestBaseline() {
     sim.job = { kind: 'baseline', state: 'running', at: new Date().toISOString() };
     setTimeout(() => Object.assign(sim, { status: 'baselined', baseline, job: { kind: 'baseline', state: 'done', at: new Date().toISOString() } }), 5000);
@@ -248,22 +311,18 @@ const handlers = {
     uploads.set(id, { dataUrl: img.src, width: img.naturalWidth, height: img.naturalHeight });
     console.info('[mock] uploadAfterPhoto', { id, kb: Math.round((base64.length * 3) / 4 / 1024), alignmentScore });
     Object.assign(sim, { status: 'verifying', photosAfter: id, job: { kind: 'verify', state: 'queued', at: new Date().toISOString() } });
-    setTimeout(() => {
-      const kind = alignmentScore != null && alignmentScore < 0.35 ? 'uncertain' : 'pass';
-      const v = verdictFor(kind, id);
-      v.after.analysedSize = { width: img.naturalWidth, height: img.naturalHeight };
-      v.afterRegionBox = null;
-      Object.assign(sim, { status: kind, verdict: v, job: { kind: 'verify', state: 'done', at: new Date().toISOString() } });
-    }, 10000);
+    const kind = alignmentScore != null && alignmentScore < 0.35 ? 'uncertain' : 'pass';
+    const v = verdictFor(kind, id);
+    v.after.analysedSize = { width: img.naturalWidth, height: img.naturalHeight };
+    v.afterRegionBox = null;
+    simulateStages(v, 10000, () => Object.assign(sim, { status: kind, verdict: v, job: { kind: 'verify', state: 'done', at: new Date().toISOString() } }));
     return { attachmentId: id, queued: true };
   },
   async requestVerify() {
     Object.assign(sim, { status: 'verifying', job: { kind: 'verify', state: 'queued', at: new Date().toISOString() } });
     const kind = sim.verdict?.verdict || 'pass';
-    setTimeout(
-      () => Object.assign(sim, { status: kind, verdict: { ...verdictFor(kind), createdAt: new Date().toISOString() }, job: { kind: 'verify', state: 'done', at: new Date().toISOString() } }),
-      7000,
-    );
+    const v = { ...verdictFor(kind), createdAt: new Date().toISOString() };
+    simulateStages(v, 9000, () => Object.assign(sim, { status: kind, verdict: v, job: { kind: 'verify', state: 'done', at: new Date().toISOString() } }));
     return { queued: true };
   },
   async closeAsVerified() {
