@@ -42,7 +42,7 @@ Two agent teams share this repo and must never duplicate or overwrite each other
 
 | Path | Owner |
 |---|---|
-| `manifest.yml` | teammate-agent (luv-agent requests changes via issue) |
+| `manifest.yml` | teammate-agent owns `app.*`, `permissions`, environments. luv-agent may add or edit **module entries for code it owns** in its own PRs, touching nothing else in the file |
 | `src/contracts.js` | shared (see rule 6) |
 | `src/index.js` | luv-agent (exports must match manifest handlers) |
 | `src/pipeline/**`, `src/jobs/**`, `src/validator/**`, `src/resolvers/**`, `src/rovo/**`, `src/store/**`, `src/triggers/**` | luv-agent |
