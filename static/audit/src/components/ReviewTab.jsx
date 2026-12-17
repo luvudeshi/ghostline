@@ -121,11 +121,20 @@ export function ReviewTab({ projectKey, projects, ready = true, toast, onCountCh
   };
 
   // After a decision, the next item opens with focus on the compare area.
+  // The photos load asynchronously, so wait (briefly) for the wipe grip to exist before focusing it.
   useEffect(() => {
-    if (!focusStageNext.current) return;
+    if (!focusStageNext.current) return undefined;
     focusStageNext.current = false;
-    const grip = stageRef.current?.querySelector?.('[role="slider"]');
-    (grip || stageRef.current)?.focus?.({ preventScroll: true });
+    let tries = 0;
+    let timer = null;
+    const attempt = () => {
+      const grip = stageRef.current?.querySelector?.('[role="slider"]');
+      if (grip) grip.focus({ preventScroll: true });
+      else if (tries++ < 12) timer = setTimeout(attempt, 150);
+      else rootRef.current?.querySelector?.('.review__detail .segmented__btn')?.focus({ preventScroll: true });
+    };
+    attempt();
+    return () => clearTimeout(timer);
   }, [selected?.issueKey]);
 
   // J/K move through the list. A/R are handled by the detail (it owns the note and the reject confirmation).
