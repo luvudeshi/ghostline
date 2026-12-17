@@ -137,14 +137,16 @@ describe('audit_item_evidence storage', () => {
     expect(idx('INSERT INTO audit_items')).toBeLessThan(idx('INSERT INTO audit_item_evidence'));
 
     sqlState.stmts.length = 0;
-    sqlState.results.push([{ id: 1, runId: 'run-1', issueKey: 'FAC-7', verdict: 'fail', flags: '[]', reasons: '[]', evidence: ev.params[2] }]);
-    const [listed] = await store.listAuditItems('run-1');
+    sqlState.results.push(
+      [{ id: 1, runId: 'run-1', issueKey: 'FAC-7', verdict: 'fail', flags: '[]', reasons: '[]' }, { id: 2, runId: 'run-1', issueKey: 'FAC-8', verdict: 'pass', flags: '[]', reasons: '[]' }],
+      [{ issueKey: 'FAC-7', evidence: ev.params[2] }],
+    );
+    const [listed, older] = await store.listAuditItems('run-1');
     expect(listed.evidence.after.remainingDefectBox).toEqual({ x1: 30, y1: 40, x2: 60, y2: 70 });
-    expect(sqlState.stmts[0].query).toMatch(/LEFT JOIN audit_item_evidence/);
-
-    // Rows written before the table existed have no evidence.
-    sqlState.results.push([{ id: 2, runId: 'run-1', issueKey: 'FAC-8', verdict: 'pass', flags: '[]', reasons: '[]', evidence: null }]);
-    expect((await store.listAuditItems('run-1'))[0].evidence).toBe(null);
+    // Rows written before the table existed (or skipped items) have no evidence.
+    expect(older.evidence).toBe(null);
+    expect(sqlState.stmts[1].query).toMatch(/FROM audit_item_evidence WHERE run_id = \? AND issue_key > \?/);
+    expect(sqlState.stmts[1].params).toEqual(['run-1', '']);
   });
 
   it('a skipped re-run clears stale evidence; omitting evidence leaves it alone', async () => {
@@ -152,7 +154,8 @@ describe('audit_item_evidence storage', () => {
     m.verify.runVerify.mockResolvedValue({ ok: false, error: 'no after photo' });
     const item = await auditOne('run-1', 'FAC-9');
     expect(item.verdict).toBe('skipped');
-    expect(sqlState.stmts.some((s) => s.query.startsWith('DELETE FROM audit_item_evidence'))).toBe(true);
+    const cleared = sqlState.stmts.find((s) => s.query.includes('INSERT INTO audit_item_evidence'));
+    expect(cleared.params).toEqual(['run-1', 'FAC-9', null]);
 
     sqlState.stmts.length = 0;
     await store.addAuditItem({ runId: 'r', issueKey: 'FAC-1', verdict: 'pass' });
@@ -165,7 +168,8 @@ describe('audit resolvers', () => {
     const evidence = JSON.stringify(buildItemEvidence({ verdict: VERDICT, baseline: BASELINE }));
     sqlState.results.push(
       [{ id: 'run-1', projectKey: 'FAC', days: 30, state: 'done', counts: '{}', startedAt: '2026-12-01' }],
-      [{ id: 1, runId: 'run-1', issueKey: 'FAC-7', verdict: 'fail', confidence: 91, flags: '[]', reasons: '["Crack still visible"]', evidence }],
+      [{ id: 1, runId: 'run-1', issueKey: 'FAC-7', verdict: 'fail', confidence: 91, flags: '[]', reasons: '["Crack still visible"]' }],
+      [{ issueKey: 'FAC-7', evidence }],
     );
     const res = await call('getAuditReport', { projectKey: 'FAC' });
     expect(res.items[0].evidence.answers).toEqual({ samePlace: 'yes', defectResolved: 'no', claimSupported: 'uncertain' });
@@ -176,13 +180,17 @@ describe('audit resolvers', () => {
     const evidence = JSON.stringify(buildItemEvidence({ verdict: VERDICT, baseline: BASELINE }));
     sqlState.results.push(
       [{ id: 'run-1', projectKey: 'FAC', days: 30, state: 'done', counts: '{}', startedAt: '2026-12-01' }],
-      [{ id: 1, runId: 'run-1', issueKey: 'FAC-7', verdict: 'fail', flags: '[]', reasons: '[]', evidence }],
+      [{ id: 1, runId: 'run-1', issueKey: 'FAC-7', verdict: 'fail', flags: '[]', reasons: '[]' }],
+      [{ evidence }],
     );
     const res = await call('getAuditItem', { projectKey: 'FAC', issueKey: 'FAC-7' });
     expect(res.run.id).toBe('run-1');
     expect(res.item.evidence.after.afterRegionBox).toEqual({ x1: 10, y1: 20, x2: 110, y2: 90 });
-    const sel = sqlState.stmts.find((s) => s.query.includes('i.issue_key = ?'));
-    expect(sel.params).toEqual(['run-1', 'FAC-7']);
+    const sel = sqlState.stmts.filter((s) => s.query.includes('AND issue_key = ?'));
+    expect(sel.map((s) => s.params)).toEqual([
+      ['run-1', 'FAC-7'],
+      ['run-1', 'FAC-7'],
+    ]);
 
     const bad = await call('getAuditItem', { projectKey: 'FAC', issueKey: 'OPS-1' });
     expect(bad.error).toMatch(/selected project/);

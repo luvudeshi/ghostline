@@ -336,10 +336,8 @@ export async function recountAuditRun(id) {
 // Audit items
 // ---------------------------------------------------------------------------------------------
 
-const ITEM_COLUMNS = `i.id AS id, i.run_id AS runId, i.issue_key AS issueKey, i.summary AS summary, i.assignee AS assignee,
-  i.verdict AS verdict, i.confidence AS confidence, i.flags AS flags, i.reasons AS reasons, i.before_id AS beforeId,
-  i.after_id AS afterId, i.recurrence_of AS recurrenceOf, i.created_at AS createdAt, e.evidence AS evidence`;
-const ITEM_FROM = `audit_items i LEFT JOIN audit_item_evidence e ON e.run_id = i.run_id AND e.issue_key = i.issue_key`;
+const ITEM_COLUMNS = `id, run_id AS runId, issue_key AS issueKey, summary, assignee, verdict, confidence, flags, reasons,
+  before_id AS beforeId, after_id AS afterId, recurrence_of AS recurrenceOf, created_at AS createdAt`;
 /** Upper bound of the stored evidence JSON (TEXT holds 64 KB; real rows are ~1 KB). */
 const MAX_EVIDENCE_CHARS = 16 * 1024;
 
@@ -400,16 +398,12 @@ export async function addAuditItem({ runId, issueKey, summary, assignee, verdict
   if (evidence !== undefined) await setAuditItemEvidence(runId, issueKey, evidence);
 }
 
-/** Upsert (or, for null, delete) the AuditItemEvidence of one audit item. */
+/** Upsert the AuditItemEvidence of one audit item (null clears it). */
 export async function setAuditItemEvidence(runId, issueKey, evidence) {
   if (!runId || !issueKey) throw new Error('setAuditItemEvidence requires runId and issueKey');
-  if (evidence == null) {
-    await run(`DELETE FROM audit_item_evidence WHERE run_id = ? AND issue_key = ?`, [runId, issueKey]);
-    return;
-  }
-  let json = JSON.stringify(evidence);
-  if (json.length > MAX_EVIDENCE_CHARS) json = JSON.stringify({ ...evidence, reasons: (evidence.reasons || []).slice(0, 1), flags: [] });
-  if (json.length > MAX_EVIDENCE_CHARS) return; // pathological: never store a truncated (invalid) JSON
+  let json = evidence == null ? null : JSON.stringify(evidence);
+  if (json && json.length > MAX_EVIDENCE_CHARS) json = JSON.stringify({ ...evidence, reasons: (evidence.reasons || []).slice(0, 1), flags: [] });
+  if (json && json.length > MAX_EVIDENCE_CHARS) json = null; // pathological: never store a truncated (invalid) JSON
   await run(
     `INSERT INTO audit_item_evidence (run_id, issue_key, evidence) VALUES (?, ?, ?)
      ON DUPLICATE KEY UPDATE evidence = VALUES(evidence)`,
@@ -419,8 +413,32 @@ export async function setAuditItemEvidence(runId, issueKey, evidence) {
 
 /** One audit item of a run (with its evidence), or null. */
 export async function getAuditItem(runId, issueKey) {
-  const rows = await run(`SELECT ${ITEM_COLUMNS} FROM ${ITEM_FROM} WHERE i.run_id = ? AND i.issue_key = ? LIMIT 1`, [runId, issueKey]);
-  return rows[0] ? rowToItem(rows[0]) : null;
+  const rows = await run(`SELECT ${ITEM_COLUMNS} FROM audit_items WHERE run_id = ? AND issue_key = ? LIMIT 1`, [runId, issueKey]);
+  if (!rows[0]) return null;
+  const ev = await run(`SELECT evidence FROM audit_item_evidence WHERE run_id = ? AND issue_key = ? LIMIT 1`, [runId, issueKey]);
+  return rowToItem({ ...rows[0], evidence: ev[0]?.evidence ?? null });
+}
+
+/**
+ * issueKey -> AuditItemEvidence for a run (keyset-paginated by issue_key). Kept as a separate
+ * query instead of a JOIN so audit_items reads are unchanged for rows without evidence.
+ */
+export async function listAuditEvidence(runId) {
+  const out = new Map();
+  let lastKey = '';
+  for (let pages = 0; pages * PAGE < MAX_ITEMS; pages++) {
+    const rows = await run(
+      `SELECT issue_key AS issueKey, evidence FROM audit_item_evidence WHERE run_id = ? AND issue_key > ? ORDER BY issue_key ASC LIMIT ${PAGE}`,
+      [runId, lastKey],
+    );
+    for (const r of rows) {
+      const ev = parseJson(r.evidence, null);
+      if (ev) out.set(r.issueKey, ev);
+    }
+    if (rows.length < PAGE) break;
+    lastKey = rows[rows.length - 1].issueKey;
+  }
+  return out;
 }
 
 /** All items of a run, read in keyset-paginated pages to stay under the 5s SELECT limit. */
@@ -429,12 +447,20 @@ export async function listAuditItems(runId) {
   let lastId = 0;
   while (out.length < MAX_ITEMS) {
     const rows = await run(
-      `SELECT ${ITEM_COLUMNS} FROM ${ITEM_FROM} WHERE i.run_id = ? AND i.id > ? ORDER BY i.id ASC LIMIT ${PAGE}`,
+      `SELECT ${ITEM_COLUMNS} FROM audit_items WHERE run_id = ? AND id > ? ORDER BY id ASC LIMIT ${PAGE}`,
       [runId, lastId],
     );
     for (const r of rows) out.push(rowToItem(r));
     if (rows.length < PAGE) break;
     lastId = rows[rows.length - 1].id;
+  }
+  if (out.length) {
+    // Evidence is optional detail for the drill-down: never let it break the report.
+    const evidence = await listAuditEvidence(runId).catch((e) => {
+      console.warn('[ghostline] could not read audit evidence:', e?.message ?? e);
+      return new Map();
+    });
+    for (const item of out) item.evidence = evidence.get(item.issueKey) ?? null;
   }
   return out;
 }

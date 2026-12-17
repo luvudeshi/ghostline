@@ -148,7 +148,7 @@ Backward-compatible additions (implemented):
 - `verifyFix` accepts `alignmentScore` and `captureSource` (forwarded to forensics).
 - `combine()` takes optional `claimApplicable = true`; verifyFix passes `false` when there is no resolution comment, so rule 5 needs only the two photo answers.
 - `claimPrompt` takes optional `images[]` (the two crops). `observation: null` with images = the crop comparison runs concurrently; the model reads the crops itself.
-- Live speed: the same-place step sends both photos downsized to `PAIR_EDGE` (1024; its boxes are mapped back to the analysed size), and the claim check runs **concurrently** with the crop comparison (both get the same crops; the verdict combines only after both settle). Reasoning effort per step lives in one table, `EFFORT = { baseline:'high', pair:'medium', compare:'high', claim:'medium' }`.
+- Live speed: the same-place step sends both photos downsized to `PAIR_EDGE` (1024; its boxes are mapped back to the analysed size), and the claim check runs **concurrently** with the crop comparison (both get the same crops; the verdict combines only after both settle). Reasoning effort per step lives in one table, `EFFORT = { baseline:'high', pair:'high', compare:'high', claim:'medium' }` (same-place stays 'high': it is the decisive check against a photo taken elsewhere; lowering it needs a live before/after comparison of the sample cases).
 - `verifyFix` accepts `onProgress(stage, partial)`: `stage` ∈ `VERIFY_STAGES` = `'forensics'|'baseline'|'same-place'|'fixed'|'claim'|'deciding'`; `partial` = answers known so far `{ forensics:{flags,hard,codes}, samePlace, samePlaceConfidence, samePlaceReason, defectResolved, resolvedConfidence, observation, claimSupported ('skipped' without a resolution comment), claimReason }` (reason snippets ≤160 chars). Fire-and-forget, errors swallowed.
 - `verifyFix` accepts `onCrops({ before, after })` (each `{ buffer, width, height, region }`, region in analysed-image pixels), called once when the two compared crops exist.
 - `Verdict.analysis` (extra): per-question confidences and reasoning, `claims[]`, `beforeBox` (before-image pixels, use it for the evidence card), `beforeCropRegion`, `afterCropRegion`, `models`, `threshold`. `Baseline` gains `defectVisible` and `analysisError`.
@@ -164,7 +164,7 @@ indexPhoto({ projectKey, issueKey, attachmentId, role: 'before'|'after', dhash, 
 listPhotoIndex(projectKey) -> Promise<{issueKey, attachmentId, role, dhash, status}[]>
 setJob(issueKey, { kind, state: 'queued'|'running'|'done'|'error', error?, at, stage?, partial?, startedAt? }) / getJob(issueKey)
 ```
-- Live verify jobs write `stage` + `partial` (see `verifyFix` `onProgress`) as each step finishes, and `startedAt`; writes are chained so the final `done`/`error` is always last.
+- Live verify jobs write `stage` + `partial` (see `verifyFix` `onProgress`) as each step finishes, and `startedAt`; writes are chained and any stage update after `done`/`error` is dropped, so the final state is always last. `done` is written as soon as the verdict is stored (`setState`), before the visible effects (evidence card, comment, labels, Teamwork Graph), so the panel shows the verdict without waiting for them; usage `latencyMs` is time to the stored verdict. An inline baseline (`runBaseline({ ..., recordJob: false })`) keeps the job record `{ kind:'verify', stage:'baseline' }`.
 
 ## src/store/crops.js (@forge/kvs) — "what the AI saw"
 ```js
@@ -172,7 +172,7 @@ saveCrops(issueKey, afterAttachmentId, { before, after }) -> stored value   // k
 getCrops(issueKey, afterAttachmentId) -> { before:{b64,width,height,region}, after:{...}, createdAt } | null
 encodeCrops(crops, { maxEdge=384, quality=70, maxBytes=MAX_CROPS_BYTES })  // JPEG thumbnails, downsized until the JSON value < 232 KiB (KVS cap 240 KiB)
 ```
-The live verify job stores the crops while the model calls run (before the verdict lands); audit runs store none.
+The live verify job stores the crops once both model calls succeeded (before the verdict lands), with `before.defectBox` (the reported defect, same pixel space as `before.region`); audit runs store none. `getCrops` returns no crops for a verdict whose `analysis.afterCropRegion` is empty (nothing was compared, e.g. a re-run on the same photo that stopped at a hard flag), and `remainingDefectBox` only when the settled status is `fail`/`override_fail`.
 
 ## src/store/sql.js (@forge/sql)
 ```js
@@ -180,9 +180,9 @@ ensureSchema() -> Promise<void>    // idempotent CREATE TABLE IF NOT EXISTS (mem
 recordReview(ReviewDecision) ; recentReviews(projectKey, n=6) ; calibration(projectKey) -> { threshold, agreementRate, total, decided, uncertainReviewed, uncertainApproved }
 createAuditRun({projectKey, days}) -> AuditRun ; updateAuditRun(id, patch) ; getLatestAuditRun(projectKey)
 addAuditItem({ runId, issueKey, summary, assignee, verdict, confidence, flags, reasons, beforeId, afterId, recurrenceOf, evidence? })
-                                   // evidence: AuditItemEvidence -> upsert, null -> delete, omitted -> untouched
+                                   // evidence: AuditItemEvidence -> upsert, null -> cleared, omitted -> untouched
 setAuditItemEvidence(runId, issueKey, evidence|null) ; getAuditItem(runId, issueKey) -> item|null
-listAuditItems(runId)              // items carry `evidence: AuditItemEvidence|null` (LEFT JOIN audit_item_evidence)
+listAuditItems(runId)              // items carry `evidence: AuditItemEvidence|null` (second keyset-paged query, listAuditEvidence(runId) -> Map)
 ```
 Table `audit_item_evidence (run_id, issue_key, evidence TEXT, PRIMARY KEY(run_id, issue_key))`: a separate table (plain `CREATE TABLE IF NOT EXISTS`, no `ALTER`) so the migration is additive and idempotent. Items written before it existed have `evidence: null`.
 
