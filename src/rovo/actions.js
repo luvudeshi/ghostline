@@ -7,6 +7,7 @@ import { findRecurrenceCandidates } from '../pipeline/recurrence.js';
 import { startAudit, normalizeDays } from '../jobs/audit.js';
 import { photosForIssue, queueVerify, jobInFlight } from '../resolvers/panel.js';
 import { assertProjectAccess, buildAuditReport, fetchReviewQueue } from '../resolvers/audit.js';
+import { publishAuditReport } from './publishReport.js';
 
 export const ACTION_KEYS = [
   'verify-fix',
@@ -15,6 +16,7 @@ export const ACTION_KEYS = [
   'get-audit-report',
   'list-review-queue',
   'find-recurrences',
+  'publish-audit-report',
 ];
 export const POLL_INTERVAL_MS = 3000;
 export const POLL_TIMEOUT_MS = 40000;
@@ -262,6 +264,7 @@ const HANDLERS = {
   'get-audit-report': getAuditReport,
   'list-review-queue': listReviewQueue,
   'find-recurrences': findRecurrences,
+  'publish-audit-report': publishAuditReport,
 };
 
 export const rovoActions = async (payload, context) => {
