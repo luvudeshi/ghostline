@@ -1,0 +1,161 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+
+vi.mock('../src/pipeline/jira.js', () => ({
+  getIssue: vi.fn(),
+  getState: vi.fn(),
+}));
+vi.mock('../src/store/kvs.js', () => ({
+  getJob: vi.fn(),
+}));
+
+import { decideGate, doneGate, lozengeFor, statusLozenge, issueRefOf, EXEMPT_LABEL } from '../src/validator/doneGate.js';
+import { getIssue, getState } from '../src/pipeline/jira.js';
+import { getJob } from '../src/store/kvs.js';
+import { STATUS } from '../src/contracts.js';
+
+const verdict = (over = {}) => ({ verdict: 'pass', confidence: 91, reasons: ['Leak no longer visible'], after: { attachmentId: '200' }, ...over });
+
+describe('decideGate', () => {
+  it('allows PASS when the verified after photo is still attached', () => {
+    expect(decideGate({ state: { status: STATUS.PASS, verdict: verdict() }, attachmentIds: ['100', '200'] })).toEqual({ result: true });
+  });
+
+  it('blocks PASS when the verified after photo was deleted', () => {
+    const r = decideGate({ state: { status: STATUS.PASS, verdict: verdict() }, attachmentIds: ['100'] });
+    expect(r.result).toBe(false);
+    expect(r.errorMessage).toMatch(/removed/);
+  });
+
+  it('allows a reviewer override pass', () => {
+    expect(decideGate({ state: { status: STATUS.OVERRIDDEN_PASS, verdict: verdict({ verdict: 'uncertain' }) }, attachmentIds: [] }).result).toBe(true);
+  });
+
+  it('blocks with no state and explains how to add photos', () => {
+    const r = decideGate({ state: null });
+    expect(r.result).toBe(false);
+    expect(r.errorMessage).toMatch(/no proof-of-fix photo/i);
+  });
+
+  it('blocks a baselined issue asking for an after photo', () => {
+    const r = decideGate({ state: { status: STATUS.BASELINED } });
+    expect(r.result).toBe(false);
+    expect(r.errorMessage).toMatch(/AFTER photo/);
+  });
+
+  it('blocks while verifying (status or fresh job)', () => {
+    expect(decideGate({ state: { status: STATUS.VERIFYING } }).errorMessage).toMatch(/still verifying/);
+    const now = Date.now();
+    const job = { state: 'queued', at: new Date(now - 1000).toISOString() };
+    expect(decideGate({ state: { status: STATUS.BASELINED }, job, now }).errorMessage).toMatch(/still verifying/);
+  });
+
+  it('ignores a stale queued job', () => {
+    const now = Date.now();
+    const job = { state: 'running', at: new Date(now - 60 * 60 * 1000).toISOString() };
+    expect(decideGate({ state: { status: STATUS.BASELINED }, job, now }).errorMessage).not.toMatch(/still verifying/);
+  });
+
+  it('blocks FAIL with the top reason and confidence', () => {
+    const r = decideGate({ state: { status: STATUS.FAIL, verdict: verdict({ verdict: 'fail', confidence: 88, reasons: ['Oil stain still visible under pump 3', 'x'] }) } });
+    expect(r.result).toBe(false);
+    expect(r.errorMessage).toContain('Oil stain still visible under pump 3');
+    expect(r.errorMessage).toContain('88%');
+  });
+
+  it('blocks UNCERTAIN awaiting review', () => {
+    const r = decideGate({ state: { status: STATUS.UNCERTAIN, verdict: verdict({ verdict: 'uncertain', confidence: 55 }) } });
+    expect(r.result).toBe(false);
+    expect(r.errorMessage).toMatch(/awaiting human review/);
+  });
+
+  it('blocks a reviewer rejection quoting the note', () => {
+    const r = decideGate({ state: { status: STATUS.OVERRIDDEN_FAIL, review: { note: 'wrong pump' } } });
+    expect(r.result).toBe(false);
+    expect(r.errorMessage).toContain('wrong pump');
+  });
+
+  it('allows anything with the exempt label', () => {
+    expect(decideGate({ state: { status: STATUS.FAIL }, labels: [EXEMPT_LABEL] })).toEqual({ result: true });
+  });
+
+  it('keeps messages short', () => {
+    const r = decideGate({ state: { status: STATUS.FAIL, verdict: verdict({ verdict: 'fail', reasons: ['x'.repeat(1000)] }) } });
+    expect(r.errorMessage.length).toBeLessThanOrEqual(300);
+  });
+});
+
+describe('doneGate handler', () => {
+  beforeEach(() => vi.resetAllMocks());
+
+  it('reads issue, state and job, then decides', async () => {
+    getIssue.mockResolvedValue({ fields: { labels: [], attachment: [{ id: 200 }] } });
+    getState.mockResolvedValue({ status: STATUS.PASS, verdict: verdict() });
+    getJob.mockResolvedValue(null);
+    const r = await doneGate({ issue: { id: '10001', key: 'FAC-1' }, transition: { from: { id: '1' }, to: { id: '3' } } });
+    expect(r).toEqual({ result: true });
+    expect(getIssue).toHaveBeenCalledWith('FAC-1', ['labels', 'attachment']);
+  });
+
+  it('fails closed on internal errors', async () => {
+    getIssue.mockRejectedValue(new Error('boom'));
+    getState.mockResolvedValue(null);
+    getJob.mockResolvedValue(null);
+    const r = await doneGate({ issue: { key: 'FAC-1' } });
+    expect(r.result).toBe(false);
+    expect(r.errorMessage).toMatch(/could not check/);
+    expect(r.errorMessage).toContain(EXEMPT_LABEL);
+  });
+
+  it('fails closed when the issue cannot be read', async () => {
+    getIssue.mockResolvedValue(null);
+    getState.mockResolvedValue(null);
+    getJob.mockResolvedValue(null);
+    expect((await doneGate({ issue: { key: 'FAC-1' } })).result).toBe(false);
+  });
+
+  it('a KVS failure does not block an otherwise valid PASS', async () => {
+    getIssue.mockResolvedValue({ fields: { labels: [], attachment: [{ id: '200' }] } });
+    getState.mockResolvedValue({ status: STATUS.PASS, verdict: verdict() });
+    getJob.mockRejectedValue(new Error('kvs down'));
+    expect((await doneGate({ issue: { key: 'FAC-1' } })).result).toBe(true);
+  });
+
+  it('rejects a payload without an issue', async () => {
+    expect((await doneGate({})).result).toBe(false);
+  });
+});
+
+describe('status lozenge', () => {
+  beforeEach(() => vi.resetAllMocks());
+
+  it('maps every status to a lozenge appearance', () => {
+    expect(lozengeFor({ status: STATUS.PASS, confidence: 92 })).toEqual({ label: 'Verified 92%', type: 'success' });
+    expect(lozengeFor({ status: STATUS.OVERRIDDEN_PASS }).type).toBe('success');
+    expect(lozengeFor({ status: STATUS.FAIL }).type).toBe('removed');
+    expect(lozengeFor({ status: STATUS.OVERRIDDEN_FAIL }).type).toBe('removed');
+    expect(lozengeFor({ status: STATUS.UNCERTAIN }).type).toBe('moved');
+    expect(lozengeFor({ status: STATUS.VERIFYING }).type).toBe('inprogress');
+    expect(lozengeFor({ status: STATUS.BASELINED }).type).toBe('default');
+    expect(lozengeFor(null)).toEqual({ label: 'No proof yet', type: 'default' });
+  });
+
+  it('returns the dynamicProperties shape', async () => {
+    getState.mockResolvedValue({ status: STATUS.FAIL });
+    const r = await statusLozenge({ extension: { issue: { key: 'FAC-2' } } });
+    expect(r).toEqual({ status: { type: 'lozenge', value: { label: 'Not fixed', type: 'removed' } } });
+    expect(getState).toHaveBeenCalledWith('FAC-2');
+  });
+
+  it('degrades when the property read fails', async () => {
+    getState.mockRejectedValue(new Error('x'));
+    const r = await statusLozenge({ context: { extension: { issue: { key: 'FAC-2' } } } });
+    expect(r.status.value.label).toBe('Unavailable');
+  });
+
+  it('extracts issue refs from several payload shapes', () => {
+    expect(issueRefOf({ issue: { key: 'A-1' } })).toBe('A-1');
+    expect(issueRefOf({ issue: { id: 10 } })).toBe('10');
+    expect(issueRefOf({ context: { extension: { issue: { key: 'B-2' } } } })).toBe('B-2');
+    expect(issueRefOf(null)).toBe(null);
+  });
+});

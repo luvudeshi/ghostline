@@ -10,7 +10,7 @@
 import { VERDICT, ANSWER, STATUS } from '../contracts.js';
 import { addComment, addLabels, removeLabels, setState } from '../pipeline/jira.js';
 import { downloadAttachment, uploadAttachment } from '../pipeline/attachments.js';
-import { normalize, sideBySide } from '../pipeline/image.js';
+import { sideBySide } from '../pipeline/image.js';
 
 export const LABELS = {
   VERIFIED: 'ghostline-verified',
@@ -120,14 +120,6 @@ export function buildVerdictComment(verdict, { baseline, evidenceFilename } = {}
 // Evidence image
 // ---------------------------------------------------------------------------------------------
 
-function scaleBox(box, from, to) {
-  if (!box || !from?.width || !from?.height || !to?.width || !to?.height) return box || null;
-  const sx = to.width / from.width;
-  const sy = to.height / from.height;
-  if (Math.abs(sx - 1) < 0.001 && Math.abs(sy - 1) < 0.001) return box;
-  return { x1: box.x1 * sx, y1: box.y1 * sy, x2: box.x2 * sx, y2: box.y2 * sy };
-}
-
 /** Which boxes to draw on each side for a verdict (pure). */
 export function evidenceBoxes(verdict, baseline) {
   const v = verdict || {};
@@ -150,15 +142,17 @@ export async function uploadEvidence(issueKey, state) {
   const beforeId = baseline?.before?.attachmentId;
   const afterId = verdict?.after?.attachmentId;
   if (!beforeId || !afterId) throw new Error('missing before/after attachment for evidence');
-  const [beforeRaw, afterRaw] = await Promise.all([downloadAttachment(beforeId), downloadAttachment(afterId)]);
-  const [before, after] = await Promise.all([normalize(beforeRaw), normalize(afterRaw)]);
+  const [before, after] = await Promise.all([downloadAttachment(beforeId), downloadAttachment(afterId)]);
   const { beforeBoxes, afterBoxes } = evidenceBoxes(verdict, baseline);
+  // Boxes live in the analysed (normalized) pixel space; sideBySide rescales them to the panels.
   const png = await sideBySide({
-    before: before.buffer,
-    after: after.buffer,
-    beforeBoxes: beforeBoxes.map((b) => ({ ...b, box: scaleBox(b.box, baseline?.before?.analysedSize, before) })),
-    afterBoxes: afterBoxes.map((b) => ({ ...b, box: scaleBox(b.box, verdict?.after?.analysedSize, after) })),
-    verdict: verdict.verdict,
+    before,
+    after,
+    beforeBoxes,
+    afterBoxes,
+    verdict,
+    beforeSize: baseline?.before?.analysedSize || null,
+    afterSize: verdict?.after?.analysedSize || null,
   });
   const filename = `ghostline-evidence-${Date.now()}.png`;
   const meta = await uploadAttachment(issueKey, filename, png, 'image/png');

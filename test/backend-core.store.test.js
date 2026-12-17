@@ -1,0 +1,341 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+
+// ---- @forge/sql mock: records every statement and returns queued rows -------------------------
+const sqlState = vi.hoisted(() => ({ ddl: [], stmts: [], results: [] }));
+vi.mock('@forge/sql', () => {
+  const sql = {
+    executeDDL: vi.fn(async (q) => {
+      sqlState.ddl.push(q);
+      return { rows: [] };
+    }),
+    prepare: vi.fn((query) => {
+      const stmt = {
+        query,
+        params: [],
+        bindParams: vi.fn((...p) => {
+          stmt.params = p;
+          return stmt;
+        }),
+        execute: vi.fn(async () => {
+          sqlState.stmts.push({ query, params: stmt.params });
+          return { rows: sqlState.results.length ? sqlState.results.shift() : [] };
+        }),
+      };
+      return stmt;
+    }),
+  };
+  return { sql, default: sql };
+});
+
+// ---- @forge/kvs mock: in-memory map with prefix queries + cursor paging ------------------------
+const kv = vi.hoisted(() => new Map());
+vi.mock('@forge/kvs', () => {
+  const query = () => {
+    const opts = { prefix: '', limit: 100, cursor: 0 };
+    const qb = {
+      where: (_p, cond) => ((opts.prefix = cond.value), qb),
+      limit: (n) => ((opts.limit = n), qb),
+      cursor: (c) => ((opts.cursor = Number(c)), qb),
+      getMany: async () => {
+        const all = [...kv.entries()].filter(([k]) => k.startsWith(opts.prefix)).sort(([a], [b]) => a.localeCompare(b));
+        const page = all.slice(opts.cursor, opts.cursor + opts.limit).map(([key, value]) => ({ key, value }));
+        const next = opts.cursor + opts.limit < all.length ? String(opts.cursor + opts.limit) : undefined;
+        return { results: page, nextCursor: next };
+      },
+    };
+    return qb;
+  };
+  const kvs = {
+    get: async (k) => kv.get(k),
+    set: async (k, v) => void kv.set(k, v),
+    delete: async (k) => void kv.delete(k),
+    query,
+  };
+  return { kvs, default: kvs, WhereConditions: { beginsWith: (value) => ({ condition: 'BEGINS_WITH', value }) } };
+});
+
+// ---- @forge/events mock -------------------------------------------------------------------------
+const pushed = vi.hoisted(() => []);
+const pushImpl = vi.hoisted(() => ({ fn: null }));
+vi.mock('@forge/events', () => ({
+  Queue: class {
+    constructor({ key }) {
+      this.key = key;
+    }
+    async push(events) {
+      if (pushImpl.fn) return pushImpl.fn(this.key, events);
+      pushed.push({ queue: this.key, events });
+      return { jobId: `job-${pushed.length}` };
+    }
+  },
+}));
+
+import * as store from '../src/store/sql.js';
+import { computeCalibration, isAgreement, buildRunUpdate, rowToRun, SCHEMA } from '../src/store/sql.js';
+import { indexPhoto, listPhotoIndex, setJob, getJob, updateIssuePhotoStatus, projectOf } from '../src/store/kvs.js';
+import { enqueueBaseline, enqueueVerify, enqueueAuditBatches, issueConcurrency, chunk } from '../src/jobs/enqueue.js';
+import { rankCandidates, confirmRecurrences, findRecurrenceCandidates } from '../src/pipeline/recurrence.js';
+import { QUEUES } from '../src/contracts.js';
+
+beforeEach(() => {
+  sqlState.ddl.length = 0;
+  sqlState.stmts.length = 0;
+  sqlState.results.length = 0;
+  store._resetSchemaMemo();
+  kv.clear();
+  pushed.length = 0;
+  pushImpl.fn = null;
+});
+
+describe('calibration math', () => {
+  const d = (modelVerdict, decision) => ({ modelVerdict, decision });
+
+  it('defaults to 70 with fewer than 3 decisions', () => {
+    expect(computeCalibration([])).toEqual({ threshold: 70, agreementRate: null, total: 0 });
+    expect(computeCalibration([d('pass', 'reject'), d('fail', 'approve')])).toEqual({ threshold: 70, agreementRate: 0, total: 2 });
+  });
+
+  it('agreement = approve a pass or reject a fail; uncertain is disagreement', () => {
+    expect(isAgreement(d('pass', 'approve'))).toBe(true);
+    expect(isAgreement(d('fail', 'reject'))).toBe(true);
+    expect(isAgreement(d('pass', 'reject'))).toBe(false);
+    expect(isAgreement(d('uncertain', 'approve'))).toBe(false);
+    expect(isAgreement(d('uncertain', 'reject'))).toBe(false);
+  });
+
+  it('perfect agreement lowers the threshold: 70 + (0.8-1)*50 = 60', () => {
+    expect(computeCalibration([d('pass', 'approve'), d('fail', 'reject'), d('pass', 'approve'), d('fail', 'reject')])).toEqual({ threshold: 60, agreementRate: 1, total: 4 });
+  });
+
+  it('agreement 0.8 keeps 70', () => {
+    const rows = [d('pass', 'approve'), d('pass', 'approve'), d('fail', 'reject'), d('fail', 'reject'), d('uncertain', 'approve')];
+    expect(computeCalibration(rows).threshold).toBe(70);
+  });
+
+  it('frequent corrections raise the threshold and clamp at 90', () => {
+    expect(computeCalibration([d('pass', 'reject'), d('pass', 'approve'), d('fail', 'reject')])).toEqual({ threshold: 77, agreementRate: 0.667, total: 3 });
+    expect(computeCalibration([d('pass', 'reject'), d('pass', 'reject'), d('uncertain', 'approve')])).toEqual({ threshold: 90, agreementRate: 0, total: 3 });
+  });
+
+  it('calibration() queries the project window and applies the rule', async () => {
+    sqlState.results.push([d('pass', 'approve'), d('fail', 'reject'), d('pass', 'approve')]);
+    const r = await store.calibration('FAC');
+    expect(r).toEqual({ threshold: 60, agreementRate: 1, total: 3 });
+    const q = sqlState.stmts.at(-1);
+    expect(q.query).toMatch(/FROM review_decisions/);
+    expect(q.query).toMatch(/LIMIT 50/);
+    expect(q.params).toEqual(['FAC']);
+  });
+});
+
+describe('sql store', () => {
+  it('ensureSchema runs the DDL once per invocation via executeDDL', async () => {
+    await store.ensureSchema();
+    await store.ensureSchema();
+    expect(sqlState.ddl).toHaveLength(SCHEMA.length);
+    expect(sqlState.ddl.every((q) => q.startsWith('CREATE TABLE IF NOT EXISTS'))).toBe(true);
+    expect(sqlState.ddl.join('\n')).toMatch(/review_decisions[\s\S]*audit_runs[\s\S]*audit_items/);
+  });
+
+  it('recordReview binds every column in order', async () => {
+    await store.recordReview({
+      issueKey: 'FAC-7',
+      projectKey: 'FAC',
+      modelVerdict: 'uncertain',
+      modelConfidence: 61.4,
+      decision: 'approve',
+      note: 'valve replaced, glare on photo',
+      defectLabel: 'leaking valve',
+      reviewerAccountId: 'acc-1',
+      at: '2026-12-17T10:00:00.000Z',
+    });
+    const s = sqlState.stmts.at(-1);
+    expect(s.query).toMatch(/^INSERT INTO review_decisions/);
+    expect(s.params).toEqual(['FAC-7', 'FAC', 'uncertain', 61, 'approve', 'valve replaced, glare on photo', 'leaking valve', 'acc-1', '2026-12-17T10:00:00.000Z']);
+  });
+
+  it('recentReviews clamps n and aliases columns to camelCase', async () => {
+    sqlState.results.push([{ issueKey: 'FAC-1', modelConfidence: '80', decision: 'reject' }]);
+    const rows = await store.recentReviews('FAC', 9999);
+    expect(rows[0].modelConfidence).toBe(80);
+    const s = sqlState.stmts.at(-1);
+    expect(s.query).toMatch(/LIMIT 200/);
+    expect(s.query).toMatch(/issue_key AS issueKey/);
+  });
+
+  it('buildRunUpdate whitelists fields and serialises counts', () => {
+    const u = buildRunUpdate('r1', { state: 'done', processed: 4.2, counts: { pass: 3 }, bogus: 1, finishedAt: 'T' });
+    expect(u.query).toBe('UPDATE audit_runs SET state = ?, processed = ?, counts = ?, finished_at = ? WHERE id = ?');
+    expect(u.params).toEqual(['done', 4, JSON.stringify({ pass: 3, fail: 0, uncertain: 0, skipped: 0 }), 'T', 'r1']);
+    expect(buildRunUpdate('r1', { nope: 1 })).toBeNull();
+  });
+
+  it('createAuditRun inserts a queued run and returns the AuditRun shape', async () => {
+    const run = await store.createAuditRun({ projectKey: 'FAC', days: 90 });
+    expect(run).toMatchObject({ projectKey: 'FAC', days: 90, state: 'queued', processed: 0, counts: { pass: 0, fail: 0, uncertain: 0, skipped: 0 } });
+    expect(run.id).toMatch(/^FAC-/);
+    expect(sqlState.stmts.at(-1).query).toMatch(/^INSERT INTO audit_runs/);
+  });
+
+  it('rowToRun parses JSON counts and numbers', () => {
+    expect(rowToRun({ id: 'r', projectKey: 'FAC', days: '30', state: 'done', total: '5', counts: '{"fail":2}', startedAt: 's' })).toMatchObject({
+      days: 30,
+      total: 5,
+      counts: { pass: 0, fail: 2, uncertain: 0, skipped: 0 },
+      finishedAt: null,
+    });
+  });
+
+  it('addAuditItem upserts with JSON columns', async () => {
+    await store.addAuditItem({ runId: 'r1', issueKey: 'FAC-1', verdict: 'fail', confidence: 95, flags: [{ code: 'x' }], reasons: ['a'], beforeId: 1, afterId: 2, recurrenceOf: 'FAC-0' });
+    const s = sqlState.stmts.at(-1);
+    expect(s.query).toMatch(/ON DUPLICATE KEY UPDATE/);
+    expect(s.params.slice(0, 2)).toEqual(['r1', 'FAC-1']);
+    expect(s.params[6]).toBe('[{"code":"x"}]');
+    expect(s.params[10]).toBe('"FAC-0"');
+  });
+
+  it('listAuditItems pages by id', async () => {
+    const page1 = Array.from({ length: 500 }, (_, i) => ({ id: i + 1, issueKey: `FAC-${i}`, flags: '[]', reasons: '["r"]', recurrenceOf: null }));
+    sqlState.results.push(page1, [{ id: 501, issueKey: 'FAC-X', flags: null, reasons: null, recurrenceOf: '"FAC-1"' }]);
+    const items = await store.listAuditItems('r1');
+    expect(items).toHaveLength(501);
+    expect(items[0].reasons).toEqual(['r']);
+    expect(items[500].recurrenceOf).toBe('FAC-1');
+    const selects = sqlState.stmts.filter((s) => s.query.includes('FROM audit_items'));
+    expect(selects.map((s) => s.params)).toEqual([
+      ['r1', 0],
+      ['r1', 500],
+    ]);
+  });
+
+  it('recountAuditRun derives counts from items', async () => {
+    sqlState.results.push(
+      [
+        { verdict: 'pass', n: 3, rec: 0 },
+        { verdict: 'fail', n: 2, rec: 1 },
+        { verdict: 'skipped', n: 1, rec: 0 },
+      ],
+      [], // update
+      [{ id: 'r1', projectKey: 'FAC', days: 180, state: 'running', processed: 6, counts: '{"pass":3,"fail":2,"skipped":1}', recurrences: 1, startedAt: 's' }],
+    );
+    const run = await store.recountAuditRun('r1');
+    const upd = sqlState.stmts.find((s) => s.query.startsWith('UPDATE audit_runs'));
+    expect(upd.params).toEqual([6, JSON.stringify({ pass: 3, fail: 2, uncertain: 0, skipped: 1 }), 1, 'r1']);
+    expect(run.processed).toBe(6);
+  });
+});
+
+describe('kvs store', () => {
+  it('indexes and lists photos per project with paging', async () => {
+    for (let i = 0; i < 130; i++) await indexPhoto({ projectKey: 'FAC', issueKey: `FAC-${i}`, attachmentId: `${i}`, role: 'after', dhash: 'ffffffffffffffff', status: 'pass' });
+    await indexPhoto({ issueKey: 'OPS-1', attachmentId: '1', role: 'before', dhash: '0000000000000000', status: 'baselined' });
+    const list = await listPhotoIndex('FAC');
+    expect(list).toHaveLength(130);
+    expect(list[0]).toEqual({ issueKey: expect.any(String), attachmentId: expect.any(String), role: 'after', dhash: 'ffffffffffffffff', status: 'pass' });
+    expect(kv.has('hash:OPS:OPS-1:1')).toBe(true);
+  });
+
+  it('updates the status of one issue only', async () => {
+    await indexPhoto({ projectKey: 'FAC', issueKey: 'FAC-1', attachmentId: '1', role: 'before', dhash: 'a'.repeat(16), status: 'baselined' });
+    await indexPhoto({ projectKey: 'FAC', issueKey: 'FAC-1', attachmentId: '2', role: 'after', dhash: 'b'.repeat(16), status: 'uncertain' });
+    await indexPhoto({ projectKey: 'FAC', issueKey: 'FAC-12', attachmentId: '3', role: 'after', dhash: 'c'.repeat(16), status: 'uncertain' });
+    expect(await updateIssuePhotoStatus('FAC-1', 'override_pass', { role: 'after' })).toBe(1);
+    expect(kv.get('hash:FAC:FAC-1:2').status).toBe('override_pass');
+    expect(kv.get('hash:FAC:FAC-12:3').status).toBe('uncertain');
+  });
+
+  it('job records round-trip', async () => {
+    expect(await getJob('FAC-1')).toBeNull();
+    await setJob('FAC-1', { kind: 'verify', state: 'error', error: 'x'.repeat(900) });
+    const j = await getJob('FAC-1');
+    expect(j).toMatchObject({ kind: 'verify', state: 'error' });
+    expect(j.error).toHaveLength(500);
+    expect(j.at).toBeTruthy();
+  });
+
+  it('projectOf', () => {
+    expect(projectOf('FAC-12')).toBe('FAC');
+    expect(projectOf('MY_PROJ-3')).toBe('MY_PROJ');
+  });
+});
+
+describe('enqueue', () => {
+  it('baseline/verify push ids only with a per-issue concurrency key and mark the job queued', async () => {
+    await enqueueBaseline('FAC-1');
+    await enqueueVerify('FAC-1', { afterAttachmentId: 55, mode: 'live' });
+    expect(pushed[0]).toEqual({ queue: QUEUES.BASELINE, events: { body: { issueKey: 'FAC-1' }, concurrency: { key: 'issue-FAC-1', limit: 1 } } });
+    expect(pushed[1].queue).toBe(QUEUES.VERIFY);
+    expect(pushed[1].events.body).toEqual({ issueKey: 'FAC-1', mode: 'live', afterAttachmentId: '55' });
+    expect((await getJob('FAC-1')).state).toBe('queued');
+  });
+
+  it('falls back to a plain push if concurrency is rejected', async () => {
+    const calls = [];
+    pushImpl.fn = (q, ev) => {
+      calls.push(ev);
+      if (ev.concurrency) throw Object.assign(new Error('bad settings'), { name: 'InvalidPushSettingsError' });
+      return { jobId: 'j' };
+    };
+    expect(await enqueueVerify('FAC-2')).toEqual({ queued: true, jobId: 'j' });
+    expect(calls).toHaveLength(2);
+  });
+
+  it('records a job error when the push fails', async () => {
+    pushImpl.fn = () => {
+      throw Object.assign(new Error('rate'), { name: 'RateLimitError' });
+    };
+    await expect(enqueueBaseline('FAC-3')).rejects.toThrow('rate');
+    expect(await getJob('FAC-3')).toMatchObject({ state: 'error' });
+  });
+
+  it('audit batches: ≤10 keys per event, deduped', async () => {
+    const keys = Array.from({ length: 23 }, (_, i) => `FAC-${i}`);
+    const r = await enqueueAuditBatches('run1', [...keys, 'FAC-0']);
+    expect(r.batches).toBe(3);
+    expect(pushed[0].events.map((e) => e.body.issueKeys.length)).toEqual([10, 10, 3]);
+    expect(pushed[0].events[0].body.auditRunId).toBe('run1');
+  });
+
+  it('helpers', () => {
+    expect(issueConcurrency('FAC 1')).toEqual({ key: 'issue-FAC_1', limit: 1 });
+    expect(chunk([1, 2, 3], 2)).toEqual([[1, 2], [3]]);
+  });
+});
+
+describe('recurrence', () => {
+  const H0 = '0000000000000000';
+  const index = [
+    { issueKey: 'FAC-1', attachmentId: '1', role: 'after', dhash: '0000000000000003', status: 'pass' }, // d=2
+    { issueKey: 'FAC-1', attachmentId: '9', role: 'after', dhash: '000000000000000f', status: 'pass' }, // d=4 same issue
+    { issueKey: 'FAC-2', attachmentId: '2', role: 'after', dhash: '0000000000000fff', status: 'override_pass' }, // d=12
+    { issueKey: 'FAC-3', attachmentId: '3', role: 'after', dhash: '0000000000000000', status: 'fail' }, // not fixed
+    { issueKey: 'FAC-4', attachmentId: '4', role: 'before', dhash: '0000000000000000', status: 'pass' }, // before role
+    { issueKey: 'FAC-5', attachmentId: '5', role: 'after', dhash: 'ffffffffffffffff', status: 'pass' }, // d=64
+    { issueKey: 'FAC-9', attachmentId: '6', role: 'after', dhash: '0000000000000000', status: 'pass' }, // excluded
+  ];
+
+  it('ranks fixed after-photos by distance, one per issue', () => {
+    expect(rankCandidates(index, { beforeHash: H0, excludeIssueKey: 'FAC-9' })).toEqual([
+      { issueKey: 'FAC-1', attachmentId: '1', distance: 2 },
+      { issueKey: 'FAC-2', attachmentId: '2', distance: 12 },
+    ]);
+  });
+
+  it('accepts near-identical hashes; loose ones need confirmation', async () => {
+    const cands = rankCandidates(index, { beforeHash: H0, excludeIssueKey: 'FAC-9' });
+    expect(await confirmRecurrences(cands)).toEqual([{ issueKey: 'FAC-1', distance: 2, attachmentId: '1', method: 'hash' }]);
+    const confirm = vi.fn(async () => ({ samePlace: 'yes' }));
+    const r = await confirmRecurrences(cands, confirm);
+    expect(r.map((x) => x.method)).toEqual(['hash', 'model']);
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(await confirmRecurrences(cands, async () => { throw new Error('x'); })).toHaveLength(1);
+  });
+
+  it('findRecurrenceCandidates reads the KVS index', async () => {
+    for (const p of index) await indexPhoto({ projectKey: 'FAC', ...p });
+    const r = await findRecurrenceCandidates({ projectKey: 'FAC', beforeHash: H0, excludeIssueKey: 'FAC-9' });
+    expect(r.map((c) => c.issueKey)).toEqual(['FAC-1', 'FAC-2']);
+    expect(await findRecurrenceCandidates({ projectKey: 'FAC', beforeHash: null })).toEqual([]);
+  });
+});
