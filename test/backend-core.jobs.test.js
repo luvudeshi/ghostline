@@ -1,0 +1,329 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+
+const db = vi.hoisted(() => ({ state: new Map(), jobs: new Map(), index: [] }));
+
+vi.mock('../src/pipeline/jira.js', () => ({
+  getIssue: vi.fn(),
+  getState: vi.fn(async (k) => db.state.get(k) ?? null),
+  setState: vi.fn(async (k, patch) => {
+    const next = { status: 'none', confidence: null, baseline: null, verdict: null, review: null, recurrenceOf: [], ...(db.state.get(k) || {}), ...patch, updatedAt: 'now' };
+    db.state.set(k, next);
+    return next;
+  }),
+  addComment: vi.fn(async () => ({ id: 'c' })),
+  linkIssues: vi.fn(async () => {}),
+  adfText: vi.fn((p) => ({ type: 'doc', version: 1, content: p })),
+}));
+vi.mock('../src/pipeline/attachments.js', async () => {
+  const real = await vi.importActual('../src/pipeline/attachments.js');
+  return { ...real, downloadAttachment: vi.fn(async (id) => Buffer.from(`raw-${id}`)) };
+});
+vi.mock('../src/pipeline/image.js', () => ({
+  normalize: vi.fn(async (buf) => ({ buffer: Buffer.from(`norm-${buf}`), width: 800, height: 600, mimeType: 'image/jpeg' })),
+}));
+vi.mock('../src/pipeline/hash.js', () => ({
+  dhash: vi.fn(async (buf) => (String(buf).includes('raw-100') ? '0000000000000000' : 'ffffffffffffffff')),
+}));
+vi.mock('../src/pipeline/exif.js', () => ({
+  readExif: vi.fn(async () => ({ capturedAt: '2026-12-01T10:00:00.000Z', gps: null, make: null, model: null })),
+}));
+vi.mock('../src/pipeline/analyze.js', () => ({
+  analyzeBaseline: vi.fn(),
+  verifyFix: vi.fn(),
+}));
+vi.mock('../src/pipeline/recurrence.js', () => ({
+  findRecurrenceCandidates: vi.fn(async () => []),
+  confirmRecurrences: vi.fn(async (c) => c.filter((x) => x.distance <= 8)),
+  modelSamePlaceConfirmer: vi.fn(() => undefined),
+}));
+vi.mock('../src/store/kvs.js', () => ({
+  indexPhoto: vi.fn(async () => {}),
+  listPhotoIndex: vi.fn(async () => db.index),
+  setJob: vi.fn(async (k, v) => void db.jobs.set(k, v)),
+  getJob: vi.fn(async (k) => db.jobs.get(k) ?? null),
+  projectOf: (k) => String(k).split('-')[0],
+}));
+vi.mock('../src/store/sql.js', () => ({
+  calibration: vi.fn(async () => ({ threshold: 77, agreementRate: 0.6, total: 5 })),
+  recentReviews: vi.fn(async () => [{ defectLabel: 'leak', modelVerdict: 'pass', decision: 'reject', note: 'still dripping', issueKey: 'FAC-0' }]),
+}));
+vi.mock('../src/jobs/effects.js', async () => {
+  const real = await vi.importActual('../src/jobs/effects.js');
+  return { ...real, applyVerdictEffects: vi.fn(async () => ({ actions: ['comment'], errors: [], evidenceAttachmentId: '999' })) };
+});
+
+import { getIssue, setState, addComment, linkIssues } from '../src/pipeline/jira.js';
+import { analyzeBaseline, verifyFix } from '../src/pipeline/analyze.js';
+import { findRecurrenceCandidates } from '../src/pipeline/recurrence.js';
+import { indexPhoto, setJob } from '../src/store/kvs.js';
+import { calibration } from '../src/store/sql.js';
+import { applyVerdictEffects } from '../src/jobs/effects.js';
+import { runBaseline, baselineJob, buildPhotoRef, mergePhotoRef } from '../src/jobs/baseline.js';
+import { runVerify, verifyJob, pickResolutionComment, adfToText, loadCalibration, modelFor } from '../src/jobs/verify.js';
+
+const REPORTER = 'acc-reporter';
+const TECH = 'acc-tech';
+const adf = (t) => ({ type: 'doc', version: 1, content: [{ type: 'paragraph', content: [{ type: 'text', text: t }] }] });
+function mkIssue({ attachments, comments = [] } = {}) {
+  return {
+    key: 'FAC-1',
+    fields: {
+      summary: 'Oil leak under pump 3',
+      created: '2026-12-01T09:00:00.000Z',
+      reporter: { accountId: REPORTER },
+      assignee: { accountId: TECH },
+      project: { key: 'FAC' },
+      attachment: attachments ?? [
+        { id: 100, filename: 'leak.jpg', mimeType: 'image/jpeg', created: '2026-12-01T09:01:00.000Z', author: { accountId: REPORTER } },
+        { id: 200, filename: 'ghostline-after-1.jpg', mimeType: 'image/jpeg', created: '2026-12-02T15:00:00.000Z', author: { accountId: TECH } },
+      ],
+      comment: { comments },
+    },
+  };
+}
+const baselineResult = {
+  before: { attachmentId: '100', analysedSize: { width: 800, height: 600 } },
+  defectLabel: 'oil leak',
+  defectDescription: 'Oil pooling under pump 3',
+  defectBox: { x1: 1, y1: 1, x2: 50, y2: 50 },
+  sceneDescription: 'pump skid',
+  model: 'claude-opus-5-5',
+  createdAt: 'x',
+};
+const passVerdict = {
+  verdict: 'pass',
+  confidence: 90,
+  samePlace: 'yes',
+  defectResolved: 'yes',
+  claimSupported: 'yes',
+  reasons: ['dry'],
+  flags: [],
+  afterRegionBox: null,
+  remainingDefectBox: null,
+  after: { attachmentId: '200' },
+  resolutionComment: null,
+  model: 'claude-opus-5-5',
+  createdAt: 'y',
+};
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  db.state.clear();
+  db.jobs.clear();
+  db.index = [];
+  analyzeBaseline.mockResolvedValue(baselineResult);
+  verifyFix.mockResolvedValue(passVerdict);
+});
+
+describe('helpers', () => {
+  it('buildPhotoRef hashes the normalized image and reads EXIF from the original', async () => {
+    const { ref, image } = await buildPhotoRef({ id: '100', filename: 'a.jpg', mimeType: 'image/jpeg', created: 'c', authorAccountId: REPORTER });
+    expect(ref).toEqual({
+      attachmentId: '100',
+      filename: 'a.jpg',
+      mimeType: 'image/jpeg',
+      created: 'c',
+      authorAccountId: REPORTER,
+      capturedAt: '2026-12-01T10:00:00.000Z',
+      gps: null,
+      dhash: '0000000000000000',
+      analysedSize: { width: 800, height: 600 },
+    });
+    expect(image.width).toBe(800);
+  });
+
+  it('mergePhotoRef keeps our dhash', () => {
+    expect(mergePhotoRef({ dhash: 'a', x: 1 }, { dhash: 'b', x: 2, y: null })).toEqual({ dhash: 'a', x: 2 });
+  });
+
+  it('adfToText and resolution comment selection', () => {
+    expect(adfToText(adf('hello'))).toBe('hello\n');
+    const issue = mkIssue({
+      comments: [
+        { body: adf('Any update?'), author: { accountId: REPORTER }, created: '2026-12-02T10:00:00Z' },
+        { body: adf('Replaced the gasket and cleaned the base.'), author: { accountId: TECH }, created: '2026-12-02T11:00:00Z' },
+        { body: adf('thanks'), author: { accountId: REPORTER }, created: '2026-12-02T12:00:00Z' },
+        { body: adf('Ghostline: verified fix'), author: { accountId: 'app', accountType: 'app' }, created: '2026-12-02T13:00:00Z' },
+      ],
+    });
+    expect(pickResolutionComment(issue)).toBe('Replaced the gasket and cleaned the base.');
+    const noTech = mkIssue({ comments: [{ body: adf('first'), author: { accountId: 'x' }, created: '1' }, { body: adf('second'), author: { accountId: 'y' }, created: '2' }] });
+    expect(pickResolutionComment(noTech)).toBe('second');
+    expect(pickResolutionComment(mkIssue())).toBeNull();
+  });
+
+  it('loadCalibration maps reviews to exemplars and degrades on SQL errors', async () => {
+    expect(await loadCalibration('FAC')).toEqual({ threshold: 77, exemplars: [{ defectLabel: 'leak', modelVerdict: 'pass', decision: 'reject', note: 'still dripping' }] });
+    calibration.mockRejectedValueOnce(new Error('sql down'));
+    expect(await loadCalibration('FAC')).toEqual({ threshold: 70, exemplars: [] });
+  });
+
+  it('modelFor honours Forge variables', () => {
+    expect(modelFor('live')).toBe('claude-opus-5-5');
+    process.env.GHOSTLINE_MODEL_AUDIT = 'claude-haiku-x';
+    expect(modelFor('audit')).toBe('claude-haiku-x');
+    delete process.env.GHOSTLINE_MODEL_AUDIT;
+  });
+});
+
+describe('runBaseline', () => {
+  it('analyses the before photo, indexes it and sets status baselined', async () => {
+    getIssue.mockResolvedValue(mkIssue());
+    const r = await baselineJob({ body: { issueKey: 'FAC-1' } });
+    expect(r.ok).toBe(true);
+    expect(analyzeBaseline).toHaveBeenCalledWith(expect.objectContaining({ beforeMeta: expect.objectContaining({ id: '100' }), beforeRef: expect.objectContaining({ dhash: '0000000000000000' }) }));
+    expect(indexPhoto).toHaveBeenCalledWith(expect.objectContaining({ projectKey: 'FAC', issueKey: 'FAC-1', attachmentId: '100', role: 'before', dhash: '0000000000000000', status: 'baselined' }));
+    const st = db.state.get('FAC-1');
+    expect(st.status).toBe('baselined');
+    expect(st.baseline.before.dhash).toBe('0000000000000000');
+    expect(st.baseline.before.capturedAt).toBe('2026-12-01T10:00:00.000Z');
+    expect(db.jobs.get('FAC-1').state).toBe('done');
+  });
+
+  it('records hash-level recurrences, comments and links them', async () => {
+    getIssue.mockResolvedValue(mkIssue());
+    findRecurrenceCandidates.mockResolvedValueOnce([
+      { issueKey: 'FAC-0', attachmentId: '5', distance: 3 },
+      { issueKey: 'FAC-9', attachmentId: '6', distance: 15 },
+    ]);
+    const r = await runBaseline({ issueKey: 'FAC-1' });
+    expect(r.recurrenceOf).toEqual([{ issueKey: 'FAC-0', distance: 3 }]);
+    expect(db.state.get('FAC-1').recurrenceOf).toEqual([{ issueKey: 'FAC-0', distance: 3 }]);
+    expect(addComment).toHaveBeenCalledTimes(1);
+    expect(linkIssues).toHaveBeenCalledWith('FAC-1', 'FAC-0', 'Relates');
+  });
+
+  it('audit mode records recurrences silently', async () => {
+    getIssue.mockResolvedValue(mkIssue());
+    findRecurrenceCandidates.mockResolvedValueOnce([{ issueKey: 'FAC-0', attachmentId: '5', distance: 3 }]);
+    await runBaseline({ issueKey: 'FAC-1', mode: 'audit' });
+    expect(addComment).not.toHaveBeenCalled();
+  });
+
+  it('falls back to a forensic-only baseline when analysis throws', async () => {
+    getIssue.mockResolvedValue(mkIssue());
+    analyzeBaseline.mockRejectedValueOnce(new Error('Claude down'));
+    const r = await runBaseline({ issueKey: 'FAC-1' });
+    expect(r.ok).toBe(true);
+    expect(r.baseline).toMatchObject({ model: 'none', defectLabel: 'Oil leak under pump 3', defectBox: null });
+  });
+
+  it('skips when already baselined on the same photo', async () => {
+    getIssue.mockResolvedValue(mkIssue());
+    db.state.set('FAC-1', { status: 'baselined', baseline: { before: { attachmentId: '100' } } });
+    expect((await runBaseline({ issueKey: 'FAC-1' })).skipped).toBe('already-baselined');
+    expect(analyzeBaseline).not.toHaveBeenCalled();
+  });
+
+  it('no photos -> status none, no analysis', async () => {
+    getIssue.mockResolvedValue(mkIssue({ attachments: [] }));
+    expect((await runBaseline({ issueKey: 'FAC-1' })).skipped).toBe('no-before-photo');
+    expect(db.state.get('FAC-1').status).toBe('none');
+  });
+
+  it('download failure -> job error, never throws', async () => {
+    getIssue.mockResolvedValue(mkIssue());
+    const { downloadAttachment } = await import('../src/pipeline/attachments.js');
+    downloadAttachment.mockRejectedValueOnce(new Error('403 from media'));
+    const r = await runBaseline({ issueKey: 'FAC-1' });
+    expect(r).toMatchObject({ ok: false, error: '403 from media' });
+    expect(db.jobs.get('FAC-1')).toMatchObject({ state: 'error', error: '403 from media' });
+  });
+});
+
+describe('runVerify', () => {
+  it('runs baseline inline, verifies with calibration and other photos, applies live effects', async () => {
+    getIssue.mockResolvedValue(
+      mkIssue({ comments: [{ body: adf('Fixed: replaced the seal'), author: { accountId: TECH }, created: '2026-12-02T15:01:00Z' }] }),
+    );
+    db.index = [
+      { issueKey: 'FAC-1', attachmentId: '100', role: 'before', dhash: 'a'.repeat(16) },
+      { issueKey: 'FAC-7', attachmentId: '700', role: 'after', dhash: 'b'.repeat(16) },
+    ];
+    const r = await verifyJob({ body: { issueKey: 'FAC-1', mode: 'live' } });
+    expect(r.ok).toBe(true);
+    expect(analyzeBaseline).toHaveBeenCalledTimes(1);
+    const args = verifyFix.mock.calls[0][0];
+    expect(args.afterMeta.id).toBe('200');
+    expect(args.resolutionComment).toBe('Fixed: replaced the seal');
+    expect(args.otherPhotos).toEqual([{ issueKey: 'FAC-7', attachmentId: '700', dhash: 'b'.repeat(16) }]);
+    expect(args.calibration.threshold).toBe(77);
+    expect(args.model).toBe('claude-opus-5-5');
+    expect(args.afterRef.dhash).toBe('ffffffffffffffff');
+
+    const st = db.state.get('FAC-1');
+    expect(st).toMatchObject({ status: 'pass', confidence: 90 });
+    expect(st.verdict.after.dhash).toBe('ffffffffffffffff');
+    expect(indexPhoto).toHaveBeenCalledWith(expect.objectContaining({ attachmentId: '200', role: 'after', status: 'pass' }));
+    expect(applyVerdictEffects).toHaveBeenCalledWith('FAC-1', expect.objectContaining({ status: 'pass' }));
+    expect(r.verdict.evidenceAttachmentId).toBe('999');
+    expect(db.jobs.get('FAC-1').state).toBe('done');
+    // went through 'verifying' on the way
+    expect(setState.mock.calls.some(([, p]) => p.status === 'verifying')).toBe(true);
+  });
+
+  it('error path: job error + state uncertain with a reason (never stuck verifying)', async () => {
+    getIssue.mockResolvedValue(mkIssue());
+    db.state.set('FAC-1', { status: 'baselined', baseline: baselineResult });
+    verifyFix.mockRejectedValueOnce(new Error('jimp exploded'));
+    const r = await runVerify({ issueKey: 'FAC-1' });
+    expect(r.ok).toBe(false);
+    expect(r.error).toBe('jimp exploded');
+    const st = db.state.get('FAC-1');
+    expect(st.status).toBe('uncertain');
+    expect(st.verdict.verdict).toBe('uncertain');
+    expect(st.verdict.reasons[0]).toMatch(/jimp exploded/);
+    expect(st.verdict.after.attachmentId).toBe('200');
+    expect(db.jobs.get('FAC-1')).toMatchObject({ state: 'error', error: 'jimp exploded' });
+    expect(applyVerdictEffects).not.toHaveBeenCalled();
+  });
+
+  it('issue not found -> uncertain + error, no throw', async () => {
+    getIssue.mockResolvedValue(null);
+    const r = await runVerify({ issueKey: 'FAC-1' });
+    expect(r.ok).toBe(false);
+    expect(db.state.get('FAC-1').status).toBe('uncertain');
+  });
+
+  it('audit mode: no effects, audit model, reviewer override status preserved', async () => {
+    getIssue.mockResolvedValue(mkIssue());
+    db.state.set('FAC-1', { status: 'override_pass', baseline: baselineResult });
+    verifyFix.mockResolvedValueOnce({ ...passVerdict, verdict: 'fail', confidence: 95 });
+    const r = await runVerify({ issueKey: 'FAC-1', mode: 'audit', auditRunId: 'run1' });
+    expect(r.ok).toBe(true);
+    expect(r.verdict.verdict).toBe('fail');
+    expect(verifyFix.mock.calls[0][0].model).toBe('claude-sonnet-5-5');
+    expect(db.state.get('FAC-1').status).toBe('override_pass');
+    expect(applyVerdictEffects).not.toHaveBeenCalled();
+  });
+
+  it('honours an explicit afterAttachmentId', async () => {
+    const issue = mkIssue();
+    issue.fields.attachment.push({ id: 300, filename: 'IMG_2.jpg', mimeType: 'image/jpeg', created: '2026-12-03T10:00:00Z', author: { accountId: TECH } });
+    getIssue.mockResolvedValue(issue);
+    db.state.set('FAC-1', { status: 'baselined', baseline: baselineResult });
+    await runVerify({ issueKey: 'FAC-1', afterAttachmentId: '300' });
+    expect(verifyFix.mock.calls[0][0].afterMeta.id).toBe('300');
+  });
+
+  it('no after photo -> job error, status untouched', async () => {
+    getIssue.mockResolvedValue(mkIssue({ attachments: [mkIssue().fields.attachment[0]] }));
+    db.state.set('FAC-1', { status: 'baselined', baseline: baselineResult });
+    const r = await runVerify({ issueKey: 'FAC-1' });
+    expect(r.skipped).toBe('no-after-photo');
+    expect(db.state.get('FAC-1').status).toBe('baselined');
+    expect(verifyFix).not.toHaveBeenCalled();
+  });
+
+  it('no before photo at all -> uncertain for review', async () => {
+    getIssue.mockResolvedValue(mkIssue({ attachments: [] }));
+    const r = await runVerify({ issueKey: 'FAC-1' });
+    expect(r.skipped).toBe('no-before-photo');
+    expect(db.state.get('FAC-1').status).toBe('uncertain');
+  });
+
+  it('missing issueKey', async () => {
+    expect((await runVerify({})).ok).toBe(false);
+    expect(setJob).not.toHaveBeenCalled();
+  });
+});
