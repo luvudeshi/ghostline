@@ -24,8 +24,16 @@ export class FakeSql {
     this.reset();
   }
 
+  /**
+   * Clear all data but keep the schema: a Forge SQL database outlives invocations, while
+   * src/store/sql.js memoises ensureSchema() per module instance.
+   */
   reset() {
-    this.tables = new Map();
+    if (!this.tables) this.tables = new Map();
+    for (const t of this.tables.values()) {
+      t.rows = [];
+      t.nextId = 1;
+    }
     this.log = [];
   }
 
