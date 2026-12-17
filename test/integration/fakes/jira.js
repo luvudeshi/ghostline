@@ -7,6 +7,7 @@
  *   PUT  /rest/api/3/issue/{key}[?notifyUsers=false]       (update.labels add/remove, fields.labels)
  *   GET  /rest/api/3/issue/{key}/properties/{prop}
  *   PUT  /rest/api/3/issue/{key}/properties/{prop}         (32 KB limit, like Jira)
+ *   GET  /rest/api/3/issue/{key}/changelog                 (who changed what; recorded from emitted update events)
  *   POST /rest/api/3/issue/{key}/comment
  *   POST /rest/api/3/issue/{key}/attachments               (multipart/form-data, X-Atlassian-Token)
  *   GET  /rest/api/3/attachment/content/{id}               (bytes)
@@ -323,6 +324,12 @@ export class FakeJira {
 
   emit(type, actorAccountId, payload) {
     this.events.push({ eventType: type, atlassianId: actorAccountId, selfGenerated: actorAccountId === APP_ACCOUNT_ID, ...clone(payload) });
+    // Issue history (GET /issue/{key}/changelog): who changed which field, oldest first.
+    const issue = payload?.issue?.key ? this.issue(payload.issue.key) : null;
+    if (issue && payload.changelog?.items?.length) {
+      if (!issue.changelog) issue.changelog = [];
+      issue.changelog.push({ id: String(issue.changelog.length + 1), author: this.userRef(actorAccountId), created: new Date().toISOString(), items: clone(payload.changelog.items) });
+    }
   }
 
   eventIssue(issue) {
@@ -468,6 +475,15 @@ export class FakeJira {
     }
 
     // ---- comments ----
+    if ((m = p.match(/^\/rest\/api\/3\/issue\/([^/]+)\/changelog$/)) && method === 'GET') {
+      const issue = this.issue(decodeURIComponent(m[1]));
+      if (!issue || (principal === 'user' && !this.canBrowse(actor, issue))) return jiraError(404, 'Issue does not exist or you do not have permission to see it.');
+      const all = issue.changelog || [];
+      const startAt = Number(q.get('startAt') || 0);
+      const maxResults = Number(q.get('maxResults') || 100);
+      const values = clone(all.slice(startAt, startAt + maxResults));
+      return json(200, { startAt, maxResults, total: all.length, isLast: startAt + values.length >= all.length, values });
+    }
     if ((m = p.match(/^\/rest\/api\/3\/issue\/([^/]+)\/comment$/)) && method === 'POST') {
       const issue = this.issue(decodeURIComponent(m[1]));
       if (!issue) return jiraError(404, 'Issue does not exist.');

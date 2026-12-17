@@ -77,7 +77,7 @@ import * as store from '../src/store/sql.js';
 import { computeCalibration, isAgreement, buildRunUpdate, rowToRun, SCHEMA } from '../src/store/sql.js';
 import { indexPhoto, listPhotoIndex, setJob, getJob, updateIssuePhotoStatus, projectOf, claimOnce } from '../src/store/kvs.js';
 import { enqueueBaseline, enqueueVerify, enqueueAuditBatches, issueConcurrency, chunk } from '../src/jobs/enqueue.js';
-import { rankCandidates, confirmRecurrences, findRecurrenceCandidates, keepDone, recycledBeforeMatches } from '../src/pipeline/recurrence.js';
+import { rankCandidates, confirmRecurrences, findRecurrenceCandidates, keepDone, recycledBeforeMatches, baselineShowsDefect } from '../src/pipeline/recurrence.js';
 import { QUEUES } from '../src/contracts.js';
 
 beforeEach(() => {
@@ -387,6 +387,15 @@ describe('recurrence', () => {
     const same = [c('FAC-3', 0), c('FAC-4', 4)];
     expect(await confirmRecurrences(same, async () => ({ samePlace: 'yes' }))).toEqual([]);
     expect(recycledBeforeMatches([...same, ...cands]).map((x) => x.issueKey)).toEqual(['FAC-3', 'FAC-4']);
+    // Unless the baseline found the defect in the new BEFORE photo and the model confirms the place
+    // (a thin crack barely moves the hash): never on the hash alone.
+    expect(await confirmRecurrences(same, undefined, { defectPresent: true })).toEqual([]);
+    const linked = await confirmRecurrences(same, async (x) => ({ samePlace: x.issueKey === 'FAC-3' ? 'yes' : 'no' }), { defectPresent: true });
+    expect(linked).toEqual([{ issueKey: 'FAC-3', distance: 0, attachmentId: '3', method: 'model' }]);
+    expect(recycledBeforeMatches(same, linked).map((x) => x.issueKey)).toEqual(['FAC-4']);
+    expect(baselineShowsDefect({ defectBox: { x1: 1, y1: 1, x2: 2, y2: 2 }, model: 'claude-opus-5-5' })).toBe(true);
+    expect(baselineShowsDefect({ defectBox: null, model: 'claude-opus-5-5' })).toBe(false);
+    expect(baselineShowsDefect({ defectBox: { x1: 1 }, model: 'none' })).toBe(false);
     // Out of time: no model check is started and the result says so.
     const late = await confirmRecurrences(cands, confirm, { deadline: Date.now() - 1 });
     expect(late.map((x) => x.issueKey)).toEqual(['FAC-1']);

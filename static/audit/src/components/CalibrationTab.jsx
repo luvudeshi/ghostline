@@ -61,7 +61,9 @@ export function CalibrationTab({ projectKey, projectName, reloadToken }) {
     data?.threshold != null
       ? Number(data.threshold)
       : thresholdFor(data?.agreementRate, decided, { reviewed: uncertainReviewed, approved: uncertainApproved });
-  const learning = decided < MIN_DECISIONS && uncertainReviewed < MIN_DECISIONS;
+  // The server says whether reviewer decisions move the threshold yet (older backends: derive it).
+  const learning =
+    typeof data?.calibrated === 'boolean' ? !data.calibrated : decided < MIN_DECISIONS && uncertainReviewed < MIN_DECISIONS;
 
   if (!projectKey) {
     return (
@@ -75,7 +77,10 @@ export function CalibrationTab({ projectKey, projectName, reloadToken }) {
   if (!data) return null;
 
   const T = Math.round(threshold);
-  const D = THRESHOLDS.PASS_MIN_CONFIDENCE;
+  // The starting point is the admin's PASS minimum (Ghostline settings), not always the built-in 70.
+  const D = Number.isFinite(Number(data?.passMinConfidence)) && data?.passMinConfidence != null ? Math.round(Number(data.passMinConfidence)) : THRESHOLDS.PASS_MIN_CONFIDENCE;
+  const base = D === THRESHOLDS.PASS_MIN_CONFIDENCE ? `the default of ${D}%` : `the minimum of ${D}% set in Ghostline settings`;
+  // Only the reviewers' part of the shift: the admin minimum is already in D.
   const delta = T - D;
   const agreeN = agreement == null ? 0 : Math.round((agreement / 100) * decided);
   const label = projectName || projectKey;
@@ -98,10 +103,10 @@ export function CalibrationTab({ projectKey, projectName, reloadToken }) {
               : ''}
             Ghostline now verifies a fix on its own at {T}% certainty or more
             {delta === 0
-              ? ', the default.'
+              ? `, ${base}.`
               : delta > 0
-                ? `, ${delta} points stricter than the default of ${D}%, because reviewers have been overruling it or rejecting fixes it was unsure about.`
-                : `, ${-delta} points more relaxed than the default of ${D}%, because reviewers keep confirming it or approving fixes it was unsure about.`}
+                ? `, ${delta} points stricter than ${base}, because reviewers have been overruling it or rejecting fixes it was unsure about.`
+                : `, ${-delta} points more relaxed than ${base}, because reviewers keep confirming it or approving fixes it was unsure about.`}
           </p>
         )}
       </section>
@@ -169,8 +174,8 @@ export function CalibrationTab({ projectKey, projectName, reloadToken }) {
               <dt>Threshold</dt>
               <dd>
                 Below 80% agreement with Ghostline's pass and fail verdicts, the threshold rises half a point for every point of disagreement; above 80% it
-                relaxes. Approving fixes it was unsure about lowers it, rejecting them raises it (up to 10 points either way). It stays between {MIN_T}% and{' '}
-                {MAX_T}%.
+                relaxes. Approving fixes it was unsure about lowers it, rejecting them raises it (up to 10 points either way). Reviewers move it at most{' '}
+                {THRESHOLDS.PASS_MIN_CONFIDENCE - MIN_T} points down and {MAX_T - THRESHOLDS.PASS_MIN_CONFIDENCE} points up from {D}%, and it always stays between 50% and 99%.
               </dd>
             </div>
             <div className="punch__row">

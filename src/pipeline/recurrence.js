@@ -11,8 +11,10 @@
 // Stage 2 (confirmation): close hashes (DHASH_IDENTICAL < d <= DHASH_REUSED) are accepted outright;
 // looser candidates (<= DHASH_RECURRENCE_CANDIDATE) are only accepted when a Claude same-place check
 // (pairPrompt: new BEFORE vs the earlier verified AFTER) says "yes" with enough confidence. A new
-// BEFORE ("broken") photo that is the same picture (<= DHASH_IDENTICAL) as an earlier AFTER ("fixed")
-// photo is not a recurrence but a recycled photo: it is never linked (see recycledBeforeMatches).
+// BEFORE ("broken") photo that is the same picture on the hash (<= DHASH_IDENTICAL) as an earlier
+// AFTER ("fixed") photo may be a recycled photo: it is never linked on the hash alone, only when the
+// baseline found the defect in the new BEFORE photo AND the model confirms the same place (a thin
+// crack barely moves the 64-bit hash); otherwise callers raise a warning (see recycledBeforeMatches).
 import { STATUS, THRESHOLDS, ANSWER } from '../contracts.js';
 import { listPhotoIndex } from '../store/kvs.js';
 import { hamming } from './hash.js';
@@ -94,12 +96,18 @@ export async function keepDone(candidates = [], { lookup = (k) => getIssue(k, DO
 }
 
 /**
- * Candidates whose AFTER ("fixed") photo is the same picture (<= DHASH_IDENTICAL) as the new BEFORE
- * ("broken") photo: a recycled photo, not a new report of the same fault. Never linked as a
- * recurrence; callers raise a warning for a reviewer instead.
+ * Candidates whose AFTER ("fixed") photo is the same picture on the hash (<= DHASH_IDENTICAL) as the
+ * new BEFORE ("broken") photo, minus those `confirmed` as recurrences: possibly a recycled photo, not
+ * a new report of the same fault. Callers raise a warning for a reviewer.
  */
-export function recycledBeforeMatches(candidates = []) {
-  return candidates.filter((c) => Number.isFinite(c?.distance) && c.distance <= THRESHOLDS.DHASH_IDENTICAL);
+export function recycledBeforeMatches(candidates = [], confirmed = []) {
+  const ok = new Set((confirmed || []).map((c) => c?.issueKey));
+  return candidates.filter((c) => Number.isFinite(c?.distance) && c.distance <= THRESHOLDS.DHASH_IDENTICAL && !ok.has(c.issueKey));
+}
+
+/** True when the baseline (a model analysis) pinned a visible defect on the BEFORE photo. */
+export function baselineShowsDefect(baseline) {
+  return Boolean(baseline?.defectBox) && baseline?.model !== 'none';
 }
 
 /** Pure ranking step of findRecurrenceCandidates (exported for tests). */
@@ -129,17 +137,22 @@ export function rankCandidates(index, { beforeHash, excludeIssueKey, maxDistance
  * @param {{issueKey:string, attachmentId:string, distance:number}[]} candidates
  * @param {(candidate) => Promise<boolean|{samePlace?:string, confirmed?:boolean}>} [confirm]
  *        optional same-place check for loose candidates; errors count as "not confirmed".
- * @param {{deadline?:number}} [opts] no model check is started after `deadline` (epoch ms); the
- *        result then carries `incomplete: true` (a non-enumerable flag) so a caller can retry later.
+ * @param {{deadline?:number, defectPresent?:boolean}} [opts] no model check is started after
+ *        `deadline` (epoch ms); the result then carries `incomplete: true` (a non-enumerable flag) so a
+ *        caller can retry later. `defectPresent` (see baselineShowsDefect): the new BEFORE photo shows
+ *        the defect, so a same-picture hash match may still be a recurrence if the model confirms it.
  * @returns {Promise<{issueKey:string, distance:number, attachmentId:string, method:'hash'|'model'}[]>}
- *          Same-picture matches (<= DHASH_IDENTICAL, see recycledBeforeMatches) are never returned.
+ *          Same-picture matches (<= DHASH_IDENTICAL) are never accepted on the hash alone.
  */
-export async function confirmRecurrences(candidates = [], confirm, { deadline = Infinity } = {}) {
+export async function confirmRecurrences(candidates = [], confirm, { deadline = Infinity, defectPresent = false } = {}) {
   const out = [];
   let modelChecks = 0;
   for (const c of candidates) {
-    if (!Number.isFinite(c?.distance) || c.distance <= THRESHOLDS.DHASH_IDENTICAL) continue; // recycled photo, not a recurrence
-    if (c.distance <= THRESHOLDS.DHASH_REUSED) {
+    if (!Number.isFinite(c?.distance)) continue;
+    // The same picture as an earlier "fixed" photo: a recycled photo unless the defect is visible in
+    // the new BEFORE photo and the model confirms the place (falls through to the model check).
+    if (c.distance <= THRESHOLDS.DHASH_IDENTICAL && !defectPresent) continue;
+    if (c.distance > THRESHOLDS.DHASH_IDENTICAL && c.distance <= THRESHOLDS.DHASH_REUSED) {
       out.push({ issueKey: c.issueKey, distance: c.distance, attachmentId: c.attachmentId, method: 'hash' });
       continue;
     }

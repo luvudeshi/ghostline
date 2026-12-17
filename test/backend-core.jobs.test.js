@@ -35,7 +35,8 @@ vi.mock('../src/pipeline/recurrence.js', () => ({
   findRecurrenceCandidates: vi.fn(async () => []),
   confirmRecurrences: vi.fn(async (c) => c.filter((x) => x.distance > 4 && x.distance <= 8)),
   modelSamePlaceConfirmer: vi.fn(() => undefined),
-  recycledBeforeMatches: vi.fn((c) => c.filter((x) => x.distance <= 4)),
+  recycledBeforeMatches: vi.fn((c, ok = []) => c.filter((x) => x.distance <= 4 && !ok.some((o) => o.issueKey === x.issueKey))),
+  baselineShowsDefect: vi.fn(() => false),
 }));
 vi.mock('../src/store/kvs.js', () => ({
   indexPhoto: vi.fn(async () => {}),
@@ -491,6 +492,20 @@ describe('runVerify', () => {
     const noAssignee = mkIssue({ comments: [c('Patched the hole', 'tech2', '2026-12-02T10:00Z'), c('Is this done?', 'mgr', '2026-12-02T11:00Z')] });
     noAssignee.fields.assignee = null;
     expect(pickResolutionComment(noAssignee)).toBe('Patched the hole');
+  });
+
+  it('security F5: pickResolutionComment never uses a restricted comment (role/group visibility, JSM internal note)', () => {
+    const c = (t, who, at, extra = {}) => ({ body: adf(t), author: { accountId: who }, created: at, ...extra });
+    const issue = mkIssue({
+      comments: [
+        c('Fixed the leak and resealed the valve', TECH, '2026-12-02T09:00Z'),
+        c('Fixed temporarily, mould behind panel, tenant not told', TECH, '2026-12-02T10:00Z', { visibility: { type: 'role', value: 'Administrators' } }),
+        c('Internal: parts were never ordered', TECH, '2026-12-02T11:00Z', { jsdPublic: false }),
+      ],
+    });
+    expect(pickResolutionComment(issue)).toBe('Fixed the leak and resealed the valve');
+    const onlyRestricted = mkIssue({ comments: [c('secret', TECH, '2026-12-02T10:00Z', { visibility: { type: 'group', value: 'staff' } })] });
+    expect(pickResolutionComment(onlyRestricted)).toBeNull();
   });
 
   it('no before photo at all -> uncertain for review', async () => {

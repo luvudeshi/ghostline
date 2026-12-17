@@ -865,7 +865,7 @@ function ceilingScene(S, c) {
   const lh = 30 * 1.84 + 30 * 0.62;
   const spots = [[1, 0], [-1, 0], [0, 1], [1, 1], [-1, 1], [0, -1], [1, -1], [-1, -1]]
     .map(([a, b]) => [stainCell[0] + a, stainCell[1] + b])
-    .filter((cell) => !same(cell, lightCell) && !same(cell, ventCell))
+    .filter((cell) => !same(cell, lightCell) && !same(cell, ventCell) && !(big2 && same(cell, [stainCell[0] + 1, stainCell[1]])))
     .map((cell) => {
       const [x0, y0] = cellBox(...cell);
       return [x0 + (s - lw) / 2, y0 + s * 0.3];

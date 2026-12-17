@@ -103,7 +103,9 @@ describe('pure helpers', () => {
 
   it('builds the create body: sample labels only (ghostline-exempt is added only around the close)', () => {
     const h = sd.sampleIssueBody({ projectKey: 'GHST', issueTypeId: 10001, caseId: 'history-01', kind: 'history', meta: { summary: 'Crack', location: 'L1', assetTag: 'A-1' } });
-    expect(h.fields.labels).toEqual(['ghostline-sample', 'ghostline-sample-history-01']);
+    // + the contractor who "did" the work (audit: real fix rate per contractor), never ghostline-exempt.
+    expect(h.fields.labels).toEqual(['ghostline-sample', 'ghostline-sample-history-01', 'ghostline-contractor-brightline-facilities']);
+    expect(sd.sampleIssueBody({ projectKey: 'GHST', issueTypeId: 1, caseId: 'x-1', meta: { contractor: 'acme-roofing' } }).fields.labels).toContain('ghostline-contractor-acme-roofing');
     expect(h.fields.issuetype).toEqual({ id: '10001' });
     expect(JSON.stringify(h.fields.description)).toContain('A-1');
     const l = sd.sampleIssueBody({ projectKey: 'GHST', issueTypeId: 1, caseId: 'live-01', kind: 'live', meta: { summary: 'x' } });
@@ -245,7 +247,7 @@ describe('sampleCreateIssue', () => {
     expect(r).toMatchObject({ issueKey: 'GHST-7', created: true, issueType: 'Task' });
     const body = JSON.parse(m.user.mock.calls[1][1].body);
     expect(body.fields.issuetype).toEqual({ id: '6' });
-    expect(body.fields.labels).toEqual(['ghostline-sample', 'ghostline-sample-history-01']);
+    expect(body.fields.labels).toEqual(['ghostline-sample', 'ghostline-sample-history-01', 'ghostline-contractor-brightline-facilities']);
     expect(m.kv.get('sample:GHST:history-01')).toMatchObject({ issueKey: 'GHST-7' });
   });
 

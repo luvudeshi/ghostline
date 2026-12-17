@@ -26,6 +26,7 @@ import {
   rankCandidates,
   confirmRecurrences,
   modelSamePlaceConfirmer,
+  baselineShowsDefect,
 } from '../pipeline/recurrence.js';
 import { indexPhoto, getIndexedPhoto, listPhotoIndex, recordRecurrenceLinks, projectOf } from '../store/kvs.js';
 import { recurrenceMaxDistance } from '../settings.js';
@@ -198,14 +199,16 @@ export async function sweepRecurrences({ projectKey, deadline = Infinity, announ
         const fresh = candidates.filter((c) => !known.has(c.issueKey));
         if (!fresh.length) continue;
 
+        const defectPresent = baselineShowsDefect(state.baseline);
+        const needsModel = (c) => c.distance > THRESHOLDS.DHASH_REUSED || (defectPresent && c.distance <= THRESHOLDS.DHASH_IDENTICAL);
         let confirm;
-        if (hasApiKey() && fresh.some((c) => c.distance > THRESHOLDS.DHASH_REUSED) && state.baseline.before.attachmentId) {
+        if (hasApiKey() && fresh.some(needsModel) && state.baseline.before.attachmentId) {
           const beforeImage = await downloadAttachmentDecodable(state.baseline.before, { decode: (buf) => normalize(buf) })
             .then((s) => s.decoded)
             .catch(() => null);
           confirm = modelSamePlaceConfirmer({ issue, baseline: state.baseline, beforeImage, mode: 'audit' });
         }
-        const confirmed = await confirmRecurrences(fresh, confirm, { deadline: deadline - SWEEP_MODEL_CALL_MS });
+        const confirmed = await confirmRecurrences(fresh, confirm, { deadline: deadline - SWEEP_MODEL_CALL_MS, defectPresent });
         if (confirmed.incomplete) {
           // Out of time for a model check: finish this work item in a follow-up sweep.
           result.truncated = true;

@@ -714,8 +714,9 @@ describe('Ghostline e2e (real handlers, fake Forge + Jira + Claude)', () => {
     });
     await drain();
     const s = state(second.key);
-    console.log('DBG7b', JSON.stringify({ a: state(first.key).verdict?.after?.dhash, b: s.baseline?.before?.dhash, first: world.jira.issue(first.key).fields.status, res: world.jira.issue(first.key).fields.resolutiondate, created, comments: world.jira.commentTexts(second.key) }));
     expect(s.status).toBe('baselined');
+    // A thin crack barely moves the 64-bit hash (same picture on the hash): linked only because the
+    // baseline found the crack in the new BEFORE photo and the model confirmed the place.
     expect(s.recurrenceOf.map((r) => r.issueKey)).toEqual([first.key]);
     expect(world.jira.links).toEqual([expect.objectContaining({ inward: second.key, outward: first.key, type: 'Relates' })]);
     expect(world.jira.commentTexts(second.key).some((t) => t.startsWith('Ghostline: possible recurrence'))).toBe(true);

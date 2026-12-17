@@ -12,6 +12,7 @@ import { getIssue, getState, searchJql, addLabels, removeLabels, adfText } from 
 import { uploadAttachment, toMeta } from '../pipeline/attachments.js';
 import { safe, UserError, userHasPermissions, decodeUpload } from './panel.js';
 import { indexClosedIssueWithin } from '../jobs/recurrenceSweep.js';
+import { contractorLabel, SAMPLE_CONTRACTORS } from '../pipeline/contractor.js';
 
 export const SAMPLE_LABEL = 'ghostline-sample';
 export const SAMPLE_CASE_LABEL_PREFIX = 'ghostline-sample-';
@@ -99,7 +100,10 @@ export function pickIssueType(types = []) {
 export function sampleIssueBody({ projectKey, issueTypeId, caseId, meta }) {
   // No ghostline-exempt here: handleSampleClose adds it just around the Done transition, so an
   // unfinished install never leaves an open ticket that bypasses the proof-of-fix gate.
-  const labels = [SAMPLE_LABEL, sampleCaseLabel(caseId)];
+  // The contractor who "did" the work (the audit's per-contractor fix rate reads it): the case's own
+  // meta.contractor slug, else the fixed sample assignment.
+  const contractor = contractorLabel(meta?.contractor || SAMPLE_CONTRACTORS[caseId]);
+  const labels = [SAMPLE_LABEL, sampleCaseLabel(caseId), ...(contractor ? [contractor] : [])];
   const summary = String(meta?.summary || `Ghostline sample ${caseId}`).replace(/\s+/g, ' ').trim().slice(0, MAX_SUMMARY);
   return {
     fields: {

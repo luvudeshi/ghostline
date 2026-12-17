@@ -12,14 +12,14 @@
 // The gate is read-only and fast: one issue fetch, one property read and one KVS read, in parallel.
 // On any internal error it fails CLOSED with a clear message.
 import { STATUS, GATE_ALLOWED_STATUSES } from '../contracts.js';
-import { getIssue, getState } from '../pipeline/jira.js';
+import { getIssue, getState, requestJiraRaw, route } from '../pipeline/jira.js';
 import { getJob } from '../store/kvs.js';
 import { isStaleVerifying, jobIsInFlight, JOB_STALE_MS } from '../jobs/status.js';
 import { getSettings, applyGatePolicy } from '../settings.js';
 import { readStateSeal, sealMatches } from '../security/stateSeal.js';
 
 export const EXEMPT_LABEL = 'ghostline-exempt';
-const GATE_FIELDS = ['labels', 'attachment'];
+const GATE_FIELDS = ['labels', 'attachment', 'assignee'];
 const MAX_MESSAGE = 300;
 const STALE_VERIFY_MESSAGE =
   "Ghostline: Done is blocked because the last verification didn't finish. Open the Ghostline panel and select Verify fix to try again.";
@@ -120,6 +120,32 @@ export function issueRefOf(payload) {
   return issue.key || (issue.id != null ? String(issue.id) : null);
 }
 
+const selfExemptMessage = (label) =>
+  clip(`Ghostline: Done is blocked because the "${label}" label was added by the person whose fix is being checked. Ask a project admin or reviewer to add it, or capture an after photo in the Ghostline panel.`);
+
+/** Account id of whoever last added `label` to the work item (issue history), or null. */
+export async function exemptLabelAddedBy(issueKey, label) {
+  const page = async (startAt) => {
+    const res = await requestJiraRaw(route`/rest/api/3/issue/${issueKey}/changelog?startAt=${String(startAt)}&maxResults=${'100'}`, {
+      headers: { Accept: 'application/json' },
+    });
+    if (!res?.ok) return null;
+    return res.json();
+  };
+  let body = await page(0);
+  if (!body) return null;
+  const total = Number(body.total);
+  if (Number.isFinite(total) && total > (body.values?.length ?? 0)) body = (await page(Math.max(0, total - 100))) ?? body;
+  const words = (s) => String(s ?? '').split(/\s+/).filter(Boolean);
+  for (const h of [...(body.values ?? [])].reverse()) {
+    const added = (h?.items ?? []).some(
+      (i) => (i?.field === 'labels' || i?.fieldId === 'labels') && words(i.toString).includes(label) && !words(i.fromString).includes(label),
+    );
+    if (added) return h?.author?.accountId ?? null;
+  }
+  return null;
+}
+
 /** Workflow validator handler. Returns {result, errorMessage}. Fails closed. */
 export async function doneGate(payload) {
   const ref = issueRefOf(payload);
@@ -136,15 +162,32 @@ export async function doneGate(payload) {
     if (!issue) {
       return { result: false, errorMessage: "Ghostline: Done is blocked because Ghostline couldn't read this work item. Try again in a moment." };
     }
+    const key = issue.key || ref;
     const labels = issue.fields?.labels || [];
-    const attachmentIds = (issue.fields?.attachment || []).map((a) => String(a.id));
-    let decision = decideGate({ state, labels, attachmentIds, job });
-    if (decision.result && !labels.includes(EXEMPT_LABEL) && GATE_ALLOWED_STATUSES.includes(state?.status)) {
+    const attachments = issue.fields?.attachment || [];
+    const attachmentIds = attachments.map((a) => String(a.id));
+    const exemptLabels = new Set([EXEMPT_LABEL, settings?.enforcement?.exemptLabel].filter(Boolean));
+    const usedExempt = labels.find((l) => exemptLabels.has(l)) ?? null;
+    const plainLabels = labels.filter((l) => !exemptLabels.has(l));
+    // The verdict on its own merits (no escape hatch).
+    let decision = decideGate({ state, labels: plainLabels, attachmentIds, job });
+    if (decision.result && GATE_ALLOWED_STATUSES.includes(state?.status)) {
       // The issue property is user-writable: only trust a passing status the app itself wrote.
-      const seal = await readStateSeal(issue.key || ref);
+      const seal = await readStateSeal(key);
       if (!sealMatches(state, seal)) decision = { result: false, errorMessage: UNSEALED_MESSAGE };
     }
-    return applyGatePolicy(decision, { settings, issueKey: issue.key || ref, labels, state });
+    if (decision.result || !usedExempt) return applyGatePolicy(decision, { settings, issueKey: key, labels: plainLabels, state });
+    // Escape hatch (security review): honoured unless the person whose work is being judged (the
+    // assignee, or the author of the after photo) added the exempt label themselves.
+    const afterId = String(state?.verdict?.after?.attachmentId ?? '');
+    const judged = new Set(
+      [issue.fields?.assignee?.accountId, afterId ? attachments.find((a) => String(a.id) === afterId)?.author?.accountId : null].filter(Boolean),
+    );
+    const addedBy = judged.size ? await exemptLabelAddedBy(key, usedExempt).catch(() => null) : null;
+    if (addedBy && judged.has(addedBy)) {
+      return applyGatePolicy({ result: false, errorMessage: selfExemptMessage(usedExempt) }, { settings, issueKey: key, labels: plainLabels, state });
+    }
+    return { result: true };
   } catch (e) {
     console.error(`[ghostline] done gate error for ${ref}: ${e?.message || e}`);
     return {

@@ -11,7 +11,7 @@ import { readExif } from '../pipeline/exif.js';
 import { analyzeBaseline } from '../pipeline/analyze.js';
 import { resolveModel, hasApiKey } from '../pipeline/claude.js';
 import { modelForMode, recurrenceMaxDistance, withUsageScope } from '../settings.js';
-import { findRecurrenceCandidates, confirmRecurrences, modelSamePlaceConfirmer, recycledBeforeMatches } from '../pipeline/recurrence.js';
+import { findRecurrenceCandidates, confirmRecurrences, modelSamePlaceConfirmer, recycledBeforeMatches, baselineShowsDefect } from '../pipeline/recurrence.js';
 import { indexPhoto, setJob, projectOf } from '../store/kvs.js';
 
 /** Statuses a (re-)baseline may move back to BASELINED; later statuses are kept. */
@@ -107,9 +107,9 @@ export async function detectRecurrences({ issue, issueKey, beforeRef, beforeImag
     reportedAt: issue?.fields?.created, // undefined: looked up
   });
   if (!candidates.length) return [];
-  if (Array.isArray(suspects)) for (const c of recycledBeforeMatches(candidates)) suspects.push({ issueKey: c.issueKey, distance: c.distance });
   const confirm = modelSamePlaceConfirmer({ issue, baseline, beforeImage, mode });
-  const confirmed = await confirmRecurrences(candidates, confirm);
+  const confirmed = await confirmRecurrences(candidates, confirm, { defectPresent: baselineShowsDefect(baseline) });
+  if (Array.isArray(suspects)) for (const c of recycledBeforeMatches(candidates, confirmed)) suspects.push({ issueKey: c.issueKey, distance: c.distance });
   return confirmed.map(({ issueKey: k, distance }) => ({ issueKey: k, distance }));
 }
 

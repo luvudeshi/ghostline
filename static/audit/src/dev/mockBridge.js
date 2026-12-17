@@ -488,7 +488,9 @@ function calibration(projectKey) {
   const agree = list.filter((d) => (d.decision === 'approve' && d.modelVerdict === 'pass') || (d.decision === 'reject' && d.modelVerdict === 'fail')).length;
   const agreementRate = total ? agree / total : null;
   const threshold = total < 3 ? 70 : Math.round(Math.max(55, Math.min(90, 70 + (0.8 - agreementRate) * 50)) * 10) / 10;
-  return { threshold, agreementRate, total, recent: list };
+  // Like the resolver: the admin PASS minimum the threshold starts from, whether decisions move it yet,
+  // and the last admin reset (decisions before it no longer count and are not listed).
+  return { threshold, agreementRate, total, passMinConfidence: 70, calibrated: total >= 3, resetAt: null, recent: list };
 }
 
 /* ------------------------------------------------------------- teamwork graph -------------------------------------------------------------- */

@@ -19,9 +19,10 @@ import { findRecurrenceCandidates } from '../pipeline/recurrence.js';
 import { getSettings, forensicThresholds } from '../settings.js';
 import { sweepRecurrences } from './recurrenceSweep.js';
 import { claimOnce } from '../store/kvs.js';
+import { closedBy } from '../pipeline/contractor.js';
 
 export { AUDIT_BATCH_SIZE };
-export const AUDIT_FIELDS = ['attachment', 'reporter', 'created', 'summary', 'assignee'];
+export const AUDIT_FIELDS = ['attachment', 'reporter', 'created', 'summary', 'assignee', 'labels'];
 export const MAX_AUDIT_DAYS = 3650;
 /** A run still running (with work enqueued) and younger than this is reused instead of starting a parallel one. */
 export const RUN_REUSE_MS = 20 * 60 * 1000;
@@ -403,7 +404,7 @@ export async function auditOne(auditRunId, issueKey) {
       runId: auditRunId,
       issueKey,
       summary: issue?.fields?.summary ?? '',
-      assignee: issue?.fields?.assignee?.displayName ?? 'Unassigned',
+      assignee: closedBy(issue?.fields),
       verdict: reviewed ? liveStatus : verdict.verdict,
       confidence: Number.isFinite(verdict.confidence) ? verdict.confidence : null,
       flags: verdict.flags ?? [],
@@ -421,7 +422,7 @@ export async function auditOne(auditRunId, issueKey) {
       runId: auditRunId,
       issueKey,
       summary: issue?.fields?.summary ?? '',
-      assignee: issue?.fields?.assignee?.displayName ?? 'Unassigned',
+      assignee: closedBy(issue?.fields),
       verdict: SKIPPED,
       confidence: null,
       flags: [],

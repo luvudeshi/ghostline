@@ -54,10 +54,15 @@ const DOUBT = /(\?\s*$)|\b(not|no longer|never|still|isn't|isnt|wasn't|wasnt|has
 /**
  * The technician's claim: the latest comment by the assignee; failing that, the latest comment that
  * claims a fix (fix-ish words, not a question or negation); else the latest human comment.
- * Ghostline's own comments are ignored.
+ * Ghostline's own comments are ignored, and so are restricted comments (role/group visibility, JSM
+ * internal notes).
  */
 export function pickResolutionComment(issue) {
   const comments = (issue?.fields?.comment?.comments || [])
+    // Security review: only comments everyone who can see the work item can read. A role/group
+    // restricted comment or a JSM internal note must never end up in the browse-readable issue
+    // property, the panel, the review queue or Rovo answers.
+    .filter((c) => !c?.visibility?.type && !c?.visibility?.value && c?.jsdPublic !== false)
     .map((c) => ({
       text: adfToText(c.body).trim(),
       author: c.author?.accountId || null,

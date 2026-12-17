@@ -273,7 +273,9 @@ export async function handleGetCalibrations(req) {
       keys.slice(i, i + 5).map(async (projectKey) => {
         try {
           const cal = await effectiveCalibration(projectKey, { settings });
-          const { exemplars, ...rest } = cal;
+          // Unreadable reviewer history is an error row, not a healthy "no decisions yet" project.
+          if (cal.unavailable) return { projectKey, error: cal.error, passMinConfidence: cal.passMinConfidence };
+          const { exemplars, decisions, ...rest } = cal;
           return { projectKey, ...rest };
         } catch (e) {
           return { projectKey, error: e?.message || 'Calibration unavailable' };
@@ -287,7 +289,8 @@ export async function handleGetCalibrations(req) {
 
 export async function handleResetCalibration(req) {
   const result = await resetProjectCalibration(req?.payload?.projectKey, { accountId: req?.context?.accountId ?? null });
-  const calibration = await effectiveCalibration(result.projectKey).catch(() => null);
+  const cal = await effectiveCalibration(result.projectKey).catch(() => null);
+  const calibration = cal ? (({ exemplars, decisions, ...rest }) => rest)(cal) : null;
   return { ok: true, ...result, calibration };
 }
 
