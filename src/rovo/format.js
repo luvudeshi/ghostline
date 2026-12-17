@@ -644,7 +644,7 @@ export function explainVerdict(issueKey, state, { title } = {}) {
   const flagged = forensics.filter((f) => f.result.startsWith('flagged'));
   const unchecked = forensics.filter((f) => f.result === 'not checkable');
   const flagDetail = (f) => (f.result === 'flagged' ? f.detail : `${f.detail} (minor warning: lowers certainty, a reviewer should check it)`);
-  const answerText = (q) => `${QUESTION_LABEL[q.key]}: ${q.answer ?? 'n/a'}${q.confidence != null ? ` (${certainty(q.confidence)})` : ''}`;
+  const answerText = (q) => `${QUESTION_LABEL[q.key]}: ${ANSWER_WORD[q.answer] ?? q.answer ?? 'n/a'}${q.confidence != null ? ` (${certainty(q.confidence)})` : ''}`;
   narrative.push(
     `1. Photo checks first (they need no visual check): ${flagged.length ? `${plural(flagged.length, 'check')} flagged: ${flagged.map(flagDetail).join('; ')}.` : 'no check flagged anything.'}` +
       (unchecked.length ? ` Not checkable: ${unchecked.map((f) => f.check.split(' (')[0].toLowerCase()).join(', ')}.` : ''),

@@ -76,25 +76,25 @@ describe('issue summaries', () => {
     const text = f.issueSummary(failState, { title: 'Leak under sink' });
     const lines = text.split('\n');
     expect(lines).toHaveLength(4);
-    expect(lines[0]).toBe('FAC-12 (Leak under sink): FAIL (not fixed), 95% confidence. Defect: water leak.');
-    expect(lines[1]).toBe('Checks: same place: yes; defect gone: NO; matches resolution comment: NO.');
-    expect(lines[2]).toBe('Evidence: The leak is still visible under the sink.');
+    expect(lines[0]).toBe('FAC-12 (Leak under sink): Not fixed (sure, 95%). Reported problem: water leak.');
+    expect(lines[1]).toBe('Checks: same place: yes; fixed: no; matches the comment: no.');
+    expect(lines[2]).toBe('Reason: The leak is still visible under the sink.');
     expect(lines[3]).toMatch(/^Next: reopen or reassign/);
   });
 
   it('a hard flag is the evidence line and drives the next step', () => {
     const s = { ...failState, flags: [{ code: 'after_reused_from_other_issue', hard: true, detail: 'matches FAC-7' }] };
     const text = f.issueSummary(s);
-    expect(text).toMatch(/Forensics: the AFTER photo matches a photo already attached to another work item \(matches FAC-7\)\./);
-    expect(text).toMatch(/Next: ask for a new AFTER photo taken on site/);
+    expect(text).toMatch(/Photo check: the after photo matches a photo already attached to another work item \(matches FAC-7\)\./);
+    expect(text).toMatch(/Next: ask for a new after photo taken on site/);
   });
 
   it('never calls an unverified item fixed', () => {
     expect(f.issueSummary({ issueKey: 'FAC-3', status: 'none', message: 'Ghostline has not analysed this work item yet.' })).toBe(
-      'FAC-3: NOT VERIFIED (no photo evidence analysed yet).\nGhostline has not analysed this work item yet.\nNext: attach a BEFORE photo (reporter) and an AFTER photo (technician), then run verify-fix.',
+      'FAC-3: Not checked yet (no before photo read).\nGhostline has not analysed this work item yet.\nNext: attach a before photo (reporter) and an after photo (technician), then run verify-fix.',
     );
-    expect(f.issueSummary({ issueKey: 'FAC-3', status: 'verifying', pending: true })).toMatch(/VERIFYING .*\nNext: the check is still running/);
-    expect(f.verdictLine({ issueKey: 'FAC-4', status: 'override_pass', confidence: 60 })).toBe('FAC-4: PASS by reviewer override, 60% confidence.');
+    expect(f.issueSummary({ issueKey: 'FAC-3', status: 'verifying', pending: true })).toMatch(/Verifying fix\.\nNext: the check is still running/);
+    expect(f.verdictLine({ issueKey: 'FAC-4', status: 'override_pass', confidence: 60 })).toBe('FAC-4: Approved by a reviewer (fairly sure, 60%).');
   });
 
   it('summaries stay within 2-5 lines for every status', () => {
@@ -183,7 +183,7 @@ describe('audit views', () => {
       title: 'Tile',
       assignee: 'Ann',
       confidence: 95,
-      reason: 'Forensics: the AFTER photo matches a photo already attached to another work item (FAC-2)',
+      reason: 'Photo check: the after photo matches a photo already attached to another work item (FAC-2)',
       flags: ['after_reused_from_other_issue'],
     });
     expect(f.reusedPhotoClusters(summary, items)).toEqual([{ issueKeys: ['FAC-1', 'FAC-2'], size: 2, assignees: ['Ann', 'Bob'] }]);
@@ -206,7 +206,7 @@ describe('audit views', () => {
     expect(lines.length).toBeLessThanOrEqual(5);
     expect(lines[0]).toMatch(/^FAC, last 180 days: 32% of 25 audited/);
     expect(lines[1]).toBe('Worst real fix rates: Northside Plumbing 33.3% (3/9), Rapid HVAC 62.5% (5/8), Priya 87.5% (7/8).');
-    expect(text).toMatch(/1 reused-photo cluster \(FAC-7\+FAC-19\); 1 recurrence chain \(FAC-9 > FAC-22 > FAC-40\)/);
+    expect(text).toMatch(/Patterns: 1 reused photo \(FAC-7\+FAC-19\); 1 problem that came back \(FAC-9 > FAC-22 > FAC-40\)\./);
     expect(lines.at(-1)).toMatch(/^Next: reopen FAC-31/);
   });
 });
@@ -254,7 +254,7 @@ describe('explain-verdict narrative', () => {
     const e = f.explainVerdict('FAC-12', state(), { title: 'Cracked tile' });
     expect(e).toMatchObject({ issueKey: 'FAC-12', title: 'Cracked tile', status: 'uncertain', verdict: 'uncertain', confidence: 55, gateOpen: false });
     expect(e.forensics.map((c) => c.result)).toEqual(['passed', 'passed', 'not checkable', 'not checkable', 'passed']);
-    expect(e.forensics[0].detail).toBe('hash distance 16 of 64 (identical is 4 or less)');
+    expect(e.forensics[0].detail).toBe('fingerprint difference 16 of 64 (the same photo is 4 or less)');
     expect(e.forensics[4].detail).toBe('72% aligned');
     expect(e.questions.map((q) => [q.key, q.answer, q.confidence])).toEqual([
       ['samePlace', 'yes', 90],
@@ -263,35 +263,48 @@ describe('explain-verdict narrative', () => {
     ]);
     expect(e.questions[2].claims).toEqual([{ claim: 'replaced the tile', assessment: 'supported' }]);
     expect(e.compared).toMatchObject({ defect: { label: 'cracked tile', located: true }, zoomedCrops: true, passThreshold: 70, resolutionComment: 'Replaced the tile' });
-    expect(e.narrative[0]).toMatch(/^1\. Forensics first \(deterministic, no AI\): no check flagged anything\. Not checkable: capture time, location\.$/);
-    expect(e.narrative[1]).toBe('2. Claude located the cracked tile in the BEFORE photo (boxed), found the same spot in the AFTER photo, and compared zoomed crops of that region.');
-    expect(e.narrative[2]).toBe('3. Answers: same place: yes (90%); defect gone: uncertain (50%); claim supported: yes (80%).');
-    expect(e.narrative[3]).toMatch(/^4\. Decision: Not every condition for PASS was met \(defectResolved = uncertain\)/);
+    expect(e.narrative[0]).toMatch(/^1\. Photo checks first \(they need no visual check\): no check flagged anything\. Not checkable: capture time, location\.$/);
+    expect(e.narrative[1]).toBe('2. Claude located the cracked tile in the before photo (boxed), found the same spot in the after photo, and compared close-ups of that area.');
+    expect(e.narrative[2]).toBe('3. Answers: same place: yes (sure, 90%); fixed: unclear (unsure, 50%); matches the comment: yes (fairly sure, 80%).');
+    expect(e.narrative[3]).toMatch(/^4\. Decision: Not every condition for Verified was met \(fixed: unclear\), so it went to a reviewer instead of guessing\. Final: Needs review \(unsure, 55%\)\.$/);
     expect(e.reviewerChecklist).toEqual(
-      expect.arrayContaining([expect.stringMatching(/evidence image/), expect.stringMatching(/original camera photo/), 'Zoom into the boxed region: is the cracked tile still visible?']),
+      expect.arrayContaining([expect.stringMatching(/evidence image/), expect.stringMatching(/original camera photo/), 'Zoom into the boxed area: is the cracked tile still visible?']),
     );
   });
 
-  it('hard flags: says the AI was skipped and names rule 1', () => {
+  it('hard flags: says the visual check was skipped and names rule 1', () => {
     const e = f.explainVerdict(
       'FAC-12',
       state({ verdict: 'fail', confidence: 95, flags: [{ code: 'after_identical_to_before', hard: true, detail: 'distance 0' }] }),
     );
     expect(e.status).toBe('uncertain'); // status comes from the state, not the verdict
     expect(e.forensics[0].result).toBe('flagged');
-    expect(e.narrative[1]).toMatch(/AI comparison was skipped/);
-    expect(e.decisionRule).toMatch(/hard forensic flag forces FAIL/);
+    expect(e.narrative[1]).toBe('2. Because a photo check failed, the visual check was skipped: these photos cannot prove this fix.');
+    expect(e.decisionRule).toBe('A photo check failed, so the result is Not fixed without running the visual check (rule 1).');
     expect(e.questions.every((q) => q.asked === false)).toBe(true);
+  });
+
+  it('visual check unavailable: the decision rule fires for the new reason text and for legacy verdicts', async () => {
+    const { VISUAL_CHECK_UNAVAILABLE } = await import('../src/pipeline/verdict.js');
+    const rule = 'The visual check was unavailable, so only the photo checks ran and the result defaults to Needs review.';
+    for (const reason of [VISUAL_CHECK_UNAVAILABLE, 'AI analysis unavailable', 'AI analysis unavailable: down']) {
+      const st = state({ verdict: 'uncertain', confidence: 0, reasons: [reason, "The after photo has no capture time or location, so Ghostline can't date it"] });
+      expect(f.visualCheckUnavailable(st.verdict)).toBe(true);
+      const e = f.explainVerdict('FAC-12', st);
+      expect(e.decisionRule).toBe(rule);
+      expect(e.narrative.at(-1)).toBe(`4. Decision: ${rule} Final: Needs review (unsure, 0%).`);
+    }
+    expect(f.visualCheckUnavailable({ reasons: ['The leak is still visible'] })).toBe(false);
   });
 
   it('reviewer overrides and missing verdicts are explained plainly', () => {
     const over = { ...state(), status: 'override_pass', review: { decision: 'approve', note: 'Checked on site' } };
     const e = f.explainVerdict('FAC-12', over);
-    expect(e.decisionRule).toMatch(/reviewer approved the fix.*the model had said UNCERTAIN/);
+    expect(e.decisionRule).toBe("A reviewer approved the fix; a reviewer's decision outranks the visual check (it had said Needs review).");
     expect(e.narrative.at(-1)).toBe('Reviewer note: "Checked on site".');
     expect(e.gateOpen).toBe(true);
     expect(f.explainVerdict('FAC-1', { status: 'baselined', baseline: { defectLabel: 'leak' } }).narrative).toEqual([
-      'The BEFORE photo was analysed (defect: leak), but no AFTER photo has been verified yet.',
+      'The before photo was read (reported problem: leak), but no after photo has been verified yet.',
     ]);
     expect(f.explainVerdict('FAC-1', null)).toMatchObject({ status: 'none', verdict: null, forensics: [], questions: [] });
   });
@@ -337,22 +350,22 @@ describe('rovo review fixes: soft reuse flag, missing comment, different place, 
     const e = f.explainVerdict('FAC-12', base({ flags: [similar] }));
     expect(e.forensics[1]).toMatchObject({ result: 'flagged (soft)' });
     expect(e.forensics[1].detail).toMatch(/closely resembles a photo on FAC-7/);
-    expect(e.narrative[0]).toMatch(/1 check flagged: The after photo closely resembles a photo on FAC-7.*soft flag/);
+    expect(e.narrative[0]).toMatch(/1 check flagged: The after photo closely resembles a photo on FAC-7.*\(minor warning: lowers certainty, a reviewer should check it\)/);
     expect(e.narrative[0]).not.toMatch(/no check flagged anything/);
     expect(e.reviewerChecklist.some((l) => /^Open FAC-7 and compare its photo/.test(l))).toBe(true);
     expect(f.FLAG_TEXT.after_similar_to_other_issue).toMatch(/closely resembles/);
     const c = { issueKey: 'FAC-12', status: 'uncertain', verdict: 'uncertain', confidence: 60, flags: [similar], claimApplicable: false };
     const text = f.issueSummary(c);
-    expect(text).toMatch(/Forensics: The after photo closely resembles a photo on FAC-7/);
-    expect(text).toMatch(/Next: a reviewer should open the work item named in the photo-similarity flag/);
+    expect(text).toMatch(/Photo check: The after photo closely resembles a photo on FAC-7/);
+    expect(text).toMatch(/Next: a reviewer should open the work item named in the reused-photo check/);
   });
 
   it('no resolution comment: the claim is not applicable, so the low-confidence reason is given', () => {
     const st = base();
-    expect(f.decisionRule(st)).toBe('Not every condition for PASS was met (confidence below the 70% pass threshold), so it went to a human reviewer instead of guessing.');
+    expect(f.decisionRule(st)).toBe('Not every condition for Verified was met (certainty below the 70% pass threshold), so it went to a reviewer instead of guessing.');
     const c = { issueKey: 'FAC-12', status: 'uncertain', verdict: 'uncertain', confidence: 60, samePlace: 'yes', defectResolved: 'yes', claimSupported: 'uncertain', flags: [], claimApplicable: false };
     const text = f.issueSummary(c);
-    expect(text).toMatch(/Checks: same place: yes; defect gone: yes\./);
+    expect(text).toMatch(/Checks: same place: yes; fixed: yes\./);
     expect(text).not.toMatch(/resolution comment/);
     expect(f.nextStep(c)).toMatch(/reviewer should approve or reject/);
     expect(f.issueSummary({ ...c, status: 'pass', verdict: 'pass' })).not.toMatch(/matches resolution comment/);
@@ -377,9 +390,9 @@ describe('rovo review fixes: soft reuse flag, missing comment, different place, 
     });
     st.status = 'fail';
     const e = f.explainVerdict('FAC-12', st);
-    expect(e.narrative[1]).toMatch(/^2\. Claude compared the full photos and judged that the AFTER photo shows a different place/);
+    expect(e.narrative[1]).toMatch(/^2\. Claude compared the full photos and found that the after photo shows a different place, so the close-ups of the reported area and the resolution comment were not assessed\.$/);
     expect(e.narrative[1]).not.toMatch(/found the same spot/);
-    expect(e.narrative[2]).toBe('3. Answers: same place: no (90%); defect gone: not assessed; claim supported: not assessed.');
+    expect(e.narrative[2]).toBe('3. Answers: same place: no (sure, 90%); fixed: not assessed; matches the comment: not assessed.');
     expect(e.questions.slice(1).map((q) => [q.answer, q.confidence, q.asked])).toEqual([
       ['not assessed', null, false],
       ['not assessed', null, false],
@@ -387,22 +400,22 @@ describe('rovo review fixes: soft reuse flag, missing comment, different place, 
     expect(e.questions[0].asked).toBe(true);
     expect(e.reviewerChecklist.some((l) => /Zoom into the boxed region/.test(l))).toBe(false);
     const c = { issueKey: 'FAC-12', status: 'fail', verdict: 'fail', confidence: 90, samePlace: 'no', defectResolved: 'uncertain', claimSupported: 'uncertain', flags: [], defectAssessed: false, claimApplicable: false };
-    expect(f.issueSummary(c).split('\n')[1]).toBe('Checks: same place: NO.');
+    expect(f.issueSummary(c).split('\n')[1]).toBe('Checks: same place: no.');
   });
 
   it('flag text uses the pipeline sentence alone (no nested parentheses or doubled period)', () => {
     const reused = { code: 'after_reused_from_other_issue', hard: true, detail: 'The after photo matches a photo already attached to FAC-7 (attachment 9, hash distance 1/64).' };
     expect(f.flagText(reused)).toBe('The after photo matches a photo already attached to FAC-7 (attachment 9, hash distance 1/64)');
     const text = f.issueSummary({ issueKey: 'FAC-12', status: 'fail', verdict: 'fail', confidence: 95, flags: [reused] });
-    expect(text).toMatch(/Forensics: The after photo matches a photo already attached to FAC-7 \(attachment 9, hash distance 1\/64\)\.\n/);
+    expect(text).toMatch(/Photo check: The after photo matches a photo already attached to FAC-7 \(attachment 9, hash distance 1\/64\)\.\n/);
     expect(text).not.toMatch(/\)\.\)/);
-    expect(f.flagText({ code: 'after_reused_from_other_issue', detail: 'FAC-7' })).toBe('the AFTER photo matches a photo already attached to another work item (FAC-7)');
+    expect(f.flagText({ code: 'after_reused_from_other_issue', detail: 'FAC-7' })).toBe('the after photo matches a photo already attached to another work item (FAC-7)');
     expect(f.flagText('some_new_flag')).toBe('some new flag');
   });
 
   it('titles with $ patterns are inserted literally', () => {
     const text = f.issueSummary({ issueKey: 'FAC-1', status: 'none', message: 'x' }, { title: "Leak $& in roof $$ $' $`" });
-    expect(text.split('\n')[0]).toBe("FAC-1 (Leak $& in roof $$ $' $`): NOT VERIFIED (no photo evidence analysed yet).");
+    expect(text.split('\n')[0]).toBe("FAC-1 (Leak $& in roof $$ $' $`): Not checked yet (no before photo read).");
   });
 
   it('a panel capture for a different AFTER photo does not count as alignment evidence', () => {
