@@ -543,6 +543,15 @@ export function ThresholdsSection({ draft, setDraft, data, projects, savedPassMi
     load();
   }, [projects, candidateKeys.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // The rows' bars are computed by the server against the minimum saved at the time: after a save that
+  // changed it, read them again (otherwise they compare old bars with the new minimum).
+  const lastSavedMin = useRef(savedPassMin);
+  useEffect(() => {
+    if (lastSavedMin.current === savedPassMin) return;
+    lastSavedMin.current = savedPassMin;
+    if (cals !== null && candidateKeys.length) load();
+  }, [savedPassMin]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const reset = async (key) => {
     setBusyKey(key);
     setConfirmKey(null);

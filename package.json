@@ -14,6 +14,7 @@
     "lint:manifest": "node scripts/check-manifest.mjs",
     "validate:manifest": "node scripts/validate-manifest-offline.mjs",
     "build:ui": "npm --prefix static/panel ci && npm --prefix static/panel run build && npm --prefix static/audit ci && npm --prefix static/audit run build && npm --prefix static/gadget ci && npm --prefix static/gadget run build && npm --prefix static/admin ci && npm --prefix static/admin run build",
+    "check:ui-fresh": "node tools/check-ui-fresh.mjs",
     "smoke:ui": "([ -d tools/ui-smoke/node_modules ] || npm --prefix tools/ui-smoke ci --no-audit --no-fund) && node tools/ui-smoke/smoke.mjs"
   },
   "dependencies": {
