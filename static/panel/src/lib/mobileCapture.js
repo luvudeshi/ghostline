@@ -131,5 +131,5 @@ export function chooseUploadSize({ width, height }, connection = null) {
 export function isNetworkError(err, online = true) {
   if (!online) return true;
   const m = String(err?.message || err || '');
-  return /network|failed to fetch|load failed|timed? ?out|timeout|offline|connection/i.test(m);
+  return /network|failed to fetch|load failed|timed? ?out|timeout|took too long|offline|connection/i.test(m);
 }
