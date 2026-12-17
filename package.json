@@ -5,7 +5,9 @@
   "type": "module",
   "description": "Ghostline — proof-of-fix photo verification for Jira (Forge app, Codegeist 2026)",
   "license": "UNLICENSED",
-  "engines": { "node": ">=22" },
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "test": "vitest run",
     "test:watch": "vitest",
@@ -23,6 +25,8 @@
     "jimp": "^2.3.1"
   },
   "devDependencies": {
+    "@forge/lint": "^6.5.0",
+    "@forge/manifest": "^13.11.0",
     "js-yaml": "^4.1.0",
     "vitest": "^5.1.2"
   }

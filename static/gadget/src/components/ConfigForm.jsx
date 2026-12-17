@@ -1,0 +1,94 @@
+import React, { useEffect, useState } from 'react';
+import { view } from '@forge/bridge';
+import { api, WINDOW_OPTIONS, DEFAULT_DAYS } from '../api.js';
+import { GhostMark } from './GhostMark.jsx';
+
+/** Edit entry point: project + window, persisted with view.submit() as the gadget configuration. */
+export function ConfigForm({ initial }) {
+  const [projects, setProjects] = useState(null);
+  const [loadError, setLoadError] = useState(null);
+  const [projectKey, setProjectKey] = useState(initial?.projectKey || '');
+  const [days, setDays] = useState(WINDOW_OPTIONS.includes(Number(initial?.days)) ? Number(initial.days) : DEFAULT_DAYS);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState(null);
+
+  useEffect(() => {
+    api
+      .listProjects()
+      .then((list) => {
+        const valid = (list ?? []).filter((p) => p?.key);
+        setProjects(valid);
+        setProjectKey((cur) => cur || valid.find((p) => p.key === 'FAC')?.key || valid[0]?.key || '');
+      })
+      .catch((e) => setLoadError(e?.message || 'Could not list projects.'));
+  }, []);
+
+  const submit = async (e) => {
+    e.preventDefault();
+    if (!projectKey) return;
+    setSaving(true);
+    setSaveError(null);
+    try {
+      await view.submit({ projectKey, days });
+    } catch (err) {
+      setSaveError(err?.message || 'Could not save the configuration.');
+      setSaving(false);
+    }
+  };
+
+  return (
+    <form className="config" onSubmit={submit}>
+      <div className="config__head">
+        <GhostMark />
+        <div>
+          <h2>Real fix rate</h2>
+          <p className="muted small">Compare Jira's "Done" with Ghostline-verified fixes.</p>
+        </div>
+      </div>
+
+      <label className="field">
+        <span className="field__label">Project</span>
+        {loadError ? (
+          <span className="state--error small">{loadError}</span>
+        ) : (
+          <select
+            value={projectKey}
+            onChange={(e) => setProjectKey(e.target.value)}
+            disabled={!projects}
+            required
+          >
+            {!projects && <option value="">Loading projects…</option>}
+            {projects?.length === 0 && <option value="">No projects you can browse</option>}
+            {projects?.map((p) => (
+              <option key={p.key} value={p.key}>
+                {p.name} ({p.key})
+              </option>
+            ))}
+          </select>
+        )}
+      </label>
+
+      <fieldset className="field">
+        <legend className="field__label">Window</legend>
+        <div className="seg" role="radiogroup" aria-label="Window">
+          {WINDOW_OPTIONS.map((d) => (
+            <label key={d} className={`seg__opt ${days === d ? 'is-on' : ''}`}>
+              <input type="radio" name="days" value={d} checked={days === d} onChange={() => setDays(d)} />
+              {d} days
+            </label>
+          ))}
+        </div>
+      </fieldset>
+
+      {saveError && <p className="state--error small" role="alert">{saveError}</p>}
+      <div className="config__actions">
+        <button type="button" className="btn" onClick={() => view.close().catch(() => {})} disabled={saving}>
+          Cancel
+        </button>
+        <button type="submit" className="btn btn--primary" disabled={!projectKey || saving}>
+          {saving ? 'Saving…' : 'Save'}
+        </button>
+      </div>
+    </form>
+  );
+}
