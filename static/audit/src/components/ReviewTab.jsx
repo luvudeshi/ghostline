@@ -60,6 +60,12 @@ export function ReviewTab({ projectKey, projects, ready = true, toast, onCountCh
           defectResolved: r.defectResolved ?? null,
           claimSupported: r.claimSupported ?? null,
           resolutionComment: r.resolutionComment ?? null,
+          // Region boxes in the analysed image space, drawn as marks on the compare.
+          defectBox: r.defectBox ?? null,
+          beforeSize: r.beforeSize ?? null,
+          afterRegionBox: r.afterRegionBox ?? null,
+          remainingDefectBox: r.remainingDefectBox ?? null,
+          afterSize: r.afterSize ?? null,
         })),
       );
       setError(null);
@@ -250,6 +256,19 @@ function whyLine(item) {
   return item.reasons[0] || item.summary || 'Unsure if fixed.';
 }
 
+/**
+ * Marks for the review compare: the reported problem in blueline brackets on the before photo, and the area in
+ * question as an ochre revision cloud on the after photo (the remaining defect if one was found, else the matched area).
+ */
+function reviewRegions(item) {
+  const label = item.defectLabel ? item.defectLabel.charAt(0).toUpperCase() + item.defectLabel.slice(1) : null;
+  const shortTag = (t) => (t && t.split(' ').length <= 4 ? t : null);
+  const before = item.defectBox ? [{ box: item.defectBox, size: item.beforeSize, kind: 'brackets', tone: 'ghost', tag: shortTag(label) }] : [];
+  const afterBox = item.remainingDefectBox || item.afterRegionBox;
+  const after = afterBox ? [{ box: afterBox, size: item.afterSize, kind: 'cloud', tone: 'uncertain', tag: item.remainingDefectBox ? 'Still there?' : 'Fixed?' }] : [];
+  return before.length || after.length ? { before, after } : null;
+}
+
 function ReviewDetail({ item, busy, onDecide, note, onNoteChange, stageRef, actionsRef, projectLabel }) {
   const [confirmReject, setConfirmReject] = useState(false);
   const approve = () => !busy && onDecide(item, 'approve', note.trim());
@@ -282,7 +301,7 @@ function ReviewDetail({ item, busy, onDecide, note, onNoteChange, stageRef, acti
         </h2>
       </header>
 
-      <ImagePair beforeId={item.beforeId} afterId={item.afterId} verdict="uncertain" stageRef={stageRef} />
+      <ImagePair beforeId={item.beforeId} afterId={item.afterId} verdict="uncertain" stageRef={stageRef} regions={reviewRegions(item)} />
 
       <dl className="punch">
         <div className="punch__row">

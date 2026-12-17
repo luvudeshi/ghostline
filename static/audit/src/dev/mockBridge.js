@@ -442,7 +442,17 @@ const handlers = {
   async listReviewQueue({ projectKey } = {}) {
     return [...reviewQueue.values()]
       .filter((i) => !projectKey || i.issueKey.startsWith(`${projectKey}-`))
-      .map((i) => ({ ...toWire(i, new Set()), projectKey: i.issueKey.split('-')[0], defectLabel: i.defectLabel }));
+      .map((i) => ({
+        ...toWire(i, new Set()),
+        projectKey: i.issueKey.split('-')[0],
+        defectLabel: i.defectLabel,
+        // Region boxes in the analysed image space (generated photos are 960x720), so the review compare can draw marks.
+        defectBox: { x1: 300, y1: 190, x2: 660, y2: 520 },
+        beforeSize: { width: 960, height: 720 },
+        afterRegionBox: { x1: 300 + (i.n % 3) * 20, y1: 200, x2: 640 + (i.n % 3) * 20, y2: 510 },
+        remainingDefectBox: i.n % 2 ? { x1: 380, y1: 260, x2: 560, y2: 440 } : null,
+        afterSize: { width: 960, height: 720 },
+      }));
   },
   async submitReview({ issueKey, decision, note }) {
     await delay(500);
