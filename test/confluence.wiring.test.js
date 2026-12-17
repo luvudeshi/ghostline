@@ -58,6 +58,7 @@ describe('manifest.yml against the Forge schema', () => {
     const { modules, app } = result.manifestObject.typedContent;
     const action = modules.action.find((a) => a.key === 'publish-audit-report');
     expect(action.description.length).toBeLessThanOrEqual(255);
-    expect(app.compatibility).toEqual({ jira: { required: true }, confluence: { required: false } });
+    // Multi-product (Confluence optional) is intentionally disabled — see manifest.yml comment / issue #23.
+    expect(app.compatibility).toBeUndefined();
   }, 30000);
 });

@@ -462,7 +462,7 @@ describe('confluence/publish', () => {
 });
 
 describe('manifest wiring for publish-audit-report', () => {
-  it('declares the action and exposes it to the agent, skill and MCP server, with Confluence scopes', async () => {
+  it('declares the action and exposes it to the agent, skill and MCP server, without Confluence scopes (multi-product disabled on purpose)', async () => {
     const { readFileSync } = await import('node:fs');
     const yaml = (await import('js-yaml')).default;
     const mf = yaml.load(readFileSync(new URL('../manifest.yml', import.meta.url), 'utf8'));
@@ -473,7 +473,7 @@ describe('manifest wiring for publish-audit-report', () => {
     expect(mf.modules['rovo:agent'][0].actions).toContain('publish-audit-report');
     expect(mf.modules['rovo:mcp'][0].tools).toContain('publish-audit-report');
     expect(mf.modules['rovo:skill'][0].dependencies.tools).toContain('publish-audit-report');
-    expect(mf.permissions.scopes).toEqual(expect.arrayContaining(['read:space:confluence', 'read:page:confluence', 'write:page:confluence']));
+    for (const s of ['read:space:confluence', 'read:page:confluence', 'write:page:confluence']) expect(mf.permissions.scopes).not.toContain(s);
     const actionsSrc = readFileSync(new URL('../src/rovo/actions.js', import.meta.url), 'utf8');
     expect(actionsSrc).toMatch(/'publish-audit-report': publishAuditReport/);
   });
