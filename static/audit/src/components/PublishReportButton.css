@@ -65,3 +65,14 @@
   color: var(--c-link);
   font-weight: 600;
 }
+.publish__key {
+  width: 100%;
+}
+.publish__note {
+  padding: 8px 10px;
+  border-radius: 6px;
+  line-height: 1.4;
+  background: var(--c-warning-bg, var(--c-overlay));
+  color: var(--c-warning-text, inherit);
+  border: 1px solid var(--c-border, transparent);
+}

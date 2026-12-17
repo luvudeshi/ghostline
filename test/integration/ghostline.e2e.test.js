@@ -538,6 +538,15 @@ describe('Ghostline e2e (real handlers, fake Forge + Jira + Claude)', () => {
     expect(report.summary.byAssignee.reduce((n, a) => n + a.total, 0)).toBe(12);
     expect(report.run.counts).toEqual({ pass: 8, fail: 4, uncertain: 0, skipped: 0 });
 
+    // The dashboard gadget combines Jira's own numbers with the audit verdicts.
+    const rate = await invoke(app.gadgetResolver, 'getFixRate', { projectKey: 'AUD', days: 90 }, { accountId: REVIEWER, moduleKey: 'ghostline-fix-rate-gadget' });
+    expect(rate.error).toBeUndefined();
+    expect(rate.reported).toMatchObject({ done: 13, active: 14 });
+    expect(rate.breakdown).toMatchObject({ verified: 8, broken: 4, unverified: 1 });
+    expect(rate.verified).toMatchObject({ judged: 12, fromAudit: 12, fromLive: 0 });
+    expect(rate.verified.passShare).toBeCloseTo(8 / 12, 4);
+    expect(rate.auditRun.id).toBe(report.run.id);
+
     // Audit mode is silent on historical tickets.
     expect(keys.map((k) => world.jira.comments(k).length)).toEqual(commentsBefore);
     for (const k of keys) expect(labels(k).filter((l) => l.startsWith('ghostline-'))).toEqual([]);
@@ -692,6 +701,31 @@ describe('Ghostline e2e (real handlers, fake Forge + Jira + Claude)', () => {
     expect(g.errorMessage).toMatch(/awaiting human review/);
     // The review queue still works without a key.
     expect((await audit('listReviewQueue', { projectKey: 'NOKEY' })).map((q) => q.issueKey)).toEqual([issue.key]);
+  }, 60000);
+
+  it('9b. backup path: photo attached in Jira, exempt transition to Done -> onIssueUpdated verifies it', async () => {
+    const seed = SAFE_SEEDS[29];
+    const p = await photosFor(seed);
+    const issue = await baselinedIssue('BKP', seed);
+    world.jira.addCommentAs(issue.key, TECH, 'Swapped the panel for a new one.');
+    // Attached from the Jira UI an hour later by the technician (no panel, no ghostline-after- name).
+    world.jira.addAttachment(issue.key, { filename: 'IMG_20261217_1030.jpg', bytes: p.afterFixed, author: TECH });
+    const created = await drain();
+    // A non-baseline photo arriving later must not restart the baseline.
+    expect(created.filter((l) => l.queue)).toEqual([]);
+    expect(state(issue.key).baseline.before.attachmentId).toBe(issue.fields.attachment[0].id);
+
+    world.jira.setLabelsAs(REVIEWER, issue.key, ['ghostline-exempt']);
+    const t = await world.jira.transitionAs(TECH, issue.key, 'done');
+    expect(t.status).toBe(204);
+    const log = await drain();
+    const upd = log.filter((l) => l.trigger === 'avi:jira:updated:issue').map((l) => l.result.reason);
+    expect(upd).toContain('verify-queued');
+    expect(log.filter((l) => l.queue === 'ghostline-verify')).toHaveLength(1);
+    const s = state(issue.key);
+    expect(s.status).toBe('pass');
+    expect(s.verdict.after.filename).toBe('IMG_20261217_1030.jpg');
+    expect(labels(issue.key)).toEqual(expect.arrayContaining(['ghostline-exempt', 'ghostline-verified']));
   }, 60000);
 
   it('9. doneGate on an issue with no photos -> blocked with guidance; ghostline-exempt label -> allowed', async () => {

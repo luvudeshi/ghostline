@@ -1,135 +1,283 @@
-/** Small inline SVG icon set (no icon font / external assets; Forge CSP friendly). */
+/**
+ * Ghostline icon set (design system section 6): drafted, not friendly. 16px grid, 1.5px stroke,
+ * currentColor, square caps, miter joins. Outlines only, except the verdict glyph shapes.
+ * Inline SVG only: no icon font, no external assets (Forge CSP).
+ */
 
-const base = { width: 16, height: 16, viewBox: '0 0 24 24', fill: 'none', 'aria-hidden': true, focusable: 'false' };
-const stroke = { stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round' };
+const base = { width: 16, height: 16, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': true, focusable: 'false' };
+const ink = { stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'square', strokeLinejoin: 'miter' };
 
-export function GhostIcon({ size = 20, className }) {
+function sized(props, fallback = 16) {
+  const { size, width, height, ...rest } = props || {};
+  return { width: width ?? size ?? fallback, height: height ?? size ?? fallback, ...rest };
+}
+
+/** Two offset frames: the back one is the blueline ghost. */
+export function GhostIcon(props) {
   return (
-    <svg {...base} width={size} height={size} className={className}>
-      <path
-        d="M12 2.5c-4.4 0-7.5 3.3-7.5 7.6v10.4c0 .6.7.9 1.1.5l1.6-1.4c.3-.3.8-.3 1.1 0l1.5 1.4c.3.3.8.3 1.1 0l1.5-1.4c.3-.3.8-.3 1.1 0l1.5 1.4c.3.3.8.3 1.1 0l1.5-1.4c.3-.3.8-.3 1.1 0l.2.2V10.1C19.5 5.8 16.4 2.5 12 2.5Z"
-        fill="currentColor"
-        opacity="0.18"
-      />
-      <path
-        d="M12 2.5c-4.4 0-7.5 3.3-7.5 7.6v10.4c0 .6.7.9 1.1.5l1.6-1.4c.3-.3.8-.3 1.1 0l1.5 1.4c.3.3.8.3 1.1 0l1.5-1.4c.3-.3.8-.3 1.1 0l1.5 1.4c.3.3.8.3 1.1 0l1.5-1.4c.3-.3.8-.3 1.1 0l.6.5c.4.4 1.1.1 1.1-.5V10.1C19.5 5.8 16.4 2.5 12 2.5Z"
-        {...stroke}
-        strokeWidth={1.6}
-      />
-      <circle cx="9.3" cy="10" r="1.3" fill="currentColor" />
-      <circle cx="14.7" cy="10" r="1.3" fill="currentColor" />
+    <svg {...base} {...sized(props)}>
+      <rect x="1.75" y="1.75" width="9" height="7.5" stroke="var(--gl-blueline, currentColor)" strokeWidth="1.5" strokeDasharray="2 1.5" />
+      <rect x="5.25" y="6.75" width="9" height="7.5" {...ink} />
     </svg>
   );
 }
 
 export function CameraIcon(props) {
   return (
-    <svg {...base} {...props}>
-      <path d="M4 8h3l1.5-2h7L17 8h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1Z" {...stroke} />
-      <circle cx="12" cy="13" r="3.5" {...stroke} />
+    <svg {...base} {...sized(props)}>
+      <path d="M1.75 4.75h3l1.25-2h4l1.25 2h3v8.5H1.75z" {...ink} />
+      <circle cx="8" cy="8.75" r="2.5" {...ink} />
+    </svg>
+  );
+}
+
+/** Shutter: a circle in a ring. */
+export function ShutterIcon(props) {
+  return (
+    <svg {...base} {...sized(props)}>
+      <circle cx="8" cy="8" r="6.25" {...ink} />
+      <circle cx="8" cy="8" r="3.5" fill="currentColor" />
     </svg>
   );
 }
 
 export function CheckIcon(props) {
   return (
-    <svg {...base} {...props}>
-      <path d="m5 12.5 4.5 4.5L19 7.5" {...stroke} strokeWidth={2.4} />
+    <svg {...base} {...sized(props)}>
+      <path d="M3 8.5l3 3 7-7" {...ink} strokeWidth="1.75" />
     </svg>
   );
 }
 
 export function CrossIcon(props) {
   return (
-    <svg {...base} {...props}>
-      <path d="M6.5 6.5l11 11M17.5 6.5l-11 11" {...stroke} strokeWidth={2.4} />
+    <svg {...base} {...sized(props)}>
+      <path d="M3.5 3.5l9 9M12.5 3.5l-9 9" {...ink} />
     </svg>
   );
 }
 
 export function QuestionIcon(props) {
   return (
-    <svg {...base} {...props}>
-      <path d="M9.2 9a2.9 2.9 0 0 1 5.6 1c0 2-2.8 2.5-2.8 4.3" {...stroke} strokeWidth={2.2} />
-      <circle cx="12" cy="18" r="1.2" fill="currentColor" />
+    <svg {...base} {...sized(props)}>
+      <path d="M5.75 5.75a2.25 2.25 0 1 1 3.4 1.9c-.7.45-1.15.9-1.15 1.85" {...ink} />
+      <rect x="7.25" y="11" width="1.5" height="1.5" fill="currentColor" />
     </svg>
   );
 }
 
 export function WarningIcon(props) {
   return (
-    <svg {...base} {...props}>
-      <path d="M12 3.5 2.8 19.5h18.4L12 3.5Z" {...stroke} />
-      <path d="M12 10v4" {...stroke} />
-      <circle cx="12" cy="17" r="1" fill="currentColor" />
+    <svg {...base} {...sized(props)}>
+      <path d="M8 1.75l6.5 12.5h-13z" {...ink} />
+      <path d="M8 6.5v3.5" {...ink} />
+      <rect x="7.25" y="11.25" width="1.5" height="1.5" fill="currentColor" />
     </svg>
   );
 }
 
 export function InfoIcon(props) {
   return (
-    <svg {...base} {...props}>
-      <circle cx="12" cy="12" r="9" {...stroke} />
-      <path d="M12 11v5" {...stroke} />
-      <circle cx="12" cy="8" r="1" fill="currentColor" />
+    <svg {...base} {...sized(props)}>
+      <circle cx="8" cy="8" r="6.25" {...ink} />
+      <path d="M8 7v4.5" {...ink} />
+      <rect x="7.25" y="4.25" width="1.5" height="1.5" fill="currentColor" />
     </svg>
   );
 }
 
 export function RefreshIcon(props) {
   return (
-    <svg {...base} {...props}>
-      <path d="M20 11a8 8 0 0 0-14.3-4.9L4 8" {...stroke} />
-      <path d="M4 4v4h4" {...stroke} />
-      <path d="M4 13a8 8 0 0 0 14.3 4.9L20 16" {...stroke} />
-      <path d="M20 20v-4h-4" {...stroke} />
+    <svg {...base} {...sized(props)}>
+      <path d="M13.25 7A5.25 5.25 0 0 0 3.6 4.9" {...ink} />
+      <path d="M3 2v3.25h3.25" {...ink} />
+      <path d="M2.75 9a5.25 5.25 0 0 0 9.65 2.1" {...ink} />
+      <path d="M13 14v-3.25H9.75" {...ink} />
     </svg>
   );
 }
 
 export function UploadIcon(props) {
   return (
-    <svg {...base} {...props}>
-      <path d="M12 16V4M7 9l5-5 5 5" {...stroke} />
-      <path d="M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4" {...stroke} />
+    <svg {...base} {...sized(props)}>
+      <path d="M8 10.5V2.5M4.75 5.5L8 2.25l3.25 3.25" {...ink} />
+      <path d="M2.25 10.25v3.5h11.5v-3.5" {...ink} />
     </svg>
   );
 }
 
 export function SwitchCameraIcon(props) {
   return (
-    <svg {...base} {...props}>
-      <path d="M4 8h3l1.5-2h7L17 8h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1Z" {...stroke} />
-      <path d="M9 13a3 3 0 0 1 5.2-2M15 13a3 3 0 0 1-5.2 2" {...stroke} />
-      <path d="M14.5 9.5v1.7h-1.7M9.5 16.5v-1.7h1.7" {...stroke} />
+    <svg {...base} {...sized(props)}>
+      <path d="M1.75 4.75h3l1.25-2h4l1.25 2h3v8.5H1.75z" {...ink} />
+      <path d="M5.5 9a2.5 2.5 0 0 1 4.3-1.75M10.5 9a2.5 2.5 0 0 1-4.3 1.75" {...ink} />
     </svg>
   );
 }
 
+/** Photo: a mountain frame. */
 export function ImageIcon(props) {
   return (
-    <svg {...base} {...props}>
-      <rect x="3.5" y="4.5" width="17" height="15" rx="2" {...stroke} />
-      <circle cx="9" cy="10" r="1.8" {...stroke} />
-      <path d="m4 18 5.5-5 4 3.5 2.5-2 4 3.5" {...stroke} />
+    <svg {...base} {...sized(props)}>
+      <rect x="1.75" y="2.75" width="12.5" height="10.5" {...ink} />
+      <path d="M1.75 11.5l4-4 3 3 2-2 3.5 3.5" {...ink} />
     </svg>
   );
 }
 
+/** Edges: a contour line. */
+export function EdgesIcon(props) {
+  return (
+    <svg {...base} {...sized(props)}>
+      <path d="M1.5 11.5l3-4 2.5 2.5 3-6 4.5 7.5" {...ink} />
+      <path d="M1.5 14.25h13" {...ink} strokeDasharray="1.5 1.5" />
+    </svg>
+  );
+}
+
+/** Registration target: circle and crosshair. */
+export function TargetIcon(props) {
+  return (
+    <svg {...base} {...sized(props)}>
+      <circle cx="8" cy="8" r="4.25" {...ink} />
+      <path d="M8 1v14M1 8h14" {...ink} />
+    </svg>
+  );
+}
+
+/** Wipe: a split rectangle with a handle. */
+export function WipeIcon(props) {
+  return (
+    <svg {...base} {...sized(props)}>
+      <rect x="1.75" y="2.75" width="12.5" height="10.5" {...ink} />
+      <path d="M8 1v14" {...ink} />
+      <rect x="6.5" y="6.5" width="3" height="3" fill="currentColor" />
+    </svg>
+  );
+}
+
+/** Close-up: a loupe. */
+export function LoupeIcon(props) {
+  return (
+    <svg {...base} {...sized(props)}>
+      <circle cx="6.75" cy="6.75" r="4.5" {...ink} />
+      <path d="M10.25 10.25l4 4" {...ink} />
+    </svg>
+  );
+}
+
+/** Lock: Done is blocked. */
+export function LockIcon(props) {
+  return (
+    <svg {...base} {...sized(props)}>
+      <rect x="2.75" y="7.25" width="10.5" height="7" {...ink} />
+      <path d="M5.25 7.25V5a2.75 2.75 0 0 1 5.5 0v2.25" {...ink} />
+    </svg>
+  );
+}
+
+/** Unlocked: Done is allowed. */
+export function UnlockIcon(props) {
+  return (
+    <svg {...base} {...sized(props)}>
+      <rect x="2.75" y="7.25" width="10.5" height="7" {...ink} />
+      <path d="M5.25 7.25V5a2.75 2.75 0 0 1 5.3-1" {...ink} />
+    </svg>
+  );
+}
+
+/** Came back: a loop arrow. */
+export function LoopIcon(props) {
+  return (
+    <svg {...base} {...sized(props)}>
+      <path d="M12.5 9.5A4.75 4.75 0 1 1 11 4.6" {...ink} />
+      <path d="M11.5 1.75v3.25H8.25" {...ink} />
+    </svg>
+  );
+}
+
+/** Reused photo: two stacked frames. */
+export function StackIcon(props) {
+  return (
+    <svg {...base} {...sized(props)}>
+      <rect x="4.25" y="1.75" width="10" height="8" {...ink} />
+      <path d="M1.75 5.25v9h10" {...ink} />
+    </svg>
+  );
+}
+
+/** Open in Jira: a box with an arrow. */
+export function OpenIcon(props) {
+  return (
+    <svg {...base} {...sized(props)}>
+      <path d="M7 2.75H2.75v10.5h10.5V9" {...ink} />
+      <path d="M9.5 2.25h4.25V6.5M13.5 2.5L7.5 8.5" {...ink} />
+    </svg>
+  );
+}
+
+/** Kept for older imports; Ghostline uses glyph shapes, not shields. */
 export function ShieldIcon(props) {
+  return <TargetIcon {...props} />;
+}
+
+/** Pending: a dotted circle being traced (the only spinner-like motion; static under reduced motion). */
+export function SpinnerIcon(props) {
+  const { className = '', ...rest } = props || {};
   return (
-    <svg {...base} {...props}>
-      <path d="M12 3 5 6v5.5c0 4.3 3 8 7 9.5 4-1.5 7-5.2 7-9.5V6l-7-3Z" {...stroke} />
-      <path d="m9 12 2 2 4-4" {...stroke} />
+    <svg {...base} {...sized(rest)} className={`gl-tracing ${className}`}>
+      <circle cx="8" cy="8" r="6" stroke="currentColor" strokeWidth="1.5" strokeDasharray="1.5 2.2" />
+      <circle className="gl-tracing-arc" cx="8" cy="8" r="6" stroke="currentColor" strokeWidth="1.5" pathLength="100" strokeDasharray="22 78" />
     </svg>
   );
 }
 
-export function SpinnerIcon({ size = 16, className = '' }) {
+/**
+ * Verdict glyphs, shape-coded so they survive grayscale and color-vision differences:
+ * pass = circle + check, fail = square + cross, uncertain = diamond + ?, pending = dotted circle,
+ * idle = hollow circle + dash. Tint fill with a stroke in the state color.
+ */
+export function VerdictGlyph({ state = 'idle', size = 16, className = '', title }) {
+  const cls = `gl-glyph gl-glyph-${state} ${className}`;
+  const a11y = title ? { role: 'img', 'aria-label': title } : { 'aria-hidden': true };
+  const common = { width: size, height: size, viewBox: '0 0 16 16', fill: 'none', focusable: 'false', className: cls, ...a11y };
+  if (state === 'pass') {
+    return (
+      <svg {...common}>
+        <circle cx="8" cy="8" r="6.75" className="gl-glyph-shape" strokeWidth="1.5" />
+        <path d="M4.9 8.2l2.1 2.1 4.1-4.3" className="gl-glyph-mark" strokeWidth="1.6" strokeLinecap="square" />
+      </svg>
+    );
+  }
+  if (state === 'fail') {
+    return (
+      <svg {...common}>
+        <rect x="1.75" y="1.75" width="12.5" height="12.5" className="gl-glyph-shape" strokeWidth="1.5" />
+        <path d="M5.4 5.4l5.2 5.2M10.6 5.4l-5.2 5.2" className="gl-glyph-mark" strokeWidth="1.6" strokeLinecap="square" />
+      </svg>
+    );
+  }
+  if (state === 'uncertain') {
+    return (
+      <svg {...common}>
+        <path d="M8 1.1L14.9 8 8 14.9 1.1 8z" className="gl-glyph-shape" strokeWidth="1.5" strokeLinejoin="miter" />
+        <path d="M6.5 6.4a1.55 1.55 0 1 1 2.3 1.35c-.5.3-.8.6-.8 1.25" className="gl-glyph-mark" strokeWidth="1.4" strokeLinecap="square" />
+        <rect x="7.35" y="10.1" width="1.3" height="1.3" className="gl-glyph-dot" />
+      </svg>
+    );
+  }
+  if (state === 'pending') {
+    return (
+      <svg {...common}>
+        <circle cx="8" cy="8" r="6.25" className="gl-glyph-shape gl-glyph-dotted" strokeWidth="1.5" strokeDasharray="1.6 2.3" />
+        <circle cx="8" cy="8" r="6.25" className="gl-glyph-trace" strokeWidth="1.5" pathLength="100" strokeDasharray="24 76" />
+      </svg>
+    );
+  }
   return (
-    <svg {...base} width={size} height={size} className={`gl-spin ${className}`}>
-      <circle cx="12" cy="12" r="9" stroke="currentColor" strokeOpacity="0.2" strokeWidth="3" />
-      <path d="M21 12a9 9 0 0 0-9-9" stroke="currentColor" strokeWidth="3" strokeLinecap="round" />
+    <svg {...common}>
+      <circle cx="8" cy="8" r="6.25" className="gl-glyph-shape" strokeWidth="1.5" />
+      <path d="M5.25 8h5.5" className="gl-glyph-mark" strokeWidth="1.5" />
     </svg>
   );
 }

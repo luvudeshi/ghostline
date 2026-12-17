@@ -9,7 +9,14 @@ function queue(key) {
   return queues.get(key);
 }
 
-export const AUDIT_BATCH_SIZE = 10;
+/**
+ * Work items per audit event. One full verification can take minutes (inline baseline, recurrence
+ * confirmations, pair / crop / claim calls with retries), so each event carries one item and the
+ * 900s consumer never runs out of time part-way through a batch.
+ */
+export const AUDIT_BATCH_SIZE = 1;
+/** Audit events of one run processed at the same time. */
+export const AUDIT_CONCURRENCY = 4;
 const MAX_EVENTS_PER_PUSH = 50; // @forge/events limit
 
 /** Concurrency key: at most one baseline/verify job per issue runs at a time. */
@@ -68,20 +75,50 @@ export async function enqueueVerify(issueKey, opts = {}) {
   return pushTracked(QUEUES.VERIFY, 'verify', body, issueKey);
 }
 
-/** Split keys into audit batches of ≤10 and push them (≤50 events per push call). */
+/** Split a list into chunks of `size`. */
 export function chunk(list, size) {
   const out = [];
   for (let i = 0; i < list.length; i += size) out.push(list.slice(i, i + size));
   return out;
 }
 
+/**
+ * Concurrency key shared by every event of one audit run: a large project is audited a few work
+ * items at a time instead of starting hundreds of consumers against the model API at once.
+ */
+export const auditConcurrency = (runId) => ({ key: `audit-${String(runId).replace(/[^A-Za-z0-9_-]/g, '_')}`, limit: AUDIT_CONCURRENCY });
+
+async function pushAuditEvents(events, runId) {
+  const q = queue(QUEUES.AUDIT);
+  const withLimit = events.map((body) => ({ body, concurrency: auditConcurrency(runId) }));
+  try {
+    return await q.push(withLimit);
+  } catch (e) {
+    const name = e?.name || e?.constructor?.name || '';
+    if (/RateLimit|InvocationLimit|PayloadTooBig/.test(name)) throw e;
+    // The platform rejected the concurrency setting: push without it rather than dropping the audit.
+    return q.push(events.map((body) => ({ body })));
+  }
+}
+
+/**
+ * Push audit work for a run: one event per AUDIT_BATCH_SIZE keys (≤50 events per push call), all
+ * sharing the run's concurrency key.
+ */
 export async function enqueueAuditBatches(runId, keys = []) {
   if (!runId) throw new Error('enqueueAuditBatches requires runId');
   const batches = chunk([...new Set(keys)], AUDIT_BATCH_SIZE);
   const jobIds = [];
   for (const group of chunk(batches, MAX_EVENTS_PER_PUSH)) {
-    const res = await queue(QUEUES.AUDIT).push(group.map((issueKeys) => ({ body: { auditRunId: runId, issueKeys } })));
+    const res = await pushAuditEvents(group.map((issueKeys) => ({ auditRunId: runId, issueKeys })), runId);
     if (res?.jobId) jobIds.push(res.jobId);
   }
   return { batches: batches.length, jobIds };
+}
+
+/** Hand the JQL scan of a run to the audit consumer (used when it does not fit in a resolver). */
+export async function enqueueAuditScan(runId, projectKey, days) {
+  if (!runId || !projectKey) throw new Error('enqueueAuditScan requires runId and projectKey');
+  const res = await queue(QUEUES.AUDIT).push({ body: { auditRunId: runId, scan: { projectKey, days } } });
+  return { jobId: res?.jobId ?? null };
 }

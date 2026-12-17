@@ -206,27 +206,31 @@ export async function listSpaces({ probe = true } = {}) {
     .filter((s) => s.id && s.key && s.type !== 'system' && s.type !== 'personal' && !seen.has(s.id) && seen.add(s.id))
     .sort((a, b) => a.name.localeCompare(b.name));
   const mine = await findMyPersonalSpace(accountId);
-  if (mine && !seen.has(mine.id)) spaces.push(mine);
+  if (mine) spaces.push(mine); // personal spaces were filtered out above, so no duplicate
+  spaces.forEach((s) => (s.canCreatePage = null));
   if (probe) {
-    // Always probe the personal space, then site spaces in name order up to the probe budget.
-    const order = [...(mine ? [spaces.length - 1] : []), ...spaces.map((_, i) => i).filter((i) => !(mine && i === spaces.length - 1))];
-    const toProbe = order.slice(0, MAX_PERMISSION_PROBES);
-    const flags = await mapLimit(toProbe, 6, (i) => probeCreate(spaces[i]));
-    spaces.forEach((s) => (s.canCreatePage = null));
-    toProbe.forEach((i, j) => (spaces[i].canCreatePage = flags[j]));
+    // Probe the caller's personal space first, then site spaces in name order, up to the budget.
+    const toProbe = [...(mine ? [mine] : []), ...spaces.filter((s) => s !== mine)].slice(0, MAX_PERMISSION_PROBES);
+    const flags = await mapLimit(toProbe, 6, probeCreate);
+    toProbe.forEach((s, j) => (s.canCreatePage = flags[j]));
   }
   return { spaces, base: global.base, truncated, accountId };
+}
+
+/** Thrown when no space key was given. Carries `code: 'SPACE_REQUIRED'` for callers that want to ask. */
+export function spaceRequiredError() {
+  const err = new ConfluenceError(
+    'Choose the Confluence space to publish into. Everyone who can view that space will see the ticket summaries and assignee names in the report.',
+    400,
+  );
+  err.code = 'SPACE_REQUIRED';
+  return err;
 }
 
 /** Resolves the space to publish into. A space key is required: Ghostline never picks one for you. */
 export async function resolveSpace(spaceKey) {
   const key = String(spaceKey ?? '').trim();
-  if (!key) {
-    throw new ConfluenceError(
-      'Choose the Confluence space to publish into. Everyone who can view that space will see the ticket summaries and assignee names in the report.',
-      400,
-    );
-  }
+  if (!key) throw spaceRequiredError();
   if (!SPACE_KEY_RE.test(key)) throw new ConfluenceError('That is not a valid Confluence space key.', 400);
   const params = new URLSearchParams({ keys: key, limit: '1' });
   const body = await confluence(route`/wiki/api/v2/spaces?${params}`, 'find the space');
@@ -263,45 +267,91 @@ async function projectName(projectKey) {
   }
 }
 
-/**
- * Publishes (creates or updates in place) today's Fix Quality Report for a project.
- * @param {{projectKey:string, spaceKey?:string, parentId?:string, now?:Date}} input
- * @returns {Promise<{url:string|null, pageId:string, title:string, spaceKey:string, spaceName:string, created:boolean, version:number}>}
- */
-export async function publishReport({ projectKey, spaceKey, parentId, now } = {}) {
-  const key = await assertProjectAccess(projectKey);
-  if (parentId != null && parentId !== '' && !PAGE_ID_RE.test(String(parentId))) {
-    throw new ConfluenceError('parentId must be a numeric Confluence page id.', 400);
+/** Jira site URL (e.g. https://acme.atlassian.net) for plain issue links when Confluence gave no base. */
+async function jiraSite() {
+  try {
+    const res = await api.asUser().requestJira(route`/rest/api/3/serverInfo`, { headers: { Accept: 'application/json' } });
+    return res.ok ? siteRoot((await res.json())?.baseUrl) : '';
+  } catch {
+    return '';
   }
-  const { run, items, summary } = await buildAuditReport(key);
-  if (!run) throw new ConfluenceError(`No audit has been run for ${key} yet. Run an audit first, then publish the report.`, 404);
+}
 
-  const { space, base } = await resolveSpace(spaceKey || null);
-  const name = await projectName(key);
-  const generatedAt = now ?? new Date();
-  const title = buildReportTitle(key, generatedAt);
-  const value = buildReportStorage(run, items, summary, { site: siteRoot(base), projectKey: key, projectName: name, generatedAt });
-  const body = { representation: 'storage', value };
-
-  const existing = await findPageByTitle(space.id, title);
-  let page;
-  if (existing) {
-    const current = Number(existing.version?.number) || 1;
-    page = await confluence(route`/wiki/api/v2/pages/${String(existing.id)}`, 'update the report page', {
+async function updatePage(existing, { title, body, runId, spaceKey }) {
+  const current = Number(existing.version?.number) || 1;
+  try {
+    return await confluence(route`/wiki/api/v2/pages/${String(existing.id)}`, 'update the report page', {
       method: 'PUT',
       body: JSON.stringify({
         id: String(existing.id),
         status: 'current',
         title,
         body,
-        version: { number: current + 1, message: `Ghostline audit run ${run.id}` },
+        version: { number: current + 1, message: `Ghostline audit run ${runId}` },
       }),
     });
+  } catch (err) {
+    if (err instanceof ConfluenceError && err.status === 403) {
+      throw new ConfluenceError(
+        `You cannot edit the existing report page "${title}" in ${spaceKey}. Ask its owner to remove its edit restrictions, ` +
+          'or publish to another space.',
+        403,
+      );
+    }
+    throw err;
+  }
+}
+
+/**
+ * Publishes (creates or updates in place) today's Fix Quality Report for a project. A space key is
+ * required: the report contains ticket summaries and assignee names, so Ghostline never chooses
+ * where they become visible.
+ * @param {{projectKey:string, spaceKey:string, parentId?:string, now?:Date, timeZone?:string}} input
+ *   timeZone: the publisher's IANA zone; decides which "day" the page belongs to (UTC when omitted).
+ * @returns {Promise<{url:string|null, pageId:string, title:string, spaceKey:string, spaceName:string, created:boolean, version:number}>}
+ */
+export async function publishReport({ projectKey, spaceKey, parentId, now, timeZone } = {}) {
+  const key = await assertProjectAccess(projectKey);
+  if (parentId != null && parentId !== '' && !PAGE_ID_RE.test(String(parentId))) {
+    throw new ConfluenceError('parentId must be a numeric Confluence page id.', 400);
+  }
+  if (!String(spaceKey ?? '').trim()) throw spaceRequiredError();
+  const { run, items, summary } = await buildAuditReport(key);
+  if (!run) throw new ConfluenceError(`No audit has been run for ${key} yet. Run an audit first, then publish the report.`, 404);
+
+  const { space, base } = await resolveSpace(spaceKey);
+  const [name, site] = await Promise.all([projectName(key), siteRoot(base) ? siteRoot(base) : jiraSite()]);
+  const tz = validTimeZone(timeZone);
+  const generatedAt = now ?? new Date();
+  const title = buildReportTitle(key, generatedAt, tz);
+  const value = buildReportStorage(run, items, summary, { site, projectKey: key, projectName: name, generatedAt, timeZone: tz });
+  const body = { representation: 'storage', value };
+  const ctx = { title, body, runId: run.id, spaceKey: space.key };
+
+  let existing = await findPageByTitle(space.id, title);
+  let page;
+  if (existing) {
+    page = await updatePage(existing, ctx);
   } else {
-    page = await confluence(route`/wiki/api/v2/pages`, 'create the report page', {
-      method: 'POST',
-      body: JSON.stringify({ spaceId: space.id, status: 'current', title, ...(parentId ? { parentId: String(parentId) } : {}), body }),
-    });
+    try {
+      page = await confluence(route`/wiki/api/v2/pages`, 'create the report page', {
+        method: 'POST',
+        body: JSON.stringify({ spaceId: space.id, status: 'current', title, ...(parentId ? { parentId: String(parentId) } : {}), body }),
+      });
+    } catch (err) {
+      if (!(err instanceof ConfluenceError) || err.status !== 400) throw err;
+      // Most often: a page with this title already exists (someone published at the same moment,
+      // or today's page is restricted, a draft or in the trash, so the lookup could not see it).
+      existing = await findPageByTitle(space.id, title).catch(() => null);
+      if (!existing) {
+        throw new ConfluenceError(
+          `Confluence would not create "${title}" in ${space.name}. A page with that title probably already exists there but ` +
+            'you cannot see or edit it (restricted, a draft or in the trash). Ask a space admin, or publish to another space.',
+          400,
+        );
+      }
+      page = await updatePage(existing, ctx);
+    }
   }
   return {
     url: pageUrl(page, base),

@@ -4,12 +4,17 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "predev": "node ../shared/sync-tokens.mjs audit",
     "dev": "vite",
+    "predev:mock": "node ../shared/sync-tokens.mjs audit",
     "dev:mock": "vite --mode mock",
+    "prebuild": "node ../shared/sync-tokens.mjs audit",
     "build": "vite build",
     "preview": "vite preview"
   },
   "dependencies": {
+    "@fontsource/barlow": "^5.3.1",
+    "@fontsource/barlow-condensed": "^5.3.1",
     "@forge/bridge": "^7.5.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"

@@ -28,15 +28,15 @@ export const POLL_TIMEOUT_MS = 4 * 60 * 1000;
 
 /** Visual tone + copy per status. `tone` maps to CSS classes (success/danger/warning/neutral/info). */
 export const STATUS_META = {
-  none: { tone: 'neutral', label: 'No photos', title: 'Waiting for a before photo' },
-  analysing: { tone: 'info', label: 'Analysing', title: 'Analysing the before photo' }, // UI-only pseudo-status
-  baselined: { tone: 'info', label: 'Baselined', title: 'Ready for an after photo' },
-  verifying: { tone: 'info', label: 'Verifying', title: 'Verifying the fix' },
-  pass: { tone: 'success', label: 'Verified', title: 'Fix verified' },
-  fail: { tone: 'danger', label: 'Not fixed', title: 'Fix not verified' },
-  uncertain: { tone: 'warning', label: 'Needs review', title: 'Needs a human reviewer' },
-  override_pass: { tone: 'success', label: 'Approved', title: 'Approved by reviewer' },
-  override_fail: { tone: 'danger', label: 'Rejected', title: 'Rejected by reviewer' },
+  none: { tone: 'neutral', label: 'No before photo', title: 'Waiting for a before photo' },
+  analysing: { tone: 'info', label: 'Reading before photo', title: 'Reading the before photo' }, // UI-only pseudo-status
+  baselined: { tone: 'info', label: 'Ready for after photo', title: 'Ready for the after photo' },
+  verifying: { tone: 'info', label: 'Verifying fix', title: 'Verifying fix' },
+  pass: { tone: 'success', label: 'Verified', title: 'Verified' },
+  fail: { tone: 'danger', label: 'Not fixed', title: 'Not fixed' },
+  uncertain: { tone: 'warning', label: 'Needs review', title: 'Needs review' },
+  override_pass: { tone: 'success', label: 'Approved', title: 'Fix approved' },
+  override_fail: { tone: 'danger', label: 'Rejected', title: 'Fix rejected' },
 };
 
 export function statusMeta(status) {
@@ -51,14 +51,14 @@ export const FLAG_TEXT = {
     help: 'This after photo already appears on another work item.',
   },
   after_captured_before_ticket: {
-    label: 'Taken before the ticket',
-    help: 'The camera timestamp is earlier than when the problem was reported.',
+    label: 'Taken before the report',
+    help: 'The camera time is earlier than when the problem was reported.',
   },
   after_captured_before_before: {
     label: 'Older than the before photo',
     help: 'The after photo was taken before the before photo.',
   },
-  gps_mismatch: { label: 'Different location', help: 'GPS tags of the two photos are far apart.' },
+  gps_mismatch: { label: 'Different location', help: 'The two photos were taken far apart.' },
   no_exif: { label: 'No camera metadata', help: 'No capture time or location could be read from the photo.' },
   low_alignment: { label: 'Angle differs', help: 'The after photo was not lined up with the ghost of the before photo.' },
 };
@@ -75,9 +75,9 @@ export function flagText(flag) {
 }
 
 export const QUESTIONS = [
-  { key: 'samePlace', label: 'Same place?', progress: 'Matching the scene' },
-  { key: 'defectResolved', label: 'Fixed?', progress: 'Zooming into the defect' },
-  { key: 'claimSupported', label: 'Matches claim?', progress: 'Checking the resolution comment' },
+  { key: 'samePlace', label: 'Same place?', progress: 'Matching the scene to the before photo' },
+  { key: 'defectResolved', label: 'Fixed?', progress: 'Comparing close-ups of the reported area' },
+  { key: 'claimSupported', label: 'Matches the comment?', progress: 'Checking the photo against the resolution comment' },
 ];
 
 export function answerMeta(answer) {

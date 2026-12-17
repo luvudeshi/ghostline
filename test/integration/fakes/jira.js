@@ -297,7 +297,7 @@ export class FakeJira {
       : String(fieldsParam).split(',').map((f) => f.trim()).filter(Boolean);
     const fields = {};
     for (const f of wanted) {
-      if (f.startsWith('-')) continue;
+      if (f.startsWith('-') || f === 'key' || f === 'id') continue; // top-level, always returned
       if (f in issue.fields) fields[f] = clone(issue.fields[f]);
       // Unknown fields are silently omitted by Jira, but we want to know if src asks for one.
       else this.unhandledNote(`unknown issue field requested: ${f}`);

@@ -3,6 +3,23 @@ import { invoke, router } from '@forge/bridge';
 import './PublishReportButton.css';
 
 const LAST_SPACE_KEY = 'ghostline.publish.space';
+const OTHER = '__other__';
+const SPACE_KEY_RE = /^~?[A-Za-z0-9_-]{1,255}$/;
+
+/** The browser's IANA time zone, so "today's page" follows the publisher's day, not UTC. */
+function browserTimeZone() {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function spaceLabel(s) {
+  const kind = s.mine ? ' · your personal space' : '';
+  const unchecked = s.canCreatePage == null ? ' · permission not checked' : '';
+  return `${s.name} (${s.key})${kind}${unchecked}`;
+}
 
 async function call(name, payload) {
   let res;
@@ -41,18 +58,24 @@ function openUrl(url, e) {
 export function PublishReportButton({ projectKey, disabled = false, toast }) {
   const [open, setOpen] = useState(false);
   const [spaces, setSpaces] = useState(null); // null = not loaded
-  const [spaceKey, setSpaceKey] = useState('');
+  const [choice, setChoice] = useState(''); // a space key, or OTHER
+  const [customKey, setCustomKey] = useState('');
+  const [truncated, setTruncated] = useState(false);
   const [loadError, setLoadError] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const [result, setResult] = useState(null);
   const rootRef = useRef(null);
 
-  // Reset when the project changes.
+  const spaceKey = choice === OTHER ? customKey.trim() : choice;
+  const spaceKeyValid = Boolean(spaceKey) && SPACE_KEY_RE.test(spaceKey);
+  const selected = choice === OTHER ? null : spaces?.find((s) => s.key === choice) ?? null;
+
+  // Reset when the project or the target space changes: the old link points at another page.
   useEffect(() => {
     setResult(null);
     setError(null);
-  }, [projectKey]);
+  }, [projectKey, spaceKey]);
 
   // Load spaces the first time the popover opens.
   useEffect(() => {
@@ -64,8 +87,15 @@ export function PublishReportButton({ projectKey, disabled = false, toast }) {
         if (cancelled) return;
         const list = Array.isArray(r?.spaces) ? r.spaces : [];
         setSpaces(list);
+        setTruncated(Boolean(r?.truncated));
         const last = readLastSpace();
-        setSpaceKey(list.some((s) => s.key === last) ? last : r?.defaultSpaceKey || list[0]?.key || '');
+        if (list.some((s) => s.key === last)) setChoice(last);
+        else if (r?.defaultSpaceKey) setChoice(r.defaultSpaceKey);
+        else if (last) {
+          setChoice(OTHER);
+          setCustomKey(last);
+        }
+        else setChoice(list.length ? '' : OTHER);
       })
       .catch((e) => !cancelled && (setLoadError(e.message), setSpaces([])));
     return () => {
@@ -90,7 +120,8 @@ export function PublishReportButton({ projectKey, disabled = false, toast }) {
     setBusy(true);
     setError(null);
     try {
-      const r = await call('publishReport', { projectKey, spaceKey: spaceKey || undefined });
+      if (!spaceKeyValid) throw new Error('Choose a Confluence space to publish into.');
+      const r = await call('publishReport', { projectKey, spaceKey, timeZone: browserTimeZone() });
       setResult(r);
       if (r?.spaceKey) writeLastSpace(r.spaceKey);
       toast?.('success', `${r?.created ? 'Published' : 'Updated'} the Fix Quality Report in ${r?.spaceName || r?.spaceKey || 'Confluence'}.`);
@@ -142,20 +173,51 @@ export function PublishReportButton({ projectKey, disabled = false, toast }) {
             </div>
           )}
 
-          {spaces && spaces.length > 0 && (
+          {spaces && !loadError && (
             <label className="publish__row">
               <span className="runbar__label">Space</span>
-              <select className="select" value={spaceKey} onChange={(e) => setSpaceKey(e.target.value)} disabled={busy}>
+              <select className="select" value={choice} onChange={(e) => setChoice(e.target.value)} disabled={busy}>
+                {!choice && (
+                  <option value="" disabled>
+                    Choose a space…
+                  </option>
+                )}
                 {spaces.map((s) => (
                   <option key={s.id} value={s.key}>
-                    {s.name} ({s.key}){s.type === 'personal' ? ' · personal' : ''}
+                    {spaceLabel(s)}
                   </option>
                 ))}
+                <option value={OTHER}>Another space (enter its key)…</option>
               </select>
             </label>
           )}
+          {spaces && !loadError && choice === OTHER && (
+            <label className="publish__row">
+              <span className="runbar__label">Space key</span>
+              <input
+                className="search publish__key"
+                type="text"
+                placeholder="e.g. OPS"
+                value={customKey}
+                onChange={(e) => setCustomKey(e.target.value)}
+                disabled={busy}
+                aria-invalid={Boolean(customKey.trim()) && !spaceKeyValid}
+                spellCheck={false}
+                autoComplete="off"
+              />
+            </label>
+          )}
           {spaces && spaces.length === 0 && !loadError && (
-            <div className="muted small publish__row">No Confluence spaces you can create pages in were found.</div>
+            <div className="muted small">No spaces you can create pages in were found. Enter a space key if you know one.</div>
+          )}
+          {spaces && truncated && !loadError && (
+            <div className="muted small">Showing the first {spaces.length} spaces. Pick “Another space” to enter any key.</div>
+          )}
+          {spaceKeyValid && !loadError && (
+            <div className="publish__note small" role="note">
+              Everyone who can view {selected ? <strong>{selected.name}</strong> : <>space <strong>{spaceKey}</strong></>} will see these
+              ticket summaries and assignee names, even if they cannot open the Jira project.
+            </div>
           )}
 
           {error && (
@@ -180,7 +242,7 @@ export function PublishReportButton({ projectKey, disabled = false, toast }) {
 
           <div className="publish__actions">
             <span className="muted small">Same day re-publish updates the page.</span>
-            <button type="button" className="btn btn--primary" onClick={publish} disabled={busy || !spaces || (!spaceKey && spaces.length > 0)}>
+            <button type="button" className="btn btn--primary" onClick={publish} disabled={busy || !spaces || !!loadError || !spaceKeyValid}>
               {busy ? 'Publishing…' : result ? 'Publish again' : 'Publish'}
             </button>
           </div>
