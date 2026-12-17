@@ -26,6 +26,7 @@ import {
   recurrenceKeys,
 } from '../jobs/audit.js';
 import { safe, UserError, userHasPermissions, loadImageDataUrl } from './panel.js';
+import { effectiveCalibration } from '../settingsCalibration.js';
 import { SAMPLE_RESOLVERS } from './sampleData.js';
 import { registerConfluence } from './confluence.js';
 
@@ -321,7 +322,8 @@ export async function handleSubmitReview(req) {
 export async function handleGetCalibration(req) {
   const key = await assertProjectAccess(req.payload?.projectKey);
   await ensureSchema();
-  const [cal, recent] = await Promise.all([calibration(key), recentReviews(key, 6)]);
+  // Same threshold the verify job uses (admin PASS minimum + calibration resets); plain SQL as fallback.
+  const [cal, recent] = await Promise.all([effectiveCalibration(key).catch(() => calibration(key)), recentReviews(key, 6)]);
   return {
     threshold: cal?.threshold ?? 70,
     agreementRate: cal?.agreementRate ?? null,
