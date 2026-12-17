@@ -25,7 +25,6 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import yaml from 'js-yaml';
 
-import { fileURLToPath } from 'node:url';
 const require = createRequire(import.meta.url);
 const args = process.argv.slice(2);
 const flag = (f) => args.includes(f);
