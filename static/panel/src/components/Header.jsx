@@ -2,7 +2,7 @@ import { RefreshIcon, SpinnerIcon } from './Icons.jsx';
 import { Lozenge } from './ui.jsx';
 import { TERMINAL_STATUSES, statusMeta, timeAgo } from '../lib/status.js';
 
-/** One sentence that says what happens next. Terminal states leave it to the verdict banner. */
+/** One sentence that says what happens next. Terminal states leave it to the review stamp. */
 const NEXT = {
   none: 'Attach a photo of the problem to this work item to start.',
   analysing: 'Finding the reported problem in the before photo.',
@@ -20,9 +20,7 @@ export function Header({ status, refreshing, onRefresh, subtitle, checkedAt }) {
   return (
     <header className="gl-status">
       {meta ? (
-        <Lozenge tone={meta.tone} bold={['success', 'danger', 'warning'].includes(meta.tone)}>
-          {meta.label}
-        </Lozenge>
+        <Lozenge tone={meta.tone}>{meta.label}</Lozenge>
       ) : null}
       {sentence ? <span className="gl-status-text">{sentence}</span> : <span className="gl-status-text" />}
       {onRefresh ? (

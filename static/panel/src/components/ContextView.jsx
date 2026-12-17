@@ -29,24 +29,25 @@ export function ContextView({ data }) {
   const beforeId = baseline?.before?.attachmentId;
   const kind = vstate === 'pass' ? 'pass' : vstate === 'fail' ? 'fail' : 'uncertain';
   const afterBox = (kind === 'fail' && verdict?.remainingDefectBox) || verdict?.afterRegionBox || verdict?.remainingDefectBox;
+  // The empty after frame takes the before photo's shape, so the pair reads at a glance.
+  const size = baseline?.before?.analysedSize;
+  const afterSlotAspect = size?.width && size?.height ? size.width / size.height : 4 / 3;
 
   return (
     <section className="gl-context">
       <div className="gl-context-head">
-        <Lozenge tone={meta.tone} bold={['success', 'danger', 'warning'].includes(meta.tone)}>
-          {meta.label}
-        </Lozenge>
+        <Lozenge tone={meta.tone}>{meta.label}</Lozenge>
         {baseline?.defectLabel ? <span className="gl-context-defect">{sentenceCase(baseline.defectLabel)}</span> : null}
       </div>
       {afterId || beforeId ? (
-        <div className="gl-context-thumbs">
+        <div className={`gl-sheet gl-context-thumbs${afterId ? '' : ' is-waiting'}`}>
           {beforeId ? (
             <Photo
               attachmentId={beforeId}
               role="before"
               space={baseline?.before?.analysedSize}
               marks={baseline?.defectBox ? [{ box: baseline.defectBox, kind: 'reported' }] : []}
-              maxHeight={120}
+              maxHeight={240}
               maxEdge={512}
               caption="Before"
             />
@@ -58,11 +59,17 @@ export function ContextView({ data }) {
               rule={vstate}
               space={verdict?.after?.analysedSize}
               marks={afterBox ? [{ box: afterBox, kind }] : []}
-              maxHeight={120}
+              maxHeight={240}
               maxEdge={512}
               caption="After"
             />
-          ) : null}
+          ) : (
+            <figure className="gl-photo gl-after-slot">
+              <div className="gl-after-frame" style={{ aspectRatio: afterSlotAspect }}>
+                <span>After photo goes here</span>
+              </div>
+            </figure>
+          )}
         </div>
       ) : null}
       {verdict ? (

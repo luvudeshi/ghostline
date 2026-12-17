@@ -80,12 +80,18 @@ export function ReusedClusters({ clusters, itemsByKey, onOpen }) {
     <ul className="clusters">
       {clusters.map((keys) => {
         const withPhoto = keys.map((k) => itemsByKey.get(k)).find((it) => it?.afterId);
+        // One print per work item that carries the photo (up to 3), offset like copies dealt onto the table.
+        const layers = Math.min(3, Math.max(2, keys.length));
         return (
           <li key={keys.join('|')} className="cluster">
-            <span className="cluster__stack" aria-hidden="true">
-              <span className="cluster__sheet cluster__sheet--2" />
-              <span className="cluster__sheet cluster__sheet--1" />
-              {withPhoto ? <Thumb attachmentId={withPhoto.afterId} alt="" className="cluster__thumb" /> : <span className="thumb cluster__thumb" />}
+            <span className={`cluster__stack cluster__stack--${layers}`} aria-hidden="true">
+              {Array.from({ length: layers }, (_, i) => layers - 1 - i).map((depth) =>
+                withPhoto ? (
+                  <Thumb key={depth} attachmentId={withPhoto.afterId} alt="" className={`cluster__thumb cluster__thumb--${depth}`} />
+                ) : (
+                  <span key={depth} className={`thumb cluster__thumb cluster__thumb--${depth}`} />
+                ),
+              )}
             </span>
             <p className="cluster__text">
               Same photo on{' '}

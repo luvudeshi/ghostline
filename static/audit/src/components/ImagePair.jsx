@@ -50,9 +50,11 @@ function PhotoState({ img, missing, label }) {
   return <span className="photo-state photo-state--missing">{img.error ? `The ${label} could not be loaded.` : missing}</span>;
 }
 
+/** The shared compare control order (Blueline v2 3.5): After photo, Side by side, Wipe, Ghost. The audit has no
+ * after-only view, so it shows the last three. Wipe stays the default. */
 const MODES = [
-  { id: 'wipe', label: 'Wipe', Icon: WipeIcon },
   { id: 'side', label: 'Side by side', Icon: PairIcon },
+  { id: 'wipe', label: 'Wipe', Icon: WipeIcon },
   { id: 'ghost', label: 'Ghost', Icon: GhostModeIcon },
 ];
 
@@ -61,7 +63,7 @@ const MODES = [
  *  - Wipe: both photos in one frame, the after photo clipped at a draggable cut line (the review queue's signature).
  *  - Side by side: two prints, before with a blueline top rule, after with a rule in its verdict color.
  *  - Ghost: the before photo as a blueline tracing over the after photo, with a Ghost opacity slider (0 to 80%).
- * Photos are never cropped (object-fit: contain on the vellum mat).
+ * Photos are never cropped (object-fit: contain). The stage and its controls sit on the lightbox plate.
  */
 /** Natural aspect ratio of a loaded data URL, or null. */
 function useImageRatio(src) {

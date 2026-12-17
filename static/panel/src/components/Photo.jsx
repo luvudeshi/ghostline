@@ -76,8 +76,28 @@ export function markKind(m) {
   return m.kind || TONE_KIND[m.tone] || (m.dashed ? 'pending' : 'reported');
 }
 
-function bracketPaths({ x, y, w, h }) {
-  const arm = Math.max(10, Math.min(28, 0.18 * Math.min(w, h)));
+/**
+ * Marks v2 scale with the rendered photo (docs/design/BLUELINE_V2.md 2.2): heavier strokes and longer arms
+ * on the hero, finer ones on thumbnails, so a bracket reads as drafted at every size.
+ */
+export function markScale(width) {
+  if (width >= 480) return 'hero';
+  if (width < 160) return 'thumb';
+  return 'mid';
+}
+
+const ARM = {
+  hero: { min: 14, k: 0.18, max: 32 },
+  mid: { min: 10, k: 0.18, max: 28 },
+  thumb: { min: 6, k: 0.22, max: 12 },
+};
+
+/** Scallop radius of the revision cloud per scale. */
+const CLOUD_R = { hero: 9, mid: 7, thumb: 5 };
+
+function bracketPaths({ x, y, w, h }, scale = 'mid') {
+  const a = ARM[scale] || ARM.mid;
+  const arm = Math.max(a.min, Math.min(a.max, a.k * Math.min(w, h)));
   const ax = Math.min(arm, w / 2);
   const ay = Math.min(arm, h / 2);
   const x2 = x + w;
@@ -96,26 +116,28 @@ function bracketPaths({ x, y, w, h }) {
 }
 
 /** Revision cloud: walk the box clockwise in arcs bulging outward (the drafting symbol for "in question"). */
-function cloudPath({ x, y, w, h }) {
+function cloudPath({ x, y, w, h }, scale = 'mid') {
+  const pitch = 2 * (CLOUD_R[scale] || CLOUD_R.mid);
   const seg = (len) => {
-    const n = Math.max(2, Math.round(len / 18));
+    const n = Math.max(2, Math.round(len / pitch));
     return { n, step: len / n };
   };
   const top = seg(w);
   const side = seg(h);
-  const r = (s) => s * 0.52;
+  // Alternate the arc radius by a pixel so the cloud reads as drawn by hand, not stamped from a template.
+  const r = (s, i) => +(s * 0.52 + (i % 2 ? 1 : 0)).toFixed(2);
   let d = `M${x} ${y}`;
-  for (let i = 1; i <= top.n; i += 1) d += `A${r(top.step)} ${r(top.step)} 0 0 1 ${x + top.step * i} ${y}`;
-  for (let i = 1; i <= side.n; i += 1) d += `A${r(side.step)} ${r(side.step)} 0 0 1 ${x + w} ${y + side.step * i}`;
-  for (let i = 1; i <= top.n; i += 1) d += `A${r(top.step)} ${r(top.step)} 0 0 1 ${x + w - top.step * i} ${y + h}`;
-  for (let i = 1; i <= side.n; i += 1) d += `A${r(side.step)} ${r(side.step)} 0 0 1 ${x} ${y + h - side.step * i}`;
+  for (let i = 1; i <= top.n; i += 1) d += `A${r(top.step, i)} ${r(top.step, i)} 0 0 1 ${x + top.step * i} ${y}`;
+  for (let i = 1; i <= side.n; i += 1) d += `A${r(side.step, i)} ${r(side.step, i)} 0 0 1 ${x + w} ${y + side.step * i}`;
+  for (let i = 1; i <= top.n; i += 1) d += `A${r(top.step, i)} ${r(top.step, i)} 0 0 1 ${x + w - top.step * i} ${y + h}`;
+  for (let i = 1; i <= side.n; i += 1) d += `A${r(side.step, i)} ${r(side.step, i)} 0 0 1 ${x} ${y + h - side.step * i}`;
   return `${d}Z`;
 }
 
-const TAG_H = 22;
+const TAG_H = 20;
 
 function placeTag(box, text, W, H) {
-  const tw = Math.min(W - 12, Math.round(text.length * 6.6 + 18));
+  const tw = Math.min(W - 12, Math.round(text.length * 6.6 + 14));
   const gap = 14;
   const m = 6;
   const cy = Math.max(m, Math.min(H - TAG_H - m, box.y + box.h / 2 - TAG_H / 2));
@@ -145,31 +167,34 @@ export function RegionMarks({ width, height, space, marks = [], animate = false 
   if (!width || !height || !space?.width || !space?.height) return null;
   const sx = width / space.width;
   const sy = height / space.height;
+  const scale = markScale(width);
   const drawn = marks
     .map((m, i) => {
       const n = normalizeBox(m.box, space.width, space.height);
       if (!n) return null;
       const px = { x: n.x1 * sx, y: n.y1 * sy, w: (n.x2 - n.x1) * sx, h: (n.y2 - n.y1) * sy };
       const kind = markKind(m);
-      const text = m.label ? `${m.n ? `${m.n}  ` : ''}${m.label}` : null;
+      // Thumbnails carry the brackets only: a tag would cover the evidence it points at.
+      const text = m.label && scale !== 'thumb' ? `${m.n ? `${m.n}  ` : ''}${m.label}` : null;
       return { ...m, i, kind, px, tag: text ? { text, ...placeTag(px, text, width, height) } : null };
     })
     .filter(Boolean);
   if (!drawn.length) return null;
   const drawCls = animate ? ' gl-mark-draw' : '';
   return (
-    <div className={`gl-marks${animate ? ' is-animated' : ''}`} aria-hidden="true">
+    <div className={`gl-marks gl-marks-${scale}${animate ? ' is-animated' : ''}`} aria-hidden="true">
       <svg className="gl-marks-svg" viewBox={`0 0 ${width} ${height}`} width={width} height={height}>
         {drawn.map((m) => {
           const color = MARK_COLOR[m.kind];
           const dashed = m.kind === 'pending';
-          const shapes = m.kind === 'uncertain' ? [cloudPath(m.px)] : bracketPaths(m.px);
+          const shapes = m.kind === 'uncertain' ? [cloudPath(m.px, scale)] : bracketPaths(m.px, scale);
           return (
             <g key={m.i} className={`gl-mark gl-mark-${m.kind}`}>
               {m.tag?.leader ? (
                 <g className={animate ? 'gl-mark-tagline' : undefined}>
                   <line {...m.tag.leader} className="gl-leader-halo" />
                   <line {...m.tag.leader} className="gl-leader-ink" style={{ stroke: color }} />
+                  <circle cx={m.tag.leader.x1} cy={m.tag.leader.y1} r="3" className="gl-leader-dot" style={{ fill: color }} />
                 </g>
               ) : null}
               {shapes.map((d, k) => (
@@ -317,6 +342,11 @@ export function CloseUp({ image, crop, role, rule, mark, alt }) {
   return (
     <div ref={ref} className={`gl-closeup-frame ${ruleCls}`} style={{ aspectRatio: crop.w / crop.h }}>
       <img src={image.dataUrl} alt={alt} draggable={false} style={style} />
+      {role === 'before' || role === 'after' ? (
+        <span className={`gl-onphoto-tag gl-onphoto-${role}`} aria-hidden="true">
+          {role === 'before' ? 'Before' : 'After'}
+        </span>
+      ) : null}
       {mark ? (
         <RegionMarks
           width={size.width}

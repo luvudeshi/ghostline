@@ -29,8 +29,8 @@ export function Offenders({ offenders, projectKey }) {
                 </span>
                 <span className="off__bar" aria-hidden="true">
                   <span className="seg seg--verified" style={{ width: w('verified') }} />
-                  <span className="seg seg--broken" style={{ width: w('broken') }} />
                   <span className="seg seg--review" style={{ width: w('review') }} />
+                  <span className="seg seg--broken" style={{ width: w('broken') }} />
                 </span>
               </button>
             </li>

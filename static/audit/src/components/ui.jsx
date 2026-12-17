@@ -8,13 +8,28 @@ export function GhostMark({ size = 20 }) {
   return <GhostGlyph size={size} />;
 }
 
-/** Jira-shaped lozenge: shape glyph, then the word. Sentence case, 3px radius, tint background. */
+/** The shared status lozenge (Blueline v2 3.3): 12px shape glyph, then the word. Tint body, 1px inset edge. */
 export function VerdictPill({ verdict, override = false, size = 'md' }) {
   const v = ['pass', 'fail', 'uncertain'].includes(verdict) ? verdict : 'skipped';
   return (
     <span className={`lozenge lozenge--${v} lozenge--${size}`} title={override ? 'Decided by a reviewer' : undefined}>
-      <VerdictGlyph verdict={v} size={size === 'sm' ? 14 : 16} />
+      <VerdictGlyph verdict={v} size={12} />
       {verdictWord(v, override)}
+    </span>
+  );
+}
+
+/**
+ * The compact review stamp (Blueline v2 2.3): the verdict drawn as a drafted stamp, glyph plus word inside a
+ * single rule in the verdict ink, on the verdict wash. Square and never rotated. The full stamp lives in the issue
+ * panel; the audit shows this compact one in the evidence header.
+ */
+export function VerdictStamp({ verdict, override = false }) {
+  const v = ['pass', 'fail', 'uncertain'].includes(verdict) ? verdict : 'skipped';
+  return (
+    <span className={`stamp stamp--compact stamp--${v}`} title={override ? 'Decided by a reviewer' : undefined}>
+      <VerdictGlyph verdict={v} size={20} />
+      <span className="stamp__word">{verdictWord(v, override)}</span>
     </span>
   );
 }
@@ -25,7 +40,7 @@ export function FlagChip({ flag }) {
   const detail = cleanDetail(flag.detail);
   return (
     <span className={`check-tag ${flag.hard ? 'check-tag--hard' : ''}`} title={[w.sentence, detail].filter(Boolean).join(' ')}>
-      <VerdictGlyph verdict={flag.hard ? 'fail' : 'uncertain'} size={14} />
+      <VerdictGlyph verdict={flag.hard ? 'fail' : 'uncertain'} size={12} />
       {w.label}
     </span>
   );

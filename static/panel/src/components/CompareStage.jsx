@@ -38,9 +38,13 @@ function Layer({ shot, stage, marks, animate, alt, className = '', transform = n
  * opacity, the same view the technician had while capturing).
  *
  * @param {{before:{image:object|null, space?:object}, after:{image:object|null, space?:object},
- *   beforeMarks:object[], afterMarks:object[], animate?:boolean, rule?:string, maxHeight?:number}} props
+ *   beforeMarks:object[], afterMarks:object[], animate?:boolean, rule?:string, maxHeight?:number,
+ *   stamp?:React.ReactNode}} props
+ *
+ * The stage sits on a vellum sheet; under the print, the sheet's title strip holds `stamp` (the review stamp)
+ * on the left and the caption on the right, so every mode (After photo, Wipe, Ghost) keeps one sheet.
  */
-export function CompareStage({ before, after, beforeMarks = [], afterMarks = [], animate = false, rule, maxHeight = 460, caption: baseCaption = null }) {
+export function CompareStage({ before, after, beforeMarks = [], afterMarks = [], animate = false, rule, maxHeight = 520, caption: baseCaption = null, stamp = null }) {
   const [mode, setMode] = useState('after');
   const [pos, setPos] = useState(50);
   const [ghost, setGhost] = useState(0.45);
@@ -145,82 +149,89 @@ export function CompareStage({ before, after, beforeMarks = [], afterMarks = [],
         </div>
       ) : null}
 
-      <div className="gl-photo-mat">
-        <div
-          ref={(node) => {
-            ref(node);
-            stageEl.current = node;
-          }}
-          className={`gl-compare-stage gl-rule-${rule || 'none'}${mode === 'wipe' ? ' is-wipe' : ''}`}
-          style={{ aspectRatio: aspect, maxWidth: `${Math.round(maxHeight * aspect)}px` }}
-          onPointerDown={
-            mode === 'wipe'
-              ? (e) => {
-                  dragging.current = true;
-                  e.currentTarget.setPointerCapture?.(e.pointerId);
-                  setFromPointer(e);
-                }
-              : undefined
-          }
-          onPointerMove={mode === 'wipe' ? (e) => dragging.current && setFromPointer(e) : undefined}
-          onPointerUp={() => {
-            dragging.current = false;
-          }}
-          onPointerCancel={() => {
-            dragging.current = false;
-          }}
-        >
-          <Layer
-            shot={main}
-            stage={size}
-            marks={main === after ? afterMarks : beforeMarks}
-            animate={animate}
-            alt={main === after ? 'After photo' : 'Before photo'}
-            className={fit ? `gl-registrable${slid ? '' : ' is-first'}` : ''}
-            transform={main === after ? afterTransform : null}
-          />
-          {canCompare && mode === 'wipe' ? (
-            <div className="gl-compare-clip" style={{ clipPath: `inset(0 ${100 - pos}% 0 0)` }}>
-              <Layer shot={before} stage={size} marks={beforeMarks} alt="Before photo" className="gl-compare-before" />
-            </div>
-          ) : null}
-          {canCompare && mode === 'ghost' ? (
-            <div className="gl-compare-ghost" style={{ opacity: ghost }}>
-              <Layer shot={before} stage={size} marks={[]} alt="" />
-            </div>
-          ) : null}
-          {canCompare && mode === 'wipe' ? (
-            <>
-              <span className="gl-onphoto-tag gl-onphoto-before" style={{ opacity: pos > 12 ? 1 : 0 }}>
-                Before
-              </span>
-              <span className="gl-onphoto-tag gl-onphoto-after" style={{ opacity: pos < 88 ? 1 : 0 }}>
-                After
-              </span>
-              <div
-                className="gl-wipe-handle"
-                style={{ left: `${pos}%` }}
-                role="slider"
-                tabIndex={0}
-                aria-label="Wipe between the before and after photos"
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-valuenow={pos}
-                aria-valuetext={`${pos}% before photo`}
-                onKeyDown={onKey}
-              >
-                <span className="gl-wipe-grip" aria-hidden="true">
-                  <svg viewBox="0 0 16 16" width="16" height="16">
-                    <circle cx="8" cy="8" r="3.25" />
-                    <path d="M8 1.5v3M8 11.5v3M1.5 8h3M11.5 8h3" />
-                  </svg>
-                </span>
+      <div className="gl-sheet gl-sheet-hero">
+        <div className="gl-photo-mat">
+          <div
+            ref={(node) => {
+              ref(node);
+              stageEl.current = node;
+            }}
+            className={`gl-compare-stage gl-rule-${rule || 'none'}${mode === 'wipe' ? ' is-wipe' : ''}`}
+            style={{ aspectRatio: aspect, maxWidth: `${Math.round(maxHeight * aspect)}px` }}
+            onPointerDown={
+              mode === 'wipe'
+                ? (e) => {
+                    dragging.current = true;
+                    e.currentTarget.setPointerCapture?.(e.pointerId);
+                    setFromPointer(e);
+                  }
+                : undefined
+            }
+            onPointerMove={mode === 'wipe' ? (e) => dragging.current && setFromPointer(e) : undefined}
+            onPointerUp={() => {
+              dragging.current = false;
+            }}
+            onPointerCancel={() => {
+              dragging.current = false;
+            }}
+          >
+            <Layer
+              shot={main}
+              stage={size}
+              marks={main === after ? afterMarks : beforeMarks}
+              animate={animate}
+              alt={main === after ? 'After photo' : 'Before photo'}
+              className={fit ? `gl-registrable${slid ? '' : ' is-first'}` : ''}
+              transform={main === after ? afterTransform : null}
+            />
+            {canCompare && mode === 'wipe' ? (
+              <div className="gl-compare-clip" style={{ clipPath: `inset(0 ${100 - pos}% 0 0)` }}>
+                <Layer shot={before} stage={size} marks={beforeMarks} alt="Before photo" className="gl-compare-before" />
               </div>
-            </>
-          ) : null}
+            ) : null}
+            {canCompare && mode === 'ghost' ? (
+              <div className="gl-compare-ghost" style={{ opacity: ghost }}>
+                <Layer shot={before} stage={size} marks={[]} alt="" />
+              </div>
+            ) : null}
+            {canCompare && mode === 'wipe' ? (
+              <>
+                <span className="gl-onphoto-tag gl-onphoto-before" style={{ opacity: pos > 12 ? 1 : 0 }}>
+                  Before
+                </span>
+                <span className="gl-onphoto-tag gl-onphoto-after" style={{ opacity: pos < 88 ? 1 : 0 }}>
+                  After
+                </span>
+                <div
+                  className="gl-wipe-handle"
+                  style={{ left: `${pos}%` }}
+                  role="slider"
+                  tabIndex={0}
+                  aria-label="Wipe between the before and after photos"
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={pos}
+                  aria-valuetext={`${pos}% before photo`}
+                  onKeyDown={onKey}
+                >
+                  <span className="gl-wipe-grip" aria-hidden="true">
+                    <svg viewBox="0 0 16 16" width="16" height="16">
+                      <circle cx="8" cy="8" r="3.25" />
+                      <path d="M8 1.5v3M8 11.5v3M1.5 8h3M11.5 8h3" />
+                    </svg>
+                  </span>
+                </div>
+              </>
+            ) : null}
+          </div>
         </div>
+        {stamp || caption ? (
+          <div className="gl-title-strip">
+            {stamp}
+            {caption ? <p className="gl-caption gl-print-caption">{caption}</p> : null}
+          </div>
+        ) : null}
       </div>
-      {caption ? <p className="gl-caption">{caption}</p> : null}
     </div>
   );
 }

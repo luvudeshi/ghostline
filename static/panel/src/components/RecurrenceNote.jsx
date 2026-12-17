@@ -9,7 +9,7 @@ export function RecurrenceNote({ recurrenceOf }) {
     router.open({ target: 'issue', issueKey }).catch(() => {});
   };
   return (
-    <div className="gl-note gl-note-fail">
+    <div className="gl-note gl-note-fail gl-note-recur">
       <span className="gl-note-icon">
         <LoopIcon />
       </span>
