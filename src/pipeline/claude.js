@@ -1,0 +1,253 @@
+/**
+ * Minimal Anthropic Messages API client for Forge.
+ *
+ * Forge backends can only reach external hosts through `fetch` from `@forge/api`
+ * (egress to api.anthropic.com is declared in manifest.yml), so this module talks raw HTTP.
+ * Every call uses structured outputs (output_config.format = json_schema) so the first text
+ * block is guaranteed to be JSON that matches the schema.
+ */
+import { fetch } from '@forge/api';
+import { MODELS } from '../contracts.js';
+
+export const ANTHROPIC_URL = 'https://api.anthropic.com/v1/messages';
+export const ANTHROPIC_VERSION = '2023-06-01';
+
+/** Retries per model for transient failures (429 / 5xx / 529 overloaded / network). */
+export const MAX_RETRIES = 2;
+/** Upper bound for a single backoff wait, also caps a server-sent retry-after. */
+const MAX_BACKOFF_MS = 20000;
+/** Upper bound when we grow max_tokens after a `max_tokens` stop. */
+const MAX_TOKENS_CEILING = 32000;
+
+/** Tunables (tests set retryBaseMs to 0 so backoff does not slow them down). */
+export const clientConfig = { retryBaseMs: 1500 };
+
+export class ClaudeUnavailableError extends Error {
+  /**
+   * @param {string} message
+   * @param {{reason?: 'no_key'|'refusal'|'exhausted'|'auth'|'bad_response', status?: number, cause?: unknown}} [info]
+   */
+  constructor(message, info = {}) {
+    super(message, info.cause ? { cause: info.cause } : undefined);
+    this.name = 'ClaudeUnavailableError';
+    this.reason = info.reason || 'exhausted';
+    if (info.status) this.status = info.status;
+  }
+}
+
+/** True when the Forge variable ANTHROPIC_API_KEY is set. */
+export function hasApiKey() {
+  const key = process.env.ANTHROPIC_API_KEY;
+  return typeof key === 'string' && key.trim().length > 0;
+}
+
+/**
+ * Model for a pipeline mode, honouring the Forge variable overrides.
+ * @param {'live'|'audit'} mode
+ */
+export function resolveModel(mode = 'live') {
+  const env = mode === 'audit' ? process.env.GHOSTLINE_MODEL_AUDIT : process.env.GHOSTLINE_MODEL_LIVE;
+  if (typeof env === 'string' && env.trim()) return env.trim();
+  return mode === 'audit' ? MODELS.AUDIT : MODELS.LIVE;
+}
+
+const sleep = (ms) => (ms > 0 ? new Promise((r) => setTimeout(r, ms)) : Promise.resolve());
+
+function backoffMs(attempt, retryAfterHeader) {
+  const ra = Number(retryAfterHeader);
+  if (Number.isFinite(ra) && ra > 0) return Math.min(ra * 1000, MAX_BACKOFF_MS);
+  if (!clientConfig.retryBaseMs) return 0;
+  const exp = clientConfig.retryBaseMs * 2 ** attempt;
+  const jitter = Math.random() * clientConfig.retryBaseMs;
+  return Math.min(exp + jitter, MAX_BACKOFF_MS);
+}
+
+/** Internal error classification for one HTTP attempt. */
+class AttemptError extends Error {
+  constructor(message, { retryable, fallbackable = true, status, retryAfter, reason } = {}) {
+    super(message);
+    this.retryable = Boolean(retryable);
+    this.fallbackable = fallbackable;
+    this.status = status;
+    this.retryAfter = retryAfter;
+    this.reason = reason;
+  }
+}
+
+function headerValue(res, name) {
+  try {
+    if (res.headers && typeof res.headers.get === 'function') return res.headers.get(name);
+  } catch {
+    /* ignore */
+  }
+  return undefined;
+}
+
+async function readErrorBody(res) {
+  try {
+    const text = await res.text();
+    try {
+      const j = JSON.parse(text);
+      return j?.error?.message ? `${j.error.type || 'error'}: ${j.error.message}` : text.slice(0, 300);
+    } catch {
+      return String(text || '').slice(0, 300);
+    }
+  } catch {
+    return '';
+  }
+}
+
+/** One HTTP round trip. Resolves to the parsed JSON object or throws AttemptError. */
+async function attempt({ model, system, content, schema, effort, maxTokens }) {
+  const body = {
+    model,
+    max_tokens: maxTokens,
+    system,
+    messages: [{ role: 'user', content }],
+    output_config: { effort, format: { type: 'json_schema', schema } },
+  };
+
+  let res;
+  try {
+    res = await fetch(ANTHROPIC_URL, {
+      method: 'POST',
+      headers: {
+        'x-api-key': process.env.ANTHROPIC_API_KEY,
+        'anthropic-version': ANTHROPIC_VERSION,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify(body),
+    });
+  } catch (err) {
+    throw new AttemptError(`network error: ${err?.message || err}`, { retryable: true });
+  }
+
+  if (!res.ok) {
+    const status = res.status;
+    const detail = await readErrorBody(res);
+    const msg = `HTTP ${status}${detail ? ` ${detail}` : ''}`;
+    if (status === 401 || status === 403) {
+      // Bad or unauthorised key: another model will not help.
+      throw new AttemptError(msg, { retryable: false, fallbackable: false, status, reason: 'auth' });
+    }
+    if (status === 408 || status === 409 || status === 429 || status >= 500) {
+      throw new AttemptError(msg, { retryable: true, status, retryAfter: headerValue(res, 'retry-after') });
+    }
+    // 400 / 404 / 413 / 422: the request (or this model) is not acceptable; the fallback model may be.
+    throw new AttemptError(msg, { retryable: false, status });
+  }
+
+  let json;
+  try {
+    json = await res.json();
+  } catch (err) {
+    throw new AttemptError(`unreadable response: ${err?.message || err}`, { retryable: true });
+  }
+
+  if (json?.type === 'error') {
+    const overloaded = json?.error?.type === 'overloaded_error' || json?.error?.type === 'rate_limit_error';
+    throw new AttemptError(`${json?.error?.type}: ${json?.error?.message}`, { retryable: overloaded });
+  }
+
+  if (json?.stop_reason === 'refusal') {
+    const cat = json?.stop_details?.category ? ` (${json.stop_details.category})` : '';
+    throw new AttemptError(`model declined the request${cat}`, { retryable: false, reason: 'refusal' });
+  }
+
+  if (json?.stop_reason === 'max_tokens') {
+    throw new AttemptError('response truncated at max_tokens', { retryable: false, reason: 'max_tokens' });
+  }
+
+  const blocks = Array.isArray(json?.content) ? json.content : [];
+  const textBlock = blocks.find((b) => b && b.type === 'text' && typeof b.text === 'string');
+  if (!textBlock) {
+    throw new AttemptError('response had no text block', { retryable: true, reason: 'bad_response' });
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(textBlock.text);
+  } catch {
+    throw new AttemptError('response text was not valid JSON', { retryable: true, reason: 'bad_response' });
+  }
+  if (!parsed || typeof parsed !== 'object') {
+    throw new AttemptError('response JSON was not an object', { retryable: true, reason: 'bad_response' });
+  }
+  Object.defineProperty(parsed, '_meta', {
+    value: { model: json.model || model, usage: json.usage || null, stopReason: json.stop_reason || null },
+    enumerable: false,
+  });
+  return parsed;
+}
+
+/**
+ * Run one model with retries for transient failures. A `max_tokens` stop is retried once with
+ * a doubled budget (high effort thinking can eat into max_tokens on hard images).
+ */
+async function runModel(args) {
+  let maxTokens = args.maxTokens;
+  let grew = false;
+  let lastErr;
+  for (let i = 0; i <= MAX_RETRIES; i += 1) {
+    try {
+      return await attempt({ ...args, maxTokens });
+    } catch (err) {
+      lastErr = err;
+      if (err.reason === 'max_tokens' && !grew && maxTokens < MAX_TOKENS_CEILING) {
+        grew = true;
+        maxTokens = Math.min(maxTokens * 2, MAX_TOKENS_CEILING);
+        i -= 1; // growing the budget does not consume a transient-retry slot
+        continue;
+      }
+      if (!err.retryable || i === MAX_RETRIES) throw err;
+      await sleep(backoffMs(i, err.retryAfter));
+    }
+  }
+  throw lastErr;
+}
+
+/**
+ * Call Claude with a structured-output schema and return the parsed JSON object.
+ * The returned object carries a non-enumerable `_meta` = { model, usage, stopReason }.
+ *
+ * @param {object} args
+ * @param {string} [args.model]     defaults to the live model
+ * @param {string} args.system
+ * @param {object[]} args.content   Anthropic content blocks (text / base64 image)
+ * @param {object} args.schema      JSON schema for output_config.format
+ * @param {'low'|'medium'|'high'|'xhigh'|'max'} [args.effort]
+ * @param {number} [args.maxTokens]
+ * @returns {Promise<object>}
+ * @throws {ClaudeUnavailableError}
+ */
+export async function callClaude({ model, system, content, schema, effort = 'high', maxTokens = 4000 } = {}) {
+  if (!hasApiKey()) {
+    throw new ClaudeUnavailableError('ANTHROPIC_API_KEY is not configured', { reason: 'no_key' });
+  }
+  if (!Array.isArray(content) || !content.length) throw new TypeError('callClaude: content must be a non-empty array');
+  if (!schema || typeof schema !== 'object') throw new TypeError('callClaude: schema is required');
+
+  const primary = model || resolveModel('live');
+  const base = { system: system || '', content, schema, effort, maxTokens };
+
+  let primaryErr;
+  try {
+    return await runModel({ ...base, model: primary });
+  } catch (err) {
+    primaryErr = err;
+  }
+
+  const canFallback = primaryErr.fallbackable !== false && MODELS.FALLBACK && MODELS.FALLBACK !== primary;
+  if (canFallback) {
+    try {
+      return await runModel({ ...base, model: MODELS.FALLBACK });
+    } catch (fallbackErr) {
+      throw toUnavailable(fallbackErr, `${primary}: ${primaryErr.message}; ${MODELS.FALLBACK}: ${fallbackErr.message}`);
+    }
+  }
+  throw toUnavailable(primaryErr, `${primary}: ${primaryErr.message}`);
+}
+
+function toUnavailable(err, message) {
+  const reason = err.reason === 'refusal' || err.reason === 'auth' || err.reason === 'bad_response' ? err.reason : 'exhausted';
+  return new ClaudeUnavailableError(`Claude unavailable (${message})`, { reason, status: err.status, cause: err });
+}
