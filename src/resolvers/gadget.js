@@ -292,7 +292,7 @@ export function thumbTarget(item) {
  * Crop rectangle (integer pixels) around `box` with the thumbnail's aspect ratio: the box plus padding, at least
  * `minFrac` of the photo's short edge (context), shrunk to fit the photo. No box: the largest centered rectangle.
  */
-export function thumbRegion(box, width, height, { aspect = THUMB_ASPECT, pad = 0.5, minFrac = 0.4 } = {}) {
+export function thumbRegion(box, width, height, { aspect = THUMB_ASPECT, pad = 0.3, minFrac = 0.4 } = {}) {
   let w;
   let cx = width / 2;
   let cy = height / 2;

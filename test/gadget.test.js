@@ -26,7 +26,10 @@ const m = vi.hoisted(() => ({
     updateAuditRun: vi.fn(),
     getAuditRun: vi.fn(),
     addAuditItem: vi.fn(),
+    getAuditItem: vi.fn(async () => null),
   },
+  photo: { downloadAttachmentDecodable: vi.fn() },
+  image: { normalize: vi.fn(), toDataUrl: vi.fn(), crop: vi.fn() },
 }));
 
 vi.mock('@forge/api', () => {
@@ -40,9 +43,10 @@ vi.mock('../src/store/sql.js', () => m.sql);
 vi.mock('../src/store/kvs.js', () => ({ getJob: vi.fn(), setJob: vi.fn(), updateIssuePhotoStatus: vi.fn() }));
 vi.mock('../src/jobs/verify.js', () => ({ runVerify: vi.fn() }));
 vi.mock('../src/pipeline/recurrence.js', () => ({ findRecurrenceCandidates: vi.fn(async () => []) }));
-vi.mock('../src/pipeline/image.js', () => ({ normalize: vi.fn(), toDataUrl: vi.fn() }));
+vi.mock('../src/pipeline/image.js', () => m.image);
+vi.mock('../src/pipeline/photoSource.js', () => m.photo);
 
-const { gadgetResolver, aggregateFixRate, fixRateJql, windowMonths, normalizeWindow } = await import(
+const { gadgetResolver, aggregateFixRate, fixRateJql, windowMonths, normalizeWindow, pickWorst, worstReason, thumbRegion, boxInThumb, thumbTarget } = await import(
   '../src/resolvers/gadget.js'
 );
 
@@ -190,5 +194,123 @@ describe('getFixRate resolver', () => {
   it('lists projects through the shared audit handler', async () => {
     m.requestJira.mockResolvedValue(jsonRes({ values: [{ key: 'FAC', name: 'Facilities' }], isLast: true }));
     expect(await call('listProjects')).toEqual([{ key: 'FAC', name: 'Facilities' }]);
+  });
+});
+
+const failItem = (n, confidence, extra = {}) => ({
+  issueKey: `FAC-${n}`,
+  summary: `Item ${n}`,
+  assignee: 'Bo',
+  verdict: 'fail',
+  confidence,
+  flags: '[]',
+  reasons: JSON.stringify(['The reported problem is still visible in the after photo (sure)']),
+  afterId: String(900 + n),
+  evidence: null,
+  ...extra,
+});
+
+describe('worst still-broken items', () => {
+  it('keeps audit fails in the window that are still broken live, highest certainty first', () => {
+    const doneIssues = [1, 2, 3, 4, 5].map((n) => issue(n, `2026-12-${String(10 + n).padStart(2, '0')}T00:00:00Z`, 'Bo'));
+    const auditItems = [
+      failItem(1, 80),
+      failItem(2, 95),
+      failItem(3, 99), // live says verified now (reviewer approved)
+      { ...failItem(4, 90), verdict: 'pass' },
+      failItem(5, 80),
+      failItem(9, 100), // not Done in the window
+    ];
+    const w = pickWorst({ doneIssues, live: { verified: new Set(['FAC-3']), broken: new Set(['FAC-1']) }, auditItems, now: NOW });
+    expect(w.map((x) => x.issueKey)).toEqual(['FAC-2', 'FAC-5', 'FAC-1']);
+    expect(w[0]).toMatchObject({ summary: 'Item 2', confidence: 95, doneDaysAgo: 5, hasPhoto: true, reason: 'The reported problem is still visible in the after photo' });
+  });
+
+  it('says what is wrong in one short line', () => {
+    expect(worstReason({ flags: [{ code: 'after_identical_to_before', hard: true }] })).toBe('After photo is the before photo');
+    expect(
+      worstReason({ issueKey: 'FAC-2', flags: [{ code: 'after_reused_from_other_issue', hard: true, detail: 'Matches the after photo of FAC-7.' }] }),
+    ).toBe('Same after photo as FAC-7');
+    expect(worstReason({ flags: [], evidence: { answers: { samePlace: 'no' } } })).toBe('After photo shows a different place');
+    expect(worstReason({ flags: [], evidence: { answers: { samePlace: 'yes', defectResolved: 'no' } } })).toBe('Problem still visible in the after photo');
+    expect(worstReason({ flags: [], reasons: [] })).toBe('After photo does not show the fix');
+  });
+
+  it('crops a 4:3 region around the box and maps the box into it', () => {
+    const r = thumbRegion({ x1: 400, y1: 300, x2: 500, y2: 400 }, 1000, 750);
+    expect((r.x2 - r.x1) / (r.y2 - r.y1)).toBeCloseTo(4 / 3, 1);
+    expect(r.x1).toBeLessThanOrEqual(400);
+    expect(r.x2).toBeGreaterThanOrEqual(500);
+    const b = boxInThumb({ x1: 400, y1: 300, x2: 500, y2: 400 }, r);
+    expect(b.x1).toBeGreaterThan(0);
+    expect(b.x2).toBeLessThan(1);
+    // a box at the edge keeps the region inside the photo
+    const edge = thumbRegion({ x1: 950, y1: 700, x2: 1000, y2: 750 }, 1000, 750);
+    expect(edge.x2).toBe(1000);
+    expect(edge.y2).toBe(750);
+    expect(thumbRegion(null, 1000, 600)).toEqual({ x1: 100, y1: 0, x2: 900, y2: 600 });
+    expect(thumbTarget({ afterId: 'x' })).toBeNull();
+    expect(
+      thumbTarget({ evidence: { after: { attachmentId: '12', analysedSize: { width: 10, height: 10 }, afterRegionBox: { x1: 1, y1: 1, x2: 2, y2: 2 }, remainingDefectBox: null } } }),
+    ).toMatchObject({ attachmentId: '12', mark: 'reported-area' });
+  });
+});
+
+describe('worst items in the resolvers', () => {
+  const perms = (deny = []) =>
+    m.requestJira.mockImplementation(async (r) => {
+      const url = String(r?.value ?? r);
+      if (url.includes('/attachment/')) return jsonRes({ id: '901' });
+      const denied = deny.some((k) => url.includes(`issueKey=${k}`));
+      return jsonRes({ permissions: { BROWSE_PROJECTS: { havePermission: !denied } } });
+    });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    m.jira.requestJiraRaw.mockResolvedValue(jsonRes({ count: 10 }));
+  });
+
+  it('getFixRate returns up to 3 worst items the user can see', async () => {
+    perms(['FAC-2']);
+    m.jira.searchJql.mockImplementation(async (jql) => (jql.includes('ghostlineStatus') ? [] : [1, 2, 3, 4, 5].map((n) => issue(n, '2026-12-05T00:00:00Z', 'Bo'))));
+    m.sql.getLatestAuditRun.mockResolvedValue({ id: 'run-1', state: 'done', startedAt: '2026-12-10T00:00:00Z' });
+    m.sql.listAuditItems.mockResolvedValue([failItem(1, 70), failItem(2, 99), failItem(3, 90), failItem(4, 85), failItem(5, 60)]);
+    const r = await call('getFixRate', { projectKey: 'FAC', days: 90 });
+    expect(r.error).toBeUndefined();
+    expect(r.worst.map((w) => w.issueKey)).toEqual(['FAC-3', 'FAC-4', 'FAC-1']);
+  });
+
+  it('getWorstThumb crops the after photo around the still-visible box', async () => {
+    perms();
+    m.sql.getLatestAuditRun.mockResolvedValue({ id: 'run-1' });
+    m.sql.getAuditItem.mockResolvedValue(
+      failItem(1, 95, {
+        evidence: { after: { attachmentId: '901', analysedSize: { width: 1000, height: 750 }, remainingDefectBox: { x1: 400, y1: 300, x2: 500, y2: 400 }, afterRegionBox: null } },
+      }),
+    );
+    m.photo.downloadAttachmentDecodable.mockResolvedValue({ buffer: Buffer.from('x'), decoded: { buffer: Buffer.from('img'), width: 500, height: 375 } });
+    m.image.crop.mockResolvedValue({ buffer: Buffer.from('jpg'), width: 240, height: 180 });
+    m.image.toDataUrl.mockReturnValue('data:image/jpeg;base64,anBn');
+    const r = await call('getWorstThumb', { projectKey: 'FAC', issueKey: 'fac-1' });
+    expect(r.error).toBeUndefined();
+    expect(m.sql.getAuditItem).toHaveBeenCalledWith('run-1', 'FAC-1');
+    expect(r.thumb).toMatchObject({ dataUrl: 'data:image/jpeg;base64,anBn', width: 240, height: 180, mark: 'still-visible' });
+    // box was scaled to the decoded size (half) before cropping
+    const [, region, opts] = m.image.crop.mock.calls[0];
+    expect(region.x1).toBeLessThanOrEqual(200);
+    expect(region.x2).toBeGreaterThanOrEqual(250);
+    expect(opts).toMatchObject({ pad: 0, size: 240 });
+    expect(r.thumb.box.x1).toBeGreaterThan(0);
+  });
+
+  it('getWorstThumb refuses keys outside the project and returns no thumb for non-fails', async () => {
+    perms();
+    expect((await call('getWorstThumb', { projectKey: 'FAC', issueKey: 'OPS-1' })).error).toMatch(/Invalid work item key/);
+    m.sql.getLatestAuditRun.mockResolvedValue({ id: 'run-1' });
+    m.sql.getAuditItem.mockResolvedValue({ ...failItem(1, 90), verdict: 'pass' });
+    expect(await call('getWorstThumb', { projectKey: 'FAC', issueKey: 'FAC-1' })).toEqual({ thumb: null });
+    perms(['FAC-1']);
+    expect((await call('getWorstThumb', { projectKey: 'FAC', issueKey: 'FAC-1' })).error).toMatch(/do not have access/);
+    expect(m.photo.downloadAttachmentDecodable).not.toHaveBeenCalled();
   });
 });
