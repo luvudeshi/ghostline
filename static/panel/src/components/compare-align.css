@@ -1,0 +1,30 @@
+/* Automatic registration in the verdict compare (CompareStage): the after photo moved onto the before photo. */
+
+.gl-compare-layer.gl-registrable {
+  transform-origin: 50% 50%;
+  transition: transform var(--gl-dur-quick) var(--gl-ease-out);
+}
+
+/* The one motion moment of this view: the after photo slides into place the first time it is lined up. */
+.gl-compare-layer.gl-registrable.is-first {
+  transition-duration: var(--gl-dur-moment);
+}
+
+.gl-lineup {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--gl-space-1);
+  min-height: var(--gl-target-min);
+  font: var(--gl-weight-medium) var(--gl-size-14) / var(--gl-leading-14) var(--gl-family-body);
+  color: var(--gl-text);
+  cursor: pointer;
+  user-select: none;
+}
+
+.gl-lineup input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--gl-ink-fill);
+  cursor: pointer;
+}

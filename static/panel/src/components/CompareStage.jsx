@@ -1,6 +1,9 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { RegionMarks, useElementSize } from './Photo.jsx';
 import { GhostIcon, ImageIcon, WipeIcon } from './Icons.jsx';
+import { cssTransform, describeTransform, isIdentity } from '../lib/register.js';
+import { useRegistration } from '../lib/registerPhotos.js';
+import './compare-align.css';
 
 const MODES = [
   { key: 'after', label: 'After photo', icon: <ImageIcon /> },
@@ -17,12 +20,12 @@ function containRect(W, H, w, h) {
   return { left: (W - rw) / 2, top: (H - rh) / 2, width: rw, height: rh };
 }
 
-function Layer({ shot, stage, marks, animate, alt, className = '' }) {
+function Layer({ shot, stage, marks, animate, alt, className = '', transform = null }) {
   const rect = shot?.image ? containRect(stage.width, stage.height, shot.image.width, shot.image.height) : null;
   if (!rect) return null;
   const space = shot.space?.width ? shot.space : { width: shot.image.width, height: shot.image.height };
   return (
-    <div className={`gl-compare-layer ${className}`} style={rect}>
+    <div className={`gl-compare-layer ${className}`} style={transform ? { ...rect, transform } : rect}>
       <img src={shot.image.dataUrl} alt={alt} draggable={false} />
       <RegionMarks width={rect.width} height={rect.height} space={space} marks={marks} animate={animate} />
     </div>
@@ -49,6 +52,24 @@ export function CompareStage({ before, after, beforeMarks = [], afterMarks = [],
   const aspect = main?.image ? main.image.width / main.image.height : 4 / 3;
   const canCompare = Boolean(after?.image && before?.image);
 
+  // Automatic registration: the after photo is moved onto the before photo in Wipe and Ghost, so a technician
+  // standing a step to the side does not spoil the comparison. Only applied when the match is confident.
+  const reg = useRegistration(canCompare ? before.image.dataUrl : null, canCompare ? after.image.dataUrl : null);
+  const fit = reg.result?.good && !isIdentity(reg.result.transform) ? reg.result.transform : null;
+  const [lineUp, setLineUp] = useState(true);
+  const comparing = canCompare && (mode === 'wipe' || mode === 'ghost');
+  const aligned = Boolean(fit && lineUp && comparing);
+  const afterRect = canCompare ? containRect(size.width, size.height, after.image.width, after.image.height) : null;
+  const beforeRect = canCompare ? containRect(size.width, size.height, before.image.width, before.image.height) : null;
+  const afterTransform = aligned && afterRect && beforeRect ? cssTransform(fit, afterRect, beforeRect) : null;
+  // The after photo slides into place once (the one motion moment of this view); later changes are quick.
+  const [slid, setSlid] = useState(false);
+  useEffect(() => {
+    if (!aligned || slid) return undefined;
+    const t = setTimeout(() => setSlid(true), 600);
+    return () => clearTimeout(t);
+  }, [aligned, slid]);
+
   const setFromPointer = (e) => {
     const el = stageEl.current;
     if (!el) return;
@@ -71,11 +92,12 @@ export function CompareStage({ before, after, beforeMarks = [], afterMarks = [],
     setPos(Math.max(0, Math.min(100, next)));
   };
 
+  const lined = aligned ? ' The after photo is lined up with the before photo automatically.' : '';
   const caption =
     mode === 'wipe'
-      ? 'Before on the left, after on the right. Drag the line, or focus it and use the arrow keys.'
+      ? `Before on the left, after on the right. Drag the line, or focus it and use the arrow keys.${lined}`
       : mode === 'ghost'
-        ? 'The before photo laid over the after photo, as the technician saw it while capturing.'
+        ? `The before photo laid over the after photo, as the technician saw it while capturing.${lined}`
         : baseCaption;
 
   return (
@@ -97,6 +119,12 @@ export function CompareStage({ before, after, beforeMarks = [], afterMarks = [],
               </label>
             ))}
           </div>
+          {fit && comparing ? (
+            <label className="gl-lineup" title={describeTransform(fit)}>
+              <input type="checkbox" checked={lineUp} onChange={(e) => setLineUp(e.target.checked)} />
+              <span>Line up photos</span>
+            </label>
+          ) : null}
           {mode === 'ghost' ? (
             <label className="gl-range gl-range-inline">
               <span>Ghost</span>
@@ -142,7 +170,15 @@ export function CompareStage({ before, after, beforeMarks = [], afterMarks = [],
             dragging.current = false;
           }}
         >
-          <Layer shot={main} stage={size} marks={main === after ? afterMarks : beforeMarks} animate={animate} alt={main === after ? 'After photo' : 'Before photo'} />
+          <Layer
+            shot={main}
+            stage={size}
+            marks={main === after ? afterMarks : beforeMarks}
+            animate={animate}
+            alt={main === after ? 'After photo' : 'Before photo'}
+            className={fit ? `gl-registrable${slid ? '' : ' is-first'}` : ''}
+            transform={main === after ? afterTransform : null}
+          />
           {canCompare && mode === 'wipe' ? (
             <div className="gl-compare-clip" style={{ clipPath: `inset(0 ${100 - pos}% 0 0)` }}>
               <Layer shot={before} stage={size} marks={beforeMarks} alt="Before photo" className="gl-compare-before" />

@@ -677,6 +677,23 @@ export function cssTransform(t, afterRect, beforeRect = afterRect) {
   return `translate(${f(dx, 2)}px, ${f(dy, 2)}px) rotate(${f((t.rotation * 180) / Math.PI, 3)}deg) scale(${f(k, 4)})`;
 }
 
+/**
+ * CSS transform in percentages for an element that fills a box (inset: 0) and shows the after photo with
+ * object-fit: contain, when the before photo is drawn the same way in the same box. Needs no measuring: aspects
+ * are width / height of the box, the after photo and the before photo.
+ */
+export function cssTransformContained(t, boxAspect, afterAspect, beforeAspect = boxAspect) {
+  if (!t || !(boxAspect > 0) || !(afterAspect > 0) || !(beforeAspect > 0)) return 'none';
+  const W = 1000;
+  const H = W / boxAspect;
+  const a = containRect(W, H, afterAspect, 1);
+  const b = containRect(W, H, beforeAspect, 1);
+  const m = /translate\(([-\d.e]+)px, ([-\d.e]+)px\)(.*)$/.exec(cssTransform(t, a, b));
+  if (!m) return 'none';
+  const f = (n) => Number(n.toFixed(3));
+  return `translate(${f((Number(m[1]) / W) * 100)}%, ${f((Number(m[2]) / H) * 100)}%)${m[3]}`;
+}
+
 /** object-fit: contain as a rectangle inside a W x H box. */
 export function containRect(W, H, w, h) {
   if (!W || !H || !w || !h) return null;

@@ -1,0 +1,53 @@
+/* Automatic registration in the compare views (ImagePair): the after photo moved onto the before photo. */
+
+.compare__reg {
+  position: absolute;
+  inset: 0;
+  transform-origin: 50% 50%;
+  pointer-events: none;
+  transition: transform var(--gl-dur-quick) var(--gl-ease-out);
+}
+
+/* The one motion moment of the compare: the after photo slides into place the first time it is lined up. */
+.compare__reg.is-first {
+  transition-duration: var(--gl-dur-moment);
+}
+
+.compare__reg--marks {
+  z-index: var(--gl-z-photo-marks);
+}
+
+/* Wipe: the cut line clips in stage coordinates, so the clip sits outside the moving photo. */
+.compare__after-clip {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  clip-path: inset(0 0 0 var(--wipe));
+}
+
+.compare__after-clip--marks {
+  z-index: var(--gl-z-photo-marks);
+}
+
+/* The marks layer brings its own wipe clip; inside the moved wrapper the outer clip already does that job. */
+.compare__stage .compare__reg .compare__layer--after {
+  clip-path: none;
+}
+
+.lineup {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--gl-space-1);
+  font: var(--gl-font-body-strong);
+  color: var(--gl-text);
+  cursor: pointer;
+  user-select: none;
+}
+
+.lineup input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--gl-blueline-ink);
+  cursor: pointer;
+}

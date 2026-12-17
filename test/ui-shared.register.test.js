@@ -4,6 +4,7 @@ import {
   applyTransform,
   containRect,
   cssTransform,
+  cssTransformContained,
   describeTransform,
   invertTransform,
   isIdentity,
@@ -204,6 +205,19 @@ describe('register: helpers', () => {
     const [bu, bv] = applyTransform(t, pu, pv);
     expect(sx).toBeCloseTo(before.left + before.width / 2 + bu * before.width, 1);
     expect(sy).toBeCloseTo(before.top + before.height / 2 + bv * before.width, 1);
+  });
+
+  it('cssTransformContained matches cssTransform in percentages of the box', () => {
+    const t = { tx: 0.04, ty: -0.03, scale: 1.08, rotation: deg(3) };
+    // 800 x 600 box, after photo 5:4, before photo 4:3 (fills the box)
+    const css = cssTransformContained(t, 4 / 3, 5 / 4);
+    const px = cssTransform(t, containRect(800, 600, 5, 4), containRect(800, 600, 4, 3));
+    const pct = /translate\(([-\d.]+)%, ([-\d.]+)%\)(.*)$/.exec(css);
+    const abs = /translate\(([-\d.]+)px, ([-\d.]+)px\)(.*)$/.exec(px);
+    expect((Number(pct[1]) / 100) * 800).toBeCloseTo(Number(abs[1]), 1);
+    expect((Number(pct[2]) / 100) * 600).toBeCloseTo(Number(abs[2]), 1);
+    expect(pct[3]).toBe(abs[3]);
+    expect(cssTransformContained(null, 1, 1)).toBe('none');
   });
 
   it('describeTransform reads plainly', () => {

@@ -2,6 +2,9 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { loadImage } from '../lib/api.js';
 import { GhostModeIcon, PairIcon, RegistrationIcon, VerdictGlyph, WipeIcon } from './Icons.jsx';
 import { Marks } from './Marks.jsx';
+import { cssTransformContained, describeTransform, isIdentity } from '../lib/register.js';
+import { useRegistration } from '../lib/registerPhotos.js';
+import './compare-align.css';
 
 /** Loads one Jira attachment through the getImage resolver (data URL). */
 export function useAttachmentImage(attachmentId, maxEdge = 1024) {
@@ -135,18 +138,48 @@ export function ImagePair({ beforeId, afterId, maxEdge = 1024, compact = false, 
 
   const afterTone = verdict && verdict !== 'skipped' ? verdict : 'none';
 
+  // Automatic registration: in Wipe and Ghost the after photo is moved onto the before photo, so a technician who
+  // stood a step to the side does not spoil the comparison. Only applied when the match is confident.
+  const reg = useRegistration(both ? before.data.dataUrl : null, both ? after.data.dataUrl : null);
+  const fit = reg.result?.good && !isIdentity(reg.result.transform) ? reg.result.transform : null;
+  const [lineUp, setLineUp] = useState(true);
+  const comparing = effective === 'wipe' || effective === 'ghost';
+  const aligned = Boolean(fit && lineUp && comparing && beforeRatio && afterRatio);
+  const [slid, setSlid] = useState(false);
+  useEffect(() => {
+    if (!aligned || slid) return undefined;
+    const t = setTimeout(() => setSlid(true), 600);
+    return () => clearTimeout(t);
+  }, [aligned, slid]);
+  const registration = fit
+    ? { transform: aligned ? cssTransformContained(fit, ratio, afterRatio, beforeRatio) : 'none', first: !slid }
+    : null;
+
   return (
     <div className={`compare ${compact ? 'compare--compact' : ''}`}>
       {effective === 'wipe' && (
-        <Wipe before={before.data} after={after.data} ratio={ratio} afterTone={afterTone} stageRef={stageRef} beforeMarks={beforeMarks} afterMarks={afterMarks} />
+        <Wipe
+          before={before.data}
+          after={after.data}
+          ratio={ratio}
+          afterTone={afterTone}
+          stageRef={stageRef}
+          beforeMarks={beforeMarks}
+          afterMarks={afterMarks}
+          registration={registration}
+        />
       )}
 
       {effective === 'ghost' && (
         <div className="compare__stage" style={{ aspectRatio: ratio }} ref={stageRef} tabIndex={-1}>
-          <img src={after.data.dataUrl} alt="After photo with the before photo traced over it" className="compare__img" draggable="false" />
+          <Registered registration={registration}>
+            <img src={after.data.dataUrl} alt="After photo with the before photo traced over it" className="compare__img" draggable="false" />
+          </Registered>
           <BluelinePrint src={before.data.dataUrl} opacity={ghost / 100} className="compare__ghost" />
           {beforeMarks}
-          {afterMarks}
+          <Registered registration={registration} marks>
+            {afterMarks}
+          </Registered>
           <span className="compare__tag compare__tag--left">Before, traced</span>
           <span className="compare__tag compare__tag--right">After</span>
         </div>
@@ -197,14 +230,36 @@ export function ImagePair({ beforeId, afterId, maxEdge = 1024, compact = false, 
             </span>
           </label>
         )}
+        {fit && comparing && (
+          <label className="lineup" title={describeTransform(fit)}>
+            <input type="checkbox" checked={lineUp} onChange={(e) => setLineUp(e.target.checked)} />
+            <span>Line up photos</span>
+          </label>
+        )}
         {effective === 'wipe' && <span className="compare__hint">Drag the line, or use the arrow keys.</span>}
       </div>
     </div>
   );
 }
 
+/**
+ * Moves its children (the after photo, or its marks) onto the before photo when registration is on. Without a
+ * registration it renders the children untouched. `marks` lifts the wrapper to the marks layer.
+ */
+function Registered({ registration, marks = false, children }) {
+  if (!registration) return children;
+  return (
+    <span
+      className={`compare__reg${marks ? ' compare__reg--marks' : ''}${registration.first ? ' is-first' : ''}`}
+      style={{ transform: registration.transform }}
+    >
+      {children}
+    </span>
+  );
+}
+
 /** One frame, both photos, the after photo clipped at the cut line. role=slider on the grip. */
-function Wipe({ before, after, ratio, afterTone, stageRef, beforeMarks = null, afterMarks = null }) {
+function Wipe({ before, after, ratio, afterTone, stageRef, beforeMarks = null, afterMarks = null, registration = null }) {
   const [pos, setPos] = useState(50);
   const frame = useRef(null);
   const dragging = useRef(false);
@@ -255,9 +310,28 @@ function Wipe({ before, after, ratio, afterTone, stageRef, beforeMarks = null, a
       onPointerCancel={onPointerUp}
     >
       <img src={before.dataUrl} alt="Before photo" className="compare__img" draggable="false" />
-      <img src={after.dataUrl} alt="After photo" className="compare__img compare__img--after" draggable="false" />
-      {beforeMarks}
-      {afterMarks}
+      {registration ? (
+        <>
+          {/* The clip stays on the stage's cut line; the photo moves inside it. */}
+          <span className="compare__after-clip">
+            <Registered registration={registration}>
+              <img src={after.dataUrl} alt="After photo" className="compare__img" draggable="false" />
+            </Registered>
+          </span>
+          {beforeMarks}
+          <span className="compare__after-clip compare__after-clip--marks">
+            <Registered registration={registration} marks>
+              {afterMarks}
+            </Registered>
+          </span>
+        </>
+      ) : (
+        <>
+          <img src={after.dataUrl} alt="After photo" className="compare__img compare__img--after" draggable="false" />
+          {beforeMarks}
+          {afterMarks}
+        </>
+      )}
       <span className="compare__tag compare__tag--left">Before</span>
       <span className="compare__tag compare__tag--right">After</span>
       <span className="wipe__line" aria-hidden="true" />

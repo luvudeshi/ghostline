@@ -2,8 +2,13 @@
  * Local preview stand-in for @forge/bridge (only bundled by `npm run dev:mock`, never in the Forge build).
  * Simulates the panel resolver contract from docs/INTERNAL_API.md with synthetic photos so every screen can be
  * exercised outside Jira:  http://localhost:5173/?scenario=baselined   (empty | needs-baseline | baselined |
- * verifying | pass | fail | uncertain | override_pass | nokey | context)
+ * verifying | pass | fail | uncertain | override_pass | nokey | context | sample)
+ *
+ *   empty   no photos yet: what to do next, and the link to the sample data on the Ghostline Audit page
+ *   sample  an open sample work item from "Load sample data" (live-02, the real sample photos) waiting for its
+ *           after photo; "Use the sample after photo" attaches it and the verification ends Not fixed
  */
+import sampleBeforeUrl from '../../../audit/public/sample/live-02/before.jpg?url';
 
 const params = new URLSearchParams(window.location.search);
 const scenario = params.get('scenario') || 'baselined';
@@ -11,11 +16,23 @@ const W = 1024;
 const H = 768;
 const DEFECT_BOX = { x1: 560, y1: 380, x2: 760, y2: 560 };
 
-export function drawScene({ leak, shift = 0 }) {
+/**
+ * `camera` moves the whole view like a technician standing slightly elsewhere: {dx, dy} px, zoom, rotate (deg),
+ * so the panel's automatic registration (Wipe / Ghost "Line up photos") has something real to correct.
+ */
+export function drawScene({ leak, shift = 0, camera = null }) {
   const c = document.createElement('canvas');
   c.width = W;
   c.height = H;
   const g = c.getContext('2d');
+  g.fillStyle = '#55514b';
+  g.fillRect(0, 0, W, H);
+  if (camera) {
+    g.translate(W / 2 + (camera.dx || 0), H / 2 + (camera.dy || 0));
+    g.rotate(((camera.rotate || 0) * Math.PI) / 180);
+    g.scale(camera.zoom || 1, camera.zoom || 1);
+    g.translate(-W / 2, -H / 2);
+  }
   // wall + floor
   const wall = g.createLinearGradient(0, 0, 0, H);
   wall.addColorStop(0, '#c9c3b6');
@@ -23,7 +40,7 @@ export function drawScene({ leak, shift = 0 }) {
   wall.addColorStop(0.62, '#6f6a62');
   wall.addColorStop(1, '#55514b');
   g.fillStyle = wall;
-  g.fillRect(0, 0, W, H);
+  g.fillRect(-W * 0.25, -H * 0.25, W * 1.5, H * 1.5);
   g.save();
   g.translate(shift, 0);
   // tiles
@@ -87,11 +104,18 @@ export function drawScene({ leak, shift = 0 }) {
   return c.toDataURL('image/jpeg', 0.9);
 }
 
+/** The pass photo was taken a step closer, a little to the right and with the phone turned slightly. */
+const AFTER_CAMERA = { dx: 30, dy: -14, zoom: 1.06, rotate: 1.6 };
+
 const images = {
   1001: () => drawScene({ leak: true }),
-  1002: () => drawScene({ leak: false, shift: 6 }),
+  1002: () => drawScene({ leak: false, shift: 6, camera: AFTER_CAMERA }),
   1003: () => drawScene({ leak: true, shift: 10 }),
 };
+
+let uploadAttempts = 0;
+const isSample = scenario === 'sample';
+if (isSample) images[1001] = () => sampleBeforeUrl;
 
 const now = Date.now();
 const iso = (ms) => new Date(now - ms).toISOString();
@@ -120,7 +144,8 @@ function verdictFor(kind, afterId = kind === 'fail' ? '1003' : '1002') {
   const after = { ...before, attachmentId: afterId, filename: `ghostline-after-${afterId}.jpg`, created: iso(60000) };
   const base = {
     after,
-    afterRegionBox: { x1: 566, y1: 384, x2: 770, y2: 566 },
+    // DEFECT_BOX as seen through AFTER_CAMERA for the pass photo (1002).
+    afterRegionBox: afterId === '1002' ? { x1: 594, y1: 370, x2: 811, y2: 566 } : { x1: 566, y1: 384, x2: 770, y2: 566 },
     remainingDefectBox: null,
     resolutionComment: 'Replaced the outlet flange gasket and cleaned up the oil.',
     model: 'claude-opus-5-5',
@@ -164,6 +189,38 @@ function verdictFor(kind, afterId = kind === 'fail' ? '1003' : '1002') {
       { code: 'gps_mismatch', hard: false, detail: '140 m apart' },
       { code: 'low_alignment', hard: false, detail: 'alignment 0.31' },
     ],
+  };
+}
+
+/* The sample case's crack (live-02 in static/audit/public/sample), in its 1024x768 photo space. */
+const SAMPLE_CRACK = { x1: 590, y1: 465, x2: 830, y2: 650 };
+if (isSample) {
+  Object.assign(before, { filename: 'before-live-02.jpg' });
+  Object.assign(baseline, {
+    defectLabel: 'crack in the wall by the meeting room 3.02 door',
+    defectDescription: 'A diagonal crack runs down and right from the asset tag WAL-3-302, about 45 cm long.',
+    defectBox: SAMPLE_CRACK,
+    sceneDescription: 'Pale green wall with a double socket, asset tag WAL-3-302 and a steel door frame on the right.',
+  });
+}
+
+/** The verdict the real check gives the sample after photo: the crack was painted over but is still there. */
+function sampleFailVerdict(afterId, size) {
+  return {
+    after: { ...before, attachmentId: afterId, filename: 'after-live-02.jpg', created: new Date().toISOString(), analysedSize: size },
+    afterRegionBox: { x1: 625, y1: 490, x2: 910, y2: 715 },
+    remainingDefectBox: { x1: 630, y1: 495, x2: 905, y2: 712 },
+    resolutionComment: 'Crack filled and painted.',
+    model: 'claude-opus-5-5',
+    createdAt: new Date().toISOString(),
+    evidenceAttachmentId: null,
+    verdict: 'fail',
+    confidence: 90,
+    samePlace: 'yes',
+    defectResolved: 'no',
+    claimSupported: 'no',
+    reasons: ['Same wall, socket and asset tag WAL-3-302, from a slightly different angle.', 'The diagonal crack below the asset tag is still there, at full length.'],
+    flags: [],
   };
 }
 
@@ -254,7 +311,7 @@ function photos() {
 const handlers = {
   async getState() {
     return {
-      issueKey: 'FAC-12',
+      issueKey: isSample ? 'GHST-18' : 'FAC-12',
       state: {
         status: sim.status,
         confidence: sim.verdict?.confidence ?? null,
@@ -267,6 +324,7 @@ const handlers = {
       photos: photos(),
       job: sim.job,
       hasApiKey: sim.hasApiKey,
+      sampleCase: isSample ? 'live-02' : null,
     };
   },
   async getImage({ attachmentId }) {
@@ -301,7 +359,15 @@ const handlers = {
   },
   async uploadAfterPhoto({ base64, mimeType, alignmentScore }) {
     if (!base64 || base64.length > 500 * 1024) return { error: 'Photo is too large (max 500 KB). Please retake it.' };
-    await delay(600);
+    // ?upload=slow (a 3G-like 12 s upload) | fail-once (the first attempt loses the network)
+    const uploadMode = params.get('upload');
+    uploadAttempts += 1;
+    console.info('[mock] uploadAfterPhoto attempt', uploadAttempts, { chars: base64.length });
+    if (uploadMode === 'fail-once' && uploadAttempts === 1) {
+      await delay(1500);
+      throw new Error('Network request failed');
+    }
+    await delay(uploadMode === 'slow' ? 12000 : 600);
     const id = String(nextId++);
     const img = await new Promise((resolve) => {
       const el = new Image();
@@ -317,6 +383,24 @@ const handlers = {
     v.afterRegionBox = null;
     simulateStages(v, 10000, () => Object.assign(sim, { status: kind, verdict: v, job: { kind: 'verify', state: 'done', at: new Date().toISOString() } }));
     return { attachmentId: id, queued: true };
+  },
+  async sampleUseAfterPhoto({ base64, mimeType = 'image/jpeg', comment }) {
+    if (!isSample) return { error: 'Only the open work items from "Load sample data" have a sample after photo.' };
+    if (!base64) return { error: 'No photo data received.' };
+    await delay(900);
+    const id = String(nextId++);
+    const img = await new Promise((resolve) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.src = `data:${mimeType};base64,${base64}`;
+    });
+    uploads.set(id, { dataUrl: img.src, width: img.naturalWidth, height: img.naturalHeight });
+    images[id] = () => img.src;
+    console.info('[mock] sampleUseAfterPhoto', { id, comment });
+    Object.assign(sim, { status: 'verifying', photosAfter: id, job: { kind: 'verify', state: 'queued', at: new Date().toISOString() } });
+    const v = sampleFailVerdict(id, { width: img.naturalWidth, height: img.naturalHeight });
+    simulateStages(v, 10000, () => Object.assign(sim, { status: 'fail', verdict: v, job: { kind: 'verify', state: 'done', at: new Date().toISOString() } }));
+    return { attachmentId: id, uploaded: true, queued: true };
   },
   async requestVerify() {
     Object.assign(sim, { status: 'verifying', job: { kind: 'verify', state: 'queued', at: new Date().toISOString() } });
