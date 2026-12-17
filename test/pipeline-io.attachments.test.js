@@ -33,14 +33,43 @@ describe('isImage / toMeta / listImageAttachments', () => {
   it('accepts supported image types and rejects evidence cards and non-images', () => {
     expect(isImage({ filename: 'a.jpg', mimeType: 'image/jpeg' })).toBe(true);
     expect(isImage({ filename: 'a.png', mimeType: 'image/png' })).toBe(true);
-    expect(isImage({ filename: 'a.webp', mimeType: 'image/webp' })).toBe(true);
-    expect(isImage({ filename: 'IMG_1.HEIC', mimeType: 'image/heic' })).toBe(true);
+    // Formats the server cannot decode are skipped so a JPEG/PNG alongside them is used instead.
+    expect(isImage({ filename: 'a.webp', mimeType: 'image/webp' })).toBe(false);
+    expect(isImage({ filename: 'IMG_1.HEIC', mimeType: 'image/heic' })).toBe(false);
+    expect(isImage({ filename: 'IMG_1.HEIC', mimeType: 'application/octet-stream' })).toBe(false);
     expect(isImage({ filename: 'IMG_2.JPG', mimeType: 'application/octet-stream' })).toBe(true);
     expect(isImage({ filename: 'ghostline-evidence-123.png', mimeType: 'image/png' })).toBe(false);
     expect(isImage({ filename: 'Ghostline-Evidence-1.png', mimeType: 'image/png' })).toBe(false);
     expect(isImage({ filename: 'report.pdf', mimeType: 'application/pdf' })).toBe(false);
     expect(isImage({ filename: 'anim.gif', mimeType: 'image/gif' })).toBe(false);
     expect(isImage(null)).toBe(false);
+  });
+
+  it('filename hints match whole words only (rafter / aftercooler are not AFTER photos)', () => {
+    const at = (id, filename, created, author = 'rep') => ({ id, filename, mimeType: 'image/jpeg', created, authorAccountId: author });
+    const single = classifyPhotos({ attachments: [at('1', 'rafter_leak.jpg', '2026-12-01T10:00:00Z')], reporterAccountId: 'rep' });
+    expect(single).toEqual({ before: expect.objectContaining({ id: '1' }), after: null });
+    const pair = classifyPhotos({
+      attachments: [at('1', 'aftercooler_oil.jpg', '2026-12-01T10:00:00Z'), at('2', 'IMG_2.jpg', '2026-12-03T10:00:00Z', 'tech')],
+      reporterAccountId: 'rep',
+    });
+    expect(pair.before.id).toBe('1');
+    expect(pair.after.id).toBe('2');
+    const hinted = classifyPhotos({
+      attachments: [at('1', 'pump_before.jpg', '2026-12-01T10:00:00Z'), at('2', 'pump-after.jpg', '2026-12-03T10:00:00Z', 'tech')],
+    });
+    expect([hinted.before.id, hinted.after.id]).toEqual(['1', '2']);
+  });
+
+  it('skips an undecodable HEIC before photo in favour of a JPEG', () => {
+    const photos = classifyPhotos({
+      attachments: [
+        { id: '1', filename: 'IMG_1.HEIC', mimeType: 'image/heic', created: '2026-12-01T10:00:00Z', authorAccountId: 'rep' },
+        { id: '2', filename: 'IMG_1.jpg', mimeType: 'image/jpeg', created: '2026-12-01T10:01:00Z', authorAccountId: 'rep' },
+      ],
+      reporterAccountId: 'rep',
+    });
+    expect(photos.before.id).toBe('2');
   });
 
   it('maps Jira attachments to AttachmentMeta', () => {

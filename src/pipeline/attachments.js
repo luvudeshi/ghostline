@@ -7,8 +7,12 @@ import { requestJiraRaw, route, ensureJiraOk } from './jira.js';
 export const EVIDENCE_PREFIX = 'ghostline-evidence-';
 export const AFTER_PREFIX = 'ghostline-after-';
 
-const IMAGE_MIME_TYPES = new Set(['image/jpeg', 'image/jpg', 'image/pjpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif']);
-const IMAGE_EXTENSIONS = /\.(jpe?g|png|webp|heic|heif)$/i;
+// Only formats the server can decode (image.js: JPEG / PNG). A HEIC, HEIF or WebP attachment would be
+// picked as the BEFORE or AFTER photo and then fail every baseline / verify attempt, leaving the work
+// item stuck; skipping it lets a JPEG/PNG attached alongside (or later) be used instead. The panel
+// converts camera captures to JPEG in the browser, so it never uploads these formats itself.
+const IMAGE_MIME_TYPES = new Set(['image/jpeg', 'image/jpg', 'image/pjpeg', 'image/png']);
+const IMAGE_EXTENSIONS = /\.(jpe?g|png)$/i;
 /** Photos uploaded this close to issue creation (or by the same person this close together) are "before" shots. */
 const BEFORE_WINDOW_MS = 15 * 60 * 1000;
 
@@ -118,8 +122,12 @@ const byCreatedAsc = (a, b) => ts(a) - ts(b) || String(a.id).localeCompare(Strin
 const earliest = (list) => [...list].sort(byCreatedAsc)[0] ?? null;
 const latest = (list) => [...list].sort(byCreatedAsc).at(-1) ?? null;
 
-const hasAfterHint = (a) => lower(a.filename).includes('after');
-const hasBeforeHint = (a) => lower(a.filename).includes('before') && !hasAfterHint(a);
+// Whole-word hints only: "rafter_leak.jpg" or "aftercooler.jpg" are not AFTER photos.
+const wordIn = (word) => new RegExp(`(^|[^a-z])${word}([^a-z]|$)`);
+const AFTER_WORD = wordIn('after');
+const BEFORE_WORD = wordIn('before');
+const hasAfterHint = (a) => AFTER_WORD.test(lower(a.filename));
+const hasBeforeHint = (a) => BEFORE_WORD.test(lower(a.filename)) && !hasAfterHint(a);
 const isGhostlineAfter = (a) => lower(a.filename).startsWith(AFTER_PREFIX);
 
 /**
