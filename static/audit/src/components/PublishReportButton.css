@@ -1,0 +1,67 @@
+/* Publish-to-Confluence popover (audit tab run bar). Uses the design tokens from styles.css. */
+.publish {
+  position: relative;
+  display: inline-flex;
+}
+.publish .btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.publish__icon {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+.publish__pop {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 40;
+  width: min(420px, calc(100vw - 32px));
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  background: var(--c-overlay);
+  box-shadow: var(--shadow-overlay);
+  border-radius: var(--radius);
+}
+.publish__head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.publish__row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.publish__row .select {
+  width: 100%;
+}
+.publish__actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.publish__msg {
+  padding: 8px 10px;
+  border-radius: 6px;
+  font-size: 13px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.publish__msg--error {
+  background: var(--c-danger-bg);
+  color: var(--c-danger-text);
+}
+.publish__msg--ok {
+  background: var(--c-success-bg);
+  color: var(--c-success-text);
+}
+.publish__msg--ok a {
+  color: var(--c-link);
+  font-weight: 600;
+}

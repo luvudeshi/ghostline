@@ -1,0 +1,212 @@
+/**
+ * Local preview stand-in for @forge/bridge (only bundled by `npm run dev:mock`, never in the Forge build).
+ * Simulates the admin resolver contract (src/resolvers/admin.js) in memory so every screen can be
+ * exercised outside Jira:  http://localhost:5173/?scenario=default
+ *   default | nokey | forbidden | fresh (nothing configured yet) | slow | broken (resolver errors)
+ */
+
+const params = new URLSearchParams(window.location.search);
+const scenario = params.get('scenario') || 'default';
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const delay = () => sleep(scenario === 'slow' ? 1600 : 250 + Math.random() * 250);
+
+const MODEL_OPTIONS = [
+  { id: 'claude-opus-5-5', label: 'Claude Opus 5.5', tier: 'Most accurate', inputPerMTok: 4, outputPerMTok: 20 },
+  { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5', tier: 'Balanced', inputPerMTok: 2, outputPerMTok: 10 },
+  { id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5', tier: 'Fastest / cheapest', inputPerMTok: 0.1, outputPerMTok: 0.5 },
+];
+const DEFAULTS = {
+  version: 1,
+  enforcement: { allProjects: true, projects: [], uncertainPolicy: 'block', exemptLabel: 'ghostline-exempt' },
+  thresholds: { passMinConfidence: 70, dhashIdentical: 4, dhashReused: 8, dhashRecurrence: 18, gpsMaxMeters: 75 },
+  models: { live: 'claude-opus-5-5', audit: 'claude-sonnet-5-5' },
+  calibrationResets: {},
+  updatedAt: null,
+  updatedBy: null,
+};
+const LIMITS = { passMinConfidence: [50, 99], dhashIdentical: [0, 16], dhashReused: [0, 24], dhashRecurrence: [4, 32], gpsMaxMeters: [10, 5000] };
+const clone = (v) => JSON.parse(JSON.stringify(v));
+
+let settings =
+  scenario === 'fresh'
+    ? clone(DEFAULTS)
+    : {
+        ...clone(DEFAULTS),
+        enforcement: { allProjects: false, projects: ['FAC', 'FLEET'], uncertainPolicy: 'block', exemptLabel: 'ghostline-exempt' },
+        updatedAt: new Date(Date.now() - 3 * 86400000).toISOString(),
+        updatedBy: 'mock-admin',
+      };
+
+const PROJECTS = [
+  { key: 'FAC', name: 'Facilities Maintenance' },
+  { key: 'FLEET', name: 'Fleet Service' },
+  { key: 'BLD', name: 'Building Works' },
+  { key: 'MFG', name: 'Line 3 Manufacturing' },
+  { key: 'HR', name: 'People Ops' },
+];
+const CAL = {
+  FAC: { total: 14, agreementRate: 0.714, raw: 74 },
+  FLEET: { total: 6, agreementRate: 0.833, raw: 68 },
+  BLD: { total: 2, agreementRate: 0.5, raw: 70 },
+};
+
+function effectiveModels() {
+  const saved = Boolean(settings.updatedAt);
+  return {
+    live: { model: saved ? settings.models.live : 'claude-opus-5-5', source: saved ? 'settings' : 'default' },
+    audit: { model: saved ? settings.models.audit : 'claude-sonnet-5-5', source: saved ? 'settings' : 'default' },
+    fallback: 'claude-sonnet-5-5',
+  };
+}
+
+function calibrationFor(key) {
+  const c = CAL[key];
+  const resetAt = settings.calibrationResets[key] || null;
+  const passMin = settings.thresholds.passMinConfidence;
+  if (!c || resetAt) return { projectKey: key, threshold: passMin, agreementRate: null, total: 0, calibrated: false, resetAt, passMinConfidence: passMin };
+  if (c.total < 3) return { projectKey: key, threshold: passMin, agreementRate: c.agreementRate, total: c.total, calibrated: false, resetAt, passMinConfidence: passMin };
+  return {
+    projectKey: key,
+    threshold: Math.min(99, Math.max(50, c.raw + passMin - 70)),
+    agreementRate: c.agreementRate,
+    total: c.total,
+    calibrated: true,
+    resetAt,
+    passMinConfidence: passMin,
+  };
+}
+
+function validate(next) {
+  const errors = [];
+  for (const [k, [min, max]] of Object.entries(LIMITS)) {
+    const v = next.thresholds[k];
+    if (!Number.isInteger(v) || v < min || v > max) errors.push(`${k} must be a whole number between ${min} and ${max}.`);
+  }
+  if (next.thresholds.dhashIdentical > next.thresholds.dhashReused) errors.push('The "identical photo" hash distance must not exceed the "reused photo" distance.');
+  if (!next.enforcement.allProjects && !next.enforcement.projects.length) errors.push('Choose at least one project to enforce, or enforce all projects.');
+  if (!/^[^\s,]{1,255}$/.test(next.enforcement.exemptLabel || '')) errors.push('The exempt label must be 1-255 characters with no spaces or commas.');
+  return errors;
+}
+
+const handlers = {
+  getSettings: () => ({
+    settings: clone(settings),
+    defaults: DEFAULTS,
+    limits: LIMITS,
+    modelOptions: MODEL_OPTIONS,
+    envModels: { live: null, audit: null },
+    effectiveModels: effectiveModels(),
+    apiKeyConfigured: scenario !== 'nokey',
+  }),
+  saveSettings: ({ settings: patch }) => {
+    const next = { ...clone(settings), ...clone(patch), calibrationResets: settings.calibrationResets };
+    next.thresholds = Object.fromEntries(Object.entries(next.thresholds).map(([k, v]) => [k, Number(v)]));
+    const errors = validate(next);
+    if (errors.length) return { error: errors.join(' '), code: 'invalid', errors };
+    settings = { ...next, updatedAt: new Date().toISOString(), updatedBy: 'mock-admin' };
+    return { ok: true, settings: clone(settings), effectiveModels: effectiveModels() };
+  },
+  testConnection: async () => {
+    if (scenario === 'nokey') {
+      return {
+        ok: false,
+        keyConfigured: false,
+        checks: [],
+        checkedAt: new Date().toISOString(),
+        message: 'No ANTHROPIC_API_KEY Forge variable is set. Run `forge variables set --encrypt ANTHROPIC_API_KEY <key>` and redeploy.',
+      };
+    }
+    await sleep(500);
+    const m = effectiveModels();
+    const ids = [...new Set([m.live.model, m.audit.model, m.fallback])];
+    const label = (id) => MODEL_OPTIONS.find((o) => o.id === id)?.label || id;
+    return {
+      ok: true,
+      keyConfigured: true,
+      checkedAt: new Date().toISOString(),
+      message: 'Connected to Claude.',
+      checks: ids.map((id) => ({
+        model: id,
+        ok: true,
+        status: 200,
+        latencyMs: 180 + Math.round(Math.random() * 220),
+        displayName: label(id),
+        roles: [id === m.live.model && 'live', id === m.audit.model && 'audit', id === m.fallback && 'fallback'].filter(Boolean),
+        message: 'Reachable',
+      })),
+    };
+  },
+  getUsage: () => {
+    const now = new Date();
+    const month = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}`;
+    const prevD = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1));
+    const prev = `${prevD.getUTCFullYear()}-${String(prevD.getUTCMonth() + 1).padStart(2, '0')}`;
+    if (scenario === 'fresh') {
+      const empty = (mo) => ({ month: mo, verifications: 0, calls: 0, avgLatencyMs: null, inputTokens: 0, outputTokens: 0, estimatedCostUsd: 0, costPerVerificationUsd: null, byModel: [], updatedAt: null });
+      return { current: empty(month), previous: empty(prev) };
+    }
+    return {
+      current: {
+        month,
+        verifications: 128,
+        calls: 471,
+        avgLatencyMs: 23800,
+        inputTokens: 2_910_000,
+        outputTokens: 402_000,
+        estimatedCostUsd: 19.68,
+        costPerVerificationUsd: 0.154,
+        byModel: [
+          { model: 'claude-opus-5-5', calls: 402, inputTokens: 2_500_000, outputTokens: 350_000, costUsd: 17.0 },
+          { model: 'claude-sonnet-5-5', calls: 69, inputTokens: 410_000, outputTokens: 52_000, costUsd: 1.34 },
+        ],
+        updatedAt: new Date().toISOString(),
+      },
+      previous: { month: prev, verifications: 94, calls: 350, avgLatencyMs: 26100, inputTokens: 2_100_000, outputTokens: 300_000, estimatedCostUsd: 14.4, costPerVerificationUsd: 0.153, byModel: [], updatedAt: null },
+    };
+  },
+  listProjects: () => PROJECTS,
+  getCalibrations: ({ projectKeys = [] }) => ({ calibrations: projectKeys.map(calibrationFor), passMinConfidence: settings.thresholds.passMinConfidence }),
+  resetCalibration: ({ projectKey }) => {
+    const at = new Date().toISOString();
+    settings.calibrationResets = { ...settings.calibrationResets, [projectKey]: at };
+    return { ok: true, projectKey, resetAt: at, calibration: calibrationFor(projectKey) };
+  },
+  getSetupStatus: () => ({
+    checkedAt: new Date().toISOString(),
+    items: {
+      apiKey: { ok: scenario !== 'nokey' },
+      validator:
+        scenario === 'fresh'
+          ? { ok: false, draftOnly: false, workflows: [] }
+          : { ok: true, workflows: [{ name: 'FAC: Facilities workflow', draft: false, transitions: ['Done'], rules: 1 }] },
+      sampleData: scenario === 'fresh' ? { ok: false, seeded: false, hasVerifications: false } : { ok: true, seeded: true, hasVerifications: true },
+      mcp: { ok: null, manual: true },
+    },
+  }),
+};
+
+export async function invoke(name, payload = {}) {
+  await delay();
+  if (scenario === 'forbidden') return { error: 'Only Jira administrators can view or change Ghostline settings.', code: 'forbidden' };
+  if (scenario === 'broken' && name !== 'getSettings') return { error: `Mock failure in ${name}.` };
+  const fn = handlers[name];
+  if (!fn) return { error: `Unknown resolver ${name}` };
+  return fn(payload);
+}
+
+export const view = {
+  theme: { enable: async () => {} },
+  getContext: async () => ({ moduleKey: 'ghostline-admin', extension: {} }),
+};
+
+export const router = {
+  open: async (url) => {
+    window.open(typeof url === 'string' ? url : '#', '_blank', 'noopener');
+  },
+  navigate: async () => {},
+};
+
+export function showFlag(opts) {
+  console.info('[mock flag]', opts?.type, opts?.title);
+  throw new Error('flags unavailable in mock'); // falls back to in-page toasts
+}

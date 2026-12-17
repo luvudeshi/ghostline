@@ -5,6 +5,7 @@ import { AuditTab } from './components/AuditTab.jsx';
 import { ReviewTab } from './components/ReviewTab.jsx';
 import { CalibrationTab } from './components/CalibrationTab.jsx';
 import { ErrorBanner, GhostMark, Spinner, Toasts } from './components/ui.jsx';
+import { SampleDataCta, SampleDataInstaller } from './components/SampleDataInstaller.jsx';
 
 const TABS = [
   { id: 'audit', label: 'Audit' },
@@ -36,6 +37,8 @@ export default function App() {
   const [reviewCount, setReviewCount] = useState(null);
   const [calibrationVisits, setCalibrationVisits] = useState(0);
   const [toasts, setToasts] = useState([]);
+  const [sampleOpen, setSampleOpen] = useState(false);
+  const [auditNonce, setAuditNonce] = useState(0);
   const toastId = useRef(0);
 
   // Prefer native Jira flags (they sit in Jira's viewport, not inside our auto-sized iframe).
@@ -104,6 +107,9 @@ export default function App() {
               ))}
             </select>
           )}
+          <button type="button" className="btn btn--subtle btn--sm" onClick={() => setSampleOpen(true)} title="Load sample tickets with before/after photos">
+            Sample data
+          </button>
         </div>
       </header>
 
@@ -128,8 +134,26 @@ export default function App() {
       <ErrorBanner error={projectsError} onRetry={loadProjects} />
 
       <main>
+        {sampleOpen && (
+          <SampleDataInstaller
+            projects={projects || []}
+            currentProjectKey={projectKey}
+            toast={toast}
+            onClose={() => setSampleOpen(false)}
+            onProjectReady={(key) => {
+              loadProjects();
+              chooseProject(key);
+            }}
+            onAuditStarted={(key) => {
+              chooseProject(key);
+              selectTab('audit');
+              setAuditNonce((n) => n + 1);
+            }}
+          />
+        )}
         <section id="panel-audit" role="tabpanel" aria-labelledby="tab-audit" hidden={tab !== 'audit'}>
-          <AuditTab projectKey={projectKey} projectName={project?.name} toast={toast} onOpenReview={() => selectTab('review')} />
+          {!sampleOpen && <SampleDataCta key={`${projectKey}:${auditNonce}`} projectKey={projectKey} projects={projects} onOpen={() => setSampleOpen(true)} />}
+          <AuditTab key={auditNonce} projectKey={projectKey} projectName={project?.name} toast={toast} onOpenReview={() => selectTab('review')} />
         </section>
         <section id="panel-review" role="tabpanel" aria-labelledby="tab-review" hidden={tab !== 'review'}>
           <ReviewTab projectKey={projectKey} projects={projects || []} ready={projects !== null} toast={toast} onCountChange={setReviewCount} />

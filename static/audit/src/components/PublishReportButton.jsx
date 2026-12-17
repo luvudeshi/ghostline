@@ -1,0 +1,193 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { invoke, router } from '@forge/bridge';
+import './PublishReportButton.css';
+
+const LAST_SPACE_KEY = 'ghostline.publish.space';
+
+async function call(name, payload) {
+  let res;
+  try {
+    res = await invoke(name, payload);
+  } catch (e) {
+    throw new Error(e?.message || 'Could not reach Ghostline.');
+  }
+  if (res && typeof res === 'object' && typeof res.error === 'string' && res.error) throw new Error(res.error);
+  return res;
+}
+
+function readLastSpace() {
+  try {
+    return window.localStorage.getItem(LAST_SPACE_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+function writeLastSpace(key) {
+  try {
+    window.localStorage.setItem(LAST_SPACE_KEY, key);
+  } catch {
+    /* storage can be blocked in the iframe; the default space is fine */
+  }
+}
+
+function openUrl(url, e) {
+  if (e) e.preventDefault();
+  if (!url) return;
+  router.open(url).catch(() => window.open(url, '_blank', 'noopener'));
+}
+
+/** "Publish to Confluence" for the current audit: space picker → publish → link to the page. */
+export function PublishReportButton({ projectKey, disabled = false, toast }) {
+  const [open, setOpen] = useState(false);
+  const [spaces, setSpaces] = useState(null); // null = not loaded
+  const [spaceKey, setSpaceKey] = useState('');
+  const [loadError, setLoadError] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  const [result, setResult] = useState(null);
+  const rootRef = useRef(null);
+
+  // Reset when the project changes.
+  useEffect(() => {
+    setResult(null);
+    setError(null);
+  }, [projectKey]);
+
+  // Load spaces the first time the popover opens.
+  useEffect(() => {
+    if (!open || spaces) return undefined;
+    let cancelled = false;
+    setLoadError(null);
+    call('listConfluenceSpaces', {})
+      .then((r) => {
+        if (cancelled) return;
+        const list = Array.isArray(r?.spaces) ? r.spaces : [];
+        setSpaces(list);
+        const last = readLastSpace();
+        setSpaceKey(list.some((s) => s.key === last) ? last : r?.defaultSpaceKey || list[0]?.key || '');
+      })
+      .catch((e) => !cancelled && (setLoadError(e.message), setSpaces([])));
+    return () => {
+      cancelled = true;
+    };
+  }, [open, spaces]);
+
+  // Close on outside click / Escape.
+  useEffect(() => {
+    if (!open) return undefined;
+    const onDown = (e) => rootRef.current && !rootRef.current.contains(e.target) && setOpen(false);
+    const onKey = (e) => e.key === 'Escape' && setOpen(false);
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
+
+  const publish = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await call('publishReport', { projectKey, spaceKey: spaceKey || undefined });
+      setResult(r);
+      if (r?.spaceKey) writeLastSpace(r.spaceKey);
+      toast?.('success', `${r?.created ? 'Published' : 'Updated'} the Fix Quality Report in ${r?.spaceName || r?.spaceKey || 'Confluence'}.`);
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const retryLoad = () => {
+    setSpaces(null);
+    setLoadError(null);
+  };
+
+  return (
+    <div className="publish" ref={rootRef}>
+      <button
+        type="button"
+        className="btn"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        disabled={disabled}
+        onClick={() => setOpen((o) => !o)}
+        title="Publish this audit as a Confluence page your ops director can read"
+      >
+        <svg className="publish__icon" viewBox="0 0 16 16" aria-hidden="true">
+          <path d="M3 1.5h6.5L13 5v9.5H3z" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
+          <path d="M9.5 1.5V5H13M5.5 8.5h5M5.5 11h3.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+        </svg>
+        Publish to Confluence
+      </button>
+
+      {open && (
+        <div className="publish__pop card" role="dialog" aria-label="Publish Fix Quality Report">
+          <div className="publish__head">
+            <strong>Fix Quality Report</strong>
+            <span className="muted small">A Confluence page with the headline, real fix rate by assignee, still-broken tickets and method.</span>
+          </div>
+
+          {spaces === null && !loadError && <div className="muted small publish__row">Finding spaces you can write to…</div>}
+
+          {loadError && (
+            <div className="publish__msg publish__msg--error" role="alert">
+              {loadError}{' '}
+              <button type="button" className="btn btn--link" onClick={retryLoad}>
+                Retry
+              </button>
+            </div>
+          )}
+
+          {spaces && spaces.length > 0 && (
+            <label className="publish__row">
+              <span className="runbar__label">Space</span>
+              <select className="select" value={spaceKey} onChange={(e) => setSpaceKey(e.target.value)} disabled={busy}>
+                {spaces.map((s) => (
+                  <option key={s.id} value={s.key}>
+                    {s.name} ({s.key}){s.type === 'personal' ? ' · personal' : ''}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {spaces && spaces.length === 0 && !loadError && (
+            <div className="muted small publish__row">No Confluence spaces you can create pages in were found.</div>
+          )}
+
+          {error && (
+            <div className="publish__msg publish__msg--error" role="alert">
+              {error}
+            </div>
+          )}
+
+          {result && (
+            <div className="publish__msg publish__msg--ok" aria-live="polite">
+              {result.created ? 'Published' : 'Updated'} <em>{result.title}</em>
+              {result.url && (
+                <>
+                  {' · '}
+                  <a href={result.url} onClick={(e) => openUrl(result.url, e)}>
+                    Open in Confluence ↗
+                  </a>
+                </>
+              )}
+            </div>
+          )}
+
+          <div className="publish__actions">
+            <span className="muted small">Same day re-publish updates the page.</span>
+            <button type="button" className="btn btn--primary" onClick={publish} disabled={busy || !spaces || (!spaceKey && spaces.length > 0)}>
+              {busy ? 'Publishing…' : result ? 'Publish again' : 'Publish'}
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default PublishReportButton;

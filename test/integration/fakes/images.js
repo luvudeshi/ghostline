@@ -42,7 +42,7 @@ function fill(data, x0, y0, w, h, [r, g, b]) {
 
 /** Light colour (luma well above DARK_LUMA, and well above JPEG ringing around the crack). */
 function lightColour(rand) {
-  return [110 + Math.floor(rand() * 140), 110 + Math.floor(rand() * 140), 110 + Math.floor(rand() * 140)];
+  return [90 + Math.floor(rand() * 165), 90 + Math.floor(rand() * 165), 90 + Math.floor(rand() * 165)];
 }
 
 /** Where the crack goes for a seed (in W x H pixels). */
@@ -63,17 +63,13 @@ export async function scene(seed, { crack = false, quality = 90, shift = 0, dy =
   const data = img.bitmap.data;
   const rand = prng(seed);
   fill(data, 0, 0, W, H, lightColour(rand));
-  // A 4x3 grid of panels with random light colours gives each seed a distinct dHash.
-  for (let gy = 0; gy < 3; gy++) {
-    for (let gx = 0; gx < 4; gx++) {
-      fill(data, gx * 160 + 6 + shift, gy * 160 + 6 + dy, 148, 148, lightColour(rand));
-    }
-  }
-  // A couple of seeded "landmarks" (pipes / fixtures) in mid tones.
-  for (let k = 0; k < 3; k++) {
-    const x = Math.floor(rand() * (W - 120));
-    const y = Math.floor(rand() * (H - 40));
-    fill(data, x + shift, y + dy, 120, 24, [90 + Math.floor(rand() * 40), 100, 120]);
+  // Seeded panels of random size/colour/position: each seed gets a distinct layout (and dHash).
+  for (let k = 0; k < 9; k++) {
+    const w = 80 + Math.floor(rand() * 220);
+    const h = 60 + Math.floor(rand() * 180);
+    const x = Math.floor(rand() * (W - w));
+    const y = Math.floor(rand() * (H - h));
+    fill(data, x + shift, y + dy, w, h, lightColour(rand));
   }
   if (crack) {
     const b = crackBox(seed);
@@ -157,6 +153,43 @@ export function coarseGrid(bitmap, gw = 16, gh = 12) {
     }
   }
   return Array.from(sums, (s, i) => (n[i] ? s / n[i] : null));
+}
+
+/**
+ * Coarse chromaticity grid (r/(r+g+b), g/(r+g+b)) of a bitmap, ignoring crack pixels. Chromaticity is
+ * invariant to the lighting changes between a before photo and a re-shot after photo, so it makes a
+ * cheap "same place?" signal for the fake vision model.
+ */
+export function chromaGrid(bitmap, gw = 8, gh = 6) {
+  const { width, height, data } = bitmap;
+  const r = new Float64Array(gw * gh);
+  const g = new Float64Array(gw * gh);
+  const n = new Float64Array(gw * gh);
+  for (let y = 0; y < height; y++) {
+    const cy = Math.min(gh - 1, Math.floor((y * gh) / height));
+    for (let x = 0; x < width; x++) {
+      const i = (y * width + x) * 4;
+      if (luma(data, i) < DARK_LUMA) continue;
+      const sum = data[i] + data[i + 1] + data[i + 2] || 1;
+      const c = cy * gw + Math.min(gw - 1, Math.floor((x * gw) / width));
+      r[c] += data[i] / sum;
+      g[c] += data[i + 1] / sum;
+      n[c] += 1;
+    }
+  }
+  return Array.from(n, (k, i) => (k ? [r[i] / k, g[i] / k] : null));
+}
+
+/** Mean chromaticity distance (x100) between two chroma grids. */
+export function chromaDistance(a, b) {
+  let total = 0;
+  let k = 0;
+  for (let i = 0; i < a.length; i++) {
+    if (!a[i] || !b[i]) continue;
+    total += Math.abs(a[i][0] - b[i][0]) + Math.abs(a[i][1] - b[i][1]);
+    k++;
+  }
+  return k ? (100 * total) / k : 100;
 }
 
 /** Mean absolute luma difference between two coarse grids (cells missing in either are skipped). */
