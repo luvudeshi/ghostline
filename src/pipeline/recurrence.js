@@ -1,7 +1,11 @@
-// Recurrence detection: a new ticket's BEFORE photo that matches an older ticket's verified-fixed
-// AFTER photo means "the same broken thing came back".
+// Recurrence detection: a new ticket's BEFORE photo that matches the AFTER photo of an older ticket
+// that was closed as Done means "the same broken thing came back".
 //
-// Stage 1 (deterministic): perceptual-hash search over the project's KVS photo index.
+// Stage 1 (deterministic): perceptual-hash search over the project's KVS photo index. AFTER photos
+// get there from live verifications (pass/fail/uncertain), audits (the audit verdict), the Done
+// transition (status 'closed', see jobs/recurrenceSweep.js) and the sample-data installer. A ticket
+// closed as Done is a recurrence source whatever its verdict; for verdicts that do not imply Done
+// (fail/uncertain/override_fail) the earlier ticket's status category is checked in Jira.
 // Stage 2 (confirmation): near-identical hashes (<= DHASH_REUSED) are accepted outright; looser
 // candidates (<= DHASH_RECURRENCE_CANDIDATE) are only accepted when a Claude same-place check
 // (pairPrompt: new BEFORE vs the earlier verified AFTER) says "yes" with enough confidence.
@@ -12,28 +16,65 @@ import { downloadAttachmentDecodable } from './photoSource.js';
 import { normalize, toBase64 } from './image.js';
 import { pairPrompt } from './prompts.js';
 import { callClaude, hasApiKey, resolveModel } from './claude.js';
+import { getIssue } from './jira.js';
 
-const FIXED_STATUSES = new Set([STATUS.PASS, STATUS.OVERRIDDEN_PASS]);
+/** KVS photo-index status of a photo indexed when its work item was closed as Done (no verdict). */
+export const INDEX_STATUS_CLOSED = 'closed';
+/** Index statuses whose work item is known to have been closed as Done (or verified fixed). */
+const DONE_STATUSES = new Set([STATUS.PASS, STATUS.OVERRIDDEN_PASS, INDEX_STATUS_CLOSED]);
+/** Verdict statuses an AFTER photo of a Done ticket can carry; Done-ness is checked in Jira. */
+const VERDICT_STATUSES = new Set([STATUS.FAIL, STATUS.UNCERTAIN, STATUS.OVERRIDDEN_FAIL]);
+/** AFTER-photo index statuses that can be the earlier half of a recurrence. */
+export const RECURRENCE_SOURCE_STATUSES = new Set([...DONE_STATUSES, ...VERDICT_STATUSES]);
+/** At most this many candidates get a Jira status lookup per search. */
+export const MAX_DONE_LOOKUPS = 10;
 /** Model confirmations are expensive; only the closest few loose candidates are checked. */
 export const MAX_MODEL_CONFIRMATIONS = 3;
 /** Minimum same-place confidence for a model-confirmed recurrence. */
 export const RECURRENCE_MIN_CONFIDENCE = 70;
 
 /**
- * @returns {Promise<{issueKey:string, attachmentId:string, distance:number}[]>} closest first,
- *          at most one entry (the closest photo) per earlier issue.
+ * AFTER photos of earlier work items closed as Done that resemble `beforeHash`.
+ * @param {{projectKey:string, beforeHash:string, excludeIssueKey?:string, maxDistance?:number, index?:object[],
+ *          requireDone?:boolean}} args  `index` skips the KVS scan (a sweep reuses one scan);
+ *          `requireDone: false` skips the Jira Done check of fail/uncertain candidates.
+ * @returns {Promise<{issueKey:string, attachmentId:string, distance:number, status:string}[]>} closest
+ *          first, at most one entry (the closest photo) per earlier issue.
  */
-export async function findRecurrenceCandidates({ projectKey, beforeHash, excludeIssueKey, maxDistance = THRESHOLDS.DHASH_RECURRENCE_CANDIDATE }) {
+export async function findRecurrenceCandidates({ projectKey, beforeHash, excludeIssueKey, maxDistance = THRESHOLDS.DHASH_RECURRENCE_CANDIDATE, index, requireDone = true }) {
   if (!projectKey || !beforeHash) return [];
-  const index = await listPhotoIndex(projectKey);
-  return rankCandidates(index, { beforeHash, excludeIssueKey, maxDistance });
+  const ranked = rankCandidates(index ?? (await listPhotoIndex(projectKey)), { beforeHash, excludeIssueKey, maxDistance });
+  return requireDone ? keepDone(ranked) : ranked;
+}
+
+/**
+ * Drops candidates whose verdict status does not imply Done unless Jira says the work item is in the
+ * Done status category (an open ticket's failed AFTER photo is not a "fix that didn't hold").
+ * Lookups that fail drop the candidate. `lookup` is injectable for tests.
+ */
+export async function keepDone(candidates = [], { lookup = (k) => getIssue(k, ['status', 'resolutiondate']) } = {}) {
+  const out = [];
+  let lookups = 0;
+  for (const c of candidates) {
+    if (DONE_STATUSES.has(c.status)) {
+      out.push(c);
+      continue;
+    }
+    if (lookups >= MAX_DONE_LOOKUPS) continue;
+    lookups++;
+    const issue = await Promise.resolve()
+      .then(() => lookup(c.issueKey))
+      .catch(() => null);
+    if (issue?.fields?.status?.statusCategory?.key === 'done') out.push({ ...c, resolved: issue.fields.resolutiondate ?? null });
+  }
+  return out;
 }
 
 /** Pure ranking step of findRecurrenceCandidates (exported for tests). */
 export function rankCandidates(index, { beforeHash, excludeIssueKey, maxDistance = THRESHOLDS.DHASH_RECURRENCE_CANDIDATE }) {
   const best = new Map();
   for (const p of index || []) {
-    if (!p || p.role !== 'after' || !FIXED_STATUSES.has(p.status) || !p.dhash) continue;
+    if (!p || p.role !== 'after' || !RECURRENCE_SOURCE_STATUSES.has(p.status) || !p.dhash) continue;
     if (excludeIssueKey && p.issueKey === excludeIssueKey) continue;
     let distance;
     try {
@@ -43,7 +84,7 @@ export function rankCandidates(index, { beforeHash, excludeIssueKey, maxDistance
     }
     if (!Number.isFinite(distance) || distance > maxDistance) continue;
     const prev = best.get(p.issueKey);
-    if (!prev || distance < prev.distance) best.set(p.issueKey, { issueKey: p.issueKey, attachmentId: String(p.attachmentId), distance });
+    if (!prev || distance < prev.distance) best.set(p.issueKey, { issueKey: p.issueKey, attachmentId: String(p.attachmentId), distance, status: p.status });
   }
   return [...best.values()].sort((a, b) => a.distance - b.distance || a.issueKey.localeCompare(b.issueKey));
 }

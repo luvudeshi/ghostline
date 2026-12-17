@@ -3,6 +3,8 @@
 // Keys
 //   hash:<projectKey>:<issueKey>:<attachmentId>  -> { projectKey, issueKey, attachmentId, role, dhash, status, at }
 //   job:<issueKey>                               -> { kind, state, error?, at, stage?, partial?, startedAt? }
+//   reclinks:<projectKey>                        -> { links: [{ issueKey, of, distance, method, at }], at }
+//   once:<name>                                  -> { at }   (one-off markers, e.g. a run's recurrence sweep)
 import { kvs, WhereConditions } from '@forge/kvs';
 
 const PAGE_SIZE = 100;
@@ -39,6 +41,13 @@ export async function indexPhoto({ projectKey, issueKey, attachmentId, role, dha
   // Jira upload time of the photo: lets the reuse check tell the original from the copy.
   if (created) value.created = String(created);
   await kvs.set(hashKey(project, issueKey, attachmentId), value);
+}
+
+/** One indexed photo (or null): lets cheap indexers skip photos that are already hashed. */
+export async function getIndexedPhoto(projectKey, issueKey, attachmentId) {
+  if (!issueKey || attachmentId == null) return null;
+  const v = await kvs.get(hashKey(projectKey || projectOf(issueKey), issueKey, String(attachmentId)));
+  return v || null;
 }
 
 async function scanPrefix(prefix) {
@@ -79,6 +88,49 @@ export async function updateIssuePhotoStatus(issueKey, status, { role } = {}) {
     n++;
   }
   return n;
+}
+
+// Recurrence links found by the retroactive sweep (and the open work items' existing links), per
+// project, so the audit report's recurrence chains also show open work items that came back.
+//   reclinks:<projectKey> -> { links: [{ issueKey, of, distance, method, at }], at }
+const recurrenceLinksKey = (projectKey) => `reclinks:${projectKey}`;
+export const MAX_RECURRENCE_LINKS = 500;
+
+/** Recorded recurrence links of a project (newest last). */
+export async function listRecurrenceLinks(projectKey) {
+  if (!projectKey) return [];
+  const v = await kvs.get(recurrenceLinksKey(projectKey));
+  return Array.isArray(v?.links) ? v.links.filter((l) => l && l.issueKey && l.of) : [];
+}
+
+/** Merge links into the project's log (one entry per issueKey+of; the latest wins). */
+export async function recordRecurrenceLinks(projectKey, links = []) {
+  if (!projectKey || !links.length) return listRecurrenceLinks(projectKey);
+  const byPair = new Map((await listRecurrenceLinks(projectKey)).map((l) => [`${l.issueKey}>${l.of}`, l]));
+  const at = new Date().toISOString();
+  for (const l of links) {
+    if (!l?.issueKey || !l?.of || l.issueKey === l.of) continue;
+    const k = `${l.issueKey}>${l.of}`;
+    byPair.delete(k); // re-insert at the end
+    byPair.set(k, {
+      issueKey: String(l.issueKey),
+      of: String(l.of),
+      distance: Number.isFinite(Number(l.distance)) ? Number(l.distance) : null,
+      method: l.method || null,
+      at: l.at || at,
+    });
+  }
+  const out = [...byPair.values()].slice(-MAX_RECURRENCE_LINKS);
+  await kvs.set(recurrenceLinksKey(projectKey), { links: out, at });
+  return out;
+}
+
+/** Claim a one-off marker (e.g. "this audit run's recurrence sweep ran"). False when already claimed. */
+export async function claimOnce(name) {
+  const key = `once:${name}`;
+  if (await kvs.get(key)) return false;
+  await kvs.set(key, { at: new Date().toISOString() });
+  return true;
 }
 
 /**
