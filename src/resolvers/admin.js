@@ -1,0 +1,333 @@
+// Admin settings page resolver (jira:adminPage "Ghostline settings").
+// Every handler first checks that the calling user is a Jira administrator (ADMINISTER global
+// permission) — admin pages are only listed for admins, but resolvers are callable by anyone who can
+// load the iframe, so the check is enforced server-side. Handlers never throw to the UI: errors
+// become `{ error }` (plus `errors: string[]` for validation failures).
+import ResolverModule from '@forge/resolver';
+import api, { route, fetch } from '@forge/api';
+import { MODELS } from '../contracts.js';
+import {
+  getSettings,
+  saveSettings,
+  resetProjectCalibration,
+  getUsage,
+  MODEL_OPTIONS,
+  DEFAULT_SETTINGS,
+  LIMITS,
+  SettingsValidationError,
+} from '../settings.js';
+import { effectiveCalibration } from '../settingsCalibration.js';
+import { searchJql } from '../pipeline/jira.js';
+
+export const ANTHROPIC_MODELS_URL = 'https://api.anthropic.com/v1/models';
+const ANTHROPIC_VERSION = '2023-06-01';
+const CONNECTION_TIMEOUT_MS = 8000;
+const MAX_CALIBRATION_PROJECTS = 30;
+const PROJECT_KEY_RE = /^[A-Z][A-Z0-9_]{0,31}$/;
+
+export class AdminError extends Error {
+  constructor(message, { code = 'error', errors } = {}) {
+    super(message);
+    this.code = code;
+    if (errors) this.errors = errors;
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Admin check
+// ---------------------------------------------------------------------------------------------
+
+/** True when the calling user holds the global ADMINISTER permission (Jira admin). */
+export async function isJiraAdmin() {
+  const params = new URLSearchParams({ permissions: 'ADMINISTER' });
+  const res = await api.asUser().requestJira(route`/rest/api/3/mypermissions?${params}`, {
+    headers: { Accept: 'application/json' },
+  });
+  if (!res.ok) return false;
+  const body = await res.json().catch(() => null);
+  return body?.permissions?.ADMINISTER?.havePermission === true;
+}
+
+/**
+ * Wraps a handler: admin check first, then the handler; any error becomes `{ error }`.
+ * Non-admins get `{ error, code: 'forbidden' }` so the UI can show a friendly screen.
+ */
+export const adminOnly = (name, fn) => async (req) => {
+  try {
+    let admin = false;
+    try {
+      admin = await isJiraAdmin();
+    } catch (e) {
+      console.warn(`[ghostline] admin check failed: ${e?.message || e}`);
+    }
+    if (!admin) {
+      return { error: 'Only Jira administrators can view or change Ghostline settings.', code: 'forbidden' };
+    }
+    return await fn(req);
+  } catch (err) {
+    console.error(`[ghostline] admin resolver ${name} failed:`, err);
+    const out = { error: err?.message ? String(err.message) : `${name} failed` };
+    if (err instanceof SettingsValidationError) {
+      out.code = 'invalid';
+      out.errors = err.errors;
+      out.error = err.errors.join(' ');
+    } else if (err?.code) out.code = err.code;
+    return out;
+  }
+};
+
+// ---------------------------------------------------------------------------------------------
+// Pure helpers
+// ---------------------------------------------------------------------------------------------
+
+/** Forge variable overrides, so the UI can explain precedence (settings > variable > default). */
+export function envModels(env = process.env) {
+  const clean = (v) => (typeof v === 'string' && v.trim() ? v.trim() : null);
+  return { live: clean(env.GHOSTLINE_MODEL_LIVE), audit: clean(env.GHOSTLINE_MODEL_AUDIT) };
+}
+
+export function apiKeyConfigured(env = process.env) {
+  return typeof env.ANTHROPIC_API_KEY === 'string' && env.ANTHROPIC_API_KEY.trim().length > 0;
+}
+
+/** Models the pipeline will actually use given the stored settings. */
+export function effectiveModels(settings, env = process.env) {
+  const ev = envModels(env);
+  const saved = Boolean(settings?.updatedAt);
+  const pick = (mode, def) => {
+    if (saved && settings?.models?.[mode]) return { model: settings.models[mode], source: 'settings' };
+    if (ev[mode]) return { model: ev[mode], source: 'forge-variable' };
+    return { model: def, source: 'default' };
+  };
+  return { live: pick('live', MODELS.LIVE), audit: pick('audit', MODELS.AUDIT), fallback: MODELS.FALLBACK };
+}
+
+/** Pure: summary of the workflow transition rule configurations that contain our validator. */
+export function summarizeValidatorRules(pages) {
+  const workflows = [];
+  for (const page of pages || []) {
+    for (const wf of page?.values || []) {
+      const validators = (wf?.validators || []).filter(Boolean);
+      if (!validators.length) continue;
+      workflows.push({
+        name: wf?.workflowId?.name || 'Unnamed workflow',
+        draft: Boolean(wf?.workflowId?.draft),
+        transitions: [...new Set(validators.map((v) => v?.transition?.name).filter(Boolean))],
+        rules: validators.length,
+      });
+    }
+  }
+  const published = workflows.filter((w) => !w.draft);
+  return { added: published.length > 0, draftOnly: !published.length && workflows.length > 0, workflows };
+}
+
+function friendlyAnthropicError(status, detail) {
+  if (status === 401) return 'The API key was rejected (401). Set a valid key with `forge variables set --encrypt ANTHROPIC_API_KEY`.';
+  if (status === 403) return 'The API key is not allowed to use this model (403).';
+  if (status === 404) return 'This model is not available to the configured API key (404).';
+  if (status === 429) return 'Rate limited (429): the key works but is currently throttled.';
+  if (status >= 500) return `Anthropic API is having trouble (HTTP ${status}). Try again shortly.`;
+  return `Unexpected response (HTTP ${status})${detail ? `: ${detail}` : ''}.`;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Handlers
+// ---------------------------------------------------------------------------------------------
+
+export async function handleGetSettings() {
+  const settings = await getSettings({ fresh: true });
+  return {
+    settings,
+    defaults: DEFAULT_SETTINGS,
+    limits: LIMITS,
+    modelOptions: MODEL_OPTIONS,
+    envModels: envModels(),
+    effectiveModels: effectiveModels(settings),
+    apiKeyConfigured: apiKeyConfigured(),
+  };
+}
+
+export async function handleSaveSettings(req) {
+  const patch = req?.payload?.settings ?? req?.payload ?? {};
+  const settings = await saveSettings(patch, { accountId: req?.context?.accountId ?? null });
+  return { ok: true, settings, effectiveModels: effectiveModels(settings) };
+}
+
+async function checkModel(model) {
+  const started = Date.now();
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), CONNECTION_TIMEOUT_MS) : null;
+  try {
+    const res = await fetch(`${ANTHROPIC_MODELS_URL}/${encodeURIComponent(model)}`, {
+      method: 'GET',
+      headers: { 'x-api-key': process.env.ANTHROPIC_API_KEY, 'anthropic-version': ANTHROPIC_VERSION },
+      ...(controller ? { signal: controller.signal } : {}),
+    });
+    const latencyMs = Date.now() - started;
+    if (!res.ok) {
+      let detail = '';
+      try {
+        const j = await res.json();
+        detail = j?.error?.message ? String(j.error.message).slice(0, 160) : '';
+      } catch {
+        /* ignore */
+      }
+      return { model, ok: false, status: res.status, latencyMs, message: friendlyAnthropicError(res.status, detail) };
+    }
+    const body = await res.json().catch(() => ({}));
+    return { model, ok: true, status: res.status, latencyMs, displayName: body?.display_name || model, message: 'Reachable' };
+  } catch (e) {
+    const aborted = e?.name === 'AbortError';
+    return {
+      model,
+      ok: false,
+      status: null,
+      latencyMs: Date.now() - started,
+      message: aborted ? `No answer within ${CONNECTION_TIMEOUT_MS / 1000}s.` : `Network error: ${e?.message || e}`,
+    };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+/**
+ * Checks the Anthropic connection without spending tokens: GET /v1/models/{id} for each model the
+ * pipeline will use. Validates the key, model access and latency from Forge to api.anthropic.com.
+ */
+export async function handleTestConnection() {
+  const checkedAt = new Date().toISOString();
+  if (!apiKeyConfigured()) {
+    return {
+      ok: false,
+      keyConfigured: false,
+      checkedAt,
+      checks: [],
+      message: 'No ANTHROPIC_API_KEY Forge variable is set. Run `forge variables set --encrypt ANTHROPIC_API_KEY <key>` and redeploy. Until then Ghostline still runs photo forensics, and every verdict goes to human review.',
+    };
+  }
+  const settings = await getSettings({ fresh: true });
+  const models = effectiveModels(settings);
+  const ids = [...new Set([models.live.model, models.audit.model, models.fallback].filter(Boolean))];
+  const checks = await Promise.all(ids.map(checkModel));
+  const roles = (id) => [id === models.live.model && 'live', id === models.audit.model && 'audit', id === models.fallback && 'fallback'].filter(Boolean);
+  const withRoles = checks.map((c) => ({ ...c, roles: roles(c.model) }));
+  const primaryOk = withRoles.filter((c) => c.roles.includes('live') || c.roles.includes('audit')).every((c) => c.ok);
+  const auth = withRoles.find((c) => c.status === 401);
+  return {
+    ok: primaryOk,
+    keyConfigured: true,
+    checkedAt,
+    checks: withRoles,
+    message: auth ? auth.message : primaryOk ? 'Connected to Claude.' : 'Some models are not reachable; see details.',
+  };
+}
+
+export async function handleGetUsage() {
+  return getUsage();
+}
+
+export async function handleListProjects() {
+  const projects = [];
+  let startAt = 0;
+  for (let page = 0; page < 10; page++) {
+    const params = new URLSearchParams({ startAt: String(startAt), maxResults: '50', orderBy: 'name' });
+    const res = await api.asUser().requestJira(route`/rest/api/3/project/search?${params}`, {
+      headers: { Accept: 'application/json' },
+    });
+    if (!res.ok) throw new AdminError(`Could not list projects (HTTP ${res.status}).`);
+    const body = await res.json();
+    const values = body?.values ?? [];
+    projects.push(...values.map((p) => ({ key: p.key, name: p.name, style: p.style ?? null })));
+    if (body?.isLast !== false || values.length === 0) break;
+    startAt += values.length;
+  }
+  return projects;
+}
+
+/** Effective (settings-aware) calibration for up to 30 projects. */
+export async function handleGetCalibrations(req) {
+  const requested = Array.isArray(req?.payload?.projectKeys) ? req.payload.projectKeys : [];
+  const keys = [...new Set(requested.map((k) => String(k || '').toUpperCase()).filter((k) => PROJECT_KEY_RE.test(k)))].slice(
+    0,
+    MAX_CALIBRATION_PROJECTS,
+  );
+  const settings = await getSettings({ fresh: true });
+  const out = [];
+  // Small concurrency: each one is a SQL query with a 5s budget.
+  for (let i = 0; i < keys.length; i += 5) {
+    const batch = await Promise.all(
+      keys.slice(i, i + 5).map(async (projectKey) => {
+        try {
+          const cal = await effectiveCalibration(projectKey, { settings });
+          const { exemplars, ...rest } = cal;
+          return { projectKey, ...rest };
+        } catch (e) {
+          return { projectKey, error: e?.message || 'Calibration unavailable' };
+        }
+      }),
+    );
+    out.push(...batch);
+  }
+  return { calibrations: out, passMinConfidence: settings.thresholds.passMinConfidence };
+}
+
+export async function handleResetCalibration(req) {
+  const result = await resetProjectCalibration(req?.payload?.projectKey, { accountId: req?.context?.accountId ?? null });
+  const calibration = await effectiveCalibration(result.projectKey).catch(() => null);
+  return { ok: true, ...result, calibration };
+}
+
+/** Setup checklist: API key, validator in a published workflow, sample data, MCP (manual). */
+export async function handleGetSetupStatus() {
+  const items = {};
+  items.apiKey = { ok: apiKeyConfigured() };
+
+  try {
+    const pages = [];
+    let startAt = 0;
+    for (let page = 0; page < 5; page++) {
+      const params = new URLSearchParams({ types: 'validator', expand: 'transition', maxResults: '50', startAt: String(startAt) });
+      const res = await api.asApp().requestJira(route`/rest/api/3/workflow/rule/config?${params}`, {
+        headers: { Accept: 'application/json' },
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const body = await res.json();
+      pages.push(body);
+      const n = body?.values?.length ?? 0;
+      if (body?.isLast !== false || n === 0) break;
+      startAt += n;
+    }
+    const s = summarizeValidatorRules(pages);
+    items.validator = { ok: s.added, draftOnly: s.draftOnly, workflows: s.workflows };
+  } catch (e) {
+    items.validator = { ok: null, error: `Could not read workflow rules (${e?.message || e}).` };
+  }
+
+  try {
+    const [seeded, verified] = await Promise.all([
+      searchJql('labels = "ghostline-seed"', ['summary'], 1).catch(() => []),
+      searchJql('ghostlineStatus IS NOT EMPTY', ['summary'], 1).catch(() => []),
+    ]);
+    items.sampleData = { ok: seeded.length > 0 || verified.length > 0, seeded: seeded.length > 0, hasVerifications: verified.length > 0 };
+  } catch (e) {
+    items.sampleData = { ok: null, error: `Could not search work items (${e?.message || e}).` };
+  }
+
+  // MCP tool enablement lives in Atlassian Administration; there is no API for apps to read it.
+  items.mcp = { ok: null, manual: true };
+  return { items, checkedAt: new Date().toISOString() };
+}
+
+// @forge/resolver is CommonJS: native Node ESM sees `{ default: Resolver }`, bundlers see the class.
+const Resolver = ResolverModule.default ?? ResolverModule;
+const resolver = new Resolver();
+resolver.define('getSettings', adminOnly('getSettings', handleGetSettings));
+resolver.define('saveSettings', adminOnly('saveSettings', handleSaveSettings));
+resolver.define('testConnection', adminOnly('testConnection', handleTestConnection));
+resolver.define('getUsage', adminOnly('getUsage', handleGetUsage));
+resolver.define('listProjects', adminOnly('listProjects', handleListProjects));
+resolver.define('getCalibrations', adminOnly('getCalibrations', handleGetCalibrations));
+resolver.define('resetCalibration', adminOnly('resetCalibration', handleResetCalibration));
+resolver.define('getSetupStatus', adminOnly('getSetupStatus', handleGetSetupStatus));
+
+export const adminResolver = resolver.getDefinitions();
