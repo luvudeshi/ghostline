@@ -467,7 +467,12 @@ export function decisionRule(state) {
   }
   if (v.verdict === 'uncertain') {
     const why = [];
-    for (const q of ['samePlace', 'defectResolved', 'claimSupported']) if (v[q] && v[q] !== 'yes') why.push(`${q} = ${v[q]}`);
+    // Without a resolution comment the claim is never asked (it stays 'uncertain') and does not block PASS.
+    const noComment = !v.resolutionComment || v.analysis?.claimReason === 'no resolution comment';
+    for (const q of ['samePlace', 'defectResolved', 'claimSupported']) {
+      if (q === 'claimSupported' && noComment && v[q] !== 'no') continue;
+      if (v[q] && v[q] !== 'yes') why.push(`${q} = ${v[q]}`);
+    }
     if (flags.filter((f) => !f.hard).length > 1) why.push('more than one soft flag');
     if (!why.length) why.push(`confidence below the ${threshold}% pass threshold`);
     return `Not every condition for PASS was met (${why.join(', ')}), so it went to a human reviewer instead of guessing.`;
