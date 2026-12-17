@@ -17,6 +17,10 @@ A **retroactive audit** tells you how many past "Done" tickets still show the pr
 
 Built for Codegeist 2026 · Category: Apps for Specialized Industries · Bonus: Atlassian MCP (`rovo:mcp`) + Rovo agent.
 
+| Environment | Site | Deployed |
+| --- | --- | --- |
+| Development | [Jira demo site](https://one-atlas-l1q1g.atlassian.net) | `3.1.0` from [`70d1017`](https://github.com/luvudeshi/ghostline/commit/70d1017fde5fc07ac917ddb74c1dbd3cb0d474e3) |
+
 **Contributors and agents:** read [AGENTS.md](AGENTS.md) first.
 
 **Privacy note:** Ghostline sends work item photos and text to the Anthropic API (`api.anthropic.com`) for vision analysis. Nothing else leaves Atlassian.
