@@ -6,13 +6,19 @@
 //   - live Ghostline issue-property statuses via the indexed `ghostlineStatus` JQL alias,
 //   - the latest retroactive audit run (Forge SQL) for Done items that were audited but never live-verified.
 // The live issue property wins over the audit verdict (it is newer and includes reviewer overrides).
+//
+// `worst` lists up to 3 still-broken items from the latest audit (highest certainty first) that the user can
+// see; `getWorstThumb` renders each one's after-photo crop with the still-visible box, one call per tile, so the
+// numbers never wait on image decoding.
 import ResolverModule from '@forge/resolver';
-import { STATUS, VERDICT } from '../contracts.js';
+import { STATUS, VERDICT, FLAGS, THRESHOLDS } from '../contracts.js';
 import { searchJql, requestJiraRaw, route } from '../pipeline/jira.js';
-import { ensureSchema, getLatestAuditRun, listAuditItems } from '../store/sql.js';
-import { dedupeItems, assertProjectKey } from '../jobs/audit.js';
-import { assertProjectAccess, handleListProjects } from './audit.js';
-import { safe } from './panel.js';
+import { ensureSchema, getLatestAuditRun, listAuditItems, getAuditItem } from '../store/sql.js';
+import { dedupeItems, assertProjectKey, reusedFromKeys } from '../jobs/audit.js';
+import { downloadAttachmentDecodable } from '../pipeline/photoSource.js';
+import { normalize, crop, toDataUrl } from '../pipeline/image.js';
+import { assertProjectAccess, handleListProjects, normalizeItem } from './audit.js';
+import { safe, UserError, userHasPermissions, userCanSeeAttachment } from './panel.js';
 
 export const WINDOW_OPTIONS = [30, 90, 180];
 export const DEFAULT_WINDOW_DAYS = 90;
@@ -22,6 +28,11 @@ export const SEARCH_CAP = 1000;
 export const OFFENDER_LIMIT = 3;
 /** Offenders need at least this many photo-checked tickets, unless nobody qualifies. */
 export const OFFENDER_MIN_JUDGED = 2;
+/** Still-broken items shown as photo tiles under the bars (DESIGN_SYSTEM 10c). */
+export const WORST_LIMIT = 3;
+/** Long edge of a worst-item thumbnail (JPEG, about 10 KB; three stay far below the 5 MB resolver limit). */
+export const THUMB_EDGE = 240;
+export const THUMB_ASPECT = 4 / 3;
 
 /** Bucket for each Done work item. */
 export const BUCKET = { VERIFIED: 'verified', BROKEN: 'broken', REVIEW: 'review', UNVERIFIED: 'unverified' };
@@ -103,11 +114,16 @@ const judgedOf = (c) => c.verified + c.broken + c.review;
  * @param {Record<string, Set<string>|string[]>} p.live  issue keys per bucket from the ghostlineStatus JQL
  * @param {object[]} p.auditItems   rows of the latest audit run
  */
-export function aggregateFixRate({ doneIssues = [], doneCount, activeCount, live = {}, auditItems = [], days, now = new Date() }) {
+function liveBucketMap(live = {}) {
   const liveBucket = new Map();
   for (const bucket of [BUCKET.REVIEW, BUCKET.BROKEN, BUCKET.VERIFIED]) {
     for (const key of live[bucket] ?? []) liveBucket.set(key, bucket); // verified written last wins a stale overlap
   }
+  return liveBucket;
+}
+
+export function aggregateFixRate({ doneIssues = [], doneCount, activeCount, live = {}, auditItems = [], days, now = new Date() }) {
+  const liveBucket = liveBucketMap(live);
   const auditByKey = new Map(dedupeItems(auditItems).map((i) => [i.issueKey, i]));
 
   const done = Math.max(Number(doneCount) || 0, doneIssues.length);
@@ -183,6 +199,151 @@ export function aggregateFixRate({ doneIssues = [], doneCount, activeCount, live
 }
 
 // ---------------------------------------------------------------------------------------------
+// Worst still-broken items (pure)
+// ---------------------------------------------------------------------------------------------
+
+const HARD_FLAG_SHORT = {
+  [FLAGS.AFTER_IDENTICAL_TO_BEFORE.code]: 'After photo is the before photo',
+  [FLAGS.AFTER_CAPTURED_BEFORE_TICKET.code]: 'After photo taken before the report',
+  [FLAGS.AFTER_CAPTURED_BEFORE_BEFORE.code]: 'After photo taken before the before photo',
+};
+
+/** Drops a trailing "(certainty)" / "(detail)" and the final period from a verdict reason. */
+function cleanReason(text) {
+  return String(text ?? '')
+    .trim()
+    .replace(/\s*\([^()]*\)\s*\.?$/, '')
+    .replace(/\.$/, '')
+    .trim();
+}
+
+/**
+ * One short line saying what is wrong with a still-broken item, in the order the verdict rules decide a fail:
+ * hard photo checks, then a different place, then the problem still visible; otherwise the first stored reason.
+ */
+export function worstReason(item) {
+  const ev = item?.evidence ?? null;
+  const flags = Array.isArray(item?.flags) ? item.flags : [];
+  const hard = flags.find((f) => f?.hard);
+  if (hard) {
+    if (hard.code === FLAGS.AFTER_REUSED_FROM_OTHER_ISSUE.code) {
+      const other = reusedFromKeys(item)[0];
+      return other ? `Same after photo as ${other}` : 'After photo reused from another work item';
+    }
+    if (HARD_FLAG_SHORT[hard.code]) return HARD_FLAG_SHORT[hard.code];
+  }
+  if (ev?.answers?.samePlace === 'no') return 'After photo shows a different place';
+  if (ev?.answers?.defectResolved === 'no') return 'Problem still visible in the after photo';
+  const first = cleanReason((ev?.reasons ?? [])[0] ?? (item?.reasons ?? [])[0]);
+  return first || 'After photo does not show the fix';
+}
+
+const DAY_MS = 86400000;
+
+/**
+ * The still-broken Done items to show as photo tiles: audit FAILs in the window whose live status (when there
+ * is one) still says broken, highest certainty first, then the most recently closed.
+ * @returns {object[]} up to `limit` rows: { issueKey, summary, assignee, confidence, reason, resolvedAt, doneDaysAgo, hasPhoto }
+ */
+export function pickWorst({ doneIssues = [], live = {}, auditItems = [], now = new Date(), limit = WORST_LIMIT }) {
+  const liveBucket = liveBucketMap(live);
+  const resolvedAt = new Map(doneIssues.map((i) => [i.key, i.fields?.resolutiondate ?? null]));
+  const nowMs = now instanceof Date ? now.getTime() : Date.parse(now);
+  return dedupeItems(auditItems)
+    .filter((i) => i.verdict === VERDICT.FAIL && resolvedAt.has(i.issueKey))
+    .filter((i) => (liveBucket.get(i.issueKey) ?? BUCKET.BROKEN) === BUCKET.BROKEN)
+    .map((raw) => {
+      const item = normalizeItem(raw);
+      const done = resolvedAt.get(item.issueKey);
+      const doneMs = Date.parse(done ?? '');
+      return {
+        issueKey: item.issueKey,
+        summary: item.summary ?? null,
+        assignee: item.assignee ?? null,
+        confidence: item.confidence,
+        reason: worstReason(item),
+        resolvedAt: done,
+        doneDaysAgo: Number.isFinite(doneMs) ? Math.max(0, Math.floor((nowMs - doneMs) / DAY_MS)) : null,
+        hasPhoto: Boolean(item.evidence?.after?.attachmentId || item.afterId),
+      };
+    })
+    .sort(
+      (a, b) =>
+        (b.confidence ?? -1) - (a.confidence ?? -1) ||
+        (Date.parse(b.resolvedAt ?? '') || 0) - (Date.parse(a.resolvedAt ?? '') || 0) ||
+        a.issueKey.localeCompare(b.issueKey, 'en', { numeric: true }),
+    )
+    .slice(0, limit);
+}
+
+/** Which after photo to crop and which box to mark, from an audit item and its evidence. */
+export function thumbTarget(item) {
+  const ev = item?.evidence ?? null;
+  const attachmentId = String(ev?.after?.attachmentId ?? item?.afterId ?? '');
+  if (!/^\d{1,20}$/.test(attachmentId)) return null;
+  const remaining = ev?.after?.remainingDefectBox ?? null;
+  const region = ev?.after?.afterRegionBox ?? null;
+  const size = ev?.after?.analysedSize ?? null;
+  const box = size?.width > 0 && size?.height > 0 ? remaining ?? region : null;
+  return { attachmentId, box, analysedSize: box ? size : null, mark: box ? (remaining ? 'still-visible' : 'reported-area') : null };
+}
+
+/**
+ * Crop rectangle (integer pixels) around `box` with the thumbnail's aspect ratio: the box plus padding, at least
+ * `minFrac` of the photo's short edge (context), shrunk to fit the photo. No box: the largest centered rectangle.
+ */
+export function thumbRegion(box, width, height, { aspect = THUMB_ASPECT, pad = 0.5, minFrac = 0.4 } = {}) {
+  let w;
+  let cx = width / 2;
+  let cy = height / 2;
+  if (box) {
+    const bw = Math.max(1, box.x2 - box.x1);
+    const bh = Math.max(1, box.y2 - box.y1);
+    cx = (box.x1 + box.x2) / 2;
+    cy = (box.y1 + box.y2) / 2;
+    w = Math.max(bw * (1 + 2 * pad), bh * (1 + 2 * pad) * aspect, Math.min(width, height) * minFrac * aspect);
+  } else w = width;
+  let h = w / aspect;
+  if (w > width) [w, h] = [width, width / aspect];
+  if (h > height) [w, h] = [height * aspect, height];
+  const x = Math.min(Math.max(0, cx - w / 2), width - w);
+  const y = Math.min(Math.max(0, cy - h / 2), height - h);
+  return { x1: Math.round(x), y1: Math.round(y), x2: Math.round(x + w), y2: Math.round(y + h) };
+}
+
+/** `box` relative to `region`, as fractions 0..1 of the region (clamped); null when they do not overlap. */
+export function boxInThumb(box, region) {
+  if (!box || !region) return null;
+  const rw = region.x2 - region.x1;
+  const rh = region.y2 - region.y1;
+  if (rw <= 0 || rh <= 0) return null;
+  const c = (v) => Math.round(Math.min(1, Math.max(0, v)) * 1e4) / 1e4;
+  const out = { x1: c((box.x1 - region.x1) / rw), y1: c((box.y1 - region.y1) / rh), x2: c((box.x2 - region.x1) / rw), y2: c((box.y2 - region.y1) / rh) };
+  return out.x2 > out.x1 && out.y2 > out.y1 ? out : null;
+}
+
+/** Downloads the after photo (photoSource rules), crops around the marked box and downsizes to THUMB_EDGE. */
+export async function renderThumb({ attachmentId, box, analysedSize, mark }) {
+  if (!(await userCanSeeAttachment(attachmentId))) throw new UserError('Attachment not found or you do not have access to it.');
+  // Decode at the analysed size so the stored boxes line up (same rule as the audit overlays).
+  const edge = analysedSize ? Math.max(analysedSize.width, analysedSize.height) : THRESHOLDS.MAX_IMAGE_EDGE;
+  const src = await downloadAttachmentDecodable(attachmentId, { decode: (buf) => normalize(buf, { maxEdge: edge }) });
+  const img = src.decoded ?? (await normalize(src.buffer, { maxEdge: edge }));
+  const sx = analysedSize ? img.width / analysedSize.width : 1;
+  const sy = analysedSize ? img.height / analysedSize.height : 1;
+  const scaled = box ? { x1: box.x1 * sx, y1: box.y1 * sy, x2: box.x2 * sx, y2: box.y2 * sy } : null;
+  const region = thumbRegion(scaled, img.width, img.height);
+  const out = await crop(img.buffer, region, { pad: 0, minRegion: 0, size: THUMB_EDGE, quality: 72 });
+  return {
+    dataUrl: toDataUrl(out.buffer, 'image/jpeg'),
+    width: out.width,
+    height: out.height,
+    box: boxInThumb(scaled, region),
+    mark: scaled ? mark : null,
+  };
+}
+
+// ---------------------------------------------------------------------------------------------
 // Jira / SQL reads
 // ---------------------------------------------------------------------------------------------
 
@@ -232,6 +393,14 @@ async function latestAudit(projectKey) {
   }
 }
 
+/** Keeps only work items the calling user can see (issue security), up to WORST_LIMIT. */
+async function visibleWorst(candidates) {
+  const seen = await Promise.all(
+    candidates.map((w) => userHasPermissions({ issueKey: w.issueKey }, ['BROWSE_PROJECTS']).catch(() => false)),
+  );
+  return candidates.filter((_, i) => seen[i]).slice(0, WORST_LIMIT);
+}
+
 export async function buildFixRate(projectKey, days) {
   const window = normalizeWindow(days);
   const jql = fixRateJql(projectKey, window);
@@ -243,11 +412,13 @@ export async function buildFixRate(projectKey, days) {
   ]);
   const doneCount = doneIssues.length >= SEARCH_CAP ? await countJql(jql.done) : doneIssues.length;
   const agg = aggregateFixRate({ doneIssues, doneCount, activeCount, live, auditItems: audit.items, days: window });
+  const worst = await visibleWorst(pickWorst({ doneIssues, live, auditItems: audit.items, limit: WORST_LIMIT * 2 }));
   const run = audit.run;
   return {
     projectKey,
     days: window,
     ...agg,
+    worst,
     auditRun: run ? { id: run.id, state: run.state, startedAt: run.startedAt, finishedAt: run.finishedAt ?? null } : null,
     generatedAt: new Date().toISOString(),
   };
@@ -263,10 +434,32 @@ export async function handleGetFixRate(req) {
   return buildFixRate(key, days);
 }
 
+/**
+ * Thumbnail for one still-broken tile: a crop of the after photo around the marked box, ~240px JPEG.
+ * Payload { projectKey, issueKey }; the item, photo and box come from the latest audit run, never the client.
+ * @returns {{ thumb: null | { dataUrl, width, height, box: {x1,y1,x2,y2} in 0..1 of the thumb | null, mark: 'still-visible'|'reported-area'|null } }}
+ */
+export async function handleGetWorstThumb(req) {
+  const { projectKey, issueKey } = req.payload ?? {};
+  const key = await assertProjectAccess(projectKey);
+  const ik = String(issueKey ?? '').toUpperCase();
+  if (!ik.startsWith(`${key}-`) || !/^\d+$/.test(ik.slice(key.length + 1))) throw new UserError('Invalid work item key.');
+  if (!(await userHasPermissions({ issueKey: ik }, ['BROWSE_PROJECTS']))) {
+    throw new UserError('Work item not found or you do not have access to it.');
+  }
+  await ensureSchema();
+  const run = await getLatestAuditRun(key);
+  const item = run ? await getAuditItem(run.id, ik) : null;
+  const target = item && item.verdict === VERDICT.FAIL ? thumbTarget(item) : null;
+  if (!target) return { thumb: null };
+  return { thumb: await renderThumb(target) };
+}
+
 // @forge/resolver is CommonJS: native Node ESM sees `{ default: Resolver }`, bundlers see the class.
 const Resolver = ResolverModule.default ?? ResolverModule;
 const resolver = new Resolver();
 resolver.define('getFixRate', safe('getFixRate', handleGetFixRate));
+resolver.define('getWorstThumb', safe('getWorstThumb', handleGetWorstThumb));
 resolver.define('listProjects', safe('listProjects', handleListProjects));
 
 export const gadgetResolver = resolver.getDefinitions();

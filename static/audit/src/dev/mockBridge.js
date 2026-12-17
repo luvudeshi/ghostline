@@ -8,6 +8,11 @@
  *   running an audit of FAC is in progress and finishes while you watch
  *   done    (default) a finished 180-day audit of FAC, 4 items waiting for review, 14 calibration decisions
  *   review  same data as done, opened on the Review queue tab
+ *
+ * Route (the dashboard gadget's deep link, read through view.createHistory below; scenario/twg stay in the URL):
+ *   ?scenario=done&project=FAC&assignee=Northside%20HVAC%20Ltd&status=broken   (status: broken | review | verified |
+ *   flagged | reused | came-back | not-checked; tab: review | calibration)
+ * Report items carry `evidence` (region boxes in the 960x720 analysed space) and `resolvedAt`, like the resolver.
  */
 
 const MOCK_TAG = 'ghostline-audit-mock';
@@ -44,6 +49,29 @@ const SCENES = {
   window: { asset: 'window frame and glazing', defect: 'cracked glass pane', fixed: 'The pane has been reglazed; no crack lines are visible.', broken: 'The crack is still visible running from the lower corner.' },
   pipe: { asset: 'exposed pipework and valve', defect: 'leak at pipe joint', fixed: 'The joint is dry and the floor below has been cleaned.', broken: 'There is still a drip at the joint and a wet patch below it.' },
   sign: { asset: 'emergency exit sign above the door', defect: 'exit sign not illuminated', fixed: 'The exit sign is lit and the pictogram is clearly visible.', broken: 'The exit sign is still unlit.' },
+};
+
+/** The generated photos' analysed size (W x H below; repeated here because the dataset is built first). */
+const AW = 960;
+const AH = 720;
+
+/** Where each scene paints its defect, in the 960x720 analysed space (the before photo). */
+const DEFECT_BOX = {
+  tap: { x1: 410, y1: 280, x2: 690, y2: 455 },
+  tile: { x1: 320, y1: 360, x2: 650, y2: 600 },
+  light: { x1: 430, y1: 70, x2: 690, y2: 160 },
+  vent: { x1: 550, y1: 280, x2: 860, y2: 590 },
+  damp: { x1: 320, y1: 230, x2: 720, y2: 640 },
+  door: { x1: 500, y1: 350, x2: 660, y2: 460 },
+  window: { x1: 210, y1: 300, x2: 500, y2: 560 },
+  pipe: { x1: 590, y1: 210, x2: 790, y2: 640 },
+  sign: { x1: 310, y1: 110, x2: 650, y2: 260 },
+};
+const TINT_BOX = {
+  mould: { x1: 380, y1: 90, x2: 740, y2: 320 },
+  rust: { x1: 600, y1: 150, x2: 780, y2: 530 },
+  graffiti: { x1: 300, y1: 150, x2: 820, y2: 430 },
+  paint: { x1: 360, y1: 140, x2: 760, y2: 450 },
 };
 
 /** Wall-defect variants painted by the `damp` scene. */
@@ -230,8 +258,62 @@ function buildItems(projectKey) {
       reuseOf: x.reuseOf ? `${projectKey}-${x.reuseOf}` : null,
       defectLabel: s.defect,
       closedAt: iso(closedDaysAgo(n) * DAY + ((n * 37) % 600) * 60000),
+      evidence: mockEvidence({ n, verdict: v, scene, x, afterSpec, defect: s.defect, beforeId, afterId }),
     };
   });
+}
+
+/** The after photo's pan + zoom (see paint()) applied to a before-photo box, clamped to the frame. */
+function shiftBox(b, shift) {
+  if (!shift) return { ...b };
+  const k = 1 + Math.abs(shift) / 900;
+  const fx = (x) => Math.round(Math.max(0, Math.min(AW, (x - AW / 2 + shift) * k + AW / 2)));
+  const fy = (y) => Math.round(Math.max(0, Math.min(AH, (y - AH / 2 + shift * 0.25) * k + AH / 2)));
+  return { x1: fx(b.x1), y1: fy(b.y1), x2: fx(b.x2), y2: fy(b.y2) };
+}
+
+/** Shrinks a box around its center (a partial fix leaves a smaller problem). */
+function shrink(b, f) {
+  const cx = (b.x1 + b.x2) / 2;
+  const cy = (b.y1 + b.y2) / 2;
+  const hw = ((b.x2 - b.x1) * f) / 2;
+  const hh = ((b.y2 - b.y1) * f) / 2;
+  return { x1: Math.round(cx - hw), y1: Math.round(cy - hh), x2: Math.round(cx + hw), y2: Math.round(cy + hh) };
+}
+
+/**
+ * AuditItemEvidence like the resolver's (docs/INTERNAL_API.md). A hard photo check stops the run before the visual
+ * check, so those items have the reported box but no after boxes (the wall then frames the whole photo).
+ */
+function mockEvidence({ n, verdict, scene, x, afterSpec, defect, beforeId, afterId }) {
+  const size = { width: AW, height: AH };
+  const defectBox = (x.tint && TINT_BOX[x.tint]) || DEFECT_BOX[scene] || DEFECT_BOX.damp;
+  const stopped = (x.flags || []).some((f) => f.hard);
+  const inAfter = stopped ? null : shiftBox(defectBox, afterSpec.shift || 0);
+  const answers = stopped
+    ? { samePlace: null, defectResolved: null, claimSupported: null }
+    : {
+        samePlace: (x.flags || []).some((f) => ['gps_mismatch', 'low_alignment'].includes(f.code)) ? 'uncertain' : 'yes',
+        defectResolved: verdict === 'pass' ? 'yes' : verdict === 'fail' ? 'no' : 'uncertain',
+        claimSupported: null,
+      };
+  return {
+    v: 1,
+    answers,
+    confidences: { samePlace: null, defectResolved: null, claimSupported: null },
+    defectLabel: defect,
+    before: { attachmentId: beforeId, analysedSize: size, defectBox },
+    after: {
+      attachmentId: afterId,
+      analysedSize: size,
+      afterRegionBox: inAfter,
+      remainingDefectBox: inAfter && verdict === 'fail' ? shrink(inAfter, 0.8) : inAfter && x.partial ? shrink(inAfter, 0.5) : null,
+    },
+    reasons: [],
+    flags: x.flags || [],
+    model: 'mock',
+    verdictAt: iso(closedDaysAgo(n) * DAY - 3600000),
+  };
 }
 
 /** Re-derive the summary block (stillBrokenRate, byAssignee, reusedClusters, recurrences) from a set of items. */
@@ -275,6 +357,8 @@ function toWire(i, keys) {
     beforeId: i.beforeId,
     afterId: i.afterId,
     recurrenceOf: i.recurrenceOf.filter((k) => keys.has(k)),
+    evidence: i.evidence,
+    resolvedAt: i.closedAt,
   };
 }
 
@@ -515,8 +599,61 @@ export async function invoke(name, payload) {
   return fn(payload || {});
 }
 
+/** Mock-only URL parameters: kept in the address bar, hidden from the app's route. */
+const MOCK_PARAMS = ['scenario', 'twg'];
+const appSearch = () => {
+  const p = new URLSearchParams(window.location.search);
+  for (const k of MOCK_PARAMS) p.delete(k);
+  const qs = p.toString();
+  return qs ? `?${qs}` : '';
+};
+const withMockParams = (search) => {
+  const p = new URLSearchParams(search || '');
+  const cur = new URLSearchParams(window.location.search);
+  for (const k of MOCK_PARAMS) if (cur.has(k)) p.set(k, cur.get(k));
+  const qs = p.toString();
+  return `${window.location.pathname}${qs ? `?${qs}` : ''}`;
+};
+
+/** Forge's view.createHistory() (a history scoped to the page's route), backed by window.history. */
+function createMockHistory() {
+  const listeners = new Set();
+  const location = () => ({ pathname: '/', search: appSearch(), hash: '' });
+  const notify = (action) => listeners.forEach((fn) => fn(location(), action));
+  window.addEventListener('popstate', () => notify('POP'));
+  const target = (to) => (typeof to === 'string' ? to.replace(/^[^?]*/, '') : to?.search || '');
+  return {
+    get location() {
+      return location();
+    },
+    get action() {
+      return 'POP';
+    },
+    push(to) {
+      window.history.pushState(null, '', withMockParams(target(to)));
+      console.info(`[${MOCK_TAG}] history.push`, target(to));
+      notify('PUSH');
+    },
+    replace(to) {
+      window.history.replaceState(null, '', withMockParams(target(to)));
+      notify('REPLACE');
+    },
+    go: (n) => window.history.go(n),
+    back: () => window.history.back(),
+    forward: () => window.history.forward(),
+    listen(fn) {
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    },
+  };
+}
+
 export const view = {
-  getContext: async () => ({ moduleKey: 'ghostline-audit', extension: { type: 'jira:globalPage' } }),
+  getContext: async () => ({
+    moduleKey: 'ghostline-audit',
+    extension: { type: 'jira:globalPage', location: `https://example.atlassian.net/jira/apps/mock-app/mock-env/${appSearch()}` },
+  }),
+  createHistory: async () => createMockHistory(),
   theme: { enable: async () => {} },
 };
 

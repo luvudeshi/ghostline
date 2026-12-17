@@ -21,13 +21,18 @@ export const EXEMPT_LABEL = 'ghostline-exempt';
 const GATE_FIELDS = ['labels', 'attachment'];
 const MAX_MESSAGE = 300;
 const STALE_VERIFY_MESSAGE =
-  'Ghostline: the last verification did not finish. Open the Ghostline panel on this work item and run the verification again.';
+  "Ghostline: Done is blocked because the last verification didn't finish. Open the Ghostline panel and select Verify fix to try again.";
 
 /** Job freshness and stuck-'verifying' detection are shared with the panel and the review queue. */
 const jobInFlight = (job, now) => jobIsInFlight(job, now, JOB_STALE_MS);
 
 const clip = (s) => (s.length > MAX_MESSAGE ? `${s.slice(0, MAX_MESSAGE - 1)}…` : s);
-const pct = (n) => (Number.isFinite(Number(n)) ? `${Math.round(Number(n))}%` : null);
+/** A verdict reason as a sentence: capitalized, ending in a period. */
+const sentence = (s) => {
+  const t = typeof s === 'string' ? s.trim() : '';
+  if (!t) return '';
+  return `${t.charAt(0).toUpperCase()}${t.slice(1)}${/[.!?]$/.test(t) ? '' : '.'}`;
+};
 
 /**
  * Pure decision function (exported for tests).
@@ -48,7 +53,7 @@ export function decideGate({ state, labels = [], attachmentIds = [], job = null,
     return {
       result: false,
       errorMessage: clip(
-        'Ghostline: the verified AFTER photo has been removed from this work item. Capture a new AFTER photo in the Ghostline panel to re-verify the fix.',
+        'Ghostline: Done is blocked because the verified after photo was removed from this work item. Open the Ghostline panel to capture a new after photo.',
       ),
     };
   }
@@ -60,48 +65,44 @@ export function decideGate({ state, labels = [], attachmentIds = [], job = null,
   if (status === STATUS.VERIFYING || jobInFlight(job, now)) {
     return {
       result: false,
-      errorMessage: 'Ghostline is still verifying the AFTER photo (usually under a minute). Try the transition again shortly.',
+      errorMessage: 'Ghostline: Done is blocked while Ghostline verifies the fix, which usually takes under a minute. Try again shortly.',
     };
   }
 
   switch (status) {
     case STATUS.FAIL: {
-      const reason = verdict?.reasons?.find(Boolean);
-      const conf = pct(verdict?.confidence ?? state?.confidence);
+      const reason = sentence(verdict?.reasons?.find(Boolean));
       return {
         result: false,
         errorMessage: clip(
-          `Ghostline could not verify the fix${conf ? ` (${conf} confidence)` : ''}: ${reason || 'the AFTER photo does not show the defect resolved'}. Finish the repair and capture a new AFTER photo in the Ghostline panel.`,
+          `Ghostline: Done is blocked because the after photo doesn't show the fix yet.${reason ? ` ${reason}` : ''} Open the Ghostline panel to capture a new after photo.`,
         ),
       };
     }
     case STATUS.UNCERTAIN: {
-      const conf = pct(verdict?.confidence ?? state?.confidence);
       return {
         result: false,
-        errorMessage: clip(
-          `Ghostline verification is awaiting human review${conf ? ` (model confidence ${conf})` : ''}. A reviewer must approve it in Ghostline Audit → Review queue before this work item can be closed.`,
-        ),
+        errorMessage: 'Ghostline: Done is blocked because the fix is waiting for a reviewer. It is in the review queue on the Ghostline audit page.',
       };
     }
     case STATUS.OVERRIDDEN_FAIL: {
       const note = state?.review?.note ? `: "${state.review.note}"` : '';
       return {
         result: false,
-        errorMessage: clip(`A reviewer rejected the proof-of-fix evidence${note}. Capture a new AFTER photo in the Ghostline panel once the repair is complete.`),
+        errorMessage: clip(`Ghostline: Done is blocked because a reviewer rejected the fix${note}. Once the repair is done, open the Ghostline panel to capture a new after photo.`),
       };
     }
     case STATUS.BASELINED:
       return {
         result: false,
         errorMessage:
-          'Ghostline: no AFTER photo has been verified yet. Open the Ghostline panel on this work item and capture a photo of the repair (match the ghost overlay).',
+          'Ghostline: Done is blocked because there is no after photo yet. Open the Ghostline panel to capture an after photo of the repair.',
       };
     default:
       return {
         result: false,
         errorMessage:
-          'Ghostline: no proof-of-fix photo yet. Attach a BEFORE photo of the problem and capture an AFTER photo of the repair in the Ghostline panel.',
+          'Ghostline: Done is blocked because there is no before photo yet. Attach a photo of the problem, then capture an after photo of the repair in the Ghostline panel.',
       };
   }
 }
@@ -117,7 +118,7 @@ export function issueRefOf(payload) {
 export async function doneGate(payload) {
   const ref = issueRefOf(payload);
   if (!ref) {
-    return { result: false, errorMessage: 'Ghostline could not identify the work item for proof-of-fix validation.' };
+    return { result: false, errorMessage: "Ghostline: Done is blocked because Ghostline couldn't tell which work item this is. Try again." };
   }
   try {
     const [issue, state, job, settings] = await Promise.all([
@@ -127,7 +128,7 @@ export async function doneGate(payload) {
       getSettings().catch(() => null), // admin settings (src/settings.js); null keeps default behaviour
     ]);
     if (!issue) {
-      return { result: false, errorMessage: 'Ghostline could not read this work item to check its proof-of-fix photo.' };
+      return { result: false, errorMessage: "Ghostline: Done is blocked because Ghostline couldn't read this work item. Try again in a moment." };
     }
     const labels = issue.fields?.labels || [];
     const attachmentIds = (issue.fields?.attachment || []).map((a) => String(a.id));
@@ -138,7 +139,7 @@ export async function doneGate(payload) {
     return {
       result: false,
       errorMessage: clip(
-        `Ghostline could not check proof-of-fix right now (${e?.message || 'internal error'}). Try again in a moment; in an emergency an admin can add the label "${EXEMPT_LABEL}" to bypass the check.`,
+        `Ghostline: Done is blocked because Ghostline couldn't check the after photo right now (${e?.message || 'internal error'}). Try again in a moment. In an emergency, a Jira admin can add the label "${EXEMPT_LABEL}" to skip the check.`,
       ),
     };
   }
@@ -152,24 +153,23 @@ export async function doneGate(payload) {
 export function lozengeFor(state, job = null, now = Date.now()) {
   if (isStaleVerifying(state, job, now)) return { label: 'Verification stalled', type: 'moved' };
   const status = state?.status || STATUS.NONE;
-  const conf = pct(state?.confidence ?? state?.verdict?.confidence);
   switch (status) {
     case STATUS.PASS:
-      return { label: conf ? `Verified ${conf}` : 'Verified', type: 'success' };
+      return { label: 'Verified', type: 'success' };
     case STATUS.OVERRIDDEN_PASS:
-      return { label: 'Verified (reviewer)', type: 'success' };
+      return { label: 'Approved', type: 'success' };
     case STATUS.FAIL:
       return { label: 'Not fixed', type: 'removed' };
     case STATUS.OVERRIDDEN_FAIL:
-      return { label: 'Rejected (reviewer)', type: 'removed' };
+      return { label: 'Rejected', type: 'removed' };
     case STATUS.UNCERTAIN:
       return { label: 'Needs review', type: 'moved' };
     case STATUS.VERIFYING:
-      return { label: 'Verifying…', type: 'inprogress' };
+      return { label: 'Verifying', type: 'inprogress' };
     case STATUS.BASELINED:
-      return { label: 'Awaiting after photo', type: 'default' };
+      return { label: 'Ready for after photo', type: 'new' };
     default:
-      return { label: 'No proof yet', type: 'default' };
+      return { label: 'No before photo', type: 'default' };
   }
 }
 

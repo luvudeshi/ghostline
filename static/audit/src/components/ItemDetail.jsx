@@ -3,7 +3,8 @@ import { ImagePair } from './ImagePair.jsx';
 import { ConfidenceMeter, IssueKey, VerdictPill } from './ui.jsx';
 import { openIssue } from '../lib/api.js';
 import { CloseIcon, OpenIcon, VerdictGlyph } from './Icons.jsx';
-import { cleanDetail, flagWords } from './copy.js';
+import { agoWords, cleanDetail, flagWords } from './copy.js';
+import { detailRegions } from '../lib/regions.js';
 
 /**
  * Evidence for one audited work item, opened inline (below the wall, or under its list row).
@@ -32,6 +33,7 @@ export function ItemDetail({ item, onClose, scrollOnOpen = false }) {
   }, [item.issueKey, scrollOnOpen]);
 
   const checked = item.verdict !== 'skipped';
+  const closed = agoWords(item.resolvedAt);
 
   return (
     <div className={`detail detail--${item.verdict}`} ref={ref} id={`detail-${item.issueKey}`} role="region" aria-label={`Evidence for ${item.issueKey}`}>
@@ -48,7 +50,7 @@ export function ItemDetail({ item, onClose, scrollOnOpen = false }) {
       </header>
 
       <div className="detail__body">
-        <ImagePair beforeId={item.beforeId} afterId={item.afterId} verdict={item.verdict} />
+        <ImagePair beforeId={item.beforeId} afterId={item.afterId} verdict={item.verdict} regions={detailRegions(item)} />
 
         <div className="detail__side">
           <dl className="punch">
@@ -110,8 +112,16 @@ export function ItemDetail({ item, onClose, scrollOnOpen = false }) {
             )}
 
             <div className="punch__row">
-              <dt>Closed by</dt>
-              <dd>{item.assignee}</dd>
+              <dt>{closed ? 'Closed as Done' : 'Closed by'}</dt>
+              <dd>
+                {closed ? (
+                  <time dateTime={item.resolvedAt} title={new Date(item.resolvedAt).toLocaleString()}>
+                    {closed}, by {item.assignee}
+                  </time>
+                ) : (
+                  item.assignee
+                )}
+              </dd>
             </div>
 
             {item.recurrenceOf.length > 0 && (

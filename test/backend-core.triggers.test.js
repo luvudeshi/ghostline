@@ -3,12 +3,14 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 vi.mock('../src/pipeline/jira.js', () => ({ getIssue: vi.fn(), getState: vi.fn() }));
 vi.mock('../src/store/kvs.js', () => ({ getJob: vi.fn() }));
 vi.mock('../src/jobs/enqueue.js', () => ({ enqueueBaseline: vi.fn(async () => ({ queued: true })), enqueueVerify: vi.fn(async () => ({ queued: true })) }));
+vi.mock('../src/jobs/recurrenceSweep.js', () => ({ indexClosedIssueWithin: vi.fn(async (ms, { issueKey }) => ({ issueKey, indexed: [] })) }));
 
 import { onIssueCreated, issueRefFromEvent, jobInFlight } from '../src/triggers/issueCreated.js';
 import { onIssueUpdated, statusChange } from '../src/triggers/issueUpdated.js';
 import { getIssue, getState } from '../src/pipeline/jira.js';
 import { getJob } from '../src/store/kvs.js';
 import { enqueueBaseline, enqueueVerify } from '../src/jobs/enqueue.js';
+import { indexClosedIssueWithin } from '../src/jobs/recurrenceSweep.js';
 
 const att = (id, filename, created, accountId = 'r') => ({ id, filename, mimeType: 'image/jpeg', created, author: { accountId } });
 const issue = (attachments, category = 'indeterminate') => ({
@@ -74,6 +76,33 @@ describe('onIssueUpdated', () => {
     getState.mockResolvedValue({ status: 'baselined' });
     expect((await onIssueUpdated(doneEvent)).enqueued).toBe(true);
     expect(enqueueVerify).toHaveBeenCalledWith('FAC-1', { mode: 'live', afterAttachmentId: '2' });
+    // The verify job indexes the photos itself.
+    expect(indexClosedIssueWithin).not.toHaveBeenCalled();
+  });
+
+  it('indexes the closed work item\'s photos (no AI) when no verification is queued', async () => {
+    const closed = issue(pair, 'done');
+    getIssue.mockResolvedValue(closed);
+    getState.mockResolvedValueOnce({ status: 'pass' });
+    const r = await onIssueUpdated(doneEvent);
+    expect(r).toMatchObject({ enqueued: false, reason: 'already-decided', index: { issueKey: 'FAC-1' } });
+    expect(indexClosedIssueWithin).toHaveBeenCalledWith(expect.any(Number), { issueKey: 'FAC-1', issue: closed, state: { status: 'pass' } });
+    getState.mockResolvedValueOnce({ status: 'fail', verdict: { after: { attachmentId: '2' } } });
+    expect((await onIssueUpdated(doneEvent)).reason).toBe('already-verified-this-photo');
+    expect(indexClosedIssueWithin).toHaveBeenCalledTimes(2);
+    // Not done, no pair or a job in flight: nothing to index (or the job will).
+    getState.mockResolvedValueOnce({ status: 'verifying' });
+    await onIssueUpdated(doneEvent);
+    getIssue.mockResolvedValueOnce(issue([pair[0]], 'done'));
+    await onIssueUpdated(doneEvent);
+    expect(indexClosedIssueWithin).toHaveBeenCalledTimes(2);
+  });
+
+  it('a failing index never fails the trigger', async () => {
+    getIssue.mockResolvedValue(issue(pair, 'done'));
+    getState.mockResolvedValueOnce({ status: 'pass' });
+    indexClosedIssueWithin.mockResolvedValueOnce({ issueKey: 'FAC-1', indexed: [], skipped: 'timeout' });
+    expect(await onIssueUpdated(doneEvent)).toMatchObject({ reason: 'already-decided', index: { skipped: 'timeout' } });
   });
 
   it('ignores non-status changes and non-done categories', async () => {

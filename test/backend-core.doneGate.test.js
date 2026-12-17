@@ -13,6 +13,8 @@ import { getIssue, getState } from '../src/pipeline/jira.js';
 import { getJob } from '../src/store/kvs.js';
 import { STATUS } from '../src/contracts.js';
 
+const VERIFYING_MSG = 'Ghostline: Done is blocked while Ghostline verifies the fix, which usually takes under a minute. Try again shortly.';
+const STALLED_MSG = "Ghostline: Done is blocked because the last verification didn't finish. Open the Ghostline panel and select Verify fix to try again.";
 const verdict = (over = {}) => ({ verdict: 'pass', confidence: 91, reasons: ['Leak no longer visible'], after: { attachmentId: '200' }, ...over });
 
 describe('decideGate', () => {
@@ -23,7 +25,9 @@ describe('decideGate', () => {
   it('blocks PASS when the verified after photo was deleted', () => {
     const r = decideGate({ state: { status: STATUS.PASS, verdict: verdict() }, attachmentIds: ['100'] });
     expect(r.result).toBe(false);
-    expect(r.errorMessage).toMatch(/removed/);
+    expect(r.errorMessage).toBe(
+      'Ghostline: Done is blocked because the verified after photo was removed from this work item. Open the Ghostline panel to capture a new after photo.',
+    );
   });
 
   it('allows a reviewer override pass', () => {
@@ -33,26 +37,30 @@ describe('decideGate', () => {
   it('blocks with no state and explains how to add photos', () => {
     const r = decideGate({ state: null });
     expect(r.result).toBe(false);
-    expect(r.errorMessage).toMatch(/no proof-of-fix photo/i);
+    expect(r.errorMessage).toBe(
+      'Ghostline: Done is blocked because there is no before photo yet. Attach a photo of the problem, then capture an after photo of the repair in the Ghostline panel.',
+    );
   });
 
   it('blocks a baselined issue asking for an after photo', () => {
     const r = decideGate({ state: { status: STATUS.BASELINED } });
     expect(r.result).toBe(false);
-    expect(r.errorMessage).toMatch(/AFTER photo/);
+    expect(r.errorMessage).toBe(
+      'Ghostline: Done is blocked because there is no after photo yet. Open the Ghostline panel to capture an after photo of the repair.',
+    );
   });
 
   it('blocks while verifying (status or fresh job)', () => {
-    expect(decideGate({ state: { status: STATUS.VERIFYING } }).errorMessage).toMatch(/still verifying/);
+    expect(decideGate({ state: { status: STATUS.VERIFYING } }).errorMessage).toBe(VERIFYING_MSG);
     const now = Date.now();
     const job = { state: 'queued', at: new Date(now - 1000).toISOString() };
-    expect(decideGate({ state: { status: STATUS.BASELINED }, job, now }).errorMessage).toMatch(/still verifying/);
+    expect(decideGate({ state: { status: STATUS.BASELINED }, job, now }).errorMessage).toBe(VERIFYING_MSG);
   });
 
   it('ignores a stale queued job', () => {
     const now = Date.now();
     const job = { state: 'running', at: new Date(now - 60 * 60 * 1000).toISOString() };
-    expect(decideGate({ state: { status: STATUS.BASELINED }, job, now }).errorMessage).not.toMatch(/still verifying/);
+    expect(decideGate({ state: { status: STATUS.BASELINED }, job, now }).errorMessage).not.toBe(VERIFYING_MSG);
   });
 
   it('a verifying status whose job died is reported as stalled, not still verifying', () => {
@@ -61,16 +69,16 @@ describe('decideGate', () => {
     // Consumer killed: job still says running but is 20 min old, status 20 min old.
     const killed = decideGate({ state: { status: STATUS.VERIFYING, updatedAt: iso(20 * 60e3) }, job: { state: 'running', at: iso(20 * 60e3) }, now });
     expect(killed.result).toBe(false);
-    expect(killed.errorMessage).toMatch(/did not finish/);
+    expect(killed.errorMessage).toBe(STALLED_MSG);
     // Job ended (error) after the status was set: stuck immediately.
     const errored = decideGate({ state: { status: STATUS.VERIFYING, updatedAt: iso(60e3) }, job: { state: 'error', at: iso(30e3) }, now });
-    expect(errored.errorMessage).toMatch(/did not finish/);
+    expect(errored.errorMessage).toBe(STALLED_MSG);
     // A fresh verifying status with its job queued is still in flight.
     const fresh = decideGate({ state: { status: STATUS.VERIFYING, updatedAt: iso(5e3) }, job: { state: 'queued', at: iso(4e3) }, now });
-    expect(fresh.errorMessage).toMatch(/still verifying/);
+    expect(fresh.errorMessage).toBe(VERIFYING_MSG);
     // An old error from a previous job does not make a brand-new verification stale.
     const newer = decideGate({ state: { status: STATUS.VERIFYING, updatedAt: iso(1e3) }, job: { state: 'error', at: iso(60e3) }, now });
-    expect(newer.errorMessage).toMatch(/still verifying/);
+    expect(newer.errorMessage).toBe(VERIFYING_MSG);
   });
 
   it('the lozenge shows a stalled verification', () => {
@@ -80,23 +88,28 @@ describe('decideGate', () => {
     expect(lozengeFor({ ...state, updatedAt: new Date(now - 1000).toISOString() }, null, now).type).toBe('inprogress');
   });
 
-  it('blocks FAIL with the top reason and confidence', () => {
+  it('blocks FAIL with the top reason', () => {
     const r = decideGate({ state: { status: STATUS.FAIL, verdict: verdict({ verdict: 'fail', confidence: 88, reasons: ['Oil stain still visible under pump 3', 'x'] }) } });
     expect(r.result).toBe(false);
-    expect(r.errorMessage).toContain('Oil stain still visible under pump 3');
-    expect(r.errorMessage).toContain('88%');
+    expect(r.errorMessage).toBe(
+      "Ghostline: Done is blocked because the after photo doesn't show the fix yet. Oil stain still visible under pump 3. Open the Ghostline panel to capture a new after photo.",
+    );
   });
 
   it('blocks UNCERTAIN awaiting review', () => {
     const r = decideGate({ state: { status: STATUS.UNCERTAIN, verdict: verdict({ verdict: 'uncertain', confidence: 55 }) } });
     expect(r.result).toBe(false);
-    expect(r.errorMessage).toMatch(/awaiting human review/);
+    expect(r.errorMessage).toBe(
+      'Ghostline: Done is blocked because the fix is waiting for a reviewer. It is in the review queue on the Ghostline audit page.',
+    );
   });
 
   it('blocks a reviewer rejection quoting the note', () => {
     const r = decideGate({ state: { status: STATUS.OVERRIDDEN_FAIL, review: { note: 'wrong pump' } } });
     expect(r.result).toBe(false);
-    expect(r.errorMessage).toContain('wrong pump');
+    expect(r.errorMessage).toBe(
+      'Ghostline: Done is blocked because a reviewer rejected the fix: "wrong pump". Once the repair is done, open the Ghostline panel to capture a new after photo.',
+    );
   });
 
   it('allows anything with the exempt label', () => {
@@ -127,8 +140,9 @@ describe('doneGate handler', () => {
     getJob.mockResolvedValue(null);
     const r = await doneGate({ issue: { key: 'FAC-1' } });
     expect(r.result).toBe(false);
-    expect(r.errorMessage).toMatch(/could not check/);
-    expect(r.errorMessage).toContain(EXEMPT_LABEL);
+    expect(r.errorMessage).toBe(
+      `Ghostline: Done is blocked because Ghostline couldn't check the after photo right now (boom). Try again in a moment. In an emergency, a Jira admin can add the label "${EXEMPT_LABEL}" to skip the check.`,
+    );
   });
 
   it('fails closed when the issue cannot be read', async () => {
@@ -154,14 +168,14 @@ describe('status lozenge', () => {
   beforeEach(() => vi.resetAllMocks());
 
   it('maps every status to a lozenge appearance', () => {
-    expect(lozengeFor({ status: STATUS.PASS, confidence: 92 })).toEqual({ label: 'Verified 92%', type: 'success' });
-    expect(lozengeFor({ status: STATUS.OVERRIDDEN_PASS }).type).toBe('success');
-    expect(lozengeFor({ status: STATUS.FAIL }).type).toBe('removed');
-    expect(lozengeFor({ status: STATUS.OVERRIDDEN_FAIL }).type).toBe('removed');
-    expect(lozengeFor({ status: STATUS.UNCERTAIN }).type).toBe('moved');
-    expect(lozengeFor({ status: STATUS.VERIFYING }).type).toBe('inprogress');
-    expect(lozengeFor({ status: STATUS.BASELINED }).type).toBe('default');
-    expect(lozengeFor(null)).toEqual({ label: 'No proof yet', type: 'default' });
+    expect(lozengeFor({ status: STATUS.PASS, confidence: 92 })).toEqual({ label: 'Verified', type: 'success' });
+    expect(lozengeFor({ status: STATUS.OVERRIDDEN_PASS })).toEqual({ label: 'Approved', type: 'success' });
+    expect(lozengeFor({ status: STATUS.FAIL })).toEqual({ label: 'Not fixed', type: 'removed' });
+    expect(lozengeFor({ status: STATUS.OVERRIDDEN_FAIL })).toEqual({ label: 'Rejected', type: 'removed' });
+    expect(lozengeFor({ status: STATUS.UNCERTAIN })).toEqual({ label: 'Needs review', type: 'moved' });
+    expect(lozengeFor({ status: STATUS.VERIFYING })).toEqual({ label: 'Verifying', type: 'inprogress' });
+    expect(lozengeFor({ status: STATUS.BASELINED })).toEqual({ label: 'Ready for after photo', type: 'new' });
+    expect(lozengeFor(null)).toEqual({ label: 'No before photo', type: 'default' });
   });
 
   it('returns the dynamicProperties shape', async () => {

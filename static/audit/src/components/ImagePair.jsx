@@ -28,10 +28,10 @@ export function useAttachmentImage(attachmentId, maxEdge = 1024) {
  * The before photo as a blueline print: grayscale, multiplied with non-photo blue, so it reads as a tracing
  * of the scene rather than a second photograph. Used for the ghost in compare views and on wall tiles.
  */
-export function BluelinePrint({ src, opacity, className = '', fit = 'contain' }) {
+export function BluelinePrint({ src, opacity, className = '', fit = 'contain', position }) {
   return (
     <span className={`blueline ${className}`} style={opacity == null ? undefined : { opacity }} aria-hidden="true">
-      <img src={src} alt="" style={{ objectFit: fit }} draggable="false" />
+      <img src={src} alt="" style={position ? { objectFit: fit, objectPosition: position } : { objectFit: fit }} draggable="false" />
     </span>
   );
 }

@@ -3,6 +3,7 @@
  * No React, no @forge/bridge: unit-tested from the repo root (test/ui-audit.report.test.js).
  */
 import { FLAGS, STATUS, THRESHOLDS } from '../../../../src/contracts.js';
+import { normalizeEvidence } from './regions.js';
 
 export const WINDOWS = [30, 90, 180, 365];
 export const DEFAULT_WINDOW = 180;
@@ -176,6 +177,10 @@ export function normalizeItem(raw) {
     beforeId: raw.beforeId ? String(raw.beforeId) : null,
     afterId: raw.afterId ? String(raw.afterId) : null,
     recurrenceOf,
+    // Answers, region boxes and analysed sizes (null for rows written before evidence was stored).
+    evidence: normalizeEvidence(raw.evidence),
+    // When Jira closed it as Done (ISO), or null when the report could not read it.
+    resolvedAt: typeof raw.resolvedAt === 'string' && !Number.isNaN(Date.parse(raw.resolvedAt)) ? raw.resolvedAt : null,
   };
 }
 

@@ -181,7 +181,7 @@ export async function sweepRecurrences({ projectKey, deadline = Infinity, announ
 
         const created = Date.parse(issue.fields?.created ?? '');
         const fresh = [];
-        for (const c of await findRecurrenceCandidates({ projectKey, beforeHash, excludeIssueKey: issueKey, maxDistance, index, requireDone: false })) {
+        for (const c of await findRecurrenceCandidates({ projectKey, beforeHash, excludeIssueKey: issueKey, maxDistance, index, requireDone: false, reportedAt: issue.fields?.created ?? null })) {
           if (known.has(c.issueKey)) continue;
           const info = await lookupDone(c.issueKey);
           // The earlier work item must be Done, and closed before this one was reported.

@@ -26,9 +26,16 @@ const m = vi.hoisted(() => ({
     addAuditItem: vi.fn(async () => {}),
     listAuditItems: vi.fn(async () => []),
   },
-  kvs: { getJob: vi.fn(), setJob: vi.fn(async () => {}), updateIssuePhotoStatus: vi.fn(async () => 1) },
+  kvs: {
+    getJob: vi.fn(),
+    setJob: vi.fn(async () => {}),
+    updateIssuePhotoStatus: vi.fn(async () => 1),
+    claimOnce: vi.fn(async () => true),
+    listRecurrenceLinks: vi.fn(async () => []),
+  },
   verify: { runVerify: vi.fn() },
   recurrence: { findRecurrenceCandidates: vi.fn(async () => []) },
+  sweep: { sweepRecurrences: vi.fn(async ({ projectKey }) => ({ projectKey, checked: 0, linked: [] })) },
 }));
 
 vi.mock('@forge/api', () => {
@@ -54,6 +61,7 @@ vi.mock('../src/store/sql.js', () => m.sql);
 vi.mock('../src/store/kvs.js', () => m.kvs);
 vi.mock('../src/jobs/verify.js', () => m.verify);
 vi.mock('../src/pipeline/recurrence.js', () => m.recurrence);
+vi.mock('../src/jobs/recurrenceSweep.js', () => m.sweep);
 vi.mock('../src/pipeline/image.js', () => ({ normalize: vi.fn(), toDataUrl: vi.fn() }));
 
 const auditJobs = await import('../src/jobs/audit.js');
@@ -90,6 +98,8 @@ const item = (o) => ({ issueKey: 'FAC-1', summary: 's', assignee: 'Ann', verdict
 
 beforeEach(() => {
   vi.clearAllMocks();
+  m.kvs.claimOnce.mockResolvedValue(true);
+  m.kvs.listRecurrenceLinks.mockResolvedValue([]);
   m.sql.getLatestAuditRun.mockResolvedValue(null);
   m.sql.listAuditItems.mockResolvedValue([]);
   m.recurrence.findRecurrenceCandidates.mockResolvedValue([]);
@@ -293,6 +303,38 @@ describe('auditJob', () => {
     expect(m.jira.addLabels).not.toHaveBeenCalled();
   });
 
+  it('sweeps the project for recurrences once when the run finishes (not while it is running)', async () => {
+    m.jira.getIssue.mockImplementation(async (key) => ({ ...doneIssue(Number(key.split('-')[1])), key }));
+    m.verify.runVerify.mockResolvedValue({ ok: true, verdict: { verdict: 'pass', confidence: 90, flags: [], reasons: [] }, recurrenceOf: [] });
+    const rows = [];
+    m.sql.addAuditItem.mockImplementation(async (r) => rows.push(r));
+    m.sql.listAuditItems.mockImplementation(async () => rows);
+    m.sql.getAuditRun.mockResolvedValue({ id: 'run-7', projectKey: 'FAC', eligible: 2 });
+    m.sweep.sweepRecurrences.mockResolvedValueOnce({ projectKey: 'FAC', checked: 1, linked: [{ issueKey: 'FAC-9', of: 'FAC-1', distance: 3, method: 'hash' }] });
+
+    const first = await auditJob({ body: { auditRunId: 'run-7', issueKeys: ['FAC-1'] } });
+    expect(first.run.state).toBe('running');
+    expect(m.sweep.sweepRecurrences).not.toHaveBeenCalled();
+
+    const last = await auditJob({ body: { auditRunId: 'run-7', issueKeys: ['FAC-2'] } });
+    expect(last.run.state).toBe('done');
+    expect(m.kvs.claimOnce).toHaveBeenCalledWith('recsweep:run-7');
+    expect(m.sweep.sweepRecurrences).toHaveBeenCalledTimes(1);
+    expect(m.sweep.sweepRecurrences).toHaveBeenCalledWith(expect.objectContaining({ projectKey: 'FAC', deadline: expect.any(Number) }));
+    expect(last.recurrenceSweep.linked).toEqual([expect.objectContaining({ issueKey: 'FAC-9', of: 'FAC-1' })]);
+
+    // A redelivered final event finds the sweep already claimed.
+    m.kvs.claimOnce.mockResolvedValueOnce(false);
+    const again = await auditJob({ body: { auditRunId: 'run-7', issueKeys: ['FAC-2'] } });
+    expect(again.recurrenceSweep).toBeUndefined();
+    expect(m.sweep.sweepRecurrences).toHaveBeenCalledTimes(1);
+
+    // A failing sweep never fails the audit job.
+    m.sweep.sweepRecurrences.mockRejectedValueOnce(new Error('boom'));
+    const failed = await auditJob({ body: { auditRunId: 'run-8', issueKeys: ['FAC-1', 'FAC-2'] } });
+    expect(failed.error).toBeUndefined();
+  });
+
   it('keeps the run running while other batches are outstanding', async () => {
     m.jira.getIssue.mockResolvedValue(doneIssue(1));
     m.verify.runVerify.mockResolvedValue({ ok: true, verdict: { verdict: 'uncertain', confidence: 40, flags: [], reasons: [] } });
@@ -430,6 +472,24 @@ describe('audit resolver', () => {
     expect(res.items[0].reasons).toEqual(['still leaking']);
     expect(res.summary.stillBrokenRate).toBe(0.5);
     expect(res.summary.byAssignee[0]).toMatchObject({ name: 'Ann', total: 2, fail: 1 });
+  });
+
+  it('getAuditReport adds the recurrence links the post-audit sweep recorded for open work items', async () => {
+    m.sql.getLatestAuditRun.mockResolvedValue({ id: 'run-1', state: 'done', eligible: 2 });
+    m.sql.listAuditItems.mockResolvedValue([item({ issueKey: 'FAC-1' }), item({ issueKey: 'FAC-5', recurrenceOf: '[{"issueKey":"FAC-1","distance":4}]' })]);
+    m.kvs.listRecurrenceLinks.mockResolvedValue([
+      { issueKey: 'FAC-9', of: 'FAC-1', distance: 3, method: 'hash' },
+      { issueKey: 'FAC-5', of: 'FAC-1', distance: 4, method: 'baseline' }, // already an audit item's recurrence
+    ]);
+    const res = await call('getAuditReport', { projectKey: 'FAC' });
+    expect(m.kvs.listRecurrenceLinks).toHaveBeenCalledWith('FAC');
+    expect(res.summary.recurrences).toEqual([
+      { issueKey: 'FAC-5', of: 'FAC-1' },
+      { issueKey: 'FAC-9', of: 'FAC-1', distance: 3, source: 'sweep' },
+    ]);
+    // An unreadable link log never breaks the report.
+    m.kvs.listRecurrenceLinks.mockRejectedValueOnce(new Error('kvs down'));
+    expect((await call('getAuditReport', { projectKey: 'FAC' })).summary.recurrences).toEqual([{ issueKey: 'FAC-5', of: 'FAC-1' }]);
   });
 
   it('getAuditReport without a run returns an empty report', async () => {

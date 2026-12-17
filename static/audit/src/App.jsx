@@ -8,6 +8,7 @@ import { ErrorBanner, GhostMark, Spinner, Toasts } from './components/ui.jsx';
 import { SampleDataCta, SampleDataInstaller } from './components/SampleDataInstaller.jsx';
 import { TeamworkGraphStatus } from './components/TeamworkGraphStatus.jsx';
 import { TrayIcon } from './components/Icons.jsx';
+import { buildSearch, openRouteHistory, parseRoute } from './lib/route.js';
 
 const TABS = [
   { id: 'audit', label: 'Audit' },
@@ -36,6 +37,15 @@ export default function App() {
   const [projectsError, setProjectsError] = useState(null);
   const [projectKey, setProjectKey] = useState(null);
   const [tab, setTab] = useState('audit');
+  // Audit list filters live here so they can travel in the page route (deep links from the dashboard gadget).
+  const [verdictFilter, setVerdictFilter] = useState('all');
+  const [assignee, setAssignee] = useState(null);
+  const [revealList, setRevealList] = useState(0);
+  const historyRef = useRef(null);
+  const routeProject = useRef(null);
+  const lastSearch = useRef(null);
+  const projectRef = useRef(null);
+  projectRef.current = projectKey;
   const [reviewCount, setReviewCount] = useState(null);
   const [calibrationVisits, setCalibrationVisits] = useState(0);
   const [toasts, setToasts] = useState([]);
@@ -61,7 +71,8 @@ export default function App() {
       const list = (await api.listProjects()).filter((p) => p && p.key);
       setProjects(list);
       const stored = readStored();
-      const pick = list.find((p) => p.key === stored) || list.find((p) => p.key === 'FAC') || list[0];
+      const pick =
+        list.find((p) => p.key === routeProject.current) || list.find((p) => p.key === stored) || list.find((p) => p.key === 'FAC') || list[0];
       setProjectKey((cur) => cur || pick?.key || null);
     } catch (e) {
       setProjectsError(e);
@@ -69,18 +80,72 @@ export default function App() {
     }
   }, []);
 
-  useEffect(() => {
-    loadProjects();
-  }, [loadProjects]);
-
-  const chooseProject = (key) => {
-    setProjectKey(key);
-    writeStored(key);
-  };
-
-  const selectTab = (id) => {
+  const selectTab = useCallback((id) => {
     setTab(id);
     if (id === 'calibration') setCalibrationVisits((n) => n + 1);
+  }, []);
+
+  /** Applies a route (from a deep link, or back/forward): project, filters and tab. A missing project keeps the current one. */
+  const applyRoute = useCallback(
+    (r, { initial = false } = {}) => {
+      if (r.project) {
+        routeProject.current = r.project;
+        setProjectKey((cur) => (initial ? cur : r.project));
+      }
+      setVerdictFilter(r.status);
+      setAssignee(r.assignee);
+      selectTab(r.tab);
+      if (r.tab === 'audit' && (r.assignee || (r.status !== 'all' && r.status !== 'fail'))) setRevealList((n) => n + 1);
+    },
+    [selectTab],
+  );
+
+  // Read the route first (it may name the project), then load projects; then follow back/forward.
+  useEffect(() => {
+    let off = () => {};
+    let alive = true;
+    (async () => {
+      const history = await openRouteHistory();
+      if (!alive) return;
+      historyRef.current = history;
+      applyRoute(parseRoute(history.initialSearch), { initial: true });
+      await loadProjects();
+      if (!alive) return;
+      off = history.listen((search) => {
+        const r = parseRoute(search);
+        // What the page will show once the route is applied. Equal to the last write: our own push echoing back.
+        const shown = buildSearch({ ...r, project: r.project || projectRef.current });
+        if (shown === lastSearch.current) return;
+        lastSearch.current = shown;
+        applyRoute(r);
+      });
+    })();
+    return () => {
+      alive = false;
+      off();
+    };
+  }, [applyRoute, loadProjects]);
+
+  // Write the route when the user changes what is showing, so back/forward and the URL follow along. The first
+  // write replaces the entry (it only spells out the defaults); later ones push.
+  useEffect(() => {
+    const history = historyRef.current;
+    if (!history || !projectKey) return;
+    const search = buildSearch({ project: projectKey, assignee, status: verdictFilter, tab });
+    if (search === lastSearch.current) return;
+    const first = lastSearch.current === null;
+    lastSearch.current = search;
+    if (first) history.replace(search);
+    else history.push(search);
+  }, [projectKey, assignee, verdictFilter, tab]);
+
+  const chooseProject = (key) => {
+    if (key !== projectKey) {
+      setVerdictFilter('all');
+      setAssignee(null);
+    }
+    setProjectKey(key);
+    writeStored(key);
   };
 
   const project = projects?.find((p) => p.key === projectKey);
@@ -177,7 +242,18 @@ export default function App() {
         )}
         <section id="panel-audit" role="tabpanel" aria-labelledby="tab-audit" hidden={tab !== 'audit'}>
           {!sampleOpen && <SampleDataCta key={`${projectKey}:${auditNonce}`} projectKey={projectKey} projects={projects} onOpen={() => setSampleOpen(true)} />}
-          <AuditTab key={auditNonce} projectKey={projectKey} projectName={project?.name} toast={toast} onOpenReview={() => selectTab('review')} />
+          <AuditTab
+            key={auditNonce}
+            projectKey={projectKey}
+            projectName={project?.name}
+            toast={toast}
+            onOpenReview={() => selectTab('review')}
+            filter={verdictFilter}
+            onFilterChange={setVerdictFilter}
+            assignee={assignee}
+            onAssigneeChange={setAssignee}
+            revealList={revealList}
+          />
         </section>
         <section id="panel-review" role="tabpanel" aria-labelledby="tab-review" hidden={tab !== 'review'}>
           <ReviewTab projectKey={projectKey} projects={projects || []} ready={projects !== null} toast={toast} onCountChange={setReviewCount} />

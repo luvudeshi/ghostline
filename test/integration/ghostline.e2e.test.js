@@ -234,12 +234,14 @@ describe('Ghostline e2e (real handlers, fake Forge + Jira + Claude)', () => {
     expect(img.dataUrl).toMatch(/^data:image\/jpeg;base64,/);
     expect(Math.max(img.width, img.height)).toBe(512);
     const loz = await world.withNoUser(() => app.statusLozenge({ extension: { issue: { key: issue.key } } }));
-    expect(loz.status.value.label).toBe('Awaiting after photo');
+    expect(loz.status.value).toEqual({ label: 'Ready for after photo', type: 'new' });
 
     // Gate blocks with guidance until an AFTER photo is verified.
     const g = await gate(issue.key);
     expect(g.result).toBe(false);
-    expect(g.errorMessage).toMatch(/no AFTER photo has been verified yet/);
+    expect(g.errorMessage).toBe(
+      'Ghostline: Done is blocked because there is no after photo yet. Open the Ghostline panel to capture an after photo of the repair.',
+    );
   }, 60000);
 
   it('2. panel uploadAfterPhoto -> verify job -> PASS: property, evidence comment + PNG, labels; doneGate allows; closeAsVerified transitions', async () => {
@@ -259,7 +261,9 @@ describe('Ghostline e2e (real handlers, fake Forge + Jira + Claude)', () => {
     expect(world.queue[0]).toMatchObject({ queueKey: 'ghostline-verify', body: { issueKey: issue.key, mode: 'live', afterAttachmentId: up.attachmentId, alignmentScore: 0.82, captureSource: 'camera' } });
     expect(world.queue[0].concurrency).toMatchObject({ limit: 1 });
     // Gate refuses while verifying.
-    expect((await gate(issue.key)).errorMessage).toMatch(/still verifying/);
+    expect((await gate(issue.key)).errorMessage).toBe(
+      'Ghostline: Done is blocked while Ghostline verifies the fix, which usually takes under a minute. Try again shortly.',
+    );
 
     const log = await drain();
     const verify = log.find((l) => l.queue === 'ghostline-verify');
@@ -361,8 +365,9 @@ describe('Ghostline e2e (real handlers, fake Forge + Jira + Claude)', () => {
 
     const g = await gate(issue.key);
     expect(g.result).toBe(false);
-    expect(g.errorMessage).toMatch(/could not verify the fix/);
-    expect(g.errorMessage).toMatch(/Finish the repair and capture a new AFTER photo/);
+    expect(g.errorMessage).toMatch(
+      /^Ghostline: Done is blocked because the after photo doesn't show the fix yet\. The reported problem is still visible in the after photo \((sure|fairly sure), \d+%\)\. Open the Ghostline panel to capture a new after photo\.$/,
+    );
     expect(g.errorMessage.length).toBeLessThanOrEqual(300);
 
     // Neither the panel nor a user can close it: Jira runs the validator and shows its message.
@@ -452,7 +457,7 @@ describe('Ghostline e2e (real handlers, fake Forge + Jira + Claude)', () => {
     expect(labels(issue.key)).toContain('ghostline-review');
     const g = await gate(issue.key);
     expect(g.result).toBe(false);
-    expect(g.errorMessage).toMatch(/awaiting human review/);
+    expect(g.errorMessage).toBe('Ghostline: Done is blocked because the fix is waiting for a reviewer. It is in the review queue on the Ghostline audit page.');
 
     const queue = await audit('listReviewQueue', { projectKey: 'REV' });
     expect(queue.error).toBeUndefined();
@@ -738,7 +743,7 @@ describe('Ghostline e2e (real handlers, fake Forge + Jira + Claude)', () => {
     expect(labels(issue.key)).toContain('ghostline-review');
     const g = await gate(issue.key);
     expect(g.result).toBe(false);
-    expect(g.errorMessage).toMatch(/awaiting human review/);
+    expect(g.errorMessage).toBe('Ghostline: Done is blocked because the fix is waiting for a reviewer. It is in the review queue on the Ghostline audit page.');
     // The review queue still works without a key.
     expect((await audit('listReviewQueue', { projectKey: 'NOKEY' })).map((q) => q.issueKey)).toEqual([issue.key]);
   }, 60000);
@@ -822,8 +827,9 @@ describe('Ghostline e2e (real handlers, fake Forge + Jira + Claude)', () => {
 
     const g = await gate(issue.key);
     expect(g.result).toBe(false);
-    expect(g.errorMessage).toMatch(/no proof-of-fix photo yet/);
-    expect(g.errorMessage).toMatch(/Attach a BEFORE photo/);
+    expect(g.errorMessage).toBe(
+      'Ghostline: Done is blocked because there is no before photo yet. Attach a photo of the problem, then capture an after photo of the repair in the Ghostline panel.',
+    );
     const blocked = await world.jira.transitionAs(TECH, issue.key, 'done');
     expect(blocked.status).toBe(400);
     expect(blocked.body.errorMessages[0]).toBe(g.errorMessage);

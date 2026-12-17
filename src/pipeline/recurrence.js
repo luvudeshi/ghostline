@@ -36,14 +36,24 @@ export const RECURRENCE_MIN_CONFIDENCE = 70;
 /**
  * AFTER photos of earlier work items closed as Done that resemble `beforeHash`.
  * @param {{projectKey:string, beforeHash:string, excludeIssueKey?:string, maxDistance?:number, index?:object[],
- *          requireDone?:boolean}} args  `index` skips the KVS scan (a sweep reuses one scan);
- *          `requireDone: false` skips the Jira Done check of fail/uncertain candidates.
+ *          requireDone?:boolean, reportedAt?:string|number|null}} args  `index` skips the KVS scan (a
+ *          sweep reuses one scan); `requireDone: false` skips the Jira Done check of fail/uncertain
+ *          candidates; `reportedAt` (when the new work item was reported) drops AFTER photos uploaded
+ *          later, which cannot be a fix that "didn't hold" (looked up from excludeIssueKey if omitted).
  * @returns {Promise<{issueKey:string, attachmentId:string, distance:number, status:string}[]>} closest
  *          first, at most one entry (the closest photo) per earlier issue.
  */
-export async function findRecurrenceCandidates({ projectKey, beforeHash, excludeIssueKey, maxDistance = THRESHOLDS.DHASH_RECURRENCE_CANDIDATE, index, requireDone = true }) {
+export async function findRecurrenceCandidates({ projectKey, beforeHash, excludeIssueKey, maxDistance = THRESHOLDS.DHASH_RECURRENCE_CANDIDATE, index, requireDone = true, reportedAt }) {
   if (!projectKey || !beforeHash) return [];
-  const ranked = rankCandidates(index ?? (await listPhotoIndex(projectKey)), { beforeHash, excludeIssueKey, maxDistance });
+  const photos = index ?? (await listPhotoIndex(projectKey));
+  let ranked = rankCandidates(photos, { beforeHash, excludeIssueKey, maxDistance });
+  if (!ranked.length) return [];
+  if (reportedAt === undefined && excludeIssueKey) {
+    reportedAt = await getIssue(excludeIssueKey, ['created'])
+      .then((i) => i?.fields?.created ?? null)
+      .catch(() => null);
+  }
+  if (reportedAt) ranked = rankCandidates(photos, { beforeHash, excludeIssueKey, maxDistance, reportedAt });
   return requireDone ? keepDone(ranked) : ranked;
 }
 
@@ -71,11 +81,14 @@ export async function keepDone(candidates = [], { lookup = (k) => getIssue(k, ['
 }
 
 /** Pure ranking step of findRecurrenceCandidates (exported for tests). */
-export function rankCandidates(index, { beforeHash, excludeIssueKey, maxDistance = THRESHOLDS.DHASH_RECURRENCE_CANDIDATE }) {
+export function rankCandidates(index, { beforeHash, excludeIssueKey, maxDistance = THRESHOLDS.DHASH_RECURRENCE_CANDIDATE, reportedAt = null }) {
+  const reported = reportedAt == null ? NaN : typeof reportedAt === 'number' ? reportedAt : Date.parse(reportedAt);
   const best = new Map();
   for (const p of index || []) {
     if (!p || p.role !== 'after' || !RECURRENCE_SOURCE_STATUSES.has(p.status) || !p.dhash) continue;
     if (excludeIssueKey && p.issueKey === excludeIssueKey) continue;
+    // A "fix" photographed after this problem was reported is not an earlier fix that came back.
+    if (Number.isFinite(reported) && p.created && Date.parse(p.created) > reported) continue;
     let distance;
     try {
       distance = hamming(beforeHash, p.dhash);

@@ -45,15 +45,20 @@ const PAGE = 25;
 /** Runs whose wall has already been redlined in this session: the draw-in plays once per finished audit. */
 const drawnRuns = new Set();
 
-export function AuditTab({ projectKey, projectName, toast, onOpenReview }) {
+/**
+ * The verdict filter and the "Closed by" person are owned by the page (App.jsx) so they travel in the route:
+ * `filter` / `onFilterChange`, `assignee` / `onAssigneeChange`. `revealList` changes when a deep link asks to show
+ * the filtered list: the page scrolls to it once the report is in.
+ */
+export function AuditTab({ projectKey, projectName, toast, onOpenReview, filter = 'all', onFilterChange, assignee = null, onAssigneeChange, revealList = 0 }) {
   const [report, setReport] = useState(null); // { run, items, summary }
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [days, setDays] = useState(DEFAULT_WINDOW);
   const [starting, setStarting] = useState(false);
-  const [filter, setFilter] = useState('all');
+  const setFilter = useCallback((f) => onFilterChange?.(f), [onFilterChange]);
   const [query, setQuery] = useState('');
-  const [assignee, setAssignee] = useState(null);
+  const setAssignee = useCallback((a) => onAssigneeChange?.(a), [onAssigneeChange]);
   const [openKey, setOpenKey] = useState(null);
   const [openWhere, setOpenWhere] = useState('list'); // 'wall' | 'list'
   const [scrollToOpen, setScrollToOpen] = useState(false);
@@ -91,9 +96,7 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview }) {
   // (Re)load when the project changes.
   useEffect(() => {
     setReport(null);
-    setFilter('all');
     setQuery('');
-    setAssignee(null);
     setOpenKey(null);
     setPage(1);
     load();
@@ -168,6 +171,18 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview }) {
     return c;
   }, [items, query, assignee]);
   const findings = useMemo(() => items.filter((it) => it.verdict === 'fail'), [items]);
+
+  // A deep link to a person or a verdict (dashboard gadget): bring the filtered list into view once it exists.
+  const revealed = useRef(0);
+  useEffect(() => {
+    if (!revealList || revealed.current === revealList || !items.length || !listRef.current?.scrollIntoView) return;
+    revealed.current = revealList;
+    try {
+      listRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } catch {
+      /* older engines */
+    }
+  }, [revealList, items.length]);
 
   // The wall redlines itself once, on the first render of a finished audit.
   const drawRef = useRef({ id: null, draw: false });

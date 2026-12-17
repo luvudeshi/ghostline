@@ -222,6 +222,78 @@ describe('Sample-data installer e2e (UI plan -> audit resolver -> Jira -> trigge
     for (const c of HISTORY) expect(world.jira.comments(issues[c.id].key)).toHaveLength(1);
   }, 240000);
 
+  it('S7. recurrence: a closed history ticket is indexed when the installer closes it, so the live repeat is linked at baseline', async () => {
+    const cases = CASES.filter((c) => ['history-04', 'live-06'].includes(c.id));
+    const out = await runInstaller({ cases });
+    expect(out.rows.filter((r) => r.error)).toEqual([]);
+    const issues = byCase('GHST');
+    const hist = issues['history-04'].key;
+    const live = issues['live-06'].key;
+    // sampleClose hashed the closed ticket's photos (the app's own transition never reaches the trigger).
+    const indexed = [...world.kvs.store.keys()].filter((k) => k.startsWith(`hash:GHST:${hist}:`));
+    expect(indexed).toHaveLength(2);
+    const after = (await Promise.all(indexed.map((k) => world.kvs.get(k)))).find((v) => v.role === 'after');
+    expect(after.status).toBe('closed');
+
+    await drain();
+    const s = state(live);
+    expect(s.status).toBe('baselined');
+    expect(s.recurrenceOf.map((r) => r.issueKey)).toEqual([hist]);
+    expect(world.jira.links).toEqual([expect.objectContaining({ inward: live, outward: hist, type: 'Relates' })]);
+    expect(world.jira.commentTexts(live).filter((t) => t.startsWith('Ghostline: possible recurrence'))).toHaveLength(1);
+    // The closed ticket itself is never touched.
+    expect(world.jira.comments(hist)).toHaveLength(1);
+
+    // The audit report's recurrence chains include the open repeat (recorded by the post-audit sweep).
+    const started = await audit('startAudit', { projectKey: 'GHST', days: 30 }, REVIEWER);
+    expect(started.error).toBeUndefined();
+    await drain();
+    const report = await audit('getAuditReport', { projectKey: 'GHST' }, REVIEWER);
+    expect(report.summary.recurrences).toEqual(expect.arrayContaining([expect.objectContaining({ issueKey: live, of: hist })]));
+    // Idempotent: no second link or comment.
+    expect(world.jira.links).toHaveLength(1);
+    expect(world.jira.commentTexts(live).filter((t) => t.startsWith('Ghostline: possible recurrence'))).toHaveLength(1);
+  }, 120000);
+
+  it('S8. retroactive sweep: the live repeat was baselined before its history was indexed; the audit run links it afterwards', async () => {
+    const cases = CASES.filter((c) => ['history-04', 'live-06'].includes(c.id));
+    const out = await runInstaller({ cases });
+    expect(out.rows.filter((r) => r.error)).toEqual([]);
+    const issues = byCase('GHST');
+    const hist = issues['history-04'].key;
+    const live = issues['live-06'].key;
+    // As if history-04 had been closed before Ghostline was installed: nothing about it in the index.
+    for (const k of [...world.kvs.store.keys()].filter((k) => k.startsWith(`hash:GHST:${hist}:`))) world.kvs.store.delete(k);
+    await drain();
+    expect(state(live).status).toBe('baselined');
+    expect(state(live).recurrenceOf).toEqual([]);
+    expect(world.jira.links).toEqual([]);
+
+    // The retroactive audit indexes the closed history, then sweeps the open work items.
+    const started = await audit('startAudit', { projectKey: 'GHST', days: 30 }, REVIEWER);
+    expect(started.error).toBeUndefined();
+    const log = await drain();
+    const sweep = log.find((l) => l.result?.recurrenceSweep)?.result.recurrenceSweep;
+    expect(sweep).toMatchObject({ projectKey: 'GHST', checked: 1, linked: [expect.objectContaining({ issueKey: live, of: hist, method: 'hash' })] });
+
+    expect(state(live).recurrenceOf.map((r) => r.issueKey)).toEqual([hist]);
+    expect(state(live).status).toBe('baselined');
+    expect(world.jira.links).toEqual([expect.objectContaining({ inward: live, outward: hist, type: 'Relates' })]);
+    expect(world.jira.commentTexts(live).filter((t) => t.startsWith('Ghostline: possible recurrence'))).toHaveLength(1);
+    expect(world.jira.comments(hist)).toHaveLength(1); // the audit stays silent on history
+    const report = await audit('getAuditReport', { projectKey: 'GHST' }, REVIEWER);
+    expect(report.summary.recurrences).toEqual([expect.objectContaining({ issueKey: live, of: hist })]);
+
+    // A second audit run sweeps again without re-linking or re-announcing.
+    await audit('startAudit', { projectKey: 'GHST', days: 31 }, REVIEWER);
+    await drain();
+    expect(world.jira.links).toHaveLength(1);
+    expect(world.jira.commentTexts(live).filter((t) => t.startsWith('Ghostline: possible recurrence'))).toHaveLength(1);
+    // find-recurrences (Rovo/MCP) sees the link too.
+    const rec = await h.rovo('find-recurrences', { issueKey: live });
+    expect(rec.recurrences.map((r) => r.issueKey)).toContain(hist);
+  }, 120000);
+
   it('S2. search index lag: a re-run right after creating never duplicates work items (KVS mapping)', async () => {
     world.jira.indexLag = true; // JQL cannot see anything the installer creates
     const cases = CASES.filter((c) => ['history-01', 'live-01'].includes(c.id));

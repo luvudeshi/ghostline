@@ -1,0 +1,14 @@
+{
+  "name": "ghostline-ui-smoke",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Headless Playwright smoke harness for the four Ghostline Custom UI apps (mock bridge)",
+  "scripts": {
+    "smoke": "node smoke.mjs"
+  },
+  "devDependencies": {
+    "axe-core": "^4.10.0",
+    "playwright-core": "1.64.1"
+  }
+}

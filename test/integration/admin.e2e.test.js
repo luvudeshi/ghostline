@@ -133,7 +133,9 @@ describe('Admin settings e2e', () => {
     expect(await gate(free.key)).toEqual({ result: true });
     const blocked = await gate(enf.key);
     expect(blocked.result).toBe(false);
-    expect(blocked.errorMessage).toMatch(/no proof-of-fix photo/);
+    expect(blocked.errorMessage).toBe(
+      'Ghostline: Done is blocked because there is no before photo yet. Attach a photo of the problem, then capture an after photo of the repair in the Ghostline panel.',
+    );
     expect((await world.jira.transitionAs(TECH, free.key, 'done')).status).toBe(204);
     const t = await world.jira.transitionAs(TECH, enf.key, 'done');
     expect(t.status).toBe(400);
@@ -160,7 +162,7 @@ describe('Admin settings e2e', () => {
     const issue = await uncertainIssue('UNC', SAFE_SEEDS[40], 'mka5unsure');
     const blocked = await gate(issue.key);
     expect(blocked.result).toBe(false);
-    expect(blocked.errorMessage).toMatch(/awaiting human review/);
+    expect(blocked.errorMessage).toBe('Ghostline: Done is blocked because the fix is waiting for a reviewer. It is in the review queue on the Ghostline audit page.');
     // FAIL is never relaxed by the uncertain policy.
     await saveOk({ enforcement: { uncertainPolicy: 'allow' } });
     expect(await gate(issue.key)).toEqual({ result: true });
