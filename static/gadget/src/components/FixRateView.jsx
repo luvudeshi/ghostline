@@ -66,14 +66,14 @@ export function FixRateView({ data, refreshing, onRefresh }) {
             )
           ) : (
             <p className="gap gap--none">
-              No Done ticket here has photo evidence yet. Run an audit to check closed tickets against their photos.{' '}
+              An audit checks this project's closed tickets against their before and after photos.{' '}
               <button type="button" className="link" onClick={() => openAudit({ project: projectKey })}>
                 Run an audit
               </button>
             </p>
           )}
 
-          {total > 0 && (
+          {total > 0 && verified.judged > 0 && (
             <ul className="mix" aria-label={`What the ${reported.done} Done tickets are made of`}>
               {SEGMENTS.map((s) => (
                 <li key={s.key} className={`mix__item mix__item--${s.tone}`}>
@@ -85,9 +85,9 @@ export function FixRateView({ data, refreshing, onRefresh }) {
           )}
         </section>
 
-        {(trend?.length > 1 || offenders?.length > 0) && (
+        {((trend?.length > 1 && hasEvidence) || offenders?.length > 0) && (
           <div className="fr__side">
-            {trend?.length > 1 && <Trend trend={trend} reportedRate={reported.rate} />}
+            {trend?.length > 1 && hasEvidence && <Trend trend={trend} reportedRate={reported.rate} />}
             {offenders?.length > 0 && <Offenders offenders={offenders} projectKey={projectKey} />}
           </div>
         )}
@@ -121,7 +121,7 @@ function Contrast({ reported, verified, hasEvidence }) {
     <div className="contrast" style={{ '--r': r, '--v': v }}>
       <div className="figs">
         <p className="fig fig--reported">
-          <span className="fig__num">{pct(reported.rate)}</span>
+          <Figure ratio={reported.rate} />
           <span className="fig__cap">
             reported resolved
             <span className="fig__detail">
@@ -132,14 +132,16 @@ function Contrast({ reported, verified, hasEvidence }) {
         <p className="fig fig--verified">
           {hasEvidence ? (
             <>
-              <span className="fig__num">{pct(verified.rate)}</span>
+              <Figure ratio={verified.rate} />
               <span className="fig__cap">
                 verified fixed
                 <span className="fig__detail">proven by before and after photos</span>
               </span>
             </>
           ) : (
-            <span className="fig__cap fig__cap--pending">Not verified yet</span>
+            <span className="fig__cap fig__cap--pending">
+              Nothing photo-verified yet
+            </span>
           )}
         </p>
       </div>
@@ -158,6 +160,18 @@ function Contrast({ reported, verified, hasEvidence }) {
         {hasEvidence && <span className="gauge__fill" />}
       </div>
     </div>
+  );
+}
+
+/** "95" large with a half-size "%" so the two overlapping figures collide on digits, not on percent signs. */
+function Figure({ ratio }) {
+  const text = pct(ratio);
+  const n = text.endsWith('%') ? text.slice(0, -1) : text;
+  return (
+    <span className="fig__num">
+      {n}
+      {n !== text && <span className="fig__pct">%</span>}
+    </span>
   );
 }
 

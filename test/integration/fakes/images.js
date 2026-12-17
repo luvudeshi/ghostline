@@ -203,3 +203,10 @@ export function gridDistance(a, b) {
   }
   return k ? total / k : 255;
 }
+
+/**
+ * Seeds whose photos (all variants) are pairwise > 12 dHash bits apart across seeds and whose
+ * before/after variants differ by > 7 bits (so a genuine re-shot fix is never "identical"), checked
+ * with src/pipeline/hash.js on normalized images. Use distinct seeds for issues in one project.
+ */
+export const SAFE_SEEDS = [1, 2, 4, 6, 10, 13, 15, 16, 17, 18, 22, 24, 25, 27, 28, 29, 35, 36, 38, 39, 44, 45, 46, 47, 48, 50, 51, 52, 54, 57, 64, 67, 69, 71, 72, 77, 78, 85, 90, 93, 97, 100, 109, 112, 114];

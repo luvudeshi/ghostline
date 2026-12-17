@@ -234,6 +234,12 @@ ul {
   font-variant-numeric: tabular-nums lining-nums;
   white-space: nowrap;
 }
+.fig__pct {
+  font-size: 0.42em;
+  vertical-align: 0.95em;
+  margin-left: 0.04em;
+  letter-spacing: 0;
+}
 .fig__cap {
   align-self: end;
   font: var(--gl-font-body-strong);
@@ -275,10 +281,10 @@ ul {
 .fig--verified .fig__cap {
   grid-area: 2 / 2;
 }
-.fig__cap--pending {
+.fig--verified .fig__cap--pending {
   grid-area: 2 / 1 / 3 / 3;
   margin-top: var(--gl-space-2);
-  font: var(--gl-font-h3);
+  font: var(--gl-font-body-strong);
   color: var(--gl-text-subtle);
 }
 
@@ -607,7 +613,7 @@ ul {
 .off__bar {
   grid-area: bar;
   display: flex;
-  height: 6px;
+  height: 4px;
   background: var(--gl-neutral-fill);
 }
 .off__seg--pass {

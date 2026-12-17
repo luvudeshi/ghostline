@@ -6,6 +6,7 @@
  * Every call uses structured outputs (output_config.format = json_schema) so the first text
  * block is guaranteed to be JSON that matches the schema.
  */
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { fetch } from '@forge/api';
 import { MODELS } from '../contracts.js';
 import { incrementUsage } from '../settings.js';
@@ -32,12 +33,42 @@ const MAX_BACKOFF_MS = 20000;
 const MAX_TOKENS_CEILING = 32000;
 
 /** Tunables (tests set retryBaseMs to 0 so backoff does not slow them down). */
-export const clientConfig = { retryBaseMs: 1500 };
+export const clientConfig = {
+  retryBaseMs: 1500,
+  /** Hard cap for one HTTP round trip (a hung connection must not eat the whole job budget). */
+  requestTimeoutMs: 120_000,
+  /** Do not start another attempt (retry / fallback) with less than this left before the deadline. */
+  minAttemptMs: 20_000,
+};
+
+const deadlineStore = new AsyncLocalStorage();
+
+/**
+ * Wall-clock deadline for every Claude call made inside `fn` (epoch ms). Queue consumers are killed
+ * by Forge at their timeout without running any catch block, so jobs give themselves a deadline
+ * well before it: once it is near, retries and the fallback model are skipped and the call fails
+ * fast with a ClaudeUnavailableError (reason 'deadline') that the job turns into a recorded result.
+ * @template T
+ * @param {number} deadline epoch ms
+ * @param {() => Promise<T>} fn
+ * @returns {Promise<T>}
+ */
+export function withDeadline(deadline, fn) {
+  const outer = deadlineStore.getStore();
+  const d = Number.isFinite(outer) ? Math.min(outer, deadline) : deadline;
+  return deadlineStore.run(d, fn);
+}
+
+/** Milliseconds left before the current deadline (Infinity when none is set). */
+export function timeLeftMs(now = Date.now()) {
+  const d = deadlineStore.getStore();
+  return Number.isFinite(d) ? d - now : Infinity;
+}
 
 export class ClaudeUnavailableError extends Error {
   /**
    * @param {string} message
-   * @param {{reason?: 'no_key'|'refusal'|'exhausted'|'auth'|'bad_response', status?: number, cause?: unknown}} [info]
+   * @param {{reason?: 'no_key'|'refusal'|'exhausted'|'auth'|'bad_response'|'deadline', status?: number, cause?: unknown}} [info]
    */
   constructor(message, info = {}) {
     super(message, info.cause ? { cause: info.cause } : undefined);
@@ -111,6 +142,11 @@ async function readErrorBody(res) {
 
 /** One HTTP round trip. Resolves to the parsed JSON object or throws AttemptError. */
 async function attempt({ model, system, content, schema, effort, maxTokens }) {
+  const left = timeLeftMs();
+  if (left < clientConfig.minAttemptMs) {
+    throw new AttemptError('time budget for this job is used up', { retryable: false, fallbackable: false, reason: 'deadline' });
+  }
+  const timeoutMs = Math.max(1000, Math.min(clientConfig.requestTimeoutMs, left - 5000));
   const body = {
     model,
     max_tokens: maxTokens,
@@ -129,8 +165,12 @@ async function attempt({ model, system, content, schema, effort, maxTokens }) {
         'content-type': 'application/json',
       },
       body: JSON.stringify(body),
+      signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (err) {
+    if (err?.name === 'TimeoutError' || err?.name === 'AbortError') {
+      throw new AttemptError(`no response within ${Math.round(timeoutMs / 1000)}s`, { retryable: true, reason: 'timeout' });
+    }
     throw new AttemptError(`network error: ${err?.message || err}`, { retryable: true });
   }
 
@@ -211,7 +251,10 @@ async function runModel(args) {
         continue;
       }
       if (!err.retryable || i === MAX_RETRIES) throw err;
-      await sleep(backoffMs(i, err.retryAfter));
+      const wait = backoffMs(i, err.retryAfter);
+      // Not enough time left to wait and try again: give up now so the job can record a result.
+      if (timeLeftMs() - wait < clientConfig.minAttemptMs) throw err;
+      await sleep(wait);
     }
   }
   throw lastErr;
@@ -248,7 +291,8 @@ export async function callClaude({ model, system, content, schema, effort = 'hig
     primaryErr = err;
   }
 
-  const canFallback = primaryErr.fallbackable !== false && MODELS.FALLBACK && MODELS.FALLBACK !== primary;
+  const canFallback =
+    primaryErr.fallbackable !== false && MODELS.FALLBACK && MODELS.FALLBACK !== primary && timeLeftMs() >= clientConfig.minAttemptMs;
   if (canFallback) {
     try {
       return recordUsage(await runModel({ ...base, model: MODELS.FALLBACK }));
@@ -260,6 +304,6 @@ export async function callClaude({ model, system, content, schema, effort = 'hig
 }
 
 function toUnavailable(err, message) {
-  const reason = err.reason === 'refusal' || err.reason === 'auth' || err.reason === 'bad_response' ? err.reason : 'exhausted';
+  const reason = ['refusal', 'auth', 'bad_response', 'deadline'].includes(err.reason) ? err.reason : 'exhausted';
   return new ClaudeUnavailableError(`Claude unavailable (${message})`, { reason, status: err.status, cause: err });
 }

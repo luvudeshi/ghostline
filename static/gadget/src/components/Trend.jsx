@@ -62,14 +62,14 @@ export function Trend({ trend, reportedRate }) {
         <span className="trend__month">{t.label}</span>{' '}
         {t.verifiedRate != null ? (
           <>
-            <strong className="trend__rate">{pct(t.verifiedRate)}</strong> verified fixed
+            <strong className="trend__rate">{pct(t.verifiedRate)}</strong> verified fixed{' '}
             <span className="trend__detail">
               {t.verified} verified, {t.broken} still broken, {t.review} need review, {t.unverified} not checked, of {t.done} Done
             </span>
           </>
         ) : (
           <>
-            no photo-checked tickets
+            no photo-checked tickets{' '}
             <span className="trend__detail">{t.done} marked Done, none checked against photos</span>
           </>
         )}
