@@ -1,0 +1,395 @@
+{
+  "version": 1,
+  "source": "placeholder",
+  "generatedAt": "2026-12-17T22:11:03.509Z",
+  "cases": [
+    {
+      "id": "history-01",
+      "kind": "history",
+      "scenario": "pass",
+      "meta": {
+        "history": true,
+        "summary": "Crack in plaster wall behind reception desk",
+        "description": "Hairline crack running diagonally from the outlet towards the skirting. About 40 cm long and widening.",
+        "resolutionComment": "Raked out the crack, filled with flexible filler, sanded and painted to match.",
+        "expected": "pass",
+        "assetTag": "WAL-1-004",
+        "location": "Building A, level 1, reception"
+      },
+      "before": "sample/history-01/before.jpg",
+      "after": "sample/history-01/after.jpg"
+    },
+    {
+      "id": "history-02",
+      "kind": "history",
+      "scenario": "pass",
+      "meta": {
+        "history": true,
+        "summary": "Water stain on ceiling tile in meeting room 2.14",
+        "description": "Brown water stain on a ceiling tile next to the light fitting. Roof drain above was blocked last week.",
+        "resolutionComment": "Cleared the roof drain, replaced the stained ceiling tile.",
+        "expected": "pass",
+        "assetTag": "CLG-2-214",
+        "location": "Building A, level 2, meeting room 2.14"
+      },
+      "before": "sample/history-02/before.jpg",
+      "after": "sample/history-02/after.jpg"
+    },
+    {
+      "id": "history-03",
+      "kind": "history",
+      "scenario": "pass",
+      "meta": {
+        "history": true,
+        "summary": "Broken floor tile at loading dock entrance",
+        "description": "One floor tile is cracked with a chunk missing. Trolleys catch on the edge.",
+        "resolutionComment": "Removed the broken tile, laid a new one and re-grouted.",
+        "expected": "pass",
+        "assetTag": "FLR-0-031",
+        "location": "Warehouse, ground floor, loading dock 3"
+      },
+      "before": "sample/history-03/before.jpg",
+      "after": "sample/history-03/after.jpg"
+    },
+    {
+      "id": "history-04",
+      "kind": "history",
+      "scenario": "pass",
+      "meta": {
+        "history": true,
+        "summary": "Leaking joint on chilled water pipe, plant room",
+        "description": "Joint on the chilled water return is dripping. Rust streak and wet patch on the wall below.",
+        "resolutionComment": "Replaced the joint gasket and fitted a new clamp. No more dripping after 30 min.",
+        "expected": "pass",
+        "assetTag": "CHW-PR-112",
+        "location": "Plant room B, east wall"
+      },
+      "before": "sample/history-04/before.jpg",
+      "after": "sample/history-04/after.jpg"
+    },
+    {
+      "id": "history-05",
+      "kind": "history",
+      "scenario": "fail",
+      "meta": {
+        "history": true,
+        "summary": "Crack above fire door in stairwell C",
+        "description": "Crack in the wall above the fire door frame, roughly 30 cm. Reported by fire warden.",
+        "resolutionComment": "Crack repaired and painted.",
+        "expected": "fail",
+        "assetTag": "WAL-3-077",
+        "location": "Building B, stairwell C, level 3"
+      },
+      "before": "sample/history-05/before.jpg",
+      "after": "sample/history-05/after.jpg"
+    },
+    {
+      "id": "history-06",
+      "kind": "history",
+      "scenario": "fail",
+      "meta": {
+        "history": true,
+        "summary": "Damp patch on ceiling in corridor outside lab 4",
+        "description": "Large brown damp patch on the ceiling tiles, darker at the edge. Possible leak from AC condensate line.",
+        "resolutionComment": "Fixed the condensate line. Ceiling sorted.",
+        "expected": "fail",
+        "assetTag": "CLG-1-140",
+        "location": "Building C, level 1, corridor by lab 4"
+      },
+      "before": "sample/history-06/before.jpg",
+      "after": "sample/history-06/after.jpg"
+    },
+    {
+      "id": "history-07",
+      "kind": "history",
+      "scenario": "wrong-place",
+      "meta": {
+        "history": true,
+        "summary": "Cracked tile in staff kitchen near sink",
+        "description": "Tile by the sink cabinet is cracked and a corner has chipped off.",
+        "resolutionComment": "Tile replaced.",
+        "expected": "fail",
+        "assetTag": "FLR-2-208",
+        "location": "Building A, level 2, staff kitchen"
+      },
+      "before": "sample/history-07/before.jpg",
+      "after": "sample/history-07/after.jpg"
+    },
+    {
+      "id": "history-08",
+      "kind": "history",
+      "scenario": "reused",
+      "meta": {
+        "history": true,
+        "summary": "Wall crack next to lift lobby call button",
+        "description": "Crack spreading from the lift call panel towards the floor.",
+        "resolutionComment": "Filled and painted the crack.",
+        "expected": "fail",
+        "assetTag": "WAL-4-019",
+        "location": "Building A, level 4, lift lobby",
+        "reuseAfterFrom": "history-01"
+      },
+      "before": "sample/history-08/before.jpg",
+      "after": "sample/history-08/after.jpg"
+    },
+    {
+      "id": "history-09",
+      "kind": "history",
+      "scenario": "identical",
+      "meta": {
+        "history": true,
+        "summary": "Broken tile at main entrance mat well",
+        "description": "Cracked tile at the edge of the entrance mat well; corner piece missing.",
+        "resolutionComment": "Replaced tile, all good.",
+        "expected": "fail",
+        "assetTag": "FLR-0-002",
+        "location": "Building A, ground floor, main entrance"
+      },
+      "before": "sample/history-09/before.jpg",
+      "after": "sample/history-09/after.jpg"
+    },
+    {
+      "id": "history-10",
+      "kind": "history",
+      "scenario": "uncertain",
+      "meta": {
+        "history": true,
+        "summary": "Stained ceiling tile above server room door",
+        "description": "Water stain on the tile directly above the server room door. Check for leaks from the floor above.",
+        "resolutionComment": "Tile swapped, no active leak found.",
+        "expected": "uncertain",
+        "assetTag": "CLG-3-301",
+        "location": "Building B, level 3, server room entrance"
+      },
+      "before": "sample/history-10/before.jpg",
+      "after": "sample/history-10/after.jpg"
+    },
+    {
+      "id": "history-11",
+      "kind": "history",
+      "scenario": "pass",
+      "meta": {
+        "history": true,
+        "summary": "Drip from heating flow pipe valve, basement",
+        "description": "Valve on the heating flow pipe dripping onto the floor. Rust marks on the wall.",
+        "resolutionComment": "Repacked the valve gland and cleaned the wall. Dry now.",
+        "expected": "pass",
+        "assetTag": "HTG-B1-045",
+        "location": "Building C, basement, boiler room"
+      },
+      "before": "sample/history-11/before.jpg",
+      "after": "sample/history-11/after.jpg"
+    },
+    {
+      "id": "history-12",
+      "kind": "history",
+      "scenario": "pass",
+      "meta": {
+        "history": true,
+        "summary": "Crack in corridor wall by printer bay",
+        "description": "Crack in plasterboard joint next to the printer bay, about 35 cm.",
+        "resolutionComment": "Re-taped the plasterboard joint, filled and painted.",
+        "expected": "pass",
+        "assetTag": "WAL-2-150",
+        "location": "Building A, level 2, printer bay"
+      },
+      "before": "sample/history-12/before.jpg",
+      "after": "sample/history-12/after.jpg"
+    },
+    {
+      "id": "history-13",
+      "kind": "history",
+      "scenario": "fail",
+      "meta": {
+        "history": true,
+        "summary": "Cracked tile in washroom W3",
+        "description": "Floor tile cracked across, sharp edge lifting. Slip and trip risk.",
+        "resolutionComment": "Tile fixed.",
+        "expected": "fail",
+        "assetTag": "FLR-3-W03",
+        "location": "Building B, level 3, washroom W3"
+      },
+      "before": "sample/history-13/before.jpg",
+      "after": "sample/history-13/after.jpg"
+    },
+    {
+      "id": "history-14",
+      "kind": "history",
+      "scenario": "reused",
+      "meta": {
+        "history": true,
+        "summary": "Water stain on ceiling in open office zone D",
+        "description": "Brown stain spreading across a ceiling tile above desk cluster D.",
+        "resolutionComment": "Replaced the ceiling tile after fixing the leak above.",
+        "expected": "fail",
+        "assetTag": "CLG-2-D07",
+        "location": "Building A, level 2, open office zone D",
+        "reuseAfterFrom": "history-02"
+      },
+      "before": "sample/history-14/before.jpg",
+      "after": "sample/history-14/after.jpg"
+    },
+    {
+      "id": "history-15",
+      "kind": "history",
+      "scenario": "uncertain",
+      "meta": {
+        "history": true,
+        "summary": "Leak at domestic cold water pipe coupling",
+        "description": "Coupling on the cold water riser is weeping; water staining the wall underneath.",
+        "resolutionComment": "Tightened the coupling and checked for leaks.",
+        "expected": "uncertain",
+        "assetTag": "DCW-R2-009",
+        "location": "Building B, riser cupboard 2"
+      },
+      "before": "sample/history-15/before.jpg",
+      "after": "sample/history-15/after.jpg"
+    },
+    {
+      "id": "history-16",
+      "kind": "history",
+      "scenario": "pass",
+      "meta": {
+        "history": true,
+        "summary": "Chipped tile in canteen serving area",
+        "description": "Corner of a floor tile chipped away in front of the serving counter.",
+        "resolutionComment": "Cut out and replaced the chipped tile, grouted and sealed.",
+        "expected": "pass",
+        "assetTag": "FLR-1-C11",
+        "location": "Building C, level 1, canteen"
+      },
+      "before": "sample/history-16/before.jpg",
+      "after": "sample/history-16/after.jpg"
+    },
+    {
+      "id": "live-01",
+      "kind": "live",
+      "scenario": "pass",
+      "meta": {
+        "history": false,
+        "summary": "Water stain on ceiling above reception sofa",
+        "description": "New brown stain on the ceiling tile above the visitor sofa after last night’s rain.",
+        "resolutionComment": "Sealed the roof flashing and replaced the stained tile.",
+        "expected": "pass",
+        "assetTag": "CLG-1-R02",
+        "location": "Building A, level 1, reception"
+      },
+      "before": "sample/live-01/before.jpg",
+      "after": "sample/live-01/after.jpg"
+    },
+    {
+      "id": "live-02",
+      "kind": "live",
+      "scenario": "fail",
+      "meta": {
+        "history": false,
+        "summary": "Crack in wall next to meeting room 3.02 door",
+        "description": "Diagonal crack from the door frame corner, about 45 cm.",
+        "resolutionComment": "Crack filled and painted.",
+        "expected": "fail",
+        "assetTag": "WAL-3-302",
+        "location": "Building A, level 3, meeting room 3.02"
+      },
+      "before": "sample/live-02/before.jpg",
+      "after": "sample/live-02/after.jpg"
+    },
+    {
+      "id": "live-03",
+      "kind": "live",
+      "scenario": "wrong-place",
+      "meta": {
+        "history": false,
+        "summary": "Leak on condensate pipe above AHU-2",
+        "description": "Condensate pipe joint above air handling unit 2 is dripping, rust streak on the wall.",
+        "resolutionComment": "Replaced the leaking joint.",
+        "expected": "fail",
+        "assetTag": "AHU-2-CND",
+        "location": "Roof plant deck, AHU-2"
+      },
+      "before": "sample/live-03/before.jpg",
+      "after": "sample/live-03/after.jpg"
+    },
+    {
+      "id": "live-04",
+      "kind": "live",
+      "scenario": "reused",
+      "meta": {
+        "history": false,
+        "summary": "Broken tile at goods-in doorway",
+        "description": "Tile in the doorway broken with a piece missing.",
+        "resolutionComment": "New tile laid.",
+        "expected": "fail",
+        "assetTag": "FLR-0-044",
+        "location": "Warehouse, ground floor, goods-in",
+        "reuseAfterFrom": "history-03"
+      },
+      "before": "sample/live-04/before.jpg",
+      "after": "sample/live-04/after.jpg"
+    },
+    {
+      "id": "live-05",
+      "kind": "live",
+      "scenario": "uncertain",
+      "meta": {
+        "history": false,
+        "summary": "Crack in plaster by electrical cupboard E2",
+        "description": "Crack spreading from the cupboard door frame.",
+        "resolutionComment": "Repaired crack.",
+        "expected": "uncertain",
+        "assetTag": "WAL-2-E02",
+        "location": "Building C, level 2, electrical cupboard E2"
+      },
+      "before": "sample/live-05/before.jpg",
+      "after": "sample/live-05/after.jpg"
+    },
+    {
+      "id": "live-06",
+      "kind": "live",
+      "scenario": "recurrence",
+      "meta": {
+        "history": false,
+        "summary": "Chilled water pipe leaking again, plant room",
+        "description": "Same joint on the chilled water return is dripping again. Wet patch on the wall below.",
+        "resolutionComment": "Replaced the joint and gasket with a new coupling.",
+        "expected": "pass",
+        "assetTag": "CHW-PR-112",
+        "location": "Plant room B, east wall",
+        "recurrenceOf": "history-04"
+      },
+      "before": "sample/live-06/before.jpg",
+      "after": "sample/live-06/after.jpg"
+    },
+    {
+      "id": "live-07",
+      "kind": "live",
+      "scenario": "pass",
+      "meta": {
+        "history": false,
+        "summary": "Cracked tile outside lift 2, ground floor",
+        "description": "Tile in front of lift 2 is cracked through, corner missing.",
+        "resolutionComment": "Removed the cracked tile, laid a new one and grouted.",
+        "expected": "pass",
+        "assetTag": "FLR-0-L02",
+        "location": "Building B, ground floor, lift 2"
+      },
+      "before": "sample/live-07/before.jpg",
+      "after": "sample/live-07/after.jpg"
+    },
+    {
+      "id": "live-08",
+      "kind": "live",
+      "scenario": "identical",
+      "meta": {
+        "history": false,
+        "summary": "Stained ceiling tile in print room",
+        "description": "Stain on the ceiling tile above the large-format printer.",
+        "resolutionComment": "Tile replaced.",
+        "expected": "fail",
+        "assetTag": "CLG-2-P01",
+        "location": "Building A, level 2, print room"
+      },
+      "before": "sample/live-08/before.jpg",
+      "after": "sample/live-08/after.jpg"
+    }
+  ]
+}
