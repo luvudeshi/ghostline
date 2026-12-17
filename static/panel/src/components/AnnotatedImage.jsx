@@ -18,7 +18,7 @@ const STROKE = {
  * i.e. PhotoRef.analysedSize); the SVG viewBox uses that space so boxes scale with the rendered image.
  *
  * @param {{attachmentId:string, space?:{width:number,height:number}|null,
- *          boxes?:{box:object, tone?:string, label?:string}[], badge?:string, caption?:React.ReactNode,
+ *          boxes?:{box:object, tone?:string, label?:string, dashed?:boolean, labelBelow?:boolean}[], badge?:string, caption?:React.ReactNode,
  *          maxEdge?:number}} props
  */
 export function AnnotatedImage({ attachmentId, space, boxes = [], badge, caption, maxEdge = 1024 }) {
@@ -95,7 +95,9 @@ export function AnnotatedImage({ attachmentId, space, boxes = [], badge, caption
                 className={`gl-box-label gl-box-label-${b.tone || 'warning'}`}
                 style={{
                   left: `${b.pct.left}%`,
-                  ...(b.pct.top > 12 ? { bottom: `${100 - b.pct.top}%` } : { top: `${b.pct.top + b.pct.height}%` }),
+                  ...((b.labelBelow && b.pct.top + b.pct.height < 88) || b.pct.top <= 12
+                    ? { top: `${b.pct.top + b.pct.height}%` }
+                    : { bottom: `${100 - b.pct.top}%` }),
                 }}
               >
                 {b.label}

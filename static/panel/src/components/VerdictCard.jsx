@@ -81,7 +81,7 @@ export function VerdictCard({ state, photos, onCloseVerified, closing, onRecaptu
     : [];
   const afterBoxes = [];
   if (verdict?.afterRegionBox) {
-    afterBoxes.push({ box: verdict.afterRegionBox, tone: isPass ? 'success' : 'warning', label: 'matched area', dashed: true });
+    afterBoxes.push({ box: verdict.afterRegionBox, tone: isPass ? 'success' : 'warning', label: 'matched area', dashed: true, labelBelow: true });
   }
   if (verdict?.remainingDefectBox) {
     afterBoxes.push({ box: verdict.remainingDefectBox, tone: 'danger', label: 'still visible' });
