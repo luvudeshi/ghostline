@@ -385,9 +385,44 @@ function calibration(projectKey) {
   return { threshold, agreementRate, total, recent: list };
 }
 
+/* ------------------------------------------------------------- teamwork graph -------------------------------------------------------------- */
+
+// Teamwork Graph strip (src/graph/backfill.js): ?twg=connected (default) | off | error
+const twgScenario = ['connected', 'off', 'error'].includes(params.get('twg')) ? params.get('twg') : 'connected';
+const TWG_BACKLOG = { FAC: 236, HSE: 41, FIT: 0 };
+const twgPublished = { FAC: 100 };
+const twg = {
+  connected: twgScenario !== 'off',
+  connectionName: 'Ghostline proof-of-fix evidence',
+  connectedAt: iso(3 * DAY),
+  lastPublishedAt: iso(2 * 3600000),
+  lastIssueKey: 'FAC-131',
+  lastError: twgScenario === 'error' ? 'FAC-140: atlassian:document rejected: url must be a valid https URL' : null,
+  lastErrorAt: twgScenario === 'error' ? iso(20 * 60000) : null,
+  lastBackfill: { at: iso(2 * 3600000), projectKey: 'FAC', total: 100, published: 100, failed: 0, restricted: 2, truncated: true },
+};
+
 /* ------------------------------------------------------------------ resolvers ------------------------------------------------------------------ */
 
 const handlers = {
+  async getGraphStatus() {
+    return { ...twg };
+  },
+  async publishEvidenceToGraph({ projectKey }) {
+    await delay(1400);
+    if (!twg.connected) return { ok: false, connected: false, total: 0, published: 0, skipped: 0, restricted: 0, failed: 0, truncated: false, errors: [], error: 'Teamwork Graph is not connected yet.' };
+    if (twgScenario === 'error') return { error: 'Teamwork Graph did not answer in time (setObjects timed out after 15000ms).' };
+    const backlog = TWG_BACKLOG[projectKey] ?? 0;
+    const done = twgPublished[projectKey] ?? 0;
+    const batch = Math.min(100, Math.max(0, backlog - done));
+    twgPublished[projectKey] = done + batch;
+    const truncated = done + batch < backlog;
+    const restricted = projectKey === 'FAC' && !truncated ? 2 : 0;
+    const at = new Date().toISOString();
+    twg.lastBackfill = { at, projectKey, total: batch, published: batch, failed: 0, restricted, truncated };
+    if (batch) Object.assign(twg, { lastPublishedAt: at, lastIssueKey: null });
+    return { ok: true, connected: true, total: batch, published: batch, skipped: 0, restricted, failed: 0, truncated, errors: [] };
+  },
   async listProjects() {
     return PROJECTS;
   },

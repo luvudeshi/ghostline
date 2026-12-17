@@ -51,9 +51,10 @@ export function TeamworkGraphStatus({ projectKey, toast }) {
     setBusy(true);
     try {
       const r = await call('publishEvidenceToGraph', { projectKey });
-      const more = r?.truncated ? ' More remain: run it again.' : '';
+      const more = r?.truncated ? ' More verdicts remain: publish again.' : '';
       const failed = r?.failed ? ` ${r.failed} rejected.` : '';
-      toast?.(r?.failed ? 'error' : 'success', `Published ${r?.published ?? 0} of ${r?.total ?? 0} ${projectKey} verdicts to the Teamwork Graph.${failed}${more}`);
+      const restricted = r?.restricted ? ` ${r.restricted} under issue security kept out of the graph.` : '';
+      toast?.(r?.failed ? 'error' : 'success', `Published ${r?.published ?? 0} of ${r?.total ?? 0} ${projectKey} verdicts to the Teamwork Graph.${failed}${restricted}${more}`);
     } catch (e) {
       toast?.('error', e.message);
     } finally {
@@ -80,6 +81,8 @@ export function TeamworkGraphStatus({ projectKey, toast }) {
   }
 
   const last = ago(status.lastPublishedAt);
+  const bf = status.lastBackfill;
+  const bfAgo = bf ? ago(bf.at) : null;
   return (
     <div className="twg twg--on" role="status">
       <span className="twg__dot" aria-hidden="true" />
@@ -89,6 +92,21 @@ export function TeamworkGraphStatus({ projectKey, toast }) {
         {last ? `; last published ${last}${status.lastIssueKey ? ` (${status.lastIssueKey})` : ''}` : ''}.
         {status.lastError && Date.parse(status.lastErrorAt || 0) > Date.parse(status.lastPublishedAt || 0) && (
           <span className="twg__err"> Last error: {status.lastError}</span>
+        )}
+        {bf && (
+          <span className="twg__backfill">
+            {' '}
+            Last bulk publish{bf.projectKey ? ` of ${bf.projectKey}` : ''}
+            {bfAgo ? ` (${bfAgo})` : ''}: {bf.published ?? 0} of {bf.total ?? 0} verdicts
+            {bf.failed ? `, ${bf.failed} rejected` : ''}
+            {bf.restricted ? `, ${bf.restricted} under issue security kept private` : ''}.
+            {bf.truncated && (
+              <strong className="twg__more" role="note">
+                {' '}
+                More verdicts remain: publish again.
+              </strong>
+            )}
+          </span>
         )}
       </span>
       <button type="button" className="btn btn--sm" onClick={publish} disabled={!projectKey || busy} title="Publish every existing Ghostline verdict in this project">

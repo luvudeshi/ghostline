@@ -31,3 +31,6 @@
 .twg__err {
   color: var(--c-danger-text);
 }
+.twg .twg__more {
+  color: var(--c-warning-text);
+}
