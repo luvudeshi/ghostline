@@ -27,6 +27,7 @@ import {
 } from '../jobs/audit.js';
 import { safe, UserError, userHasPermissions, loadImageDataUrl } from './panel.js';
 import { SAMPLE_RESOLVERS } from './sampleData.js';
+import { registerConfluence } from './confluence.js';
 
 export const REVIEW_QUEUE_LIMIT = 50;
 export const REVIEW_LABEL = 'ghostline-review';
@@ -348,6 +349,8 @@ resolver.define('getGraphStatus', safe('getGraphStatus', handleGetGraphStatus));
 resolver.define('publishEvidenceToGraph', safe('publishEvidenceToGraph', (req) => handlePublishEvidenceToGraph(req, userHasPermissions)));
 // One-click sample data installer (src/resolvers/sampleData.js).
 for (const [name, fn] of Object.entries(SAMPLE_RESOLVERS)) resolver.define(name, fn);
+// Publish the audit as a Confluence "Fix Quality Report" (src/resolvers/confluence.js).
+registerConfluence(resolver);
 
 export const auditResolver = resolver.getDefinitions();
 
