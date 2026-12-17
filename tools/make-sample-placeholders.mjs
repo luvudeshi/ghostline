@@ -17,6 +17,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Jimp, JimpMime } from 'jimp';
 import { drawText, measureText } from '../src/pipeline/image.js';
+import { dhash, hamming } from '../src/pipeline/hash.js';
 import { SAMPLE_CASES } from './sample-cases.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -162,19 +163,51 @@ class Canvas {
       }
     }
   }
-  /** Copies a window into a jimp image with brightness `gain`. */
-  toJimp(ox, oy, w, h, gain = 1) {
+  /**
+   * Coarse lighting, which is what a 9x8 dHash actually sees: a shadow field fixed to the scene
+   * (same spot -> same field) times the photo's own light direction and hotspot. Without it every
+   * placeholder hashes almost alike (flat wall + centred vignette) and unrelated tickets look reused.
+   */
+  relight(sceneSeed, lightSeed) {
+    const field = valueNoise(rngFrom(sceneSeed ^ 0x51ad0), this.w, this.h, Math.round(this.w / 5));
+    const lr = rngFrom(lightSeed);
+    const ang = lr() * Math.PI * 2;
+    const slope = lr.range(0.2, 0.32);
+    const hx = this.w * lr.range(0.15, 0.85);
+    const hy = this.h * lr.range(0.15, 0.85);
+    const hot = lr.range(0.22, 0.36);
+    const half = Math.hypot(this.w, this.h) / 2;
+    const c = Math.cos(ang);
+    const sn = Math.sin(ang);
+    for (let y = 0; y < this.h; y++) {
+      for (let x = 0; x < this.w; x++) {
+        const d = Math.hypot(x - hx, y - hy) / half;
+        const grad = ((x - this.w / 2) * c + (y - this.h / 2) * sn) / half;
+        this.scale(x, y, (1 + 0.35 * field(x, y)) * (1 + slope * grad) * (1 - hot * d * d));
+      }
+    }
+  }
+  /** Copies a w x h window centred at (ox + w/2, oy + h/2), magnified by `zoom`, with brightness `gain`. */
+  toJimp(ox, oy, w, h, gain = 1, zoom = 1) {
     const img = new Jimp({ width: w, height: h, color: 0x000000ff });
     const { data } = img.bitmap;
+    const cx = ox + w / 2;
+    const cy = oy + h / 2;
+    const at = (x, y, k) => this.px[(Math.min(this.h - 1, Math.max(0, y)) * this.w + Math.min(this.w - 1, Math.max(0, x))) * 3 + k];
     for (let y = 0; y < h; y++) {
+      const sy = cy + (y + 0.5 - h / 2) / zoom - 0.5;
+      const y0 = Math.floor(sy);
+      const fy = sy - y0;
       for (let x = 0; x < w; x++) {
-        const sx = Math.min(this.w - 1, Math.max(0, x + ox));
-        const sy = Math.min(this.h - 1, Math.max(0, y + oy));
-        const i = (sy * this.w + sx) * 3;
+        const sx = cx + (x + 0.5 - w / 2) / zoom - 0.5;
+        const x0 = Math.floor(sx);
+        const fx = sx - x0;
         const o = (y * w + x) * 4;
-        data[o] = clamp(this.px[i] * gain);
-        data[o + 1] = clamp(this.px[i + 1] * gain);
-        data[o + 2] = clamp(this.px[i + 2] * gain);
+        for (let k = 0; k < 3; k++) {
+          const v =
+            (at(x0, y0, k) * (1 - fx) + at(x0 + 1, y0, k) * fx) * (1 - fy) + (at(x0, y0 + 1, k) * (1 - fx) + at(x0 + 1, y0 + 1, k) * fx) * fy;
+          data[o + k] = clamp(v * gain);
+        }
         data[o + 3] = 255;
       }
     }
@@ -552,43 +585,71 @@ export async function encodeJpeg(img, maxBytes = MAX_BYTES) {
 }
 
 /**
- * Renders one photo of a scene. `shot` = {dx, dy, gain, grainSeed, light:[cx,cy,strength]}.
+ * Renders one photo of a scene. `shot` = {dx, dy, zoom?, gain, grainSeed, lightSeed}.
  */
 export function renderPhoto({ scene, seed, state, tag, defectSeed, W, H, M, shot }) {
   const cv = new Canvas(W + 2 * M, H + 2 * M);
   RENDERERS[scene](cv, seed, state, tag, defectSeed);
-  const lr = rngFrom(shot.grainSeed);
-  cv.light(cv.w * (0.35 + lr() * 0.3), cv.h * (0.3 + lr() * 0.3), 0.28 + lr() * 0.12);
-  cv.grain(lr, 7);
-  return cv.toJimp(M + shot.dx, M + shot.dy, W, H, shot.gain);
+  cv.relight(seed, shot.lightSeed ?? shot.grainSeed);
+  cv.grain(rngFrom(shot.grainSeed), 7);
+  return cv.toJimp(M + shot.dx, M + shot.dy, W, H, shot.gain, shot.zoom ?? 1);
 }
 
-/** Plans the before/after render (or copy) for each case. Pure; exported for tests. */
-export function planPhotos(cases) {
+/** Asset tag of the neighbouring asset (last number + 4): FLR-2-208 -> FLR-2-212, AHU-2-CND -> AHU-6-CND. */
+export function neighbourTag(tag) {
+  const s = String(tag);
+  const m = /(\d+)(?!.*\d)/.exec(s);
+  if (!m) return `${s}-B`;
+  const next = String(Number(m[1]) + 4).padStart(m[1].length, '0');
+  return s.slice(0, m.index) + next + s.slice(m.index + m[1].length);
+}
+
+/**
+ * Plans the before/after render (or copy) for each case. Pure; exported for tests.
+ * `variants[caseId]` re-seeds a case (generate() bumps it until the photo hashes are far enough
+ * apart from every other case's; see photoHashProblems).
+ */
+export function planPhotos(cases, variants = {}) {
   const byId = new Map(cases.map((c) => [c.id, c]));
+  const seedOf = (id) => hashSeed(variants[id] ? `${id}~${variants[id]}` : id);
+  // The repair visit: a different time of day (light), a step to the side and a bit closer.
+  const repairShot = (id) => {
+    const sd = seedOf(id);
+    const r = rngFrom(sd ^ 0xa5a5);
+    return { dx: r.int(-30, 30), dy: r.int(-24, 24), zoom: r.range(1.08, 1.18), gain: r.range(0.94, 1.06), grainSeed: sd ^ 2, lightSeed: sd ^ 0xb00b };
+  };
   return cases.map((c) => {
-    const seed = hashSeed(c.id);
+    const seed = seedOf(c.id);
     const tag = c.meta.assetTag || c.id.toUpperCase();
     const src = c.scenario === 'recurrence' ? byId.get(c.meta.recurrenceOf) : null;
-    const sceneSeed = src ? hashSeed(src.id) : seed;
-    const before = { scene: c.scene, seed: sceneSeed, state: 'defect', tag, defectSeed: (src ? hashSeed(src.id) : seed) ^ 0x5eed, shot: { dx: 0, dy: 0, gain: 1, grainSeed: seed ^ 1 } };
-    if (src) before.shot = { dx: 11, dy: -7, gain: 0.97, grainSeed: seed ^ 3 };
-    const r = rngFrom(seed ^ 0xa5a5);
-    const jitter = { dx: r.int(-14, 14), dy: r.int(-12, 12), gain: r.range(0.94, 1.06), grainSeed: seed ^ 2 };
+    const sceneSeed = src ? seedOf(src.id) : seed;
+    const before = { scene: c.scene, seed: sceneSeed, state: 'defect', tag, defectSeed: sceneSeed ^ 0x5eed, shot: { dx: 0, dy: 0, zoom: 1, gain: 1, grainSeed: seed ^ 1, lightSeed: seed ^ 0x1e1e } };
+    // Came back: shot from where the earlier repair photo was taken, so it matches that ticket.
+    if (src) {
+      const prev = repairShot(src.id);
+      before.shot = { ...prev, dx: prev.dx + 9, dy: prev.dy - 6, gain: 0.97, grainSeed: seed ^ 3 };
+    }
+    const jitter = repairShot(c.id);
+    const r = rngFrom(seed ^ 0x5a5a);
     let after;
     switch (c.scenario) {
       case 'pass':
-      case 'recurrence':
         after = { render: { ...before, state: 'repaired', shot: jitter } };
         break;
+      case 'recurrence':
+        // Wider, recentred framing: must not look like a copy of the earlier ticket's after photo.
+        after = { render: { ...before, state: 'repaired', shot: { ...jitter, dx: -Math.sign(before.shot.dx || 1) * 28, zoom: 1.3 } } };
+        break;
       case 'fail':
-        after = { render: { ...before, state: 'still', shot: jitter } };
+        // Partial repair (paint over part of the crack / a cleaner edge) seen from a clearly different spot.
+        after = { render: { ...before, state: 'still', shot: { ...jitter, zoom: jitter.zoom + 0.1 } } };
         break;
       case 'wrong-place':
-        after = { render: { ...before, seed: seed ^ 0x777, defectSeed: seed ^ 0x778, state: 'clean', shot: jitter } };
+        // The neighbouring asset: different room layout and a different asset plate.
+        after = { render: { ...before, seed: seed ^ 0x777, defectSeed: seed ^ 0x778, tag: neighbourTag(tag), state: 'clean', shot: jitter } };
         break;
       case 'uncertain':
-        after = { render: { ...before, state: 'repaired', shot: { ...jitter, gain: 0.32 } }, degrade: { rotate: r.pick([-24, 21, 27]), zoom: 0.58, blur: 5 } };
+        after = { render: { ...before, state: 'repaired', shot: { ...jitter, zoom: 1, gain: 0.32 } }, degrade: { rotate: r.pick([-24, 21, 27]), zoom: 0.58, blur: 5 } };
         break;
       case 'identical':
         after = { copyOf: { id: c.id, which: 'before' } };
@@ -632,35 +693,90 @@ export function buildManifest(cases, { source = 'placeholder', files = {} } = {}
   };
 }
 
-export async function generate({ out = DEFAULT_OUT, W = 1024, H = 768, cases = SAMPLE_CASES, log = console.log } = {}) {
+/** dHash limits the bundled set must meet (src/contracts.js THRESHOLDS: IDENTICAL 4, REUSED 8, RECURRENCE_CANDIDATE 18). */
+export const PHOTO_HASH_RULES = Object.freeze({
+  afterVsOtherCase: 12, // > this: an after photo never looks reused from an unrelated ticket
+  beforeVsOtherCase: 18, // > this: unrelated tickets are never recurrence candidates
+  beforeVsAfter: 9, // >= ... for rendered afters: never "identical to before"
+  recurrenceBeforeVsSourceAfter: 18, // <= this: the came-back ticket is found as a candidate
+});
+
+/** Cases whose photos are meant to match (recurrence pair). */
+const relatedPair = (a, b) => a.meta?.recurrenceOf === b.id || b.meta?.recurrenceOf === a.id;
+
+/**
+ * Hash problems of case `c` (photo hashes hb/ha) against already-accepted photos `hashes`
+ * (Map `${id}/${which}` -> dhash). Pure; exported for tests. Returns human-readable problems.
+ */
+export function photoHashProblems(c, { before: hb, after: ha }, hashes, casesById) {
+  const R = PHOTO_HASH_RULES;
+  const problems = [];
+  for (const [k, h] of hashes) {
+    const [id, which] = k.split('/');
+    if (id === c.id) continue;
+    const other = casesById.get(id);
+    const related = other && relatedPair(c, other);
+    const reusePair = c.meta?.reuseAfterFrom === id || other?.meta?.reuseAfterFrom === c.id;
+    const db = hamming(hb, h);
+    if (!related && db <= R.beforeVsOtherCase) problems.push(`${c.id}/before ~ ${k} = ${db}`);
+    if (ha) {
+      const da = hamming(ha, h);
+      const intended = (reusePair && which === 'after') || (c.scenario === 'reused' && c.meta?.reuseAfterFrom === id);
+      if (!intended && da <= R.afterVsOtherCase) problems.push(`${c.id}/after ~ ${k} = ${da}`);
+    }
+    if (related && c.meta?.recurrenceOf === id && which === 'after' && db > R.recurrenceBeforeVsSourceAfter) {
+      problems.push(`${c.id}/before vs ${k} = ${db} (recurrence not detectable)`);
+    }
+  }
+  if (ha && !['identical', 'reused'].includes(c.scenario)) {
+    const d = hamming(hb, ha);
+    if (d < R.beforeVsAfter) problems.push(`${c.id} before ~ after = ${d}`);
+  }
+  return problems;
+}
+
+export async function generate({ out = DEFAULT_OUT, W = 1024, H = 768, cases = SAMPLE_CASES, log = console.log, maxVariants = 40 } = {}) {
   const M = 40;
   await mkdir(out, { recursive: true });
   // drop stale case folders (keeps anything that isn't a generated case dir)
   for (const e of await readdir(out).catch(() => [])) {
     if (/^(history|live)-\d+$/.test(e) && !cases.some((c) => c.id === e)) await rm(path.join(out, e), { recursive: true, force: true });
   }
-  const plan = planPhotos(cases);
+  const casesById = new Map(cases.map((c) => [c.id, c]));
+  const variants = {};
   const bytes = new Map(); // `${id}/${which}` -> Buffer
-  const write = async (id, which, buf) => {
-    await mkdir(path.join(out, id), { recursive: true });
-    await writeFile(path.join(out, id, `${which}.jpg`), buf);
-    bytes.set(`${id}/${which}`, buf);
-  };
-  const pending = [];
-  for (const p of plan) {
-    await write(p.id, 'before', await encodeJpeg(renderPhoto({ ...p.before, W, H, M })));
-    if (p.after.render) {
-      let img = renderPhoto({ ...p.after.render, W, H, M });
-      if (p.after.degrade) img = degrade(img, p.after.degrade, W, H);
-      await write(p.id, 'after', await encodeJpeg(img));
-    } else {
-      pending.push(p);
+  const hashes = new Map(); // `${id}/${which}` -> dhash
+  // Sources (reused / recurrence) come first in SAMPLE_CASES, so copies can read their bytes.
+  for (const c of cases) {
+    let best = null;
+    for (let v = 0; v < maxVariants; v++) {
+      variants[c.id] = v;
+      const p = planPhotos(cases, variants).find((x) => x.id === c.id);
+      const before = await encodeJpeg(renderPhoto({ ...p.before, W, H, M }));
+      let after = null;
+      if (p.after.render) {
+        let img = renderPhoto({ ...p.after.render, W, H, M });
+        if (p.after.degrade) img = degrade(img, p.after.degrade, W, H);
+        after = await encodeJpeg(img);
+      } else if (p.after.copyOf.id === c.id) {
+        after = before;
+      } else {
+        after = bytes.get(`${p.after.copyOf.id}/${p.after.copyOf.which}`);
+        if (!after) throw new Error(`${c.id}: copy source ${p.after.copyOf.id} must come earlier in the case list`);
+      }
+      const h = { before: await dhash(before), after: await dhash(after) };
+      const problems = photoHashProblems(c, h, hashes, casesById);
+      if (!best || problems.length < best.problems.length) best = { v, before, after, h, problems };
+      if (!problems.length) break;
     }
-  }
-  for (const p of pending) {
-    const key = `${p.after.copyOf.id}/${p.after.copyOf.which}`;
-    const buf = bytes.get(key) ?? (await readFile(path.join(out, p.after.copyOf.id, `${p.after.copyOf.which}.jpg`)));
-    await write(p.id, 'after', buf);
+    if (best.problems.length) log(`WARN ${c.id}: ${best.problems.join('; ')}`);
+    variants[c.id] = best.v;
+    for (const [which, buf] of [['before', best.before], ['after', best.after]]) {
+      await mkdir(path.join(out, c.id), { recursive: true });
+      await writeFile(path.join(out, c.id, `${which}.jpg`), buf);
+      bytes.set(`${c.id}/${which}`, buf);
+      hashes.set(`${c.id}/${which}`, best.h[which]);
+    }
   }
   const manifest = buildManifest(cases);
   await writeFile(path.join(out, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n');
@@ -670,6 +786,7 @@ export async function generate({ out = DEFAULT_OUT, W = 1024, H = 768, cases = S
     if (b.length > MAX_BYTES) log(`WARN ${k} is ${Math.round(b.length / 1024)} KB`);
   }
   log(`Wrote ${bytes.size} photos (${Math.round(total / 1024)} KB) for ${cases.length} cases + manifest.json to ${path.relative(REPO, out)}`);
+  log(`Variants: ${JSON.stringify(Object.fromEntries(Object.entries(variants).filter(([, v]) => v)))}`);
   return manifest;
 }
 

@@ -90,12 +90,14 @@ beforeEach(() => {
 describe('calibration math', () => {
   const d = (modelVerdict, decision) => ({ modelVerdict, decision });
 
+  const meta = (o) => expect.objectContaining(o);
+
   it('defaults to 70 with fewer than 3 decisions', () => {
-    expect(computeCalibration([])).toEqual({ threshold: 70, agreementRate: null, total: 0 });
-    expect(computeCalibration([d('pass', 'reject'), d('fail', 'approve')])).toEqual({ threshold: 70, agreementRate: 0, total: 2 });
+    expect(computeCalibration([])).toEqual({ threshold: 70, agreementRate: null, total: 0, decided: 0, uncertainReviewed: 0, uncertainApproved: 0 });
+    expect(computeCalibration([d('pass', 'reject'), d('fail', 'approve')])).toEqual(meta({ threshold: 70, agreementRate: 0, total: 2 }));
   });
 
-  it('agreement = approve a pass or reject a fail; uncertain is disagreement', () => {
+  it('agreement = approve a pass or reject a fail; uncertain verdicts are not agreement', () => {
     expect(isAgreement(d('pass', 'approve'))).toBe(true);
     expect(isAgreement(d('fail', 'reject'))).toBe(true);
     expect(isAgreement(d('pass', 'reject'))).toBe(false);
@@ -104,23 +106,34 @@ describe('calibration math', () => {
   });
 
   it('perfect agreement lowers the threshold: 70 + (0.8-1)*50 = 60', () => {
-    expect(computeCalibration([d('pass', 'approve'), d('fail', 'reject'), d('pass', 'approve'), d('fail', 'reject')])).toEqual({ threshold: 60, agreementRate: 1, total: 4 });
+    expect(computeCalibration([d('pass', 'approve'), d('fail', 'reject'), d('pass', 'approve'), d('fail', 'reject')])).toEqual(
+      meta({ threshold: 60, agreementRate: 1, total: 4, decided: 4 }),
+    );
   });
 
-  it('agreement 0.8 keeps 70', () => {
+  it('agreement is measured over pass/fail calls only', () => {
     const rows = [d('pass', 'approve'), d('pass', 'approve'), d('fail', 'reject'), d('fail', 'reject'), d('uncertain', 'approve')];
-    expect(computeCalibration(rows).threshold).toBe(70);
+    expect(computeCalibration(rows)).toEqual(meta({ agreementRate: 1, total: 5, decided: 4, uncertainReviewed: 1 }));
   });
 
   it('frequent corrections raise the threshold and clamp at 90', () => {
-    expect(computeCalibration([d('pass', 'reject'), d('pass', 'approve'), d('fail', 'reject')])).toEqual({ threshold: 77, agreementRate: 0.667, total: 3 });
-    expect(computeCalibration([d('pass', 'reject'), d('pass', 'reject'), d('uncertain', 'approve')])).toEqual({ threshold: 90, agreementRate: 0, total: 3 });
+    expect(computeCalibration([d('pass', 'reject'), d('pass', 'approve'), d('fail', 'reject')])).toEqual(meta({ threshold: 77, agreementRate: 0.667, total: 3 }));
+    expect(computeCalibration([d('pass', 'reject'), d('pass', 'reject'), d('fail', 'approve'), d('fail', 'approve')]).threshold).toBe(90);
+  });
+
+  it('approving the review queue (uncertain verdicts) relaxes the bar instead of raising it', () => {
+    const approvals = [d('uncertain', 'approve'), d('uncertain', 'approve'), d('uncertain', 'approve')];
+    expect(computeCalibration(approvals)).toEqual({ threshold: 60, agreementRate: null, total: 3, decided: 0, uncertainReviewed: 3, uncertainApproved: 3 });
+    const rejections = [d('uncertain', 'reject'), d('uncertain', 'reject'), d('uncertain', 'reject')];
+    expect(computeCalibration(rejections).threshold).toBe(80);
+    const mixed = [d('uncertain', 'approve'), d('uncertain', 'reject'), d('uncertain', 'approve'), d('uncertain', 'reject')];
+    expect(computeCalibration(mixed).threshold).toBe(70);
   });
 
   it('calibration() queries the project window and applies the rule', async () => {
     sqlState.results.push([d('pass', 'approve'), d('fail', 'reject'), d('pass', 'approve')]);
     const r = await store.calibration('FAC');
-    expect(r).toEqual({ threshold: 60, agreementRate: 1, total: 3 });
+    expect(r).toEqual(expect.objectContaining({ threshold: 60, agreementRate: 1, total: 3 }));
     const q = sqlState.stmts.at(-1);
     expect(q.query).toMatch(/FROM review_decisions/);
     expect(q.query).toMatch(/LIMIT 50/);

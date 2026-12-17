@@ -1,115 +1,174 @@
-import { boxToPercent } from '../../lib/geometry.js';
-import { GOOD_ALIGNMENT, POOR_ALIGNMENT } from '../../lib/vision.js';
-import { GhostIcon } from '../Icons.jsx';
+import { GOOD_ALIGNMENT } from '../../lib/vision.js';
+import { RegionMarks, useElementSize } from '../Photo.jsx';
+import { EdgesIcon, ImageIcon } from '../Icons.jsx';
 
-/** Max stage height; width is capped from it so the stage keeps the BEFORE aspect exactly (scoring relies on it). */
+/** Max stage height; width is capped from it so the stage keeps the before photo's aspect exactly (scoring relies on it). */
 const STAGE_MAX_H = 520;
 
 /**
- * The capture "stage": a base layer (live video or a photo) with the BEFORE photo overlaid as a translucent
- * ghost, or as glowing edges. Everything is `object-fit: cover` in a box with the BEFORE aspect ratio, so the
- * ghost and the base line up exactly as they will be scored and snapped.
+ * Registration target: a crosshair with an outer ring that shrinks toward it as alignment rises, and snaps
+ * closed when the shot is lined up. This is the capture screen's one orchestrated motion.
  */
-export function GhostStage({ aspect, ghost, mode, opacity, defectBox, defectSpace, children, footer, flash }) {
-  const pct = defectBox && defectSpace ? boxToPercent(defectBox, defectSpace) : null;
-  const ghostOn = mode !== 'off' && ghost;
+export function RegistrationTarget({ score }) {
+  const s = Number.isFinite(score) ? Math.max(0, Math.min(1, score)) : 0;
+  const locked = s >= GOOD_ALIGNMENT;
+  // Ring scale: 1 (wide open) at 0, approaching ~0.42 just below the threshold, 0.32 (closed on the cross) when locked.
+  const scale = locked ? 0.32 : 1 - (s / GOOD_ALIGNMENT) * 0.58;
   return (
-    <div
-      className="gl-stage"
-      style={{ aspectRatio: aspect || 4 / 3, maxWidth: `${Math.round(STAGE_MAX_H * (aspect || 4 / 3))}px` }}
-    >
-      {children}
-      {ghostOn && mode === 'photo' ? (
-        <img className="gl-ghost" src={ghost.dataUrl} alt="" aria-hidden="true" style={{ opacity }} draggable={false} />
-      ) : null}
-      {ghostOn && mode === 'edges' && ghost.edgesUrl ? (
-        <img
-          className="gl-ghost gl-ghost-edges"
-          src={ghost.edgesUrl}
-          alt=""
-          aria-hidden="true"
-          style={{ opacity: Math.min(1, opacity * 1.7) }}
-          draggable={false}
-        />
-      ) : null}
-      {ghostOn && pct ? (
-        <div
-          className="gl-stage-box"
-          style={{ left: `${pct.left}%`, top: `${pct.top}%`, width: `${pct.width}%`, height: `${pct.height}%` }}
-        />
-      ) : null}
-      <div className="gl-reticle" aria-hidden="true">
-        <span />
-        <span />
-        <span />
-        <span />
-      </div>
-      {flash ? <div className="gl-flash" key={flash} aria-hidden="true" /> : null}
-      {footer ? <div className="gl-stage-footer">{footer}</div> : null}
+    <div className={`gl-target${locked ? ' is-locked' : ''}`} aria-hidden="true">
+      <svg viewBox="-50 -50 100 100" width="100" height="100">
+        <g className="gl-target-ring" style={{ transform: `scale(${scale})` }}>
+          <circle r="44" className="gl-target-halo" />
+          <circle r="44" className="gl-target-ink" />
+        </g>
+        <g className="gl-target-cross">
+          <path d="M0 -26V26M-26 0H26" className="gl-target-halo" />
+          <path d="M0 -26V26M-26 0H26" className="gl-target-ink" />
+          <circle r="9" className="gl-target-halo" />
+          <circle r="9" className="gl-target-ink" />
+        </g>
+      </svg>
     </div>
   );
 }
 
-/** Live alignment meter (score in 0..1). Green at GOOD_ALIGNMENT and above. */
-export function AlignmentMeter({ score, hint, compact = false }) {
-  const s = Number.isFinite(score) ? Math.max(0, Math.min(1, score)) : null;
-  const tone = s == null ? 'neutral' : s >= GOOD_ALIGNMENT ? 'success' : s >= POOR_ALIGNMENT ? 'warning' : 'danger';
+/**
+ * The capture stage: a base layer (live video or a photo) with the before photo laid over it as a
+ * translucent ghost, or as its edges in non-photo blue that ink to white once lined up. The box has the
+ * before photo's aspect ratio and everything is `object-fit: cover`, so ghost and base line up exactly as
+ * they are scored and snapped.
+ */
+export function GhostStage({ aspect, ghost, mode, opacity, defectBox, defectSpace, children, flash, score, rail, overlay, showTarget = true }) {
+  const [ref, size] = useElementSize();
+  const locked = Number.isFinite(score) && score >= GOOD_ALIGNMENT;
+  const ghostOn = mode !== 'off' && ghost;
   return (
-    <div className={`gl-meter gl-meter-${tone}${compact ? ' gl-meter-compact' : ''}`} aria-live="polite">
-      <div className="gl-meter-row">
-        <span className="gl-meter-label">
-          <GhostIcon size={14} /> Alignment
+    <div className="gl-stage-wrap">
+      <div
+        ref={ref}
+        className={`gl-stage${locked ? ' is-locked' : ''}`}
+        style={{ aspectRatio: aspect || 4 / 3, maxWidth: `${Math.round(STAGE_MAX_H * (aspect || 4 / 3))}px` }}
+      >
+        {children}
+        {ghostOn && mode === 'photo' ? (
+          <img className="gl-ghost" src={ghost.dataUrl} alt="" aria-hidden="true" style={{ opacity }} draggable={false} />
+        ) : null}
+        {ghostOn && mode === 'edges' && ghost.edgesUrl ? (
+          <div
+            className="gl-ghost gl-ghost-edges"
+            aria-hidden="true"
+            style={{
+              opacity: Math.min(1, 0.25 + opacity * 1.2),
+              WebkitMaskImage: `url(${ghost.edgesUrl})`,
+              maskImage: `url(${ghost.edgesUrl})`,
+            }}
+          />
+        ) : null}
+        {ghostOn && defectBox && defectSpace ? (
+          <RegionMarks width={size.width} height={size.height} space={defectSpace} marks={[{ box: defectBox, kind: 'reported' }]} />
+        ) : null}
+        {showTarget && ghostOn ? <RegistrationTarget score={score} /> : null}
+        {overlay}
+        {flash ? <div className="gl-flash" key={flash} aria-hidden="true" /> : null}
+        {rail ? <div className="gl-rail">{rail}</div> : null}
+      </div>
+    </div>
+  );
+}
+
+/** "Lined up", "Almost. Hold steady.", or the directional hint from lib/vision. */
+export function hintFor(score, hint) {
+  if (!Number.isFinite(score)) return 'Point the camera at the spot in the before photo';
+  if (score >= GOOD_ALIGNMENT) return 'Lined up. Hold steady and take the photo.';
+  if (score >= GOOD_ALIGNMENT - 0.12) return `Almost. ${hint && hint !== 'Hold steady' ? `${hint.charAt(0).toUpperCase()}${hint.slice(1)}.` : 'Hold steady.'}`;
+  return hint ? `${hint.charAt(0).toUpperCase()}${hint.slice(1)}.` : 'Keep moving to match the outline.';
+}
+
+/**
+ * Alignment meter: a drafting ruler, not a progress bar. Ticks every 5, majors every 10, a triangular
+ * index that moves with the score, and a shaded "lined up" zone from the threshold to 100.
+ */
+export function AlignmentMeter({ score, hint, label = 'Alignment', live = true }) {
+  const s = Number.isFinite(score) ? Math.max(0, Math.min(1, score)) : null;
+  const locked = s != null && s >= GOOD_ALIGNMENT;
+  const pct = s == null ? null : Math.round(s * 100);
+  return (
+    <div className={`gl-meter${locked ? ' is-locked' : ''}`}>
+      <div className="gl-meter-head">
+        <span className="gl-meter-label">{label}</span>
+        <span className="gl-meter-value" data-gl-numeric>
+          {pct == null ? 'Waiting for the camera' : `${pct}%${locked ? ', lined up' : ''}`}
         </span>
-        <span className="gl-meter-value">{s == null ? '…' : `${Math.round(s * 100)}%`}</span>
       </div>
-      <div className="gl-meter-track">
-        <div className="gl-meter-fill" style={{ width: `${(s ?? 0) * 100}%` }} />
-        <div className="gl-meter-tick" style={{ left: `${GOOD_ALIGNMENT * 100}%` }} title="Good alignment" />
+      <div
+        className="gl-ruler"
+        role="meter"
+        aria-label={label}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={pct ?? 0}
+        aria-valuetext={pct == null ? 'No reading yet' : `${pct}%${locked ? ', lined up' : ''}`}
+      >
+        <div className="gl-ruler-zone" style={{ left: `${GOOD_ALIGNMENT * 100}%` }}>
+          <span>Lined up</span>
+        </div>
+        <div className="gl-ruler-ticks" />
+        {pct != null ? <div className="gl-ruler-index" style={{ left: `${pct}%` }} /> : null}
       </div>
-      {hint ? <div className="gl-meter-hint">{hint}</div> : null}
+      <div className="gl-ruler-labels" aria-hidden="true" data-gl-numeric>
+        <span>0</span>
+        <span>50</span>
+        <span>100</span>
+      </div>
+      {hint !== null ? (
+        <p className="gl-meter-hint" aria-live={live ? 'polite' : undefined}>
+          {hint ?? hintFor(s, null)}
+        </p>
+      ) : null}
     </div>
   );
 }
 
 const MODES = [
-  { key: 'photo', label: 'Ghost' },
-  { key: 'edges', label: 'Edges' },
-  { key: 'off', label: 'Off' },
+  { key: 'photo', label: 'Photo', icon: <ImageIcon size={20} /> },
+  { key: 'edges', label: 'Edges', icon: <EdgesIcon size={20} /> },
 ];
 
-/** Ghost opacity slider + overlay mode switch. */
+/** Ghost opacity slider + Photo/Edges switch, for the control rail on the stage (44px targets). */
 export function GhostControls({ mode, onMode, opacity, onOpacity, edgesReady = true }) {
   return (
     <div className="gl-ghost-controls">
-      <div className="gl-segmented" role="radiogroup" aria-label="Ghost overlay">
-        {MODES.map((m) => (
-          <button
-            key={m.key}
-            type="button"
-            role="radio"
-            aria-checked={mode === m.key}
-            className={mode === m.key ? 'is-on' : ''}
-            disabled={m.key === 'edges' && !edgesReady}
-            onClick={() => onMode(m.key)}
-          >
-            {m.label}
-          </button>
-        ))}
-      </div>
-      <label className="gl-slider">
-        <span>Opacity</span>
+      <label className="gl-range">
+        <span>Ghost</span>
         <input
           type="range"
           min="0"
-          max="1"
+          max="0.8"
           step="0.05"
-          value={opacity}
-          disabled={mode === 'off'}
+          value={Math.min(0.8, opacity)}
           onChange={(e) => onOpacity(Number(e.target.value))}
           aria-label="Ghost opacity"
         />
-        <span className="gl-slider-val">{Math.round(opacity * 100)}%</span>
+        <span className="gl-range-val" data-gl-numeric>
+          {Math.round(Math.min(0.8, opacity) * 100)}%
+        </span>
       </label>
+      <div className="gl-segmented gl-segmented-rail" role="radiogroup" aria-label="Show the ghost as">
+        {MODES.map((m) => (
+          <label key={m.key} className={`gl-seg${mode === m.key ? ' is-on' : ''}${m.key === 'edges' && !edgesReady ? ' is-disabled' : ''}`}>
+            <input
+              type="radio"
+              name="gl-ghost-mode"
+              className="gl-visually-hidden"
+              checked={mode === m.key}
+              disabled={m.key === 'edges' && !edgesReady}
+              onChange={() => onMode(m.key)}
+            />
+            {m.icon}
+            <span>{m.label}</span>
+          </label>
+        ))}
+      </div>
     </div>
   );
 }

@@ -15,7 +15,7 @@ import { runBaseline, buildPhotoRef, mergePhotoRef, payloadOf } from './baseline
 import { applyVerdictEffects, statusForVerdict } from './effects.js';
 import { settledStatus, OVERRIDE_STATUSES } from './status.js';
 import { withDeadline, hasApiKey } from '../pipeline/claude.js';
-import { getSettings, modelForMode, forensicThresholds, incrementUsage } from '../settings.js';
+import { getSettings, modelForMode, forensicThresholds, incrementUsage, withUsageScope } from '../settings.js';
 import { effectiveCalibration } from '../settingsCalibration.js';
 
 const FIX_WORDS = /\b(fix(ed|es)?|repair(ed|s)?|replac(ed|e)|resolv(ed|e)|done|complete(d)?|clean(ed)?|sealed|patched|install(ed)?|tighten(ed)?|swapp?ed|restored|working)\b/i;
@@ -181,7 +181,8 @@ export function baselineNeedsAnalysis(baseline) {
  *   recurrenceOf?:object[], effects?:object, skipped?:string, error?:string, reused?:boolean}>}
  */
 export function runVerify(args = {}) {
-  return withDeadline(Date.now() + VERIFY_BUDGET_MS, () => verifyWithinBudget(args));
+  // Usage (model calls + the verification itself) is collected per invocation and written once.
+  return withUsageScope(() => withDeadline(Date.now() + VERIFY_BUDGET_MS, () => verifyWithinBudget(args)));
 }
 
 async function verifyWithinBudget({ issueKey, afterAttachmentId, mode = 'live', auditRunId, alignmentScore, captureSource } = {}) {
@@ -334,7 +335,9 @@ async function verifyWithinBudget({ issueKey, afterAttachmentId, mode = 'live', 
     }
 
     await job('done');
-    await incrementUsage({ verifications: 1, latencyMs: Date.now() - startedAt }); // never throws
+    // Live verifications feed "verifications" and "time to verdict"; retro-audit items are counted
+    // separately so a bulk audit does not inflate the technician-facing numbers. Never throws.
+    await incrementUsage(live ? { verifications: 1, latencyMs: Date.now() - startedAt } : { auditItems: 1 });
     return {
       ok: true,
       issueKey,

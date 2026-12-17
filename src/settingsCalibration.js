@@ -4,7 +4,7 @@
 // Falls back to the plain SQL calibration / contract defaults on any error.
 import { THRESHOLDS } from './contracts.js';
 import { recentReviews, computeCalibration } from './store/sql.js';
-import { getSettings, applyThresholdSettings } from './settings.js';
+import { getSettings, applyThresholdSettings, getCalibrationReset } from './settings.js';
 
 const WINDOW = 50; // same window as store/sql.js calibration()
 
@@ -24,7 +24,8 @@ export function decisionsSince(decisions, resetAt) {
  */
 export async function effectiveCalibration(projectKey, { settings = null } = {}) {
   const s = settings || (await getSettings());
-  const resetAt = s?.calibrationResets?.[String(projectKey || '').toUpperCase()] || null;
+  // Own key calibrationReset:<KEY> (or the legacy value in settings:v1). Never throws.
+  const resetAt = (await getCalibrationReset(projectKey, s)) || null;
   const passMin = Number(s?.thresholds?.passMinConfidence) || THRESHOLDS.PASS_MIN_CONFIDENCE;
   let decisions = [];
   try {
@@ -37,6 +38,9 @@ export async function effectiveCalibration(projectKey, { settings = null } = {})
     threshold: cal.threshold,
     agreementRate: cal.agreementRate ?? null,
     total: cal.total || 0,
+    decided: cal.decided || 0,
+    uncertainReviewed: cal.uncertainReviewed || 0,
+    uncertainApproved: cal.uncertainApproved || 0,
     calibrated: Boolean(cal.calibrated),
     resetAt,
     passMinConfidence: passMin,

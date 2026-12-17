@@ -1,0 +1,190 @@
+import { useRef, useState } from 'react';
+import { RegionMarks, useElementSize } from './Photo.jsx';
+import { GhostIcon, ImageIcon, WipeIcon } from './Icons.jsx';
+
+const MODES = [
+  { key: 'after', label: 'After photo', icon: <ImageIcon /> },
+  { key: 'wipe', label: 'Wipe', icon: <WipeIcon /> },
+  { key: 'ghost', label: 'Ghost', icon: <GhostIcon /> },
+];
+
+/** object-fit: contain, as a rectangle, so marks can sit exactly on the rendered pixels. */
+function containRect(W, H, w, h) {
+  if (!W || !H || !w || !h) return null;
+  const s = Math.min(W / w, H / h);
+  const rw = w * s;
+  const rh = h * s;
+  return { left: (W - rw) / 2, top: (H - rh) / 2, width: rw, height: rh };
+}
+
+function Layer({ shot, stage, marks, animate, alt, className = '' }) {
+  const rect = shot?.image ? containRect(stage.width, stage.height, shot.image.width, shot.image.height) : null;
+  if (!rect) return null;
+  const space = shot.space?.width ? shot.space : { width: shot.image.width, height: shot.image.height };
+  return (
+    <div className={`gl-compare-layer ${className}`} style={rect}>
+      <img src={shot.image.dataUrl} alt={alt} draggable={false} />
+      <RegionMarks width={rect.width} height={rect.height} space={space} marks={marks} animate={animate} />
+    </div>
+  );
+}
+
+/**
+ * The verdict hero: the after photo with the verdict drawn on it, plus two ways to hold it against the before
+ * photo: a wipe (drag the line, or arrow keys) and the ghost (the before photo laid over at an adjustable
+ * opacity, the same view the technician had while capturing).
+ *
+ * @param {{before:{image:object|null, space?:object}, after:{image:object|null, space?:object},
+ *   beforeMarks:object[], afterMarks:object[], animate?:boolean, rule?:string, maxHeight?:number}} props
+ */
+export function CompareStage({ before, after, beforeMarks = [], afterMarks = [], animate = false, rule, maxHeight = 460 }) {
+  const [mode, setMode] = useState('after');
+  const [pos, setPos] = useState(50);
+  const [ghost, setGhost] = useState(0.45);
+  const [ref, size] = useElementSize();
+  const stageEl = useRef(null);
+  const dragging = useRef(false);
+
+  const main = after?.image ? after : before;
+  const aspect = main?.image ? main.image.width / main.image.height : 4 / 3;
+  const canCompare = Boolean(after?.image && before?.image);
+
+  const setFromPointer = (e) => {
+    const el = stageEl.current;
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    const p = ((e.clientX - r.left) / r.width) * 100;
+    setPos(Math.max(0, Math.min(100, Math.round(p))));
+  };
+
+  const onKey = (e) => {
+    const step = e.shiftKey ? 10 : 2;
+    let next = null;
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') next = pos - step;
+    else if (e.key === 'ArrowRight' || e.key === 'ArrowUp') next = pos + step;
+    else if (e.key === 'Home') next = 0;
+    else if (e.key === 'End') next = 100;
+    else if (e.key === 'PageDown') next = pos - 10;
+    else if (e.key === 'PageUp') next = pos + 10;
+    if (next == null) return;
+    e.preventDefault();
+    setPos(Math.max(0, Math.min(100, next)));
+  };
+
+  const caption =
+    mode === 'wipe'
+      ? 'Before on the left, after on the right. Drag the line, or focus it and use the arrow keys.'
+      : mode === 'ghost'
+        ? 'The before photo laid over the after photo, as the technician saw it while capturing.'
+        : null;
+
+  return (
+    <div className="gl-compare">
+      {canCompare ? (
+        <div className="gl-compare-tools">
+          <div className="gl-segmented" role="radiogroup" aria-label="How to show the photos">
+            {MODES.map((m) => (
+              <label key={m.key} className={`gl-seg${mode === m.key ? ' is-on' : ''}`}>
+                <input
+                  type="radio"
+                  name="gl-compare-mode"
+                  className="gl-visually-hidden"
+                  checked={mode === m.key}
+                  onChange={() => setMode(m.key)}
+                />
+                {m.icon}
+                <span>{m.label}</span>
+              </label>
+            ))}
+          </div>
+          {mode === 'ghost' ? (
+            <label className="gl-range gl-range-inline">
+              <span>Ghost</span>
+              <input
+                type="range"
+                min="0"
+                max="0.8"
+                step="0.05"
+                value={ghost}
+                onChange={(e) => setGhost(Number(e.target.value))}
+                aria-label="Ghost opacity"
+              />
+              <span className="gl-range-val" data-gl-numeric>
+                {Math.round(ghost * 100)}%
+              </span>
+            </label>
+          ) : null}
+        </div>
+      ) : null}
+
+      <div className="gl-photo-mat">
+        <div
+          ref={(node) => {
+            ref(node);
+            stageEl.current = node;
+          }}
+          className={`gl-compare-stage gl-rule-${rule || 'none'}${mode === 'wipe' ? ' is-wipe' : ''}`}
+          style={{ aspectRatio: aspect, maxWidth: `${Math.round(maxHeight * aspect)}px` }}
+          onPointerDown={
+            mode === 'wipe'
+              ? (e) => {
+                  dragging.current = true;
+                  e.currentTarget.setPointerCapture?.(e.pointerId);
+                  setFromPointer(e);
+                }
+              : undefined
+          }
+          onPointerMove={mode === 'wipe' ? (e) => dragging.current && setFromPointer(e) : undefined}
+          onPointerUp={() => {
+            dragging.current = false;
+          }}
+          onPointerCancel={() => {
+            dragging.current = false;
+          }}
+        >
+          <Layer shot={main} stage={size} marks={main === after ? afterMarks : beforeMarks} animate={animate} alt={main === after ? 'After photo' : 'Before photo'} />
+          {canCompare && mode === 'wipe' ? (
+            <div className="gl-compare-clip" style={{ clipPath: `inset(0 ${100 - pos}% 0 0)` }}>
+              <Layer shot={before} stage={size} marks={beforeMarks} alt="Before photo" className="gl-compare-before" />
+            </div>
+          ) : null}
+          {canCompare && mode === 'ghost' ? (
+            <div className="gl-compare-ghost" style={{ opacity: ghost }}>
+              <Layer shot={before} stage={size} marks={[]} alt="" />
+            </div>
+          ) : null}
+          {canCompare && mode === 'wipe' ? (
+            <>
+              <span className="gl-onphoto-tag gl-onphoto-before" style={{ opacity: pos > 12 ? 1 : 0 }}>
+                Before
+              </span>
+              <span className="gl-onphoto-tag gl-onphoto-after" style={{ opacity: pos < 88 ? 1 : 0 }}>
+                After
+              </span>
+              <div
+                className="gl-wipe-handle"
+                style={{ left: `${pos}%` }}
+                role="slider"
+                tabIndex={0}
+                aria-label="Wipe between the before and after photos"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={pos}
+                aria-valuetext={`${pos}% before photo`}
+                onKeyDown={onKey}
+              >
+                <span className="gl-wipe-grip" aria-hidden="true">
+                  <svg viewBox="0 0 16 16" width="16" height="16">
+                    <circle cx="8" cy="8" r="3.25" />
+                    <path d="M8 1.5v3M8 11.5v3M1.5 8h3M11.5 8h3" />
+                  </svg>
+                </span>
+              </div>
+            </>
+          ) : null}
+        </div>
+      </div>
+      {caption ? <p className="gl-caption">{caption}</p> : null}
+    </div>
+  );
+}

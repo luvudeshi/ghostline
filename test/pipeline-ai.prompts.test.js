@@ -122,6 +122,7 @@ describe('cropComparePrompt', () => {
       exemplars: [
         { defectLabel: 'stain', modelVerdict: 'pass', decision: 'reject', note: 'still faintly visible' },
         { defectLabel: 'leak', modelVerdict: 'fail', decision: 'reject', note: '' },
+        { defectLabel: 'scuff', modelVerdict: 'uncertain', decision: 'approve', note: '' },
       ],
     });
     assertLabelledImages(p.content);
@@ -131,6 +132,8 @@ describe('cropComparePrompt', () => {
     expect(t).toMatch(/"stain": Ghostline said PASS; the reviewer judged it NOT FIXED \(rejected\) \(correction\)/);
     expect(t).toMatch(/"leak": Ghostline said FAIL; the reviewer judged it NOT FIXED \(rejected\)\./);
     expect(t).toContain('<reviewer_note>still faintly visible</reviewer_note>');
+    // An uncertain verdict made no call: the reviewer settled it, it is not a correction.
+    expect(t).toMatch(/"scuff": Ghostline said UNCERTAIN; the reviewer judged it FIXED \(approved\) \(settled: the fix was good enough\)\./);
   });
   it('accepts separate before/after crop sizes', () => {
     const p = cropComparePrompt({ beforeCropB64: 'B', afterCropB64: 'A', cropSize: { before: { width: 700, height: 500 }, after: { width: 600, height: 768 } }, defectLabel: 'x' });

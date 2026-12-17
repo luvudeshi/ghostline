@@ -16,6 +16,7 @@ import { enqueueAuditBatches, enqueueAuditScan, AUDIT_BATCH_SIZE } from './enque
 import { runVerify } from './verify.js';
 import { withDeadline } from '../pipeline/claude.js';
 import { findRecurrenceCandidates } from '../pipeline/recurrence.js';
+import { getSettings, forensicThresholds } from '../settings.js';
 
 export { AUDIT_BATCH_SIZE };
 export const AUDIT_FIELDS = ['attachment', 'reporter', 'created', 'summary', 'assignee'];
@@ -264,8 +265,10 @@ async function recurrenceFor(issue, result, state) {
   const beforeHash = result?.baseline?.before?.dhash ?? state?.baseline?.before?.dhash;
   if (!beforeHash || !issueKey) return null;
   const projectKey = issueKey.split('-')[0];
-  // Hash-only fallback (no model confirmation): only near-identical photos count.
-  const candidates = await findRecurrenceCandidates({ projectKey, beforeHash, excludeIssueKey: issueKey, maxDistance: THRESHOLDS.DHASH_REUSED });
+  // Hash-only fallback (no model confirmation): only near-identical photos count (the admin's
+  // "reused photo" distance; getSettings never throws and falls back to the contract default).
+  const maxDistance = forensicThresholds(await getSettings()).DHASH_REUSED ?? THRESHOLDS.DHASH_REUSED;
+  const candidates = await findRecurrenceCandidates({ projectKey, beforeHash, excludeIssueKey: issueKey, maxDistance });
   const created = Date.parse(issue?.fields?.created ?? '');
   const ranked = [...(candidates ?? [])].sort((a, b) => a.distance - b.distance).slice(0, 3);
   for (const c of ranked) {

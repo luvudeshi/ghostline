@@ -349,17 +349,33 @@ export function normalizeClusters(clusters = []) {
   return out.sort((a, b) => b.length - a.length || cmpKey(a[0], b[0]));
 }
 
-/** Agreement between a reviewer decision and the model verdict (mirrors the server calibration rule). */
+/** Agreement between a reviewer decision and the model's PASS / FAIL call (mirrors the server calibration rule). */
 export function decisionAgrees(d) {
   const mv = normalizeVerdict(d.modelVerdict);
   return (d.decision === 'approve' && mv === 'pass') || (d.decision === 'reject' && mv === 'fail');
 }
 
-/** Server rule: clamp(70 + (0.8 - agreement) * 50, 55, 90); with < 3 decisions use the default. */
-export function thresholdFor(agreementRate, total) {
-  if (!total || total < 3 || agreementRate == null) return THRESHOLDS.PASS_MIN_CONFIDENCE;
-  const a = rateToPercent(agreementRate) / 100;
-  return Math.max(55, Math.min(90, 70 + (0.8 - a) * 50));
+/**
+ * How a decision moves calibration: 'agreed' / 'corrected' for the model's PASS / FAIL calls;
+ * 'too-cautious' (approved an uncertain verdict) / 'caution-confirmed' (rejected one) otherwise.
+ */
+export function decisionOutcome(d) {
+  const mv = normalizeVerdict(d.modelVerdict);
+  if (mv === 'pass' || mv === 'fail') return decisionAgrees(d) ? 'agreed' : 'corrected';
+  return d.decision === 'approve' ? 'too-cautious' : 'caution-confirmed';
+}
+
+/**
+ * Server rule (src/store/sql.js computeCalibration): 70 + (0.8 - agreement) * 50 once the model's
+ * PASS / FAIL calls have ≥3 reviews, + (0.5 - approvedUncertainShare) * 20 once ≥3 uncertain verdicts
+ * were reviewed, clamped to 55..90. `total` is the number of PASS / FAIL decisions.
+ */
+export function thresholdFor(agreementRate, total, uncertain = { reviewed: 0, approved: 0 }) {
+  let t = THRESHOLDS.PASS_MIN_CONFIDENCE;
+  if (total >= 3 && agreementRate != null) t += (0.8 - rateToPercent(agreementRate) / 100) * 50;
+  const reviewed = Number(uncertain?.reviewed) || 0;
+  if (reviewed >= 3) t += (0.5 - (Number(uncertain?.approved) || 0) / reviewed) * 20;
+  return Math.max(55, Math.min(90, t));
 }
 
 export function relativeTime(iso, now = Date.now()) {

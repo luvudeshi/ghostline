@@ -1,13 +1,14 @@
 import React, { useEffect, useRef } from 'react';
 import { ImagePair } from './ImagePair.jsx';
-import { ConfidenceMeter, FlagChip, IssueKey, VerdictPill } from './ui.jsx';
-import { flagExplain, flagLabel } from '../lib/report.js';
+import { ConfidenceMeter, IssueKey, VerdictPill } from './ui.jsx';
 import { openIssue } from '../lib/api.js';
+import { CloseIcon, OpenIcon, VerdictGlyph } from './Icons.jsx';
+import { cleanDetail, flagWords } from './copy.js';
 
 /**
- * Evidence for one audited work item, expanded inline under its table row.
- * (Jira sizes Custom UI iframes to their content, so fixed overlays/drawers would render off-screen;
- * inline expansion always appears where the user clicked.)
+ * Evidence for one audited work item, opened inline (below the wall, or under its list row).
+ * Jira sizes Custom UI iframes to their content, so fixed drawers would render off-screen; inline always
+ * appears where the user clicked. Left: the wipe compare. Right: a ruled punch list.
  */
 export function ItemDetail({ item, onClose, scrollOnOpen = false }) {
   const ref = useRef(null);
@@ -30,35 +31,91 @@ export function ItemDetail({ item, onClose, scrollOnOpen = false }) {
     }
   }, [item.issueKey, scrollOnOpen]);
 
+  const checked = item.verdict !== 'skipped';
+
   return (
-    <div className="detail" ref={ref} id={`detail-${item.issueKey}`}>
+    <div className={`detail detail--${item.verdict}`} ref={ref} id={`detail-${item.issueKey}`} role="region" aria-label={`Evidence for ${item.issueKey}`}>
       <header className="detail__head">
         <div className="detail__title">
-          <IssueKey issueKey={item.issueKey} />
           <VerdictPill verdict={item.verdict} override={item.override} />
+          <IssueKey issueKey={item.issueKey} />
           <h3>{item.summary || 'Untitled work item'}</h3>
         </div>
         <button type="button" className="btn btn--subtle btn--sm" onClick={onClose} aria-label={`Close evidence for ${item.issueKey}`}>
+          <CloseIcon />
           Close
         </button>
       </header>
 
       <div className="detail__body">
-        <ImagePair beforeId={item.beforeId} afterId={item.afterId} />
+        <ImagePair beforeId={item.beforeId} afterId={item.afterId} verdict={item.verdict} />
+
         <div className="detail__side">
-          <dl className="detail__meta">
-            <div>
-              <dt>Assignee</dt>
-              <dd>{item.assignee}</dd>
-            </div>
-            <div>
-              <dt>Confidence</dt>
+          <dl className="punch">
+            <div className="punch__row">
+              <dt>What the photos show</dt>
               <dd>
-                <ConfidenceMeter value={item.confidence} />
+                {item.reasons.length ? (
+                  <ul className="punch__list">
+                    {item.reasons.map((r, i) => (
+                      <li key={i}>{r}</li>
+                    ))}
+                  </ul>
+                ) : (
+                  <span className="muted">
+                    {checked ? 'Ghostline recorded no description for this work item.' : 'Not checked: this work item does not have both a before and an after photo.'}
+                  </span>
+                )}
               </dd>
             </div>
+
+            {checked && (
+              <div className="punch__row">
+                <dt>Photo checks</dt>
+                <dd>
+                  {item.flags.length ? (
+                    <ul className="punch__checks">
+                      {item.flags.map((f, i) => {
+                        const w = flagWords(f);
+                        const detail = cleanDetail(f.detail);
+                        return (
+                          <li key={`${f.code}-${i}`}>
+                            <VerdictGlyph verdict={f.hard ? 'fail' : 'uncertain'} />
+                            <span>
+                              <strong>{w.label}.</strong> {w.sentence} {detail}
+                              {f.hard && <span className="muted"> This check fails the fix on its own.</span>}
+                            </span>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  ) : (
+                    <span className="punch__ok">
+                      <VerdictGlyph verdict="pass" />
+                      Capture time, reuse and location look right.
+                    </span>
+                  )}
+                </dd>
+              </div>
+            )}
+
+            {checked && (
+              <div className="punch__row">
+                <dt>Certainty</dt>
+                <dd>
+                  <ConfidenceMeter value={item.confidence} />
+                  {item.override && <span className="muted">, then decided by a reviewer</span>}
+                </dd>
+              </div>
+            )}
+
+            <div className="punch__row">
+              <dt>Closed by</dt>
+              <dd>{item.assignee}</dd>
+            </div>
+
             {item.recurrenceOf.length > 0 && (
-              <div>
+              <div className="punch__row">
                 <dt>Came back from</dt>
                 <dd className="keys">
                   {item.recurrenceOf.map((k) => (
@@ -69,36 +126,9 @@ export function ItemDetail({ item, onClose, scrollOnOpen = false }) {
             )}
           </dl>
 
-          <h4>Why Ghostline decided this</h4>
-          {item.reasons.length ? (
-            <ol className="reasons">
-              {item.reasons.map((r, i) => (
-                <li key={i}>{r}</li>
-              ))}
-            </ol>
-          ) : (
-            <p className="muted">{item.verdict === 'skipped' ? 'Skipped: this work item has no usable before + after photo pair.' : 'No model reasons recorded for this item.'}</p>
-          )}
-
-          {item.flags.length > 0 && (
-            <>
-              <h4>Forensic flags</h4>
-              <ul className="flag-list">
-                {item.flags.map((f, i) => (
-                  <li key={`${f.code}-${i}`}>
-                    <FlagChip flag={f} />
-                    <span>
-                      {flagExplain(f) || flagLabel(f.code)}
-                      {f.hard && <em className="muted"> Hard flag: forces a fail without asking the model.</em>}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            </>
-          )}
-
           <div className="detail__foot">
             <button type="button" className="btn btn--primary" onClick={(e) => openIssue(item.issueKey, e)}>
+              <OpenIcon />
               Open {item.issueKey} in Jira
             </button>
           </div>

@@ -141,27 +141,40 @@ export async function recentReviews(projectKey, n = 6) {
 }
 
 /**
- * Does a reviewer decision agree with the model? Approving a model PASS or rejecting a model FAIL
- * is agreement; anything else (including any decision on an UNCERTAIN verdict) is disagreement.
+ * Does a reviewer decision agree with the model's PASS / FAIL call? Approving a model PASS or
+ * rejecting a model FAIL is agreement. Decisions on an UNCERTAIN verdict are neither: the model made
+ * no call, so they are scored by direction instead (see computeCalibration).
  */
 export function isAgreement({ modelVerdict, decision }) {
   return (decision === 'approve' && modelVerdict === 'pass') || (decision === 'reject' && modelVerdict === 'fail');
 }
 
+/** Minimum decisions of a kind before that kind moves the threshold. */
+export const CALIBRATION_MIN_DECISIONS = 3;
+
 /**
- * Pure calibration rule:
- *   threshold = clamp(70 + (0.8 - agreementRate) * 50, 55, 90); fewer than 3 decisions -> 70.
- * A model that reviewers keep correcting has to be more confident before it may PASS on its own.
+ * Pure calibration rule. Two signals, each used once it has ≥3 decisions:
+ *   - agreement on the model's own PASS / FAIL calls: below 80% the bar rises, above it relaxes
+ *     (± (0.8 - agreementRate) * 50);
+ *   - reviews of UNCERTAIN verdicts (the review queue): approving them means the model was too
+ *     cautious, rejecting them means the caution was right (± (0.5 - approvedShare) * 20).
+ *   threshold = clamp(70 + both terms, 55, 90); fewer than 3 decisions in total -> 70.
+ * `agreementRate` is null until the model has made a PASS / FAIL call a reviewer looked at.
  */
 export function computeCalibration(decisions = []) {
-  const total = decisions.length;
-  if (total === 0) return { threshold: DEFAULT_THRESHOLD, agreementRate: null, total: 0 };
-  const agree = decisions.filter(isAgreement).length;
-  const agreementRate = Math.round((agree / total) * 1000) / 1000;
-  if (total < 3) return { threshold: DEFAULT_THRESHOLD, agreementRate, total };
-  const raw = 70 + (0.8 - agreementRate) * 50;
+  const all = Array.isArray(decisions) ? decisions : [];
+  const total = all.length;
+  const called = all.filter((d) => d.modelVerdict === 'pass' || d.modelVerdict === 'fail');
+  const unsure = all.filter((d) => d.modelVerdict !== 'pass' && d.modelVerdict !== 'fail');
+  const uncertainApproved = unsure.filter((d) => d.decision === 'approve').length;
+  const agreementRate = called.length ? Math.round((called.filter(isAgreement).length / called.length) * 1000) / 1000 : null;
+  const base = { agreementRate, total, decided: called.length, uncertainReviewed: unsure.length, uncertainApproved };
+  if (total < CALIBRATION_MIN_DECISIONS) return { threshold: DEFAULT_THRESHOLD, ...base };
+  let raw = DEFAULT_THRESHOLD;
+  if (called.length >= CALIBRATION_MIN_DECISIONS) raw += (0.8 - agreementRate) * 50;
+  if (unsure.length >= CALIBRATION_MIN_DECISIONS) raw += (0.5 - uncertainApproved / unsure.length) * 20;
   const threshold = Math.round(Math.min(90, Math.max(55, raw)));
-  return { threshold, agreementRate, total };
+  return { threshold, ...base };
 }
 
 /** Per-project calibration from the most recent reviewer decisions. */

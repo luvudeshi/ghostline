@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { ALIGN_H, ALIGN_W, alignmentHint } from '../../lib/vision.js';
 import { cameraSupported, scoreSource, snapVideo } from '../../lib/capture.js';
-import { GhostStage, AlignmentMeter } from './GhostStage.jsx';
+import { GhostStage, AlignmentMeter, hintFor } from './GhostStage.jsx';
 import { Button } from '../ui.jsx';
-import { CameraIcon, SpinnerIcon, SwitchCameraIcon, UploadIcon } from '../Icons.jsx';
+import { ShutterIcon, SpinnerIcon, SwitchCameraIcon, UploadIcon } from '../Icons.jsx';
 
 const SCORE_EVERY_MS = 300;
 
@@ -111,7 +111,7 @@ export function CameraStage({ ghost, mode, opacity, defectBox, defectSpace, onSn
   };
 
   return (
-    <div className="gl-stack">
+    <div className="gl-stack gl-capture-body">
       <GhostStage
         aspect={ghost.aspect}
         ghost={ghost}
@@ -120,42 +120,42 @@ export function CameraStage({ ghost, mode, opacity, defectBox, defectSpace, onSn
         defectBox={defectBox}
         defectSpace={defectSpace}
         flash={flash}
-        footer={ready ? <AlignmentMeter score={live?.score} hint={live?.hint} /> : null}
+        score={ready ? live?.score : null}
+        rail={controls}
       >
         <video ref={videoRef} className="gl-stage-base" playsInline muted autoPlay />
         {!ready ? (
-          <div className="gl-stage-wait">
-            <SpinnerIcon size={20} />
-            <span>Starting camera…</span>
+          <div className="gl-stage-wait" role="status">
+            <SpinnerIcon size={16} />
+            <span>Starting the camera</span>
           </div>
         ) : null}
       </GhostStage>
-      {controls}
-      <div className="gl-capture-bar">
-        <Button appearance="subtle" icon={<UploadIcon width={14} height={14} />} onClick={onUseFile}>
-          Use a file
-        </Button>
-        <button
-          type="button"
-          className="gl-shutter"
+      <AlignmentMeter score={ready ? live?.score : null} hint={ready ? hintFor(live?.score, live?.hint) : 'Starting the camera'} />
+      <div className="gl-actions gl-actions-capture">
+        <Button
+          appearance="primary"
+          className="gl-btn-touch gl-btn-shutter"
+          icon={<ShutterIcon size={20} />}
           onClick={snap}
           disabled={!ready || snapping}
-          aria-label="Snap after photo"
-          title="Snap"
         >
-          <span className="gl-shutter-inner">
-            <CameraIcon width={20} height={20} />
-          </span>
-        </button>
-        <Button
-          appearance="subtle"
-          icon={<SwitchCameraIcon width={16} height={16} />}
-          onClick={() => setFacing((f) => (f === 'environment' ? 'user' : 'environment'))}
-          disabled={!canSwitch || !ready}
-          title="Switch camera"
-        >
-          Flip
+          Take photo
         </Button>
+        <Button appearance="link" className="gl-btn-touch" icon={<UploadIcon />} onClick={onUseFile}>
+          Upload a photo instead
+        </Button>
+        {canSwitch ? (
+          <Button
+            appearance="link"
+            className="gl-btn-touch"
+            icon={<SwitchCameraIcon />}
+            onClick={() => setFacing((f) => (f === 'environment' ? 'user' : 'environment'))}
+            disabled={!ready}
+          >
+            Switch camera
+          </Button>
+        ) : null}
       </div>
     </div>
   );

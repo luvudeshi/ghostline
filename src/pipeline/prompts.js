@@ -341,16 +341,19 @@ function renderReviewerExemplars(exemplars) {
     const defect = sanitizeUserText(e.defectLabel, 120) || 'unlabelled defect';
     const model = typeof e.modelVerdict === 'string' ? e.modelVerdict.toUpperCase() : 'UNKNOWN';
     const human = e.decision === 'approve' ? 'FIXED (approved)' : e.decision === 'reject' ? 'NOT FIXED (rejected)' : 'undecided';
+    const called = e.modelVerdict === 'pass' || e.modelVerdict === 'fail';
     const agreed =
       (e.decision === 'approve' && e.modelVerdict === 'pass') || (e.decision === 'reject' && e.modelVerdict === 'fail');
+    // An UNCERTAIN verdict made no call, so the reviewer settled it rather than corrected it.
+    const tag = !called ? (e.decision === 'approve' ? ' (settled: the fix was good enough)' : e.decision === 'reject' ? ' (settled: not fixed)' : '') : agreed ? '' : ' (correction)';
     const note = sanitizeUserText(e.note, MAX_NOTE_CHARS);
-    return `${i + 1}. "${defect}": Ghostline said ${model}; the reviewer judged it ${human}${agreed ? '' : ' (correction)'}.${
+    return `${i + 1}. "${defect}": Ghostline said ${model}; the reviewer judged it ${human}${tag}.${
       note ? ` <reviewer_note>${note}</reviewer_note>` : ''
     }`;
   });
   return [
     '',
-    "Recent decisions by this project's human reviewers. They show how strict this team is; learn from the corrections, but judge the current images on their own evidence:",
+    "Recent decisions by this project's human reviewers. They show how strict this team is; learn from the corrections and settled cases, but judge the current images on their own evidence:",
     ...lines,
   ].join('\n');
 }

@@ -3,38 +3,41 @@ import { api } from '../lib/api.js';
 import {
   DEFAULT_WINDOW,
   POLL_MS,
-  VERDICT_META,
   WINDOWS,
   assigneeBreakdown,
   buildRecurrenceChains,
   computeHeadline,
   filterItems,
-  formatPct,
   isRunActive,
   normalizeClusters,
   normalizeItem,
-  relativeTime,
   runProgress,
   sortItems,
 } from '../lib/report.js';
-import { AssigneeChart } from './AssigneeChart.jsx';
+import { AssigneeChart, Ruler } from './AssigneeChart.jsx';
 import { ItemDetail } from './ItemDetail.jsx';
 import { RecurrenceChains, ReusedClusters } from './Insights.jsx';
 import { PublishReportButton } from './PublishReportButton.jsx';
-import { ConfidenceMeter, EmptyState, ErrorBanner, FlagChip, IssueKey, LoadingBlock, ProgressBar, VerdictPill, useNow } from './ui.jsx';
+import { FindingWall, GhostWall } from './Wall.jsx';
+import { Thumb } from './ImagePair.jsx';
+import { ConfidenceMeter, EmptyState, ErrorBanner, FlagChip, LoadingBlock, ProgressBar, VerdictPill, useNow } from './ui.jsx';
+import { LoopIcon, SearchIcon, StackIcon, VerdictGlyph } from './Icons.jsx';
+import { agoWords, pct, periodButton, periodWords, plural, share } from './copy.js';
 
 const FILTERS = [
   { id: 'all', label: 'All' },
-  { id: 'fail', label: VERDICT_META.fail.label },
-  { id: 'uncertain', label: VERDICT_META.uncertain.label },
-  { id: 'pass', label: VERDICT_META.pass.label },
-  { id: 'flagged', label: 'Forensic flags' },
+  { id: 'fail', label: 'Still broken', glyph: 'fail' },
+  { id: 'uncertain', label: 'Needs review', glyph: 'uncertain' },
+  { id: 'pass', label: 'Verified', glyph: 'pass' },
+  { id: 'flagged', label: 'Photo check problems' },
   { id: 'reused', label: 'Reused photo' },
   { id: 'recurring', label: 'Came back' },
-  { id: 'skipped', label: VERDICT_META.skipped.label },
+  { id: 'skipped', label: 'Not checked', glyph: 'skipped' },
 ];
 
 const PAGE = 25;
+/** Runs whose wall has already been redlined in this session: the draw-in plays once per finished audit. */
+const drawnRuns = new Set();
 
 export function AuditTab({ projectKey, projectName, toast, onOpenReview }) {
   const [report, setReport] = useState(null); // { run, items, summary }
@@ -46,10 +49,12 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview }) {
   const [query, setQuery] = useState('');
   const [assignee, setAssignee] = useState(null);
   const [openKey, setOpenKey] = useState(null);
+  const [openWhere, setOpenWhere] = useState('list'); // 'wall' | 'list'
   const [scrollToOpen, setScrollToOpen] = useState(false);
   const [page, setPage] = useState(1);
   const pollRef = useRef(null);
   const reqRef = useRef(0);
+  const listRef = useRef(null);
   const now = useNow();
 
   const load = useCallback(
@@ -111,8 +116,8 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview }) {
   useEffect(() => {
     const prev = prevState.current;
     prevState.current = run?.state;
-    if ((prev === 'running' || prev === 'queued') && run?.state === 'done') toast?.('success', `Audit of ${projectKey} finished.`);
-    if ((prev === 'running' || prev === 'queued') && run?.state === 'error') toast?.('error', `Audit of ${projectKey} stopped with an error.`);
+    if ((prev === 'running' || prev === 'queued') && run?.state === 'done') toast?.('success', `Audit finished. ${projectKey} is checked.`);
+    if ((prev === 'running' || prev === 'queued') && run?.state === 'error') toast?.('error', `The audit of ${projectKey} stopped early. Run it again to finish.`);
   }, [run?.state, projectKey, toast]);
 
   useEffect(() => {
@@ -126,7 +131,7 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview }) {
       const newRun = res?.run || res;
       setReport({ run: newRun, items: [], summary: {} });
       setError(null);
-      toast?.('info', `Auditing ${projectKey}: last ${days} days of Done work items.`);
+      toast?.('info', `Running audit of ${projectKey} for ${periodWords(days)}.`);
     } catch (e) {
       toast?.('error', e.message);
     } finally {
@@ -146,6 +151,14 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview }) {
     for (const f of FILTERS) c[f.id] = filterItems(items, { verdict: f.id, query, assignee }).length;
     return c;
   }, [items, query, assignee]);
+  const findings = useMemo(() => items.filter((it) => it.verdict === 'fail'), [items]);
+
+  // The wall redlines itself once, on the first render of a finished audit.
+  const drawRef = useRef({ id: null, draw: false });
+  if (run?.id && run.id !== drawRef.current.id && run.state === 'done') {
+    drawRef.current = { id: run.id, draw: !drawnRuns.has(run.id) };
+    drawnRuns.add(run.id);
+  }
 
   const pendingPage = useRef(null);
   useEffect(() => {
@@ -156,9 +169,15 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview }) {
   const closeDetail = useCallback(() => setOpenKey(null), []);
   const toggleRow = (key) => {
     setScrollToOpen(false);
-    setOpenKey((cur) => (cur === key ? null : key));
+    setOpenWhere('list');
+    setOpenKey((cur) => (cur === key && openWhere === 'list' ? null : key));
   };
-  // From the chains / clusters cards: clear filters, page to the row, expand it and scroll to it.
+  const openFromWall = (it) => {
+    setScrollToOpen(true);
+    setOpenWhere('wall');
+    setOpenKey((cur) => (cur === it.issueKey && openWhere === 'wall' ? null : it.issueKey));
+  };
+  // From the chains / clusters: clear filters, page to the row, expand it and scroll to it.
   const revealItem = (it) => {
     setFilter('all');
     setQuery('');
@@ -168,13 +187,24 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview }) {
     pendingPage.current = target;
     setPage(target);
     setScrollToOpen(true);
+    setOpenWhere('list');
     setOpenKey(it.issueKey);
+  };
+  const pickAssignee = (name) => {
+    setAssignee(name);
+    if (name && listRef.current?.scrollIntoView) {
+      try {
+        listRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      } catch {
+        /* older engines */
+      }
+    }
   };
 
   if (!projectKey) {
     return (
       <EmptyState title="Pick a project to audit">
-        <p>Choose a Jira project above. Ghostline will look back over its closed work items that have before and after photos.</p>
+        <p>Choose a Jira project above. Ghostline checks its work items closed as Done that have a before and an after photo.</p>
       </EmptyState>
     );
   }
@@ -182,24 +212,26 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview }) {
   const controls = (
     <div className="runbar">
       <div className="runbar__field">
-        <span className="runbar__label">Look back</span>
-        <div className="seg" role="radiogroup" aria-label="Audit window">
+        <span className="runbar__label" id="period-label">
+          Period
+        </span>
+        <div className="segmented" role="radiogroup" aria-labelledby="period-label">
           {WINDOWS.map((d) => (
-            <button key={d} type="button" role="radio" aria-checked={days === d} className={`seg__btn ${days === d ? 'is-on' : ''}`} onClick={() => setDays(d)} disabled={active}>
-              {d === 365 ? '1 year' : `${d} days`}
+            <button key={d} type="button" role="radio" aria-checked={days === d} className="segmented__btn" onClick={() => setDays(d)} disabled={active}>
+              {periodButton(d)}
             </button>
           ))}
         </div>
       </div>
       <button type="button" className="btn btn--primary" onClick={startRun} disabled={starting || active}>
-        {active ? 'Audit running…' : starting ? 'Starting…' : run ? 'Run new audit' : 'Run audit'}
+        {active ? 'Running audit' : starting ? 'Starting audit' : 'Run audit'}
       </button>
+      {run && !active && <PublishReportButton projectKey={projectKey} toast={toast} />}
       {run && !active && (
-        <span className="muted small">
-          Last run {relativeTime(run.finishedAt || run.startedAt, now)} · {run.days} days · {run.total ?? 0} closed work items found
+        <span className="runbar__meta">
+          Last run {agoWords(run.finishedAt || run.startedAt, now)}, covering {periodWords(run.days)}.
         </span>
       )}
-      {run && !active && <PublishReportButton projectKey={projectKey} toast={toast} />}
     </div>
   );
 
@@ -207,7 +239,7 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview }) {
     return (
       <>
         {controls}
-        <LoadingBlock label={`Loading the latest audit for ${projectKey}…`} />
+        <LoadingBlock label={`Loading the latest audit for ${projectKey}`} />
       </>
     );
   }
@@ -225,27 +257,40 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview }) {
     return (
       <>
         {controls}
-        <EmptyState title={`No audit yet for ${projectName || projectKey}`}>
-          <p>
-            “Done” usually means somebody <em>said</em> it’s fixed. A Ghostline audit replays proof-of-fix over your closed work items: for every
-            ticket with a before and an after photo it checks
+        <section className="intro">
+          <h2 className="display">No audit for {projectName ? `${projectName}` : projectKey} yet.</h2>
+          <p className="lede">
+            An audit checks every work item closed as Done in the period that has a before and an after photo. Work items that still show the problem
+            appear here as a wall of photos. Nothing in Jira changes.
           </p>
-          <ol className="explain-steps">
-            <li>
-              <strong>Forensics</strong>: reused or duplicate photos, capture times before the ticket existed, GPS drift.
-            </li>
-            <li>
-              <strong>Same place?</strong> Does the after photo show the same asset as the before photo?
-            </li>
-            <li>
-              <strong>Really fixed?</strong> Claude finds the defect, crops both photos to it and compares them up close.
-            </li>
-            <li>
-              <strong>Came back?</strong> New tickets whose before photo matches an older “fixed” photo.
-            </li>
-          </ol>
-          <p>You get one number: the share of Done tickets that still show the problem. Pick a window and run it; nothing in Jira is changed.</p>
-        </EmptyState>
+          <GhostWall count={8} />
+          <dl className="punch punch--intro">
+            <div className="punch__row">
+              <dt>
+                <VerdictGlyph verdict="pending" /> Photo checks
+              </dt>
+              <dd>Is the after photo reused from another work item, taken before the report, or taken somewhere else?</dd>
+            </div>
+            <div className="punch__row">
+              <dt>
+                <VerdictGlyph verdict="pending" /> Same place?
+              </dt>
+              <dd>Does the after photo show the same spot as the before photo?</dd>
+            </div>
+            <div className="punch__row">
+              <dt>
+                <VerdictGlyph verdict="pending" /> Fixed?
+              </dt>
+              <dd>Ghostline finds the reported problem in both photos and compares close-ups of that area.</dd>
+            </div>
+            <div className="punch__row">
+              <dt>
+                <VerdictGlyph verdict="pending" /> Came back?
+              </dt>
+              <dd>Does a newer before photo match an older after photo that was called fixed?</dd>
+            </div>
+          </dl>
+        </section>
       </>
     );
   }
@@ -253,244 +298,261 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview }) {
   const progress = runProgress(run);
   const counts = headline.counts;
   const visibleRows = filtered.slice(0, page * PAGE);
+  const audited = headline.audited;
+  const denom = Number(run.eligible) || Number(run.total) || 0;
+  const wallDetail = openKey && openWhere === 'wall' ? itemsByKey.get(openKey) : null;
+
+  let sentence;
+  if (audited > 0 && active) sentence = `So far, ${counts.fail} of ${audited} checked work items still show the problem.`;
+  else if (audited > 0 && counts.fail > 0) sentence = `${counts.fail} of ${audited} work items closed as Done still show the problem.`;
+  else if (audited > 0 && counts.uncertain === 0) sentence = `All ${audited} checked work items show the fix.`;
+  else if (audited > 0) sentence = `No checked work item still shows the problem.`;
+  else if (active) sentence = `Checking work items closed as Done in ${periodWords(run.days)}.`;
+  else sentence = `None of the ${plural(run.total || 0, 'work item')} closed as Done in ${periodWords(run.days)} have both photos.`;
 
   return (
     <>
       {controls}
       <ErrorBanner error={error} onRetry={() => load()} />
 
-      {active && (
-        <section className="card run-status" aria-live="polite">
-          <div className="run-status__top">
-            <strong>{run.state === 'queued' ? 'Queued: finding closed work items…' : `Auditing ${projectKey}…`}</strong>
-            <span className="muted small">
-              {run.processed ?? 0} of {run.eligible || run.total || '?'} checked
-              {run.total ? ` · ${run.total} closed in the last ${run.days} days` : ''}
-            </span>
-          </div>
-          <ProgressBar value={progress} indeterminate={run.state === 'queued' || !(run.eligible || run.total)} label="Audit progress" />
-          <p className="muted small">Results below fill in as batches finish. You can leave this page; the audit keeps running.</p>
-        </section>
-      )}
-
       {run.state === 'error' && (
         <div className="banner banner--error" role="alert">
-          <strong>The last audit stopped early.</strong> {run.error || 'Partial results are shown below.'} Run it again to finish.
+          <VerdictGlyph verdict="fail" />
+          <span className="banner__text">
+            The last audit stopped early. {run.error || 'Partial results are shown below.'} Run the audit again to finish.
+          </span>
         </div>
       )}
 
-      <section className="hero card">
-        <div className="hero__main">
-          <span className="eyebrow">
-            {projectKey} · last {run.days} days {active ? '· live' : ''}
-          </span>
-          {headline.audited > 0 ? (
-            <>
-              <div className="hero__number" data-ghost={formatPct(headline.stillBroken)}>
-                {formatPct(headline.stillBroken)}
-              </div>
-              <p className="hero__line">
-                of audited <strong>Done</strong> tickets still show the problem
-              </p>
-              {headline.upTo > headline.stillBroken && (
-                <p className="hero__sub">
-                  up to <strong>{formatPct(headline.upTo)}</strong> including the {counts.uncertain} the model wasn’t sure about
-                  {counts.uncertain > 0 && (
-                    <>
-                      {' '}
-                      ·{' '}
-                      <button type="button" className="btn btn--link" onClick={onOpenReview}>
-                        review them
-                      </button>
-                    </>
-                  )}
-                </p>
-              )}
-            </>
-          ) : (
-            <>
-              <div className="hero__number hero__number--pending">{active ? '…' : '0'}</div>
-              <p className="hero__line">{active ? 'Waiting for the first verdicts' : 'No closed work item in this window had a usable before + after photo pair.'}</p>
-            </>
-          )}
-        </div>
-        <div className="hero__bar" aria-hidden={headline.audited === 0}>
-          <VerdictSplit counts={counts} />
-        </div>
-      </section>
-
-      <section className="stats">
-        <Stat label="Audited" value={headline.audited} hint={`${counts.skipped || 0} skipped (no photo pair)`} />
-        <Stat label="Verified fixed" value={counts.pass} tone="success" onClick={() => setFilter('pass')} />
-        <Stat label="Still broken" value={counts.fail} tone="danger" onClick={() => setFilter('fail')} />
-        <Stat label="Needs review" value={counts.uncertain} tone="warning" onClick={() => setFilter('uncertain')} />
-        <Stat label="Reused photos" value={headline.reusedPhotos} tone="discovery" hint="recycled as proof of fix" onClick={() => setFilter('reused')} />
-        <Stat label="Came back" value={headline.recurrences} tone="discovery" hint="recurrences" onClick={() => setFilter('recurring')} />
-      </section>
-
-      <div className="split">
-        <section className="card">
-          <header className="card__head">
-            <h2>Real fix rate by assignee</h2>
-            <span className="muted small">verified fixed ÷ audited, worst first{assignee ? ' · click again to clear' : ' · click to filter'}</span>
-          </header>
-          <AssigneeChart rows={assignees} selected={assignee} onSelect={setAssignee} />
-        </section>
-        <div className="stack">
-          <section className="card">
-            <header className="card__head">
-              <h2>Came back</h2>
-              <span className="muted small">recurrence chains, oldest → newest</span>
-            </header>
-            <RecurrenceChains chains={chains} itemsByKey={itemsByKey} onOpen={revealItem} />
-          </section>
-          <section className="card">
-            <header className="card__head">
-              <h2>Reused photos</h2>
-              <span className="muted small">one image used as proof on several tickets</span>
-            </header>
-            <ReusedClusters clusters={clusters} itemsByKey={itemsByKey} onOpen={revealItem} />
-          </section>
-        </div>
-      </div>
-
-      <section className="card">
-        <header className="card__head card__head--wrap">
-          <h2>Audited work items</h2>
-          <div className="table-tools">
-            <div className="chips" role="tablist" aria-label="Filter by verdict">
-              {FILTERS.filter((f) => f.id === 'all' || filterCounts[f.id] > 0 || filter === f.id).map((f) => (
-                <button key={f.id} type="button" role="tab" aria-selected={filter === f.id} className={`chip ${filter === f.id ? 'is-on' : ''}`} onClick={() => setFilter(f.id)}>
-                  {f.label} <span className="chip__n">{filterCounts[f.id]}</span>
-                </button>
-              ))}
-            </div>
-            <input className="search" type="search" placeholder="Search key, summary, assignee" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search audited items" />
-          </div>
-          {assignee && (
-            <div className="active-filter">
-              Assignee: <strong>{assignee}</strong>
-              <button type="button" className="btn btn--link" onClick={() => setAssignee(null)}>
-                clear
-              </button>
-            </div>
-          )}
-        </header>
-        {filtered.length === 0 ? (
-          <p className="muted pad">{items.length ? 'No items match these filters.' : active ? 'Verdicts will appear here as the audit runs.' : 'No items in this audit.'}</p>
-        ) : (
-          <div className="table-wrap">
-            <table className="table">
-              <thead>
-                <tr>
-                  <th>Key</th>
-                  <th>Summary</th>
-                  <th>Assignee</th>
-                  <th>Verdict</th>
-                  <th>Confidence</th>
-                  <th>Top reason</th>
-                  <th>Flags</th>
-                </tr>
-              </thead>
-              <tbody>
-                {visibleRows.map((it) => (
-                  <React.Fragment key={it.issueKey}>
-                  <tr
-                    className={`row row--${it.verdict} ${openKey === it.issueKey ? 'is-open' : ''}`}
-                    onClick={() => toggleRow(it.issueKey)}
-                    onKeyDown={(e) => {
-                      if (e.target !== e.currentTarget) return; // let the key link handle its own Enter
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        toggleRow(it.issueKey);
-                      }
-                    }}
-                    tabIndex={0}
-                    aria-expanded={openKey === it.issueKey}
-                    aria-label={`${it.issueKey}: ${VERDICT_META[it.verdict].label}. Show evidence`}
-                  >
-                    <td className="nowrap">
-                      <IssueKey issueKey={it.issueKey} />
-                    </td>
-                    <td className="cell-summary">{it.summary}</td>
-                    <td className="nowrap">{it.assignee}</td>
-                    <td>
-                      <VerdictPill verdict={it.verdict} override={it.override} size="sm" />
-                    </td>
-                    <td>
-                      <ConfidenceMeter value={it.confidence} />
-                    </td>
-                    <td className="cell-reason" title={it.topReason}>
-                      {it.topReason ? <div className="clamp-2">{it.topReason}</div> : <span className="muted">–</span>}
-                    </td>
-                    <td>
-                      <div className="flags">
-                        {it.recurrenceOf.length > 0 && <span className="flag flag--recur">Came back</span>}
-                        {it.flags.map((f, i) => (
-                          <FlagChip key={`${f.code}-${i}`} flag={f} />
-                        ))}
-                      </div>
-                    </td>
-                  </tr>
-                  {openKey === it.issueKey && (
-                    <tr className="row-detail">
-                      <td colSpan={7}>
-                        <ItemDetail item={it} onClose={closeDetail} scrollOnOpen={scrollToOpen} />
-                      </td>
-                    </tr>
-                  )}
-                  </React.Fragment>
-                ))}
-              </tbody>
-            </table>
-            {filtered.length > visibleRows.length && (
-              <div className="table-more">
-                <button type="button" className="btn btn--subtle" onClick={() => setPage((p) => p + 1)}>
-                  Show more ({filtered.length - visibleRows.length} remaining)
-                </button>
-              </div>
-            )}
+      <section className="headline" aria-labelledby="audit-headline">
+        {active && (
+          <div className="headline__progress" aria-live="polite">
+            <p className="headline__progress-text">
+              <VerdictGlyph verdict="pending" />
+              {run.state === 'queued' || !denom ? 'Finding work items closed as Done' : `Checked ${run.processed ?? 0} of ${denom} work items`}
+            </p>
+            <ProgressBar value={progress} indeterminate={run.state === 'queued' || !denom} label="Audit progress" />
           </div>
         )}
+        <h2 className="display" id="audit-headline">
+          {sentence}
+        </h2>
+        {audited > 0 ? (
+          <div className="headline__grid">
+            <p className="lede">
+              Jira counts {audited === 1 ? 'it' : `all ${audited}`} as resolved. Photos confirm {counts.pass}
+              {audited >= 20 ? ` (${pct(counts.pass, audited)})` : ''}.
+              {counts.uncertain > 0 && (
+                <>
+                  {' '}
+                  {counts.uncertain === 1 ? '1 more needs a reviewer.' : `${counts.uncertain} more need a reviewer.`}{' '}
+                  <button type="button" className="link-btn" onClick={onOpenReview}>
+                    Open the review queue
+                  </button>
+                </>
+              )}
+              {counts.skipped > 0 && ` ${counts.skipped} had only one photo and were not checked.`}
+            </p>
+            <ReportedVsVerified counts={counts} audited={audited} />
+          </div>
+        ) : (
+          !active && <p className="lede">Ghostline can only check work items with a before and an after photo. Attach both and run the audit again.</p>
+        )}
       </section>
+
+      {(findings.length > 0 || active) && (
+        <section className="wall-section" aria-label="Still broken">
+          {findings.length > 0 && (
+            <FindingWall items={findings} openKey={openWhere === 'wall' ? openKey : null} onOpen={openFromWall} draw={drawRef.current.draw && !active} />
+          )}
+          {active && findings.length === 0 && <GhostWall count={8} />}
+          {active && <p className="caption">Work items that still show the problem appear here as they are checked.</p>}
+          {wallDetail && <ItemDetail key={wallDetail.issueKey} item={wallDetail} onClose={closeDetail} scrollOnOpen={scrollToOpen} />}
+        </section>
+      )}
+
+      {audited > 0 && (
+        <div className="insights">
+          <section className="block">
+            <header className="block__head">
+              <h2>Where the gap is</h2>
+              <p className="block__sub">Share of each person's Done work items that the photos verify. Select a row to list their work items.</p>
+            </header>
+            <AssigneeChart rows={assignees} selected={assignee} onSelect={pickAssignee} />
+          </section>
+          <div className="insights__side">
+            <section className="block">
+              <header className="block__head">
+                <h2>
+                  <LoopIcon /> Came back
+                </h2>
+              </header>
+              <RecurrenceChains chains={chains} itemsByKey={itemsByKey} onOpen={revealItem} />
+            </section>
+            <section className="block">
+              <header className="block__head">
+                <h2>
+                  <StackIcon /> Reused photos
+                </h2>
+              </header>
+              <ReusedClusters clusters={clusters} itemsByKey={itemsByKey} onOpen={revealItem} />
+            </section>
+          </div>
+        </div>
+      )}
+
+      {items.length > 0 && (
+        <section className="block list-block" ref={listRef} aria-labelledby="list-title">
+          <header className="block__head block__head--tools">
+            <h2 id="list-title">Every checked work item</h2>
+            <label className="search">
+              <SearchIcon />
+              <span className="gl-visually-hidden">Search work items</span>
+              <input type="search" placeholder="Search key, summary or person" value={query} onChange={(e) => setQuery(e.target.value)} />
+            </label>
+          </header>
+          <div className="filters" role="group" aria-label="Show work items">
+            {FILTERS.filter((f) => f.id === 'all' || filterCounts[f.id] > 0 || filter === f.id).map((f) => (
+              <button key={f.id} type="button" aria-pressed={filter === f.id} className="filter" onClick={() => setFilter(f.id)}>
+                {f.glyph && <VerdictGlyph verdict={f.glyph} size={14} />}
+                {f.label}
+                <span className="filter__n" data-gl-numeric>
+                  {filterCounts[f.id]}
+                </span>
+              </button>
+            ))}
+            {assignee && (
+              <button type="button" className="filter filter--person" aria-pressed="true" onClick={() => setAssignee(null)} aria-label={`Closed by ${assignee}. Show everyone`}>
+                Closed by {assignee}
+                <span aria-hidden="true" className="filter__x">
+                  Show everyone
+                </span>
+              </button>
+            )}
+          </div>
+
+          {filtered.length === 0 ? (
+            <p className="muted pad">No work items match. Clear the search or pick another filter.</p>
+          ) : (
+            <div className="table-wrap">
+              <table className="worklist">
+                <thead>
+                  <tr>
+                    <th className="col-photo">
+                      <span className="gl-visually-hidden">After photo</span>
+                    </th>
+                    <th>Work item</th>
+                    <th className="col-who">Closed by</th>
+                    <th className="col-verdict">Verdict</th>
+                    <th className="col-cert">Certainty</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {visibleRows.map((it) => {
+                    const isOpen = openKey === it.issueKey && openWhere === 'list';
+                    return (
+                      <React.Fragment key={it.issueKey}>
+                        <tr
+                          className={`worklist__row worklist__row--${it.verdict} ${isOpen ? 'is-open' : ''}`}
+                          onClick={() => toggleRow(it.issueKey)}
+                          onKeyDown={(e) => {
+                            if (e.target !== e.currentTarget) return;
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              toggleRow(it.issueKey);
+                            }
+                          }}
+                          tabIndex={0}
+                          aria-expanded={isOpen}
+                          aria-label={`${it.issueKey}, ${it.summary}. ${VERDICT_A11Y[it.verdict]}. ${isOpen ? 'Hide' : 'Show'} evidence`}
+                        >
+                          <td className="col-photo">
+                            {it.afterId ? <Thumb attachmentId={it.afterId} alt="" className={`thumb--${it.verdict}`} /> : <span className="thumb thumb--empty" />}
+                          </td>
+                          <td className="col-item">
+                            <span className="worklist__key">{it.issueKey}</span>
+                            <span className="worklist__summary">{it.summary}</span>
+                            {it.topReason && <span className="worklist__reason">{it.topReason}</span>}
+                          </td>
+                          <td className="col-who">{it.assignee}</td>
+                          <td className="col-verdict">
+                            <VerdictPill verdict={it.verdict} override={it.override} size="sm" />
+                            {(it.flags.length > 0 || it.recurrenceOf.length > 0) && (
+                              <span className="worklist__tags">
+                                {it.recurrenceOf.length > 0 && (
+                                  <span className="check-tag check-tag--came-back">
+                                    <LoopIcon size={14} />
+                                    Came back
+                                  </span>
+                                )}
+                                {it.flags.map((f, i) => (
+                                  <FlagChip key={`${f.code}-${i}`} flag={f} />
+                                ))}
+                              </span>
+                            )}
+                          </td>
+                          <td className="col-cert">{it.verdict === 'skipped' ? <span className="muted">Not rated</span> : <ConfidenceMeter value={it.confidence} />}</td>
+                        </tr>
+                        {isOpen && (
+                          <tr className="worklist__detail">
+                            <td colSpan={5}>
+                              <ItemDetail item={it} onClose={closeDetail} scrollOnOpen={scrollToOpen} />
+                            </td>
+                          </tr>
+                        )}
+                      </React.Fragment>
+                    );
+                  })}
+                </tbody>
+              </table>
+              {filtered.length > visibleRows.length && (
+                <div className="table-more">
+                  <button type="button" className="btn btn--subtle" onClick={() => setPage((p) => p + 1)}>
+                    Show {Math.min(PAGE, filtered.length - visibleRows.length)} more of {filtered.length - visibleRows.length}
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+        </section>
+      )}
     </>
   );
 }
 
-function Stat({ label, value, tone = 'neutral', hint, onClick }) {
-  const Tag = onClick ? 'button' : 'div';
-  return (
-    <Tag type={onClick ? 'button' : undefined} className={`stat stat--${tone} ${onClick ? 'stat--action' : ''}`} onClick={onClick}>
-      <span className="stat__value">{value ?? 0}</span>
-      <span className="stat__label">{label}</span>
-      {hint && <span className="stat__hint">{hint}</span>}
-    </Tag>
-  );
-}
+const VERDICT_A11Y = { pass: 'Verified', fail: 'Still broken', uncertain: 'Needs review', skipped: 'Not checked' };
 
-/** 100% stacked strip of verdict shares under the hero number. */
-function VerdictSplit({ counts }) {
-  const total = counts.pass + counts.fail + counts.uncertain;
-  if (!total) return <div className="vsplit vsplit--empty" />;
-  const parts = [
-    ['fail', counts.fail],
-    ['uncertain', counts.uncertain],
-    ['pass', counts.pass],
-  ];
+/**
+ * Reported vs verified, as paired bars on a ruler. Reported is solid graphite: every checked work item was closed
+ * as Done. Verified is solid viridian, and the gap to reported is drawn in the redline hatch (still broken) and
+ * ochre stipple (needs review), so the gap itself is visible.
+ */
+function ReportedVsVerified({ counts, audited }) {
+  const gapPoints = Math.round(((counts.fail + counts.uncertain) / audited) * 100);
+  const w = (n) => `${(n / audited) * 100}%`;
   return (
-    <div>
-      <div className="vsplit">
-        {parts.map(([k, n]) =>
-          n > 0 ? <span key={k} className={`vsplit__part vsplit__part--${VERDICT_META[k].tone}`} style={{ flexGrow: n }} title={`${VERDICT_META[k].label}: ${n}`} /> : null,
-        )}
+    <figure className="pair-bars" aria-label={`Reported fixed ${share(audited, audited)}. Verified fixed ${share(counts.pass, audited)}. ${gapPoints} percentage points not verified.`}>
+      <div className="pair-bars__row">
+        <span className="pair-bars__label">Reported fixed</span>
+        <span className="pair-bars__track">
+          <span className="pair-bars__seg pair-bars__seg--reported" style={{ width: '100%' }} />
+        </span>
+        <span className="pair-bars__value" data-gl-numeric>
+          {audited >= 20 ? '100%' : `${audited} of ${audited}`}
+        </span>
       </div>
-      <div className="vsplit__legend">
-        {parts.map(([k, n]) => (
-          <span key={k}>
-            <i className={`sw sw--${VERDICT_META[k].tone}`} /> {VERDICT_META[k].label} <strong>{n}</strong> <span className="muted">({formatPct((n / total) * 100)})</span>
-          </span>
-        ))}
+      <div className="pair-bars__row">
+        <span className="pair-bars__label">Verified fixed</span>
+        <span className="pair-bars__track">
+          {counts.pass > 0 && <span className="pair-bars__seg pair-bars__seg--verified" style={{ width: w(counts.pass) }} />}
+          {counts.uncertain > 0 && <span className="pair-bars__seg pair-bars__seg--review" style={{ width: w(counts.uncertain) }} />}
+          {counts.fail > 0 && <span className="pair-bars__seg pair-bars__seg--broken" style={{ width: w(counts.fail) }} />}
+        </span>
+        <span className="pair-bars__value" data-gl-numeric>
+          {share(counts.pass, audited)}
+        </span>
       </div>
-    </div>
+      <Ruler className="pair-bars__ruler" />
+    </figure>
   );
 }

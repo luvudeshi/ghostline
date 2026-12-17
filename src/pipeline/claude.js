@@ -11,11 +11,15 @@ import { fetch } from '@forge/api';
 import { MODELS } from '../contracts.js';
 import { incrementUsage } from '../settings.js';
 
-/** Admin usage counters (tokens/cost per model). Fire-and-forget: never delays or fails a call. */
-function recordUsage(parsed) {
+/**
+ * Admin usage counters (tokens/cost per model). Awaited so the count is not lost when the Forge
+ * invocation returns; inside a job's withUsageScope this is an in-memory fold (no I/O), outside it
+ * one small KVS write. incrementUsage never throws, so this never fails a call.
+ */
+async function recordUsage(parsed) {
   try {
     const meta = parsed?._meta;
-    if (meta) incrementUsage({ model: meta.model, calls: 1, usage: meta.usage }).catch(() => {});
+    if (meta) await incrementUsage({ model: meta.model, calls: 1, usage: meta.usage });
   } catch {
     /* ignore */
   }

@@ -1,8 +1,8 @@
 import { useRef, useState } from 'react';
 import { imageToCanvas, loadImageElement, readFileMeta, scoreSource } from '../../lib/capture.js';
-import { GhostStage } from './GhostStage.jsx';
-import { Banner } from '../ui.jsx';
-import { CameraIcon, SpinnerIcon } from '../Icons.jsx';
+import { AlignmentMeter, GhostStage } from './GhostStage.jsx';
+import { Banner, Button } from '../ui.jsx';
+import { SpinnerIcon, UploadIcon } from '../Icons.jsx';
 
 const MAX_FILE_BYTES = 40 * 1024 * 1024;
 
@@ -47,60 +47,77 @@ export function FilePicker({ ghost, mode, opacity, defectBox, defectSpace, reaso
     }
   };
 
+  const dropProps = {
+    onDragOver: (e) => {
+      e.preventDefault();
+      setDragging(true);
+    },
+    onDragLeave: () => setDragging(false),
+    onDrop: (e) => {
+      e.preventDefault();
+      setDragging(false);
+      handleFile(e.dataTransfer.files?.[0]);
+    },
+  };
+
   return (
-    <div className="gl-stack">
+    <div className="gl-stack gl-capture-body">
       {reason ? (
         <Banner
           tone="warning"
-          title="Live camera unavailable"
+          title="Ghostline can’t use the camera"
           action={
             onRetryCamera ? (
-              <button type="button" className="gl-link" onClick={onRetryCamera}>
-                Try camera again
-              </button>
+              <Button appearance="link" onClick={onRetryCamera}>
+                Try the camera again
+              </Button>
             ) : null
           }
         >
-          {reason}
+          {reason} Allow camera access for this site, or upload a photo instead.
         </Banner>
       ) : null}
-      <GhostStage
-        aspect={ghost.aspect}
-        ghost={ghost}
-        mode={mode}
-        opacity={opacity}
-        defectBox={defectBox}
-        defectSpace={defectSpace}
-      >
-        <label
-          className={`gl-dropzone${dragging ? ' is-drag' : ''}`}
-          onDragOver={(e) => {
-            e.preventDefault();
-            setDragging(true);
-          }}
-          onDragLeave={() => setDragging(false)}
-          onDrop={(e) => {
-            e.preventDefault();
-            setDragging(false);
-            handleFile(e.dataTransfer.files?.[0]);
-          }}
+      <div className={`gl-drop${dragging ? ' is-drag' : ''}`} {...dropProps}>
+        <GhostStage
+          aspect={ghost.aspect}
+          ghost={ghost}
+          mode={mode}
+          opacity={opacity}
+          defectBox={defectBox}
+          defectSpace={defectSpace}
+          rail={controls}
+          showTarget={false}
+          overlay={
+            <div className="gl-drop-hint" aria-hidden="true">
+              {busy ? <SpinnerIcon size={16} /> : <UploadIcon />}
+              <span>{busy ? 'Reading the photo' : dragging ? 'Drop the after photo' : 'Drop the after photo here'}</span>
+            </div>
+          }
         >
+          <div className="gl-stage-base gl-stage-empty" />
+        </GhostStage>
+      </div>
+      <AlignmentMeter score={null} hint="Ghostline measures alignment once you choose a photo. Match the ghost: same spot, same angle." live={false} />
+      <div className="gl-actions gl-actions-capture">
+        <label className={`gl-btn gl-btn-primary gl-btn-touch gl-file-btn${busy ? ' is-busy' : ''}`}>
           <input
             ref={inputRef}
             type="file"
             accept="image/*"
             capture="environment"
+            className="gl-visually-hidden"
             onChange={(e) => handleFile(e.target.files?.[0])}
             disabled={busy}
           />
-          <span className="gl-dropzone-inner">
-            {busy ? <SpinnerIcon size={22} /> : <CameraIcon width={24} height={24} />}
-            <strong>{busy ? 'Reading photo…' : 'Take or choose the after photo'}</strong>
-            <span>Match the ghost: same spot, same angle.</span>
-          </span>
+          {busy ? <SpinnerIcon size={16} /> : <UploadIcon />}
+          <span>{busy ? 'Uploading photo' : 'Upload a photo'}</span>
         </label>
-      </GhostStage>
-      {controls}
+        {onRetryCamera && !reason ? (
+          <Button appearance="link" className="gl-btn-touch" onClick={onRetryCamera}>
+            Use the camera
+          </Button>
+        ) : null}
+      </div>
       {error ? <Banner tone="danger">{error}</Banner> : null}
     </div>
   );

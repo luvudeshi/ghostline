@@ -23,6 +23,13 @@ export const ANTHROPIC_MODELS_URL = 'https://api.anthropic.com/v1/models';
 const ANTHROPIC_VERSION = '2023-06-01';
 const CONNECTION_TIMEOUT_MS = 8000;
 const MAX_CALIBRATION_PROJECTS = 30;
+/**
+ * Labels that mark sample work items: the in-app installer (src/resolvers/sampleData.js SAMPLE_LABEL)
+ * and the CLI seeder (scripts/seed-demo.mjs). Kept as literals so this resolver does not pull the
+ * installer's dependencies into the admin bundle; test/admin.test.js guards against drift.
+ */
+export const SAMPLE_DATA_LABELS = ['ghostline-sample', 'ghostline-seed'];
+export const SAMPLE_DATA_JQL = `labels in (${SAMPLE_DATA_LABELS.map((l) => `"${l}"`).join(', ')})`;
 const PROJECT_KEY_RE = /^[A-Z][A-Z0-9_]{0,31}$/;
 
 export class AdminError extends Error {
@@ -90,12 +97,16 @@ export function apiKeyConfigured(env = process.env) {
   return typeof env.ANTHROPIC_API_KEY === 'string' && env.ANTHROPIC_API_KEY.trim().length > 0;
 }
 
-/** Models the pipeline will actually use given the stored settings. */
+/**
+ * Models the pipeline will actually use given the stored settings. Mirrors settings.js modelForMode:
+ * only a model explicitly chosen on the admin page (non-null) overrides the Forge variable.
+ */
 export function effectiveModels(settings, env = process.env) {
   const ev = envModels(env);
-  const saved = Boolean(settings?.updatedAt);
+  const known = new Set(MODEL_OPTIONS.map((o) => o.id));
   const pick = (mode, def) => {
-    if (saved && settings?.models?.[mode]) return { model: settings.models[mode], source: 'settings' };
+    const chosen = settings?.models?.[mode];
+    if (chosen != null && known.has(chosen)) return { model: chosen, source: 'settings' };
     if (ev[mode]) return { model: ev[mode], source: 'forge-variable' };
     return { model: def, source: 'default' };
   };
@@ -141,6 +152,7 @@ export async function handleGetSettings() {
     defaults: DEFAULT_SETTINGS,
     limits: LIMITS,
     modelOptions: MODEL_OPTIONS,
+    contractModels: { live: MODELS.LIVE, audit: MODELS.AUDIT, fallback: MODELS.FALLBACK },
     envModels: envModels(),
     effectiveModels: effectiveModels(settings),
     apiKeyConfigured: apiKeyConfigured(),
@@ -149,7 +161,9 @@ export async function handleGetSettings() {
 
 export async function handleSaveSettings(req) {
   const patch = req?.payload?.settings ?? req?.payload ?? {};
-  const settings = await saveSettings(patch, { accountId: req?.context?.accountId ?? null });
+  // The page sends the updatedAt it loaded; a different stored value means another admin saved since.
+  const expected = req?.payload && Object.prototype.hasOwnProperty.call(req.payload, 'expectedUpdatedAt') ? req.payload.expectedUpdatedAt ?? null : undefined;
+  const settings = await saveSettings(patch, { accountId: req?.context?.accountId ?? null, expectedUpdatedAt: expected });
   return { ok: true, settings, effectiveModels: effectiveModels(settings) };
 }
 
@@ -304,11 +318,19 @@ export async function handleGetSetupStatus() {
   }
 
   try {
-    const [seeded, verified] = await Promise.all([
-      searchJql('labels = "ghostline-seed"', ['summary'], 1).catch(() => []),
-      searchJql('ghostlineStatus IS NOT EMPTY', ['summary'], 1).catch(() => []),
+    // A JQL/permission failure must read as "could not check" (ok:null), never as a false "to do".
+    // One search finding work items is enough for "done" even when the other one failed.
+    const [seededR, verifiedR] = await Promise.allSettled([
+      searchJql(SAMPLE_DATA_JQL, ['summary'], 1),
+      searchJql('ghostlineStatus IS NOT EMPTY', ['summary'], 1),
     ]);
-    items.sampleData = { ok: seeded.length > 0 || verified.length > 0, seeded: seeded.length > 0, hasVerifications: verified.length > 0 };
+    const found = (r) => r.status === 'fulfilled' && Array.isArray(r.value) && r.value.length > 0;
+    const failed = [seededR, verifiedR].find((r) => r.status === 'rejected');
+    const seeded = found(seededR);
+    const hasVerifications = found(verifiedR);
+    if (seeded || hasVerifications) items.sampleData = { ok: true, seeded, hasVerifications };
+    else if (failed) throw failed.reason;
+    else items.sampleData = { ok: false, seeded: false, hasVerifications: false };
   } catch (e) {
     items.sampleData = { ok: null, error: `Could not search work items (${e?.message || e}).` };
   }

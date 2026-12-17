@@ -9,7 +9,7 @@ import { dhash } from '../pipeline/hash.js';
 import { readExif } from '../pipeline/exif.js';
 import { analyzeBaseline } from '../pipeline/analyze.js';
 import { resolveModel } from '../pipeline/claude.js';
-import { modelForMode } from '../settings.js';
+import { modelForMode, recurrenceMaxDistance, withUsageScope } from '../settings.js';
 import { findRecurrenceCandidates, confirmRecurrences, modelSamePlaceConfirmer } from '../pipeline/recurrence.js';
 import { indexPhoto, setJob, projectOf } from '../store/kvs.js';
 
@@ -87,7 +87,8 @@ function classify(issue, preferredAfterId) {
  */
 export async function detectRecurrences({ issue, issueKey, beforeRef, beforeImage, baseline, mode = 'live' }) {
   const projectKey = issue?.fields?.project?.key || projectOf(issueKey);
-  const candidates = await findRecurrenceCandidates({ projectKey, beforeHash: beforeRef.dhash, excludeIssueKey: issueKey });
+  const maxDistance = await recurrenceMaxDistance(); // admin "Recurrence candidate" setting; never throws
+  const candidates = await findRecurrenceCandidates({ projectKey, beforeHash: beforeRef.dhash, excludeIssueKey: issueKey, maxDistance });
   if (!candidates.length) return [];
   const confirm = modelSamePlaceConfirmer({ issue, baseline, beforeImage, mode });
   const confirmed = await confirmRecurrences(candidates, confirm);
@@ -180,5 +181,5 @@ export async function runBaseline({ issueKey, issue: givenIssue, force = false, 
 /** Queue consumer. Never throws (a retry would repeat paid model calls); failures are in the job record. */
 export const baselineJob = async (event) => {
   const { issueKey, force } = payloadOf(event);
-  return runBaseline({ issueKey, force: Boolean(force) });
+  return withUsageScope(() => runBaseline({ issueKey, force: Boolean(force) })); // usage written once per job
 };

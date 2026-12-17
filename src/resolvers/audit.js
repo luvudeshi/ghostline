@@ -335,6 +335,9 @@ export async function handleGetCalibration(req) {
     threshold: cal?.threshold ?? 70,
     agreementRate: cal?.agreementRate ?? null,
     total: cal?.total ?? 0,
+    decided: cal?.decided ?? 0,
+    uncertainReviewed: cal?.uncertainReviewed ?? 0,
+    uncertainApproved: cal?.uncertainApproved ?? 0,
     recent: recent ?? [],
   };
 }

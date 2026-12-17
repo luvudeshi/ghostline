@@ -536,6 +536,9 @@ describe('audit resolver', () => {
       threshold: 74,
       agreementRate: 0.72,
       total: 9,
+      decided: 0,
+      uncertainReviewed: 0,
+      uncertainApproved: 0,
       recent: [{ issueKey: 'FAC-1', decision: 'approve' }],
     });
     expect(m.sql.recentReviews).toHaveBeenCalledWith('FAC', 6);

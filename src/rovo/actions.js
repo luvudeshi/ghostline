@@ -4,6 +4,7 @@ import { STATUS, GATE_ALLOWED_STATUSES } from '../contracts.js';
 import { getIssue, getIssueAsUser, getState } from '../pipeline/jira.js';
 import { getJob } from '../store/kvs.js';
 import { findRecurrenceCandidates } from '../pipeline/recurrence.js';
+import { recurrenceMaxDistance } from '../settings.js';
 import { startAudit, normalizeDays } from '../jobs/audit.js';
 import { photosForIssue, queueVerify, jobInFlight, reviewerDecided } from '../resolvers/panel.js';
 import { OVERRIDE_STATUSES } from '../jobs/status.js';
@@ -257,7 +258,8 @@ async function findRecurrences(payload) {
       message: 'This work item has no analysed BEFORE photo yet, so photo similarity cannot be checked.',
     };
   }
-  const candidates = (await findRecurrenceCandidates({ projectKey, beforeHash, excludeIssueKey: issueKey })) ?? [];
+  const maxDistance = await recurrenceMaxDistance(); // admin "Recurrence candidate" setting; never throws
+  const candidates = (await findRecurrenceCandidates({ projectKey, beforeHash, excludeIssueKey: issueKey, maxDistance })) ?? [];
   const merged = new Map(known.map((k) => [k.issueKey, k]));
   for (const c of candidates) {
     if (!merged.has(c.issueKey)) merged.set(c.issueKey, { issueKey: c.issueKey, distance: c.distance, confirmed: false });

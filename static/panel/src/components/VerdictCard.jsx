@@ -1,70 +1,59 @@
 import { useState } from 'react';
 import { router } from '@forge/bridge';
-import { AnnotatedImage } from './AnnotatedImage.jsx';
 import { RecurrenceNote } from './RecurrenceNote.jsx';
-import { Banner, Button, Chip, ConfidenceBar } from './ui.jsx';
-import {
-  CameraIcon,
-  CheckIcon,
-  CrossIcon,
-  ImageIcon,
-  QuestionIcon,
-  RefreshIcon,
-  ShieldIcon,
-  WarningIcon,
-} from './Icons.jsx';
-import {
-  QUESTIONS,
-  STATUS,
-  TERMINAL_STATUSES,
-  answerMeta,
-  flagText,
-  formatConfidence,
-  statusMeta,
-  timeAgo,
-} from '../lib/status.js';
+import { CompareStage } from './CompareStage.jsx';
+import { CloseUp, Photo, cropRect, usePhoto } from './Photo.jsx';
+import { Button, PunchList, PunchRow, certaintyWord, toneState } from './ui.jsx';
+import { CameraIcon, LockIcon, OpenIcon, RefreshIcon, UnlockIcon, VerdictGlyph } from './Icons.jsx';
+import { photoCaption, formatWhen } from './format.js';
+import { QUESTIONS, STATUS, TERMINAL_STATUSES, answerMeta, flagText, statusMeta, timeAgo } from '../lib/status.js';
 
-const HERO_ICON = {
-  success: <CheckIcon width={20} height={20} />,
-  danger: <CrossIcon width={20} height={20} />,
-  warning: <QuestionIcon width={20} height={20} />,
-};
-
-const HERO_TEXT = {
-  [STATUS.PASS]: 'The after photo shows the same spot with the defect gone.',
-  [STATUS.FAIL]: 'The evidence does not show this defect fixed.',
-  [STATUS.UNCERTAIN]: 'Ghostline could not decide with enough confidence, so a person will review it.',
+/** Sentence under the verdict word when the check gave no reason of its own. Never celebrates. */
+const VERDICT_TEXT = {
+  [STATUS.PASS]: 'The after photo shows the same spot with the problem gone.',
+  [STATUS.FAIL]: 'The after photo doesn’t show the reported problem fixed.',
+  [STATUS.UNCERTAIN]: 'Ghostline isn’t sure enough to decide, so a reviewer will.',
   [STATUS.OVERRIDDEN_PASS]: 'A reviewer approved this fix.',
   [STATUS.OVERRIDDEN_FAIL]: 'A reviewer rejected this fix.',
 };
 
-function AnswerChip({ label, answer }) {
-  const m = answerMeta(answer);
-  const icon =
-    m.tone === 'success' ? (
-      <CheckIcon width={11} height={11} />
-    ) : m.tone === 'danger' ? (
-      <CrossIcon width={11} height={11} />
-    ) : (
-      <QuestionIcon width={11} height={11} />
-    );
-  return (
-    <div className={`gl-answer gl-tone-${m.tone}`}>
-      <span className="gl-answer-q">{label}</span>
-      <span className="gl-answer-a">
-        {icon} {m.text}
-      </span>
-    </div>
-  );
+/** 1 to 4 words for the callout tag on the hero photo. */
+const TAG_TEXT = { pass: 'Fixed', fail: 'Still visible', uncertain: 'Unsure' };
+
+const ROW_STAGGER = 'var(--gl-dur-state)';
+
+function isFresh(iso) {
+  const t = new Date(iso || 0).getTime();
+  return Number.isFinite(t) && Date.now() - t < 10 * 60 * 1000;
 }
 
-/** Screen 5: the verdict. */
+function scaleBox(box, from, to) {
+  if (!box || !from?.width || !to?.width) return null;
+  const kx = to.width / from.width;
+  const ky = to.height / from.height;
+  return { x1: box.x1 * kx, y1: box.y1 * ky, x2: box.x2 * kx, y2: box.y2 * ky };
+}
+
+function answerSentence(q, answer, verdict) {
+  const m = answerMeta(answer);
+  if (q.key === 'claimSupported' && verdict?.resolutionComment) {
+    return (
+      <>
+        {m.text}. <span className="gl-quote">&ldquo;{verdict.resolutionComment}&rdquo;</span>
+      </>
+    );
+  }
+  return m.text;
+}
+
+/** Screen 5: the verdict. The answers ink in, then the marks are drawn onto the evidence. */
 export function VerdictCard({ state, photos, onCloseVerified, closing, alreadyDone, onRecapture, onRerun, rerunning }) {
   const [showEvidence, setShowEvidence] = useState(false);
   const verdict = state?.verdict || null;
   // If a re-run failed the stored status may still read `verifying`; show the last real verdict instead.
   const status = TERMINAL_STATUSES.includes(state?.status) ? state.status : verdict?.verdict || state?.status;
   const meta = statusMeta(status);
+  const vstate = toneState(meta.tone);
   const baseline = state?.baseline || null;
   const review = state?.review || null;
   const beforeId = baseline?.before?.attachmentId || photos?.before?.id;
@@ -75,179 +64,242 @@ export function VerdictCard({ state, photos, onCloseVerified, closing, alreadyDo
   const isFail = status === STATUS.FAIL || status === STATUS.OVERRIDDEN_FAIL;
   const isUncertain = status === STATUS.UNCERTAIN;
   const confidence = state?.confidence ?? verdict?.confidence;
+  const animate = isFresh(review?.at || verdict?.createdAt);
 
-  const beforeBoxes = baseline?.defectBox
-    ? [{ box: baseline.defectBox, tone: 'warning', label: baseline.defectLabel || 'reported', dashed: true }]
-    : [];
-  const afterBoxes = [];
-  if (verdict?.afterRegionBox) {
-    afterBoxes.push({ box: verdict.afterRegionBox, tone: isPass ? 'success' : 'warning', label: 'matched area', dashed: true, labelBelow: true });
+  const beforePhoto = usePhoto({ attachmentId: beforeId });
+  const afterPhoto = usePhoto({ attachmentId: afterId });
+  const beforeSpace = baseline?.before?.analysedSize || (beforePhoto.image ? { width: beforePhoto.image.width, height: beforePhoto.image.height } : null);
+  const afterSpace = verdict?.after?.analysedSize || (afterPhoto.image ? { width: afterPhoto.image.width, height: afterPhoto.image.height } : null);
+
+  // Marks: the reported problem on the before photo; the verdict region on the after photo.
+  const markKindForAfter = isPass ? 'pass' : isFail ? 'fail' : 'uncertain';
+  const afterBox =
+    (isFail && verdict?.remainingDefectBox) ||
+    verdict?.afterRegionBox ||
+    verdict?.remainingDefectBox ||
+    scaleBox(baseline?.defectBox, beforeSpace, afterSpace);
+  const beforeMarks = baseline?.defectBox ? [{ box: baseline.defectBox, kind: 'reported', label: 'Reported' }] : [];
+  const afterMarks = afterBox ? [{ box: afterBox, kind: markKindForAfter, label: TAG_TEXT[markKindForAfter] }] : [];
+
+  // Close-ups at the same scale: the after crop takes the before crop's shape.
+  const beforeCrop = beforePhoto.image && baseline?.defectBox ? cropRect(baseline.defectBox, beforeSpace, beforePhoto.image) : null;
+  const afterCrop =
+    afterPhoto.image && afterBox && beforeCrop
+      ? cropRect(afterBox, afterSpace, afterPhoto.image, { aspect: beforeCrop.w / beforeCrop.h })
+      : null;
+
+  // Punch list.
+  const hardFlags = flags.filter((f) => f?.hard);
+  const allUnchecked = verdict && QUESTIONS.every((q) => answerMeta(verdict[q.key]).tone === 'neutral');
+  const stoppedEarly = hardFlags.length > 0 && allUnchecked;
+  const photoChecksState = hardFlags.length ? 'fail' : flags.length ? 'uncertain' : 'pass';
+  const rows = [];
+  if (verdict) {
+    rows.push({
+      key: 'forensics',
+      state: photoChecksState,
+      label: 'Photo checks',
+      answer: flags.length ? (
+        <ul className="gl-flaglist">
+          {flags.map((f, i) => {
+            const t = flagText(f);
+            return (
+              <li key={`${t.label}-${i}`}>
+                <strong>{t.label}.</strong> {t.help}
+                {t.detail ? <span className="gl-subtle"> ({t.detail})</span> : null}
+              </li>
+            );
+          })}
+        </ul>
+      ) : (
+        'Passed. Taken after the report, not used on any other work item.'
+      ),
+    });
+    if (!stoppedEarly) {
+      QUESTIONS.forEach((q) => {
+        const m = answerMeta(verdict[q.key]);
+        rows.push({ key: q.key, state: toneState(m.tone), label: q.label, answer: answerSentence(q, verdict[q.key], verdict) });
+      });
+    }
   }
-  if (verdict?.remainingDefectBox) {
-    afterBoxes.push({ box: verdict.remainingDefectBox, tone: 'danger', label: 'still visible' });
-  }
+  const markDelay = animate ? `calc(${ROW_STAGGER} * ${rows.length + 1})` : '0ms';
+  const sentence = review?.note && !reasons.length ? null : reasons[0] || VERDICT_TEXT[status] || '';
+  const certainty = certaintyWord(confidence);
 
   const openQueue = () => {
     router.open({ target: 'module', moduleKey: 'ghostline-audit' }).catch(() => {});
   };
 
   return (
-    <section className="gl-stack">
-      <div className={`gl-hero gl-hero-${meta.tone}`}>
-        <span className="gl-hero-icon">{HERO_ICON[meta.tone] || <ShieldIcon width={20} height={20} />}</span>
-        <div className="gl-hero-text">
-          <strong>{meta.title}</strong>
-          <span>{HERO_TEXT[status] || ''}</span>
-        </div>
-        <div className="gl-hero-conf">
-          <span className="gl-eyebrow">Confidence</span>
-          <ConfidenceBar value={confidence} tone={meta.tone} />
+    <section className={`gl-stack gl-verdict-screen${animate ? ' is-fresh' : ''}`} style={{ '--gl-mark-delay': markDelay }}>
+      <div className={`gl-verdict gl-verdict-${vstate}`} role="status">
+        <VerdictGlyph state={vstate} size={24} className="gl-verdict-glyph" />
+        <div className="gl-verdict-text">
+          <h2 className="gl-verdict-word">{meta.label}</h2>
+          {sentence ? <p>{sentence}</p> : null}
         </div>
       </div>
+
+      <div className="gl-hero">
+        {afterPhoto.image || beforePhoto.image ? (
+          <CompareStage
+            before={{ image: beforePhoto.image, space: beforeSpace }}
+            after={{ image: afterPhoto.image, space: afterSpace }}
+            beforeMarks={beforeMarks}
+            afterMarks={afterMarks}
+            animate={animate}
+            rule={afterPhoto.image ? vstate : 'before'}
+          />
+        ) : (
+          <Photo attachmentId={afterId || beforeId} role="after" rule={vstate} />
+        )}
+        <p className="gl-caption">
+          {photoCaption('After', verdict?.after?.capturedAt || verdict?.after?.created)}
+        </p>
+      </div>
+
+      {beforeCrop && afterCrop ? (
+        <figure className="gl-closeups">
+          <div className="gl-closeup-pair">
+            <CloseUp image={beforePhoto.image} crop={beforeCrop} role="before" mark={{ kind: 'reported' }} alt="Close-up of the reported area, before" />
+            <CloseUp
+              image={afterPhoto.image}
+              crop={afterCrop}
+              role="after"
+              rule={vstate}
+              mark={{ kind: markKindForAfter }}
+              alt="Close-up of the reported area, after"
+            />
+          </div>
+          <figcaption className="gl-caption">Close-up of the reported area, before and after</figcaption>
+        </figure>
+      ) : null}
 
       {review ? (
-        <div className="gl-review-note">
-          <ShieldIcon width={14} height={14} />
-          <div>
-            <strong>Reviewer {review.decision === 'approve' ? 'approved' : 'rejected'}</strong>
-            {review.at ? <span className="gl-muted"> · {timeAgo(review.at)}</span> : null}
-            {review.note ? <p>“{review.note}”</p> : null}
+        <div className={`gl-note gl-note-${review.decision === 'approve' ? 'pass' : 'fail'}`}>
+          <span className="gl-note-icon">
+            <VerdictGlyph state={review.decision === 'approve' ? 'pass' : 'fail'} />
+          </span>
+          <p>
+            <strong>{review.decision === 'approve' ? 'Fix approved' : 'Fix rejected'} by a reviewer</strong>
+            {review.at ? `, ${formatWhen(review.at)}` : ''}
+            {review.note ? (
+              <>
+                : <span className="gl-quote">&ldquo;{review.note}&rdquo;</span>
+              </>
+            ) : (
+              '.'
+            )}
             {verdict ? (
-              <span className="gl-muted gl-small">
-                Model said {verdict.verdict} at {formatConfidence(verdict.confidence)}.
-              </span>
+              <span className="gl-subtle"> Ghostline&rsquo;s own check said {statusMeta(verdict.verdict).label.toLowerCase()}.</span>
             ) : null}
-          </div>
+          </p>
         </div>
       ) : null}
 
-      {verdict ? (
-        <div className="gl-answers">
-          {QUESTIONS.map((q) => (
-            <AnswerChip key={q.key} label={q.label} answer={verdict[q.key]} />
+      {rows.length ? (
+        <PunchList label="What Ghostline checked">
+          {rows.map((r, i) => (
+            <PunchRow key={r.key} state={r.state} label={r.label} index={i} animate={animate} glyphTitle={statusWord(r.state)}>
+              {r.answer}
+            </PunchRow>
           ))}
+          {stoppedEarly ? (
+            <li className="gl-punch-note">Stopped before the visual check: a photo check failed.</li>
+          ) : null}
+          {certainty && !stoppedEarly ? (
+            <PunchRow state="idle" label="Certainty" index={rows.length} animate={animate}>
+              <span data-gl-numeric>
+                {certainty} ({Math.round(Number(confidence))}%)
+              </span>
+            </PunchRow>
+          ) : null}
+        </PunchList>
+      ) : null}
+
+      {reasons.length > 1 ? (
+        <div className="gl-why">
+          <h3 className="gl-h3">Why</h3>
+          <ul>
+            {reasons.slice(1).map((r, i) => (
+              <li key={i}>{r}</li>
+            ))}
+          </ul>
         </div>
       ) : null}
-
-      {flags.length ? (
-        <div className="gl-flags">
-          {flags.map((f, i) => {
-            const t = flagText(f);
-            return (
-              <Chip
-                key={`${f.code}-${i}`}
-                tone={t.hard ? 'danger' : 'warning'}
-                icon={<WarningIcon width={12} height={12} />}
-                title={[t.help, t.detail].filter(Boolean).join(' · ')}
-              >
-                {t.label}
-                {t.detail ? <span className="gl-chip-detail"> · {t.detail}</span> : null}
-              </Chip>
-            );
-          })}
-        </div>
-      ) : null}
-
-      {reasons.length ? (
-        <ul className="gl-reasons">
-          {reasons.map((r, i) => (
-            <li key={i}>{r}</li>
-          ))}
-        </ul>
-      ) : null}
-
-      {verdict?.resolutionComment ? (
-        <blockquote className="gl-claim">
-          <span className="gl-eyebrow">Resolution claim</span>
-          {verdict.resolutionComment}
-        </blockquote>
-      ) : null}
-
-      <div className="gl-pair">
-        <AnnotatedImage
-          attachmentId={beforeId}
-          space={baseline?.before?.analysedSize}
-          badge="BEFORE"
-          boxes={beforeBoxes}
-        />
-        <AnnotatedImage attachmentId={afterId} space={verdict?.after?.analysedSize} badge="AFTER" boxes={afterBoxes} />
-      </div>
 
       <RecurrenceNote recurrenceOf={state?.recurrenceOf} />
 
-      {verdict?.evidenceAttachmentId ? (
-        <div className="gl-evidence">
-          <div className="gl-evidence-row">
-            <ImageIcon width={16} height={16} />
-            <span>Annotated evidence image attached to this work item.</span>
-            <button type="button" className="gl-link" onClick={() => setShowEvidence((v) => !v)}>
-              {showEvidence ? 'Hide' : 'Show'}
-            </button>
-          </div>
-          {showEvidence ? <AnnotatedImage attachmentId={verdict.evidenceAttachmentId} maxEdge={1568} /> : null}
-        </div>
-      ) : null}
-
-      {isUncertain ? (
-        <Banner
-          tone="warning"
-          title="Awaiting reviewer"
-          action={
-            <button type="button" className="gl-link" onClick={openQueue}>
-              Open review queue
-            </button>
-          }
-        >
-          The Done transition stays blocked until a reviewer approves this fix in the Ghostline review queue.
-          For an emergency, the label <code>ghostline-exempt</code> lets the transition through; the bypass
-          stays visible on the work item.
-        </Banner>
-      ) : null}
-
-      <div className="gl-actions gl-actions-split">
-        <div className="gl-actions-left">
-          <Button
-            appearance="subtle"
-            icon={<RefreshIcon width={14} height={14} />}
-            onClick={() => onRerun(afterId)}
-            loading={rerunning}
-            disabled={!afterId}
-          >
-            Re-run verification
-          </Button>
-          {!isFail ? (
-            <Button appearance="subtle" icon={<CameraIcon width={14} height={14} />} onClick={onRecapture}>
-              New after photo
-            </Button>
+      <div className={`gl-gate gl-gate-${isPass ? 'open' : 'blocked'}`}>
+        {isPass ? <UnlockIcon /> : <LockIcon />}
+        <p>
+          {isPass && alreadyDone
+            ? 'Closed as verified. The evidence comment is on the work item.'
+            : isPass
+              ? 'Done is allowed.'
+              : isUncertain
+                ? 'Sent to the review queue. Done stays blocked until a reviewer approves.'
+                : 'Done is blocked until an after photo shows the fix.'}
+          {isUncertain ? (
+            <span className="gl-subtle">
+              {' '}
+              In an emergency, the &ldquo;ghostline-exempt&rdquo; label lets Done through, and the bypass stays visible
+              on the work item.
+            </span>
           ) : null}
-        </div>
-        {isPass && alreadyDone ? (
-          <span className="gl-done-note">
-            <CheckIcon width={14} height={14} /> Closed with proof of fix
-          </span>
-        ) : isPass ? (
-          <Button
-            appearance="success"
-            className="gl-btn-lg"
-            icon={<CheckIcon width={16} height={16} />}
-            onClick={onCloseVerified}
-            loading={closing}
-          >
+        </p>
+      </div>
+
+      <div className="gl-actions">
+        {isPass && !alreadyDone ? (
+          <Button appearance="primary" className="gl-btn-lg" icon={<VerdictGlyph state="pass" />} onClick={onCloseVerified} loading={closing}>
             Close as verified
           </Button>
-        ) : isFail ? (
-          <Button appearance="primary" className="gl-btn-lg" icon={<CameraIcon width={16} height={16} />} onClick={onRecapture}>
-            Re-capture
+        ) : null}
+        {!isPass ? (
+          <Button appearance={isFail ? 'primary' : 'default'} className="gl-btn-lg" icon={<CameraIcon />} onClick={onRecapture}>
+            Capture after photo again
+          </Button>
+        ) : null}
+        {isUncertain ? (
+          <Button appearance="link" icon={<OpenIcon />} onClick={openQueue}>
+            Open review queue
+          </Button>
+        ) : null}
+        {verdict?.evidenceAttachmentId ? (
+          <Button appearance="link" aria-expanded={showEvidence} onClick={() => setShowEvidence((v) => !v)}>
+            {showEvidence ? 'Hide evidence image' : 'Show evidence image'}
+          </Button>
+        ) : null}
+        <Button appearance="link" icon={<RefreshIcon />} onClick={() => onRerun(afterId)} loading={rerunning} disabled={!afterId}>
+          Verify fix again
+        </Button>
+        {isPass ? (
+          <Button appearance="link" icon={<CameraIcon />} onClick={onRecapture}>
+            New after photo
           </Button>
         ) : null}
       </div>
 
+      {showEvidence && verdict?.evidenceAttachmentId ? (
+        <Photo
+          attachmentId={verdict.evidenceAttachmentId}
+          maxEdge={1568}
+          role="after"
+          rule={vstate}
+          caption="Evidence image, as attached to the work item"
+        />
+      ) : null}
+
       {verdict?.createdAt ? (
         <p className="gl-footnote">
-          Verified {timeAgo(verdict.createdAt)}
-          {verdict.model ? ` · ${verdict.model}` : ''}
+          Checked {timeAgo(verdict.createdAt)} with photo checks and Claude vision.
         </p>
       ) : null}
     </section>
   );
+}
+
+function statusWord(state) {
+  return { pass: 'Yes', fail: 'No', uncertain: 'Unsure', pending: 'Checking', idle: 'Not checked' }[state];
 }

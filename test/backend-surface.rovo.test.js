@@ -277,7 +277,8 @@ describe('audit, review queue and recurrence actions', () => {
       key.startsWith('SEC') ? null : { key, fields: { summary: `S ${key}`, project: { key: 'FAC' }, status: { name: 'Done' } } },
     );
     const res = await rovoActions({ issueKey: 'FAC-12' }, { moduleKey: 'find-recurrences' });
-    expect(m.recurrence.findRecurrenceCandidates).toHaveBeenCalledWith({ projectKey: 'FAC', beforeHash: 'aa', excludeIssueKey: 'FAC-12' });
+    // maxDistance comes from the admin "Recurrence candidate" setting (contract default 18 here).
+    expect(m.recurrence.findRecurrenceCandidates).toHaveBeenCalledWith({ projectKey: 'FAC', beforeHash: 'aa', excludeIssueKey: 'FAC-12', maxDistance: 18 });
     expect(res.recurrences.map((r) => [r.issueKey, r.confirmed])).toEqual([
       ['FAC-3', true],
       ['FAC-5', false],

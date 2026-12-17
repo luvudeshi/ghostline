@@ -1,82 +1,107 @@
 import React from 'react';
-import { IssueKey, VerdictPill } from './ui.jsx';
+import { IssueKey } from './ui.jsx';
 import { Thumb } from './ImagePair.jsx';
+import { LoopIcon, VerdictGlyph } from './Icons.jsx';
+import { verdictWord } from './copy.js';
 
 /**
- * Recurrence chains: a later ticket's BEFORE photo matches an earlier ticket's "fixed" AFTER photo,
- * i.e. the same broken thing came back. Rendered oldest -> newest.
+ * Came back: a later work item's before photo matches an earlier work item's "fixed" after photo.
+ * Reads like a timeline, oldest first: [after photo, closed as Done] then a redline connector with a loop
+ * glyph, then [before photo, reported again].
  */
 export function RecurrenceChains({ chains, itemsByKey, onOpen }) {
   if (!chains.length) {
-    return <p className="muted">No recurrences found: no new ticket's before photo matches an earlier "fixed" after photo.</p>;
+    return <p className="muted">Nothing came back. No new before photo matches an earlier after photo.</p>;
   }
   return (
     <ul className="chains">
-      {chains.map((chain) => (
-        <li key={chain.join('>')} className="chain">
-          <span className="chain__count">{chain.length - 1}× came back</span>
-          <ol className="chain__links">
-            {chain.map((key, i) => {
-              const it = itemsByKey.get(key);
-              return (
-                <li key={key} className="chain__node">
-                  {i > 0 && (
-                    <span className="chain__arrow" aria-label="came back as">
-                      <svg width="28" height="12" viewBox="0 0 28 12" aria-hidden="true">
-                        <path d="M0 6h24M19 1l5 5-5 5" />
-                      </svg>
-                    </span>
-                  )}
-                  <div className="chain__card" title={it?.summary || key}>
-                    <IssueKey issueKey={key} />
-                    {it ? (
-                      <button type="button" className="chain__evidence" onClick={() => onOpen(it)} aria-label={`Show evidence for ${key}`}>
-                        <VerdictPill verdict={it.verdict} size="sm" />
-                      </button>
-                    ) : (
-                      <span className="pill pill--neutral pill--sm">{i < chain.length - 1 ? 'Closed as Done' : 'Reported again'}</span>
+      {chains.map((chain) => {
+        const times = chain.length - 1;
+        return (
+          <li key={chain.join('>')} className="chain">
+            <ol className="chain__line">
+              {chain.map((key, i) => {
+                const it = itemsByKey.get(key);
+                const photoId = i === 0 ? it?.afterId : it?.beforeId;
+                const role = i === 0 ? 'Closed as Done' : 'Reported again';
+                return (
+                  <li key={key} className="chain__node">
+                    {i > 0 && (
+                      <span className="chain__link" aria-label="came back as">
+                        <LoopIcon />
+                      </span>
                     )}
-                  </div>
-                </li>
-              );
-            })}
-          </ol>
-        </li>
-      ))}
+                    <figure className={`chain__item ${i === 0 ? 'chain__item--after' : 'chain__item--before'}`}>
+                      {it ? (
+                        <button type="button" className="chain__photo" onClick={() => onOpen(it)} aria-label={`Show evidence for ${key}`}>
+                          <Thumb attachmentId={photoId} alt="" />
+                        </button>
+                      ) : (
+                        <span className="chain__photo chain__photo--none" />
+                      )}
+                      <figcaption>
+                        <IssueKey issueKey={key} />
+                        <span className="chain__role">
+                          {role}
+                          {it && i > 0 && (
+                            <>
+                              , <VerdictGlyph verdict={it.verdict} size={12} /> {verdictWord(it.verdict, it.override).toLowerCase()}
+                            </>
+                          )}
+                        </span>
+                      </figcaption>
+                    </figure>
+                  </li>
+                );
+              })}
+            </ol>
+            <p className="chain__caption">{times === 1 ? 'Came back once after Done.' : `Came back ${times} times after Done.`}</p>
+          </li>
+        );
+      })}
     </ul>
   );
 }
 
-/** Reused-photo clusters: the same image (dHash within threshold) attached as proof on several tickets. */
+/** Reused photos: the same picture attached as the after photo on several work items. Never an accusation. */
 export function ReusedClusters({ clusters, itemsByKey, onOpen }) {
   if (!clusters.length) {
-    return <p className="muted">No photo was reused as proof across work items.</p>;
+    return <p className="muted">No after photo appears on more than one work item.</p>;
   }
   return (
-    <div className="clusters">
+    <ul className="clusters">
       {clusters.map((keys) => {
         const withPhoto = keys.map((k) => itemsByKey.get(k)).find((it) => it?.afterId);
         return (
-          <div key={keys.join('|')} className="cluster">
-            {withPhoto ? <Thumb attachmentId={withPhoto.afterId} alt={`Photo reused across ${keys.length} tickets`} /> : <span className="thumb thumb--empty" />}
-            <div className="cluster__body">
-              <strong>Same photo on {keys.length} tickets</strong>
-              <div className="keys">
-                {keys.map((k) => {
-                  const it = itemsByKey.get(k);
-                  return it ? (
-                    <button key={k} type="button" className="key-chip" onClick={() => onOpen(it)} title={it.summary}>
-                      {k}
-                    </button>
-                  ) : (
-                    <IssueKey key={k} issueKey={k} className="key-chip" />
-                  );
-                })}
-              </div>
-            </div>
-          </div>
+          <li key={keys.join('|')} className="cluster">
+            <span className="cluster__stack" aria-hidden="true">
+              <span className="cluster__sheet cluster__sheet--2" />
+              <span className="cluster__sheet cluster__sheet--1" />
+              {withPhoto ? <Thumb attachmentId={withPhoto.afterId} alt="" className="cluster__thumb" /> : <span className="thumb cluster__thumb" />}
+            </span>
+            <p className="cluster__text">
+              Same photo on{' '}
+              {keys.map((k, i) => {
+                const it = itemsByKey.get(k);
+                const sep = i === 0 ? '' : i === keys.length - 1 ? ' and ' : ', ';
+                return (
+                  <React.Fragment key={k}>
+                    {sep}
+                    {it ? (
+                      <button type="button" className="link-btn" onClick={() => onOpen(it)} title={it.summary}>
+                        {k}
+                      </button>
+                    ) : (
+                      <IssueKey issueKey={k} />
+                    )}
+                  </React.Fragment>
+                );
+              })}
+              .
+            </p>
+          </li>
         );
       })}
-    </div>
+    </ul>
   );
 }

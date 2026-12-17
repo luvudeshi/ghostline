@@ -1,16 +1,23 @@
 // Ghostline app settings (Jira admin page) + usage counters, stored in Forge KVS.
 //
 // Keys
-//   settings:v1          -> Settings (see DEFAULT_SETTINGS); written only by the admin resolver
-//   usage:<YYYY-MM>      -> monthly usage counters (verifications, model calls, latency, tokens, cost)
+//   settings:v1                 -> Settings (see DEFAULT_SETTINGS); written only by the admin resolver
+//   calibrationReset:<PROJECT>  -> ISO time of the project's last calibration reset (own key, so a
+//                                  settings Save can never revert a reset made in between)
+//   usage:<YYYY-MM>             -> legacy monthly usage counters (read-only now; still summed)
+//   usage:<YYYY-MM>:<shard>     -> usage of one job invocation (verify / baseline / audit item) or one
+//                                  stand-alone model call. Each shard is written once by its owner, so
+//                                  concurrent jobs never overwrite each other's counts; getUsage sums them.
 //
 // Every reader degrades gracefully: when KVS is unavailable or the stored value is malformed, the
 // app behaves exactly as it did before settings existed (contracts.js THRESHOLDS / MODELS).
-import { kvs } from '@forge/kvs';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { kvs, WhereConditions } from '@forge/kvs';
 import { MODELS, THRESHOLDS, STATUS } from './contracts.js';
 
 export const SETTINGS_KEY = 'settings:v1';
 export const USAGE_PREFIX = 'usage:';
+export const CALIBRATION_RESET_PREFIX = 'calibrationReset:';
 
 /** Models an admin may pick. Prices are USD per million tokens (Anthropic first-party list prices). */
 export const MODEL_OPTIONS = [
@@ -47,8 +54,9 @@ export const DEFAULT_SETTINGS = Object.freeze({
     dhashRecurrence: THRESHOLDS.DHASH_RECURRENCE_CANDIDATE,
     gpsMaxMeters: THRESHOLDS.GPS_MAX_METERS,
   },
-  models: { live: MODELS.LIVE, audit: MODELS.AUDIT },
-  calibrationResets: {}, // projectKey -> ISO time; reviewer decisions before it are ignored
+  // null = "not chosen here": the Forge variable (GHOSTLINE_MODEL_LIVE / _AUDIT) or the Ghostline default.
+  models: { live: null, audit: null },
+  calibrationResets: {}, // legacy (pre calibrationReset:<KEY> keys); projectKey -> ISO time
   updatedAt: null,
   updatedBy: null,
 });
@@ -63,6 +71,17 @@ export class SettingsValidationError extends Error {
     super(`Invalid settings: ${errors.join(' ')}`);
     this.name = 'SettingsValidationError';
     this.errors = errors;
+  }
+}
+
+/** Someone else saved the settings after this admin loaded them (optimistic concurrency check). */
+export class SettingsConflictError extends Error {
+  constructor(current) {
+    const by = current?.updatedAt ? ` at ${current.updatedAt}` : '';
+    super(`Another admin saved Ghostline settings${by} after you opened this page. Reload to see their changes, then apply yours again.`);
+    this.name = 'SettingsConflictError';
+    this.code = 'conflict';
+    this.current = current || null;
   }
 }
 
@@ -162,7 +181,8 @@ export function normalizeSettings(input, { base = clone(DEFAULT_SETTINGS), stric
     else {
       for (const mode of ['live', 'audit']) {
         if (m[mode] === undefined) continue;
-        if (MODEL_IDS.has(m[mode])) out.models[mode] = m[mode];
+        if (m[mode] === null || m[mode] === '') out.models[mode] = null; // Forge variable / default
+        else if (MODEL_IDS.has(m[mode])) out.models[mode] = m[mode];
         else bad(`Unknown ${mode} model "${String(m[mode]).slice(0, 60)}".`);
       }
     }
@@ -213,10 +233,17 @@ export async function getSettings({ fresh = false } = {}) {
 
 /**
  * Validate and persist a settings patch (deep-merged over the current settings).
- * @throws {SettingsValidationError}
+ * @param {object} patch
+ * @param {{accountId?:string|null, expectedUpdatedAt?:string|null}} [opts] expectedUpdatedAt is the
+ *        `updatedAt` the admin's page loaded (null = never saved). When given and the stored value
+ *        differs, another admin saved in between and the save is rejected instead of overwriting them.
+ * @throws {SettingsValidationError|SettingsConflictError}
  */
-export async function saveSettings(patch, { accountId = null } = {}) {
+export async function saveSettings(patch, { accountId = null, expectedUpdatedAt } = {}) {
   const current = await getSettings({ fresh: true });
+  if (expectedUpdatedAt !== undefined && (current.updatedAt ?? null) !== (expectedUpdatedAt ?? null)) {
+    throw new SettingsConflictError(current);
+  }
   // calibrationResets are only changed through resetCalibration().
   const { calibrationResets, updatedAt, updatedBy, version, ...editable } = isObj(patch) ? patch : {};
   const { settings, errors } = normalizeSettings(editable, { base: current, strict: true });
@@ -228,16 +255,46 @@ export async function saveSettings(patch, { accountId = null } = {}) {
   return settings;
 }
 
-/** Record a calibration reset for a project: reviewer decisions before now stop counting. */
+/**
+ * Record a calibration reset for a project: reviewer decisions before now stop counting.
+ * Stored under its own key (calibrationReset:<KEY>), never in settings:v1, so a concurrent settings
+ * Save cannot revert it and the reset does not count as a settings change.
+ */
 export async function resetProjectCalibration(projectKey, { accountId = null } = {}) {
   const key = String(projectKey || '').toUpperCase();
   if (!PROJECT_KEY_RE.test(key)) throw new SettingsValidationError([`Invalid project key "${String(projectKey).slice(0, 40)}".`]);
-  const current = await getSettings({ fresh: true });
   const at = new Date().toISOString();
-  const settings = { ...current, calibrationResets: { ...current.calibrationResets, [key]: at }, updatedAt: at, updatedBy: accountId };
-  await kvs.set(SETTINGS_KEY, settings);
-  memo = { at: Date.now(), value: settings };
+  await kvs.set(`${CALIBRATION_RESET_PREFIX}${key}`, { at, by: accountId });
   return { projectKey: key, resetAt: at };
+}
+
+/**
+ * Pure: the later of two ISO times (either may be missing/invalid).
+ * @returns {string|null}
+ */
+export function laterIso(a, b) {
+  const ta = typeof a === 'string' ? Date.parse(a) : NaN;
+  const tb = typeof b === 'string' ? Date.parse(b) : NaN;
+  if (!Number.isFinite(ta)) return Number.isFinite(tb) ? b : null;
+  if (!Number.isFinite(tb)) return a;
+  return tb > ta ? b : a;
+}
+
+/**
+ * Last calibration reset of a project: its own key, or the legacy value inside settings:v1
+ * (whichever is later). Never throws; KVS problems fall back to the legacy value.
+ */
+export async function getCalibrationReset(projectKey, settings = null) {
+  const key = String(projectKey || '').toUpperCase();
+  const legacy = settings?.calibrationResets?.[key] ?? null;
+  if (!PROJECT_KEY_RE.test(key)) return legacy;
+  try {
+    const stored = await kvs.get(`${CALIBRATION_RESET_PREFIX}${key}`);
+    return laterIso(legacy, typeof stored === 'string' ? stored : stored?.at);
+  } catch (e) {
+    console.warn(`[ghostline] calibration reset for ${key} unavailable: ${e?.message || e}`);
+    return legacy;
+  }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -275,14 +332,17 @@ export function applyGatePolicy(decision, { settings, projectKey = null, issueKe
   return decision;
 }
 
-/** Model for a pipeline mode: admin setting > Forge variable > contracts default. */
+/**
+ * Model for a pipeline mode: model explicitly chosen on the admin page > Forge variable > contracts
+ * default. A stored null ("Use Forge variable / Ghostline default") never overrides the variable, so
+ * saving an unrelated setting does not silently switch models.
+ */
 export async function modelForMode(mode = 'live', fallback = null) {
   const key = mode === 'audit' ? 'audit' : 'live';
   try {
     const s = await getSettings();
     const stored = s?.models?.[key];
-    // Only override when an admin actually saved settings (otherwise keep env var behaviour).
-    if (s?.updatedAt && MODEL_IDS.has(stored)) return stored;
+    if (stored != null && MODEL_IDS.has(stored)) return stored;
   } catch {
     /* fall through */
   }
@@ -300,6 +360,18 @@ export function forensicThresholds(settings) {
     DHASH_RECURRENCE_CANDIDATE: t.dhashRecurrence ?? THRESHOLDS.DHASH_RECURRENCE_CANDIDATE,
     GPS_MAX_METERS: t.gpsMaxMeters ?? THRESHOLDS.GPS_MAX_METERS,
   };
+}
+
+/**
+ * maxDistance for findRecurrenceCandidates: the admin "Recurrence candidate (hash distance)" setting.
+ * Never throws (defaults to the contracts value).
+ */
+export async function recurrenceMaxDistance() {
+  try {
+    return forensicThresholds(await getSettings()).DHASH_RECURRENCE_CANDIDATE;
+  } catch {
+    return THRESHOLDS.DHASH_RECURRENCE_CANDIDATE;
+  }
 }
 
 /**
@@ -328,7 +400,8 @@ export function monthKey(d = new Date()) {
 
 export const EMPTY_USAGE = Object.freeze({
   month: null,
-  verifications: 0,
+  verifications: 0, // live verifications (technician-facing): latency below is only theirs
+  auditItems: 0, // retro-audit items that ran the pipeline (counted separately)
   latencyMsTotal: 0,
   latencySamples: 0,
   calls: 0,
@@ -348,11 +421,15 @@ export function costOf(model, usage) {
   return (inTok * price.inputPerMTok + outTok * price.outputPerMTok) / 1e6;
 }
 
+const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
+const round6 = (v) => Math.round(v * 1e6) / 1e6;
+
 /** Pure: fold one event into a usage record. */
-export function addUsage(record, { verifications = 0, latencyMs = null, model = null, calls = 0, usage = null } = {}, now = new Date()) {
+export function addUsage(record, { verifications = 0, auditItems = 0, latencyMs = null, model = null, calls = 0, usage = null } = {}, now = new Date()) {
   const r = { ...clone(EMPTY_USAGE), ...(isObj(record) ? clone(record) : {}) };
   r.month = r.month || monthKey(now);
   r.verifications += Math.max(0, Number(verifications) || 0);
+  r.auditItems = num(r.auditItems) + Math.max(0, Number(auditItems) || 0);
   const lat = Number(latencyMs);
   if (latencyMs != null && Number.isFinite(lat) && lat >= 0) {
     r.latencyMsTotal += Math.round(lat);
@@ -365,32 +442,96 @@ export function addUsage(record, { verifications = 0, latencyMs = null, model = 
   r.inputTokens += inTok;
   r.outputTokens += outTok;
   const cost = usage ? costOf(model, usage) : 0;
-  r.costUsd = Math.round((r.costUsd + cost) * 1e6) / 1e6;
+  r.costUsd = round6(r.costUsd + cost);
   if (model && (c || usage)) {
     const m = r.byModel[model] || { calls: 0, inputTokens: 0, outputTokens: 0, costUsd: 0 };
     m.calls += c;
     m.inputTokens += inTok;
     m.outputTokens += outTok;
-    m.costUsd = Math.round((m.costUsd + cost) * 1e6) / 1e6;
+    m.costUsd = round6(m.costUsd + cost);
     r.byModel[model] = m;
   }
   r.updatedAt = now.toISOString();
   return r;
 }
 
+/** Pure: sum two usage records (either may be null / malformed). */
+export function mergeUsage(a, b) {
+  const x = isObj(a) ? a : {};
+  const y = isObj(b) ? b : {};
+  const out = clone(EMPTY_USAGE);
+  out.month = x.month || y.month || null;
+  for (const f of ['verifications', 'auditItems', 'latencyMsTotal', 'latencySamples', 'calls', 'inputTokens', 'outputTokens']) out[f] = num(x[f]) + num(y[f]);
+  out.costUsd = round6(num(x.costUsd) + num(y.costUsd));
+  for (const src of [x.byModel, y.byModel]) {
+    if (!isObj(src)) continue;
+    for (const [model, v] of Object.entries(src)) {
+      if (!isObj(v)) continue;
+      const m = out.byModel[model] || { calls: 0, inputTokens: 0, outputTokens: 0, costUsd: 0 };
+      m.calls += num(v.calls);
+      m.inputTokens += num(v.inputTokens);
+      m.outputTokens += num(v.outputTokens);
+      m.costUsd = round6(m.costUsd + num(v.costUsd));
+      out.byModel[model] = m;
+    }
+  }
+  const times = [x.updatedAt, y.updatedAt].filter((t) => typeof t === 'string' && Number.isFinite(Date.parse(t)));
+  out.updatedAt = times.sort().pop() || null;
+  return out;
+}
+
+// Per-invocation accumulation. A job (verify / baseline / audit item) runs inside withUsageScope:
+// every incrementUsage in it (each Claude call, the final verification count) is folded in memory,
+// and the total is written ONCE, awaited, to a shard key of its own when the job ends. No
+// read-modify-write, so parallel calls in a job and concurrent jobs cannot lose each other's counts,
+// and nothing is left unawaited when the Forge invocation returns.
+const usageStore = new AsyncLocalStorage();
+
+function shardKey(now = new Date()) {
+  const rand = Math.random().toString(36).slice(2, 10);
+  return `${USAGE_PREFIX}${monthKey(now)}:${now.getTime().toString(36)}-${rand}`;
+}
+
+async function writeShard(record) {
+  try {
+    const now = new Date();
+    const value = { ...record, month: monthKey(now), updatedAt: now.toISOString() };
+    await kvs.set(shardKey(now), value);
+    return value;
+  } catch (e) {
+    console.warn(`[ghostline] usage counter update skipped: ${e?.message || e}`);
+    return null;
+  }
+}
+
 /**
- * Best-effort counter update for the current month (read-modify-write; concurrent jobs can
- * occasionally lose an increment, which is acceptable for a usage dashboard). Never throws.
- * @param {{verifications?:number, latencyMs?:number, model?:string, calls?:number, usage?:object}} event
+ * Run `fn` with usage collected in memory and flushed once (awaited) at the end, even when `fn`
+ * throws. Nested scopes (runBaseline inside runVerify inside an audit item) join the outermost one.
+ */
+export async function withUsageScope(fn) {
+  if (usageStore.getStore()) return fn();
+  const scope = { record: null };
+  try {
+    return await usageStore.run(scope, fn);
+  } finally {
+    if (scope.record) await writeShard(scope.record);
+  }
+}
+
+/**
+ * Count usage. Inside withUsageScope it is folded into the job's total (no I/O); outside it is
+ * written immediately to its own shard. Never throws.
+ * @param {{verifications?:number, auditItems?:number, latencyMs?:number, model?:string, calls?:number, usage?:object}} event
+ * @returns {Promise<object|null>} the record that holds the event (null when the write failed)
  */
 export async function incrementUsage(event = {}) {
   try {
-    const now = new Date();
-    const key = `${USAGE_PREFIX}${monthKey(now)}`;
-    const current = await kvs.get(key);
-    const next = addUsage(current, event, now);
-    await kvs.set(key, next);
-    return next;
+    const scope = usageStore.getStore();
+    if (scope) {
+      scope.record = addUsage(scope.record, event);
+      return scope.record;
+    }
+    return await writeShard(addUsage(null, event));
   } catch (e) {
     console.warn(`[ghostline] usage counter update skipped: ${e?.message || e}`);
     return null;
@@ -403,17 +544,53 @@ export function summarizeUsage(record, month = monthKey()) {
   return {
     month: r.month,
     verifications: r.verifications,
+    auditItems: num(r.auditItems),
     calls: r.calls,
     avgLatencyMs: r.latencySamples ? Math.round(r.latencyMsTotal / r.latencySamples) : null,
     inputTokens: r.inputTokens,
     outputTokens: r.outputTokens,
     estimatedCostUsd: Math.round(r.costUsd * 100) / 100,
-    costPerVerificationUsd: r.verifications ? Math.round((r.costUsd / r.verifications) * 1000) / 1000 : null,
+    // Spend (live + audit) per pipeline run, so audits do not make live verifications look cheaper.
+    costPerVerificationUsd: r.verifications + num(r.auditItems) ? Math.round((r.costUsd / (r.verifications + num(r.auditItems))) * 1000) / 1000 : null,
     byModel: Object.entries(r.byModel || {})
       .map(([model, v]) => ({ model, ...v, costUsd: Math.round((v.costUsd || 0) * 100) / 100 }))
       .sort((a, b) => b.calls - a.calls),
     updatedAt: r.updatedAt,
   };
+}
+
+/** Upper bound on shard pages read per month (100 shards per page) so the admin page stays fast. */
+export const MAX_USAGE_PAGES = 40;
+
+/**
+ * Pure-ish: total usage of one month = legacy aggregate key + every shard.
+ * @returns {Promise<{record:object|null, shards:number, partial:boolean}>}
+ */
+async function readMonth(month) {
+  let record = null;
+  const legacy = await kvs.get(`${USAGE_PREFIX}${month}`);
+  if (isObj(legacy)) record = mergeUsage(null, legacy);
+  let shards = 0;
+  let cursor;
+  let partial = false;
+  for (let page = 0; ; page++) {
+    if (page >= MAX_USAGE_PAGES) {
+      partial = true;
+      break;
+    }
+    let q = kvs.query().where('key', WhereConditions.beginsWith(`${USAGE_PREFIX}${month}:`)).limit(100);
+    if (cursor) q = q.cursor(cursor);
+    const res = await q.getMany();
+    for (const r of res?.results || []) {
+      if (!isObj(r?.value)) continue;
+      record = mergeUsage(record, r.value);
+      shards++;
+    }
+    cursor = res?.nextCursor;
+    if (!cursor) break;
+  }
+  if (record) record.month = month;
+  return { record, shards, partial };
 }
 
 /** Usage for this month and the previous one. Never throws. */
@@ -422,8 +599,11 @@ export async function getUsage(now = new Date()) {
   const prevDate = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1));
   const prev = monthKey(prevDate);
   try {
-    const [a, b] = await Promise.all([kvs.get(`${USAGE_PREFIX}${cur}`), kvs.get(`${USAGE_PREFIX}${prev}`)]);
-    return { current: summarizeUsage(a, cur), previous: summarizeUsage(b, prev) };
+    const [a, b] = await Promise.all([readMonth(cur), readMonth(prev)]);
+    const out = { current: summarizeUsage(a.record, cur), previous: summarizeUsage(b.record, prev) };
+    if (a.partial) out.current.partial = true;
+    if (b.partial) out.previous.partial = true;
+    return out;
   } catch (e) {
     return { current: summarizeUsage(null, cur), previous: summarizeUsage(null, prev), error: `Usage counters unavailable: ${e?.message || e}` };
   }

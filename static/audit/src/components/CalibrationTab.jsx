@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../lib/api.js';
 import { THRESHOLDS } from '../../../../src/contracts.js';
-import { decisionAgrees, formatPct, normalizeVerdict, rateToPercent, relativeTime, thresholdFor, toPercent } from '../lib/report.js';
+import { decisionOutcome, formatPct, normalizeVerdict, rateToPercent, relativeTime, thresholdFor, toPercent } from '../lib/report.js';
 import { EmptyState, ErrorBanner, IssueKey, LoadingBlock, VerdictPill, useNow } from './ui.jsx';
 
 const MIN_T = 55;
@@ -10,7 +10,8 @@ const MIN_DECISIONS = 3;
 
 /**
  * Calibration: how reviewer decisions tune Ghostline for this project.
- * Mirrors the server rule in src/store/sql.js: threshold = clamp(70 + (0.8 - agreement) * 50, 55, 90).
+ * Mirrors the server rule in src/store/sql.js computeCalibration: agreement on the model's PASS / FAIL
+ * calls and the direction of reviews of UNCERTAIN verdicts both move the PASS threshold.
  */
 export function CalibrationTab({ projectKey, projectName, reloadToken }) {
   const [data, setData] = useState(null);
@@ -39,14 +40,17 @@ export function CalibrationTab({ projectKey, projectName, reloadToken }) {
   const recent = useMemo(() => (Array.isArray(data?.recent) ? data.recent : []), [data]);
   const total = Number(data?.total) || 0;
   const agreement = data?.agreementRate == null ? null : rateToPercent(data.agreementRate);
-  const threshold = data?.threshold != null ? Number(data.threshold) : thresholdFor(data?.agreementRate, total);
+  const decided = Number(data?.decided) || 0;
+  const uncertainReviewed = Number(data?.uncertainReviewed) || 0;
+  const uncertainApproved = Number(data?.uncertainApproved) || 0;
+  const threshold =
+    data?.threshold != null
+      ? Number(data.threshold)
+      : thresholdFor(data?.agreementRate, decided, { reviewed: uncertainReviewed, approved: uncertainApproved });
   const learning = total < MIN_DECISIONS;
   const tally = useMemo(() => {
-    const t = { approve: 0, reject: 0, agree: 0 };
-    for (const d of recent) {
-      t[d.decision === 'approve' ? 'approve' : 'reject'] += 1;
-      if (decisionAgrees(d)) t.agree += 1;
-    }
+    const t = { approve: 0, reject: 0 };
+    for (const d of recent) t[d.decision === 'approve' ? 'approve' : 'reject'] += 1;
     return t;
   }, [recent]);
 
@@ -83,12 +87,13 @@ export function CalibrationTab({ projectKey, projectName, reloadToken }) {
               <>Right at the default: reviewers and the model agree about as often as expected.</>
             ) : delta > 0 ? (
               <>
-                <strong>Stricter by {delta} points.</strong> Reviewers have been overruling the model, so Ghostline now needs more certainty before it
-                auto-passes a fix.
+                <strong>Stricter by {delta} points.</strong> Reviewers have been correcting the model’s calls or rejecting fixes it was unsure about,
+                so Ghostline now needs more certainty before it auto-passes a fix.
               </>
             ) : (
               <>
-                <strong>Relaxed by {-delta} points.</strong> Reviewers keep confirming the model, so fewer borderline fixes need a human.
+                <strong>Relaxed by {-delta} points.</strong> Reviewers keep confirming the model’s calls or approving fixes it was unsure about, so
+                fewer borderline fixes need a human.
               </>
             )}
           </p>
@@ -97,7 +102,16 @@ export function CalibrationTab({ projectKey, projectName, reloadToken }) {
           <div className="stat stat--discovery">
             <span className="stat__value">{agreement == null ? '–' : formatPct(agreement)}</span>
             <span className="stat__label">Reviewer agreement</span>
-            <span className="stat__hint">reviewer confirmed the model’s call</span>
+            <span className="stat__hint">
+              {decided ? `of ${decided} pass/fail call${decided === 1 ? '' : 's'} confirmed` : 'no pass/fail call reviewed yet'}
+            </span>
+          </div>
+          <div className="stat">
+            <span className="stat__value">
+              {uncertainReviewed ? `${uncertainApproved}/${uncertainReviewed}` : '–'}
+            </span>
+            <span className="stat__label">Unsure verdicts approved</span>
+            <span className="stat__hint">approvals mean the model was too cautious</span>
           </div>
           <div className="stat">
             <span className="stat__value">{total}</span>
@@ -120,7 +134,7 @@ export function CalibrationTab({ projectKey, projectName, reloadToken }) {
           ) : (
             <ul className="decisions">
               {recent.map((d, i) => {
-                const agrees = decisionAgrees(d);
+                const outcome = decisionOutcome(d);
                 const conf = toPercent(d.modelConfidence);
                 return (
                   <li key={`${d.issueKey}-${d.at}-${i}`} className="decision">
@@ -135,7 +149,9 @@ export function CalibrationTab({ projectKey, projectName, reloadToken }) {
                         </span>
                         <VerdictPill verdict={normalizeVerdict(d.modelVerdict)} size="sm" />
                         {conf != null && <span className="muted small">{conf}%</span>}
-                        <span className={`agree ${agrees ? 'agree--yes' : 'agree--no'}`}>{agrees ? 'agreed' : 'corrected'}</span>
+                        <span className={`agree ${OUTCOME_LABEL[outcome].cls}`} title={OUTCOME_LABEL[outcome].title}>
+                          {OUTCOME_LABEL[outcome].text}
+                        </span>
                       </div>
                       {d.defectLabel && <div className="small muted">Defect: {d.defectLabel}</div>}
                       {d.note && <blockquote className="decision__note">{d.note}</blockquote>}
@@ -161,21 +177,29 @@ export function CalibrationTab({ projectKey, projectName, reloadToken }) {
               note) are added to the prompt when Claude compares the next before/after crops. The model learns your site’s standard of “fixed”.
             </li>
             <li>
-              <strong>It moves the PASS threshold.</strong> Ghostline tracks how often reviewers agree with the model. Below 80% agreement it gets
-              stricter, above it relaxes:
-              <code className="formula">threshold = clamp(70 + (0.8 − agreement) × 50, 55, 90)</code>
+              <strong>It moves the PASS threshold.</strong> Two signals, each once it has 3 decisions. How often reviewers agree with the model’s
+              pass/fail calls: below 80% it gets stricter, above it relaxes. And the review queue: approving fixes the model was unsure about
+              means it is too cautious, so the bar comes down; rejecting them means the caution was right, so it goes up:
+              <code className="formula">threshold = clamp(70 + (0.8 − agreement) × 50 + (0.5 − unsure approved) × 20, 55, 90)</code>
             </li>
             <li>
               <strong>The gate follows.</strong> Only verdicts at or above the threshold auto-pass the Done transition; everything else lands in the review
               queue. Forensic hard flags (reused or pre-dated photos) always fail, whatever the threshold.
             </li>
           </ol>
-          <ThresholdCurve agreement={agreement} active={!learning} />
+          <ThresholdCurve agreement={agreement} active={!learning && decided >= MIN_DECISIONS} />
         </section>
       </div>
     </>
   );
 }
+
+const OUTCOME_LABEL = {
+  agreed: { text: 'agreed', cls: 'agree--yes', title: 'The reviewer confirmed the model’s pass/fail call' },
+  corrected: { text: 'corrected', cls: 'agree--no', title: 'The reviewer overruled the model’s pass/fail call' },
+  'too-cautious': { text: 'settled: fixed', cls: 'agree--yes', title: 'The model was unsure; the reviewer approved the fix (the model was too cautious)' },
+  'caution-confirmed': { text: 'settled: not fixed', cls: 'agree--no', title: 'The model was unsure; the reviewer rejected the fix (the caution was right)' },
+};
 
 function ThresholdScale({ value }) {
   const pos = (v) => ((Math.min(MAX_T, Math.max(MIN_T, v)) - MIN_T) / (MAX_T - MIN_T)) * 100;
