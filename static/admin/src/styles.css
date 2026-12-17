@@ -124,24 +124,28 @@ strong {
 
 /* Unsaved changes: an ochre glyph and a sentence beside the save buttons. No banner box. */
 .savebar {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: 16px minmax(0, auto);
   align-items: center;
-  gap: var(--gl-space-2) var(--gl-space-3);
+  gap: var(--gl-space-2);
   max-width: 100%;
   margin-top: var(--gl-space-2);
 }
-.savebar > .glyph {
-  margin-right: calc(var(--gl-space-1) * -1);
-}
 .savebar__msg {
-  flex: 0 1 auto;
   max-width: 44ch;
   color: var(--gl-text);
 }
+.savebar .save-controls {
+  grid-column: 2;
+}
 @container app (min-width: 720px) {
   .masthead .savebar {
+    grid-template-columns: 16px minmax(0, auto) auto;
+    gap: var(--gl-space-2) var(--gl-space-3);
     margin-top: 0;
+  }
+  .savebar .save-controls {
+    grid-column: 3;
   }
 }
 .savebar__err {
@@ -279,7 +283,7 @@ strong {
 }
 
 /* Two columns from a typical phone width; one column only on the narrowest screens. */
-@container app (min-width: 340px) {
+@container app (min-width: 330px) {
   .title-block {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     grid-template-areas: 'scope scope' 'unsure bar' 'model saved' 'signoff signoff';
@@ -526,7 +530,8 @@ strong {
   }
 }
 
-@container app (max-width: 519px) {
+/* A container can't query itself, so the page padding follows the iframe width. */
+@media (max-width: 519px) {
   .app {
     padding: var(--gl-space-4) var(--gl-space-4) var(--gl-space-6);
   }
@@ -1398,11 +1403,15 @@ label.scope__row:hover {
   color: var(--gl-pass);
 }
 /* Passing examples are inked (filled), the ones that wait are still in pencil (tinted outline). */
-.thr__mark.is-pass .glyph__shape {
+.thr__mark.is-pass .glyph__shape,
+.thr__region--pass .glyph__shape {
   fill: currentColor;
 }
 .thr__mark.is-pass .glyph__mark {
   stroke: var(--gl-pass-bg);
+}
+.thr__region--pass .glyph__mark {
+  stroke: var(--gl-mat);
 }
 .thr__mark.is-review {
   color: var(--gl-uncertain);
