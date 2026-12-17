@@ -1,0 +1,268 @@
+# Ghostline — Proof-of-Fix for Jira
+# NOTE: app.id is a placeholder. The Atlassian-side agent runs `forge register` once and commits the real id.
+app:
+  id: ari:cloud:ecosystem::app/00000000-0000-0000-0000-000000000000
+  runtime:
+    name: nodejs24.x
+    memoryMB: 1024
+  rovo:
+    tag: ghostln
+    description: Verifies field repairs by comparing before/after photos on Jira work items
+    keywords: [proof-of-fix, photo-audit, maintenance]
+
+modules:
+  # ---------- Jira UI ----------
+  jira:issuePanel:
+    - key: ghostline-panel
+      resource: panel
+      resolver:
+        function: panel-resolver
+      title: Ghostline · Proof of Fix
+      icon: resource:panel;icon.svg
+  jira:issueContext:
+    - key: ghostline-status
+      resource: panel
+      resolver:
+        function: panel-resolver
+      title: Ghostline
+      label: Proof of fix
+      dynamicProperties:
+        function: status-lozenge
+  jira:globalPage:
+    - key: ghostline-audit
+      resource: audit
+      resolver:
+        function: audit-resolver
+      title: Ghostline Audit
+      icon: resource:audit;icon.svg
+
+  # ---------- Workflow gate ----------
+  jira:workflowValidator:
+    - key: ghostline-done-gate
+      name: Ghostline proof-of-fix
+      description: Blocks the transition unless Ghostline has verified an after photo for this work item.
+      function: done-gate
+      projectTypes: [company-managed, team-managed]
+
+  # ---------- JQL index ----------
+  jira:entityProperty:
+    - key: ghostline-index
+      entityType: issue
+      propertyKey: ghostline
+      values:
+        - path: status
+          type: string
+          searchAlias: ghostlineStatus
+        - path: confidence
+          type: number
+          searchAlias: ghostlineConfidence
+
+  # ---------- Events ----------
+  trigger:
+    - key: ghostline-issue-created
+      function: on-issue-created
+      events:
+        - avi:jira:created:issue
+        - avi:jira:created:attachment
+      filter:
+        ignoreSelf: true
+    - key: ghostline-issue-updated
+      function: on-issue-updated
+      events:
+        - avi:jira:updated:issue
+      filter:
+        ignoreSelf: true
+
+  consumer:
+    - key: baseline-consumer
+      queue: ghostline-baseline
+      function: baseline-job
+    - key: verify-consumer
+      queue: ghostline-verify
+      function: verify-job
+    - key: audit-consumer
+      queue: ghostline-audit
+      function: audit-job
+
+  # ---------- Rovo / MCP ----------
+  action:
+    - key: verify-fix
+      name: Verify a fix
+      function: rovo-actions
+      actionVerb: TRIGGER
+      description: >
+        Run Ghostline proof-of-fix verification on a Jira work item: compares the reporter's BEFORE photo
+        with the latest AFTER photo and the resolution comment. Returns the verdict (pass, fail, uncertain) once ready.
+      inputs:
+        issueKey:
+          title: Work item key
+          type: string
+          required: true
+          description: The Jira work item key, e.g. FAC-123
+    - key: get-fix-evidence
+      name: Get fix evidence
+      function: rovo-actions
+      actionVerb: GET
+      description: >
+        Get Ghostline's latest verification result for a Jira work item: verdict, confidence, answers to
+        "same place?", "defect gone?", "matches the resolution claim?", forensic flags and reasons.
+      inputs:
+        issueKey:
+          title: Work item key
+          type: string
+          required: true
+          description: The Jira work item key, e.g. FAC-123
+    - key: run-fix-audit
+      name: Run fix audit
+      function: rovo-actions
+      actionVerb: TRIGGER
+      description: >
+        Start a retroactive Ghostline audit over closed (Done) work items in a project that have before/after photos,
+        to measure how many "Done" tickets still visibly show the problem.
+      inputs:
+        projectKey:
+          title: Project key
+          type: string
+          required: true
+          description: The Jira project key, e.g. FAC
+        days:
+          title: Look-back window in days
+          type: integer
+          required: false
+          description: How many days of resolved work items to audit (default 180)
+    - key: get-audit-report
+      name: Get audit report
+      function: rovo-actions
+      actionVerb: GET
+      description: >
+        Get the latest Ghostline audit report for a project: headline still-broken rate, counts by verdict,
+        reused photos, recurrences and the worst offending work items.
+      inputs:
+        projectKey:
+          title: Project key
+          type: string
+          required: true
+          description: The Jira project key, e.g. FAC
+    - key: list-review-queue
+      name: List review queue
+      function: rovo-actions
+      actionVerb: GET
+      description: >
+        List Ghostline verifications that were uncertain and are waiting for a human reviewer.
+      inputs:
+        projectKey:
+          title: Project key
+          type: string
+          required: false
+          description: Optional Jira project key filter
+    - key: find-recurrences
+      name: Find recurrences
+      function: rovo-actions
+      actionVerb: GET
+      description: >
+        Find earlier work items that were closed as Done for the same asset or location as this work item
+        (the problem came back), based on photo similarity.
+      inputs:
+        issueKey:
+          title: Work item key
+          type: string
+          required: true
+          description: The Jira work item key, e.g. FAC-123
+
+  rovo:skill:
+    - key: ghostline-verifier
+      source:
+        dir: skills/ghostline-verifier
+      dependencies:
+        tools:
+          - verify-fix
+          - get-fix-evidence
+          - run-fix-audit
+          - get-audit-report
+          - list-review-queue
+          - find-recurrences
+
+  rovo:agent:
+    - key: fix-auditor
+      name: Fix Auditor
+      description: Checks whether "Done" maintenance work is really fixed, using before/after photo evidence.
+      prompt: resource:prompts;fix-auditor.txt
+      conversationStarters:
+        - Is FAC-12 really fixed?
+        - Audit the last 6 months of closed tickets in FAC
+        - What's waiting in the Ghostline review queue?
+      actions:
+        - verify-fix
+        - get-fix-evidence
+        - run-fix-audit
+        - get-audit-report
+        - list-review-queue
+        - find-recurrences
+      skills:
+        - ghostline-verifier
+
+  rovo:mcp:
+    - key: ghostline-mcp
+      name: Ghostline Proof of Fix
+      tools:
+        - verify-fix
+        - get-fix-evidence
+        - run-fix-audit
+        - get-audit-report
+        - list-review-queue
+        - find-recurrences
+
+  sql:
+    - key: main
+      engine: mysql
+
+  # ---------- Functions ----------
+  function:
+    - key: panel-resolver
+      handler: index.panelResolver
+    - key: audit-resolver
+      handler: index.auditResolver
+    - key: status-lozenge
+      handler: index.statusLozenge
+    - key: done-gate
+      handler: index.doneGate
+    - key: on-issue-created
+      handler: index.onIssueCreated
+    - key: on-issue-updated
+      handler: index.onIssueUpdated
+    - key: baseline-job
+      handler: index.baselineJob
+      timeoutSeconds: 300
+    - key: verify-job
+      handler: index.verifyJob
+      timeoutSeconds: 600
+    - key: audit-job
+      handler: index.auditJob
+      timeoutSeconds: 900
+    - key: rovo-actions
+      handler: index.rovoActions
+
+resources:
+  - key: panel
+    path: static/panel/build
+  - key: audit
+    path: static/audit/build
+  - key: prompts
+    path: prompts
+
+permissions:
+  scopes:
+    - read:jira-work
+    - write:jira-work
+    - read:jira-user
+    - manage:jira-configuration
+    - storage:app
+  external:
+    fetch:
+      backend:
+        - address: api.anthropic.com
+  content:
+    styles:
+      - unsafe-inline
+    scripts:
+      - blob:
