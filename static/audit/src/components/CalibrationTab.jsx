@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../lib/api.js';
 import { THRESHOLDS } from '../../../../src/contracts.js';
-import { decisionAgrees, normalizeVerdict, rateToPercent, thresholdFor, toPercent } from '../lib/report.js';
+import { decisionOutcome, normalizeVerdict, rateToPercent, thresholdFor, toPercent } from '../lib/report.js';
 import { EmptyState, ErrorBanner, IssueKey, LoadingBlock, useNow } from './ui.jsx';
 import { VerdictGlyph } from './Icons.jsx';
 import { agoWords, certaintyWord, verdictWord } from './copy.js';
@@ -10,11 +10,19 @@ import { Ruler } from './AssigneeChart.jsx';
 const MIN_T = 55;
 const MAX_T = 90;
 const MIN_DECISIONS = 3;
+const OUTCOME_LABEL = {
+  agreed: 'Agreed',
+  corrected: 'Corrected',
+  'too-cautious': 'Was too cautious',
+  'caution-confirmed': 'Right to be unsure',
+};
 
 /**
  * Calibration: how reviewer decisions tune Ghostline for this project. It reads like an instrument calibration
  * sheet: a strip plot of each verdict's certainty with the reviewer's decision, and the needle (threshold).
- * Mirrors the server rule in src/store/sql.js: threshold = clamp(70 + (0.8 - agreement) * 50, 55, 90).
+ * Mirrors the server rule in src/store/sql.js computeCalibration: 70 + (0.8 - agreement on PASS/FAIL calls) * 50
+ * once there are 3 such decisions, + (0.5 - share of uncertain verdicts approved) * 20 once 3 uncertain verdicts
+ * were reviewed, clamped to 55..90.
  */
 export function CalibrationTab({ projectKey, projectName, reloadToken }) {
   const [data, setData] = useState(null);
@@ -43,8 +51,15 @@ export function CalibrationTab({ projectKey, projectName, reloadToken }) {
   const recent = useMemo(() => (Array.isArray(data?.recent) ? data.recent : []), [data]);
   const total = Number(data?.total) || 0;
   const agreement = data?.agreementRate == null ? null : rateToPercent(data.agreementRate);
-  const threshold = data?.threshold != null ? Number(data.threshold) : thresholdFor(data?.agreementRate, total);
-  const learning = total < MIN_DECISIONS;
+  // `decided` = reviews of the model's PASS / FAIL calls; reviews of uncertain verdicts move the threshold by direction.
+  const decided = data?.decided != null ? Number(data.decided) || 0 : total;
+  const uncertainReviewed = Number(data?.uncertainReviewed) || 0;
+  const uncertainApproved = Number(data?.uncertainApproved) || 0;
+  const threshold =
+    data?.threshold != null
+      ? Number(data.threshold)
+      : thresholdFor(data?.agreementRate, decided, { reviewed: uncertainReviewed, approved: uncertainApproved });
+  const learning = decided < MIN_DECISIONS && uncertainReviewed < MIN_DECISIONS;
 
   if (!projectKey) {
     return (
@@ -60,7 +75,7 @@ export function CalibrationTab({ projectKey, projectName, reloadToken }) {
   const T = Math.round(threshold);
   const D = THRESHOLDS.PASS_MIN_CONFIDENCE;
   const delta = T - D;
-  const agreeN = agreement == null ? 0 : Math.round((agreement / 100) * total);
+  const agreeN = agreement == null ? 0 : Math.round((agreement / 100) * decided);
   const label = projectName || projectKey;
 
   return (
@@ -75,12 +90,16 @@ export function CalibrationTab({ projectKey, projectName, reloadToken }) {
           </p>
         ) : (
           <p className="lede">
-            Reviewers agreed with {agreeN} of {total} automatic verdicts. Ghostline now verifies a fix on its own at {T}% certainty or more
+            {decided > 0 ? `Reviewers agreed with ${agreeN} of ${decided} automatic pass or fail verdicts. ` : ''}
+            {uncertainReviewed > 0
+              ? `Of ${uncertainReviewed} verdicts Ghostline was unsure about, reviewers approved ${uncertainApproved}. `
+              : ''}
+            Ghostline now verifies a fix on its own at {T}% certainty or more
             {delta === 0
               ? ', the default.'
               : delta > 0
-                ? `, ${delta} points stricter than the default of ${D}%, because reviewers have been overruling it.`
-                : `, ${-delta} points more relaxed than the default of ${D}%, because reviewers keep confirming it.`}
+                ? `, ${delta} points stricter than the default of ${D}%, because reviewers have been overruling it or rejecting fixes it was unsure about.`
+                : `, ${-delta} points more relaxed than the default of ${D}%, because reviewers keep confirming it or approving fixes it was unsure about.`}
           </p>
         )}
       </section>
@@ -103,7 +122,8 @@ export function CalibrationTab({ projectKey, projectName, reloadToken }) {
           ) : (
             <ul className="corrections">
               {recent.map((d, i) => {
-                const agrees = decisionAgrees(d);
+                const outcome = decisionOutcome(d);
+                const agrees = outcome === 'agreed' || outcome === 'caution-confirmed';
                 const conf = toPercent(d.modelConfidence);
                 const mv = normalizeVerdict(d.modelVerdict);
                 const approved = d.decision === 'approve';
@@ -114,7 +134,7 @@ export function CalibrationTab({ projectKey, projectName, reloadToken }) {
                       <p className="correction__line">
                         <IssueKey issueKey={d.issueKey} /> {approved ? 'Approved' : 'Rejected'} by a reviewer. Ghostline said {verdictWord(mv).toLowerCase()}
                         {conf != null ? ` (${certaintyWord(conf).toLowerCase()}, ${conf}%)` : ''}.{' '}
-                        <span className={`agree ${agrees ? 'agree--yes' : 'agree--no'}`}>{agrees ? 'Agreed' : 'Corrected'}</span>
+                        <span className={`agree ${agrees ? 'agree--yes' : 'agree--no'}`}>{OUTCOME_LABEL[outcome]}</span>
                       </p>
                       {d.note && <blockquote className="correction__note">{d.note}</blockquote>}
                       <p className="correction__meta">
@@ -141,7 +161,8 @@ export function CalibrationTab({ projectKey, projectName, reloadToken }) {
             <div className="punch__row">
               <dt>Threshold</dt>
               <dd>
-                Below 80% agreement the threshold rises half a point for every point of disagreement. Above 80% it relaxes. It stays between {MIN_T}% and{' '}
+                Below 80% agreement with Ghostline's pass and fail verdicts, the threshold rises half a point for every point of disagreement; above 80% it
+                relaxes. Approving fixes it was unsure about lowers it, rejecting them raises it (up to 10 points either way). It stays between {MIN_T}% and{' '}
                 {MAX_T}%.
               </dd>
             </div>
