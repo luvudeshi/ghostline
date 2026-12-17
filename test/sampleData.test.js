@@ -1,0 +1,389 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { readFileSync, existsSync, statSync } from 'node:fs';
+import path from 'node:path';
+
+const m = vi.hoisted(() => ({
+  user: vi.fn(),
+  app: vi.fn(),
+  perm: vi.fn(async () => true),
+  jira: {
+    getIssue: vi.fn(),
+    searchJql: vi.fn(async () => []),
+    addLabels: vi.fn(async () => {}),
+    removeLabels: vi.fn(async () => {}),
+    addComment: vi.fn(async () => ({ id: 'app-c' })),
+    transitionToDone: vi.fn(async () => ({ ok: true })),
+    adfText: (paras) => ({ type: 'doc', version: 1, content: paras }),
+  },
+  upload: vi.fn(async (key, filename) => ({ id: '900', filename })),
+}));
+
+vi.mock('@forge/api', () => {
+  const route = (strings, ...vals) => ({ value: strings.reduce((a, s, i) => a + s + (i < vals.length ? encodeURIComponent(vals[i]) : ''), '') });
+  const api = { asUser: () => ({ requestJira: m.user }), asApp: () => ({ requestJira: m.app }) };
+  return { default: api, route, asUser: api.asUser, asApp: api.asApp };
+});
+vi.mock('../src/pipeline/jira.js', () => m.jira);
+vi.mock('../src/pipeline/attachments.js', () => ({
+  uploadAttachment: m.upload,
+  toMeta: (a) => ({ id: String(a.id), filename: a.filename }),
+}));
+vi.mock('../src/resolvers/panel.js', async (importOriginal) => ({ ...(await importOriginal()), userHasPermissions: m.perm }));
+
+const sd = await import('../src/resolvers/sampleData.js');
+const plan = await import('../static/audit/src/lib/samplePlan.js');
+const { planPhotos, buildManifest } = await import('../tools/make-sample-placeholders.mjs');
+const { SAMPLE_CASES } = await import('../tools/sample-cases.mjs');
+
+const res = (status, body) => ({
+  ok: status >= 200 && status < 300,
+  status,
+  json: async () => body,
+  text: async () => (body === undefined ? '' : typeof body === 'string' ? body : JSON.stringify(body)),
+});
+const pathOf = (call) => call[0].value;
+const ctx = { accountId: 'acc-1' };
+const sampleIssue = (over = {}) => ({
+  key: 'GHST-1',
+  fields: { labels: ['ghostline-sample', 'ghostline-sample-history-01'], status: { name: 'To Do', statusCategory: { key: 'new' } }, attachment: [], comment: { comments: [] }, ...over },
+});
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  m.perm.mockResolvedValue(true);
+  m.jira.searchJql.mockResolvedValue([]);
+  m.jira.transitionToDone.mockResolvedValue({ ok: true });
+});
+
+describe('pure helpers', () => {
+  it('validates keys and case ids', () => {
+    expect(sd.normalizeProjectKey(' ghst ')).toBe('GHST');
+    expect(() => sd.normalizeProjectKey('1AB')).toThrow(/Project keys/);
+    expect(sd.normalizeIssueKey('ghst-12')).toBe('GHST-12');
+    expect(() => sd.normalizeIssueKey('nope')).toThrow();
+    expect(sd.sampleCaseLabel('History-01')).toBe('ghostline-sample-history-01');
+    expect(() => sd.sampleCaseLabel('../x')).toThrow();
+    expect(sd.caseIdFromLabels(['x', 'ghostline-sample', 'ghostline-sample-live-02'])).toBe('live-02');
+    expect(sd.caseIdFromLabels(['ghostline-sample'])).toBeNull();
+  });
+
+  it('picks Task, then Bug/Story, never sub-tasks or epics', () => {
+    expect(sd.pickIssueType([{ id: '1', name: 'Epic', hierarchyLevel: 1 }, { id: '2', name: 'Story' }, { id: '3', name: 'Task' }]).id).toBe('3');
+    expect(sd.pickIssueType([{ id: '9', name: 'Sub-task', subtask: true }, { id: '2', name: 'Story' }]).id).toBe('2');
+    expect(sd.pickIssueType([{ id: '7', name: 'Request' }]).id).toBe('7');
+    expect(sd.pickIssueType([{ id: '9', name: 'Subtask', subtask: true }])).toBeNull();
+  });
+
+  it('builds the create body: labels, history items carry ghostline-exempt', () => {
+    const h = sd.sampleIssueBody({ projectKey: 'GHST', issueTypeId: 10001, caseId: 'history-01', kind: 'history', meta: { summary: 'Crack', location: 'L1', assetTag: 'A-1' } });
+    expect(h.fields.labels).toEqual(['ghostline-sample', 'ghostline-sample-history-01', 'ghostline-exempt']);
+    expect(h.fields.issuetype).toEqual({ id: '10001' });
+    expect(JSON.stringify(h.fields.description)).toContain('A-1');
+    const l = sd.sampleIssueBody({ projectKey: 'GHST', issueTypeId: 1, caseId: 'live-01', kind: 'live', meta: { summary: 'x' } });
+    expect(l.fields.labels).not.toContain('ghostline-exempt');
+  });
+
+  it('summarizes an existing sample issue for idempotent re-runs', () => {
+    const s = sd.summarizeSampleIssue(
+      sampleIssue({ status: { name: 'Done', statusCategory: { key: 'done' } }, attachment: [{ filename: 'before-history-01.jpg' }, { filename: 'after-history-01.jpg' }], comment: { total: 2, comments: [] } }),
+    );
+    expect(s).toMatchObject({ issueKey: 'GHST-1', caseId: 'history-01', done: true, hasBefore: true, hasAfter: true, commentCount: 2 });
+  });
+});
+
+describe('sampleCreateProject', () => {
+  const create = sd.SAMPLE_RESOLVERS.sampleCreateProject;
+
+  it('reuses an existing project', async () => {
+    m.user.mockResolvedValueOnce(res(200, { id: '100', key: 'GHST', name: 'Demo' }));
+    const r = await create({ payload: {}, context: ctx });
+    expect(r).toEqual({ project: { id: '100', key: 'GHST', name: 'Demo', style: null }, created: false });
+  });
+
+  it('refuses without Jira admin and tells the user to pick a project', async () => {
+    m.user.mockResolvedValueOnce(res(404, {})).mockResolvedValueOnce(res(200, { permissions: { ADMINISTER: { havePermission: false } } }));
+    const r = await create({ payload: { projectKey: 'GHST' }, context: ctx });
+    expect(r.error).toMatch(/administrator.*Pick an existing project/);
+  });
+
+  it('creates a company-managed project led by the caller, falling back to team-managed', async () => {
+    m.user
+      .mockResolvedValueOnce(res(404, {}))
+      .mockResolvedValueOnce(res(200, { permissions: { ADMINISTER: { havePermission: true } } }))
+      .mockResolvedValueOnce(res(400, { errorMessages: ['Template not available'] }))
+      .mockResolvedValueOnce(res(201, { id: '200', key: 'GHST' }));
+    const r = await create({ payload: { projectKey: 'GHST', name: 'Ghostline Demo' }, context: ctx });
+    expect(r).toMatchObject({ created: true, project: { key: 'GHST', style: 'team-managed' } });
+    const bodies = m.user.mock.calls.filter((c) => c[1]?.method === 'POST').map((c) => JSON.parse(c[1].body));
+    expect(bodies[0]).toMatchObject({ key: 'GHST', leadAccountId: 'acc-1', projectTypeKey: 'software', projectTemplateKey: 'com.pyxis.greenhopper.jira:gh-simplified-kanban-classic' });
+    expect(bodies[1].projectTemplateKey).toBe('com.pyxis.greenhopper.jira:gh-simplified-agility-kanban');
+  });
+
+  it('returns a clear error when every attempt fails', async () => {
+    m.user
+      .mockResolvedValueOnce(res(404, {}))
+      .mockResolvedValueOnce(res(200, { permissions: { ADMINISTER: { havePermission: true } } }))
+      .mockResolvedValue(res(400, { errorMessages: ['Bad template'] }));
+    m.app.mockResolvedValue(res(400, { errorMessages: ['Bad template'] }));
+    const r = await create({ payload: { projectKey: 'GHST' }, context: ctx });
+    expect(r.error).toMatch(/Could not create project GHST.*Pick an existing project/);
+  });
+
+  it('needs the caller account id', async () => {
+    expect((await create({ payload: {}, context: {} })).error).toMatch(/identify you/);
+  });
+});
+
+describe('sampleCreateIssue', () => {
+  const createIssue = sd.SAMPLE_RESOLVERS.sampleCreateIssue;
+  const payload = { projectKey: 'GHST', caseId: 'history-01', kind: 'history', meta: { summary: 'Crack in wall' } };
+
+  it('is idempotent per case label', async () => {
+    m.jira.searchJql.mockResolvedValueOnce([sampleIssue({})]);
+    const r = await createIssue({ payload, context: ctx });
+    expect(r).toMatchObject({ issueKey: 'GHST-1', created: false });
+    expect(m.jira.searchJql.mock.calls[0][0]).toContain('labels = "ghostline-sample-history-01"');
+    expect(m.user).not.toHaveBeenCalled();
+  });
+
+  it('creates the work item as the user with the picked work type', async () => {
+    m.user.mockResolvedValueOnce(res(200, { issueTypes: [{ id: '5', name: 'Epic', hierarchyLevel: 1 }, { id: '6', name: 'Task' }] })).mockResolvedValueOnce(res(201, { key: 'GHST-7' }));
+    const r = await createIssue({ payload, context: ctx });
+    expect(r).toMatchObject({ issueKey: 'GHST-7', created: true, issueType: 'Task' });
+    const body = JSON.parse(m.user.mock.calls[1][1].body);
+    expect(body.fields.issuetype).toEqual({ id: '6' });
+    expect(body.fields.labels).toContain('ghostline-exempt');
+  });
+
+  it('retries without labels when the create screen lacks them', async () => {
+    m.user
+      .mockResolvedValueOnce(res(200, { values: [{ id: '6', name: 'Task' }] }))
+      .mockResolvedValueOnce(res(400, { errors: { labels: "Field 'labels' cannot be set" } }))
+      .mockResolvedValueOnce(res(201, { key: 'GHST-8' }));
+    const r = await createIssue({ payload, context: ctx });
+    expect(r.issueKey).toBe('GHST-8');
+    expect(JSON.parse(m.user.mock.calls[2][1].body).fields.labels).toBeUndefined();
+    expect(m.jira.addLabels).toHaveBeenCalledWith('GHST-8', ['ghostline-sample', 'ghostline-sample-history-01', 'ghostline-exempt']);
+  });
+
+  it('falls back to the app when the user call is forbidden', async () => {
+    m.user.mockResolvedValue(res(403, {}));
+    m.app.mockResolvedValueOnce(res(200, { issueTypes: [{ id: '6', name: 'Task' }] })).mockResolvedValueOnce(res(201, { key: 'GHST-9' }));
+    expect((await createIssue({ payload, context: ctx })).issueKey).toBe('GHST-9');
+  });
+
+  it('checks CREATE_ISSUES permission and meta', async () => {
+    expect((await createIssue({ payload: { ...payload, meta: {} }, context: ctx })).error).toMatch(/summary/);
+    m.perm.mockResolvedValueOnce(false);
+    expect((await createIssue({ payload, context: ctx })).error).toMatch(/can't create/);
+  });
+});
+
+describe('sampleAttach / sampleComment / sampleClose', () => {
+  const small = Buffer.from('jpeg-bytes').toString('base64');
+
+  it('only touches ghostline-sample work items', async () => {
+    m.jira.getIssue.mockResolvedValueOnce({ key: 'FAC-1', fields: { labels: [] } });
+    const r = await sd.SAMPLE_RESOLVERS.sampleAttach({ payload: { issueKey: 'FAC-1', filename: 'before-x.jpg', base64: small, mimeType: 'image/jpeg' } });
+    expect(r.error).toMatch(/not a Ghostline sample/);
+  });
+
+  it('skips a file that is already attached', async () => {
+    m.jira.getIssue.mockResolvedValueOnce(sampleIssue({ attachment: [{ id: 5, filename: 'before-history-01.jpg' }] }));
+    const r = await sd.SAMPLE_RESOLVERS.sampleAttach({ payload: { issueKey: 'GHST-1', filename: 'before-history-01.jpg', base64: small, mimeType: 'image/jpeg' } });
+    expect(r).toEqual({ attachment: { id: '5', filename: 'before-history-01.jpg' }, uploaded: false });
+  });
+
+  it('uploads the before photo as the user and the after photo as the app (technician)', async () => {
+    m.jira.getIssue.mockResolvedValue(sampleIssue());
+    m.user.mockResolvedValueOnce(res(200, [{ id: '77', filename: 'before-history-01.jpg' }]));
+    const b = await sd.SAMPLE_RESOLVERS.sampleAttach({ payload: { issueKey: 'GHST-1', filename: 'before-history-01.jpg', base64: small, mimeType: 'image/jpeg' } });
+    expect(b).toMatchObject({ uploaded: true, attachment: { id: '77' } });
+    expect(pathOf(m.user.mock.calls[0])).toBe('/rest/api/3/issue/GHST-1/attachments');
+    expect(m.user.mock.calls[0][1].headers['X-Atlassian-Token']).toBe('no-check');
+    const a = await sd.SAMPLE_RESOLVERS.sampleAttach({ payload: { issueKey: 'GHST-1', filename: 'after-history-01.jpg', base64: small, mimeType: 'image/jpeg', asTechnician: true } });
+    expect(a.uploaded).toBe(true);
+    expect(m.upload).toHaveBeenCalledWith('GHST-1', 'after-history-01.jpg', expect.any(Buffer), 'image/jpeg');
+  });
+
+  it('rejects oversize and non-image uploads', async () => {
+    m.jira.getIssue.mockResolvedValue(sampleIssue());
+    const big = Buffer.alloc(600 * 1024, 1).toString('base64');
+    expect((await sd.SAMPLE_RESOLVERS.sampleAttach({ payload: { issueKey: 'GHST-1', filename: 'a.jpg', base64: big, mimeType: 'image/jpeg' } })).error).toMatch(/too large/);
+    expect((await sd.SAMPLE_RESOLVERS.sampleAttach({ payload: { issueKey: 'GHST-1', filename: 'a.exe', base64: small } })).error).toMatch(/filename/);
+  });
+
+  it('comments as the user once', async () => {
+    m.jira.getIssue.mockResolvedValueOnce(sampleIssue());
+    m.user.mockResolvedValueOnce(res(201, { id: 'c9' }));
+    expect(await sd.SAMPLE_RESOLVERS.sampleComment({ payload: { issueKey: 'GHST-1', text: 'Replaced the tile.' } })).toEqual({ commentId: 'c9', added: true, as: 'user' });
+    const withComment = sampleIssue({ comment: { comments: [{ id: 'c9', body: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Replaced the tile.' }] }] } }] } });
+    m.jira.getIssue.mockResolvedValueOnce(withComment);
+    expect(await sd.SAMPLE_RESOLVERS.sampleComment({ payload: { issueKey: 'GHST-1', text: 'Replaced the tile.' } })).toEqual({ commentId: 'c9', added: false });
+  });
+
+  it('closes through the gate with ghostline-exempt and removes the label afterwards', async () => {
+    m.jira.getIssue.mockResolvedValueOnce(sampleIssue());
+    expect(await sd.SAMPLE_RESOLVERS.sampleClose({ payload: { issueKey: 'GHST-1' } })).toEqual({ ok: true });
+    expect(m.jira.addLabels).toHaveBeenCalledWith('GHST-1', ['ghostline-exempt']);
+    expect(m.jira.transitionToDone).toHaveBeenCalledWith('GHST-1');
+    expect(m.jira.removeLabels).toHaveBeenCalledWith('GHST-1', ['ghostline-exempt']);
+    expect(m.jira.addLabels.mock.invocationCallOrder[0]).toBeLessThan(m.jira.transitionToDone.mock.invocationCallOrder[0]);
+    expect(m.jira.transitionToDone.mock.invocationCallOrder[0]).toBeLessThan(m.jira.removeLabels.mock.invocationCallOrder[0]);
+  });
+
+  it('still removes the exempt label when the transition fails', async () => {
+    m.jira.getIssue.mockResolvedValueOnce(sampleIssue({ labels: ['ghostline-sample', 'ghostline-exempt'] }));
+    m.jira.transitionToDone.mockResolvedValueOnce({ ok: false, error: 'Resolution is required' });
+    m.user.mockResolvedValueOnce(res(200, { transitions: [] }));
+    const r = await sd.SAMPLE_RESOLVERS.sampleClose({ payload: { issueKey: 'GHST-1' } });
+    expect(r.error).toMatch(/Could not move GHST-1 to Done: Resolution is required/);
+    expect(m.jira.addLabels).not.toHaveBeenCalled();
+    expect(m.jira.removeLabels).toHaveBeenCalledWith('GHST-1', ['ghostline-exempt']);
+  });
+
+  it('is a no-op on an issue that is already Done', async () => {
+    m.jira.getIssue.mockResolvedValueOnce(sampleIssue({ status: { statusCategory: { key: 'done' } } }));
+    expect(await sd.SAMPLE_RESOLVERS.sampleClose({ payload: { issueKey: 'GHST-1' } })).toEqual({ ok: true, alreadyDone: true });
+    expect(m.jira.transitionToDone).not.toHaveBeenCalled();
+  });
+});
+
+describe('sampleStatus', () => {
+  it('lists existing sample work items', async () => {
+    m.user.mockResolvedValueOnce(res(200, { id: '1', key: 'GHST', name: 'Demo' }));
+    m.jira.searchJql.mockResolvedValueOnce([sampleIssue({ attachment: [{ filename: 'before-history-01.jpg' }] })]);
+    const r = await sd.SAMPLE_RESOLVERS.sampleStatus({ payload: { projectKey: 'GHST' } });
+    expect(r.exists).toBe(true);
+    expect(r.issues[0]).toMatchObject({ issueKey: 'GHST-1', caseId: 'history-01', hasBefore: true, hasAfter: false, done: false });
+    expect(m.jira.searchJql.mock.calls[0][0]).toBe('project = "GHST" AND labels = ghostline-sample ORDER BY created ASC');
+  });
+
+  it('reports a missing project without throwing', async () => {
+    m.user.mockResolvedValueOnce(res(404, {}));
+    expect(await sd.SAMPLE_RESOLVERS.sampleStatus({ payload: { projectKey: 'GHST' } })).toEqual({ projectKey: 'GHST', exists: false, project: null, issues: [] });
+    expect((await sd.SAMPLE_RESOLVERS.sampleStatus({ payload: { projectKey: '' } })).error).toBeTruthy();
+  });
+});
+
+describe('installer planning (static/audit/src/lib/samplePlan.js)', () => {
+  const cases = [
+    { id: 'history-01', kind: 'history', meta: { summary: 'a' }, before: 'sample/history-01/before.jpg', after: 'sample/history-01/after.jpg' },
+    { id: 'live-01', kind: 'live', meta: { summary: 'b' }, before: 'sample/live-01/before.jpg', after: 'sample/live-01/after.jpg' },
+    { id: 'history-02', kind: 'history', meta: { summary: 'c' }, before: 'sample/history-02/before.jpg', after: 'sample/history-02/after.jpg' },
+  ];
+
+  it('plans every step for a fresh project, history first', () => {
+    const p = plan.planInstall(cases, []);
+    expect(p.map((x) => x.case.id)).toEqual(['history-01', 'history-02', 'live-01']);
+    expect(p[0].steps).toEqual(['create', 'before', 'wait', 'after', 'comment', 'close']);
+    expect(p[2].steps).toEqual(['create', 'before']);
+    expect(plan.planTotals(p)).toMatchObject({ cases: 3, steps: 14, skipped: 0 });
+  });
+
+  it('skips what already exists (idempotent re-run)', () => {
+    const existing = [
+      { caseId: 'history-01', issueKey: 'G-1', done: true, hasBefore: true, hasAfter: true },
+      { caseId: 'history-02', issueKey: 'G-2', done: false, hasBefore: true, hasAfter: false },
+      { caseId: 'live-01', issueKey: 'G-3', hasBefore: true },
+    ];
+    const p = plan.planInstall(cases, existing);
+    expect(p.map((x) => x.steps)).toEqual([[], ['wait', 'after', 'comment', 'close'], []]);
+    expect(p[1].issueKey).toBe('G-2');
+    expect(plan.planTotals(p).skipped).toBe(2);
+    expect(plan.planInstall(cases, [], { live: false }).map((x) => x.case.id)).toEqual(['history-01', 'history-02']);
+  });
+
+  it('retries only transient errors', async () => {
+    let n = 0;
+    const wait = vi.fn(async () => {});
+    await expect(plan.withRetry(async () => (++n < 3 ? Promise.reject(new Error('429 Too Many Requests')) : 'ok'), { wait })).resolves.toBe('ok');
+    expect(wait).toHaveBeenCalledTimes(2);
+    n = 0;
+    await expect(plan.withRetry(async () => (++n, Promise.reject(new Error("You don't have permission"))), { wait })).rejects.toThrow(/permission/);
+    expect(n).toBe(1);
+  });
+
+  it('limits concurrency and honours stop', async () => {
+    let inFlight = 0;
+    let peak = 0;
+    const seen = [];
+    await plan.runPool([1, 2, 3, 4, 5, 6], 3, async (x) => {
+      inFlight++;
+      peak = Math.max(peak, inFlight);
+      await new Promise((r) => setTimeout(r, 5));
+      seen.push(x);
+      inFlight--;
+    });
+    expect(peak).toBe(3);
+    expect(seen.sort()).toEqual([1, 2, 3, 4, 5, 6]);
+    const done = [];
+    let stop = false;
+    await plan.runPool([1, 2, 3, 4], 1, async (x) => {
+      done.push(x);
+      if (x === 2) stop = true;
+    }, () => stop);
+    expect(done).toEqual([1, 2]);
+  });
+
+  it('names uploads so the photo classifier sees before/after, and base64-encodes bytes', () => {
+    expect(plan.sampleFilename('history-01', 'after', 'sample/history-01/after.jpeg')).toBe('after-history-01.jpg');
+    expect(plan.sampleFilename('x', 'before', 'a.png')).toBe('before-x.png');
+    expect(plan.mimeFor('a.png')).toBe('image/png');
+    expect(plan.bytesToBase64(new Uint8Array([104, 105]))).toBe('aGk=');
+    expect(plan.formatElapsed(83000)).toBe('1:23');
+    expect(plan.validProjectKey('GHST')).toBe(true);
+    expect(plan.validProjectKey('g')).toBe(false);
+  });
+
+  it('parses the manifest and rejects an empty one', () => {
+    expect(() => plan.parseManifest({ cases: [] })).toThrow(/empty/);
+    const p = plan.parseManifest({ source: 'photos', cases: [{ id: 'a', meta: { summary: 's', history: true }, before: 'b.jpg' }, { id: 'bad' }] });
+    expect(p).toEqual({ source: 'photos', cases: [{ id: 'a', kind: 'history', scenario: null, meta: { summary: 's', history: true }, before: 'b.jpg', after: null }] });
+  });
+});
+
+describe('bundled sample set (static/audit/public/sample)', () => {
+  const dir = path.resolve(__dirname, '..', 'static', 'audit', 'public', 'sample');
+  const manifest = JSON.parse(readFileSync(path.join(dir, 'manifest.json'), 'utf8'));
+  const file = (rel) => path.join(dir, '..', rel);
+
+  it('has every photo, each small enough for one invoke call', () => {
+    expect(manifest.cases.length).toBeGreaterThanOrEqual(20);
+    for (const c of manifest.cases) {
+      for (const rel of [c.before, c.after].filter(Boolean)) {
+        expect(existsSync(file(rel)), rel).toBe(true);
+        expect(statSync(file(rel)).size, rel).toBeLessThanOrEqual(300 * 1024);
+      }
+      expect(c.meta.summary).toBeTruthy();
+      if (c.kind === 'history') expect(c.meta.resolutionComment, c.id).toBeTruthy();
+    }
+    const kinds = manifest.cases.map((c) => c.kind);
+    expect(kinds.lastIndexOf('history')).toBeLessThan(kinds.indexOf('live'));
+  });
+
+  it('reused / identical cases really are byte-identical; other pairs differ', () => {
+    const byId = new Map(manifest.cases.map((c) => [c.id, c]));
+    for (const c of manifest.cases) {
+      const after = c.after && readFileSync(file(c.after));
+      if (!after) continue;
+      if (c.meta.reuseAfterFrom) expect(after.equals(readFileSync(file(byId.get(c.meta.reuseAfterFrom).after))), c.id).toBe(true);
+      else if (c.scenario === 'identical') expect(after.equals(readFileSync(file(c.before))), c.id).toBe(true);
+      else expect(after.equals(readFileSync(file(c.before))), c.id).toBe(false);
+    }
+  });
+
+  it('placeholder plan covers every scenario and references known cases', () => {
+    const scenarios = new Set(SAMPLE_CASES.map((c) => c.scenario));
+    for (const s of ['pass', 'fail', 'wrong-place', 'reused', 'identical', 'uncertain', 'recurrence']) expect(scenarios.has(s), s).toBe(true);
+    const ids = new Set(SAMPLE_CASES.map((c) => c.id));
+    for (const c of SAMPLE_CASES) {
+      if (c.meta.reuseAfterFrom) expect(ids.has(c.meta.reuseAfterFrom)).toBe(true);
+      if (c.meta.recurrenceOf) expect(SAMPLE_CASES.find((x) => x.id === c.meta.recurrenceOf)?.kind).toBe('history');
+    }
+    const photos = planPhotos(SAMPLE_CASES);
+    expect(photos.find((p) => p.id === 'history-08').after.copyOf).toEqual({ id: 'history-01', which: 'after' });
+    expect(photos.find((p) => p.id === 'live-06').before.seed).toBe(photos.find((p) => p.id === 'history-04').before.seed);
+    expect(buildManifest(SAMPLE_CASES).cases[0].kind).toBe('history');
+  });
+});
