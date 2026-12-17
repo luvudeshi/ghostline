@@ -55,6 +55,31 @@ describe('decideGate', () => {
     expect(decideGate({ state: { status: STATUS.BASELINED }, job, now }).errorMessage).not.toMatch(/still verifying/);
   });
 
+  it('a verifying status whose job died is reported as stalled, not still verifying', () => {
+    const now = Date.parse('2026-12-17T12:00:00.000Z');
+    const iso = (msAgo) => new Date(now - msAgo).toISOString();
+    // Consumer killed: job still says running but is 20 min old, status 20 min old.
+    const killed = decideGate({ state: { status: STATUS.VERIFYING, updatedAt: iso(20 * 60e3) }, job: { state: 'running', at: iso(20 * 60e3) }, now });
+    expect(killed.result).toBe(false);
+    expect(killed.errorMessage).toMatch(/did not finish/);
+    // Job ended (error) after the status was set: stuck immediately.
+    const errored = decideGate({ state: { status: STATUS.VERIFYING, updatedAt: iso(60e3) }, job: { state: 'error', at: iso(30e3) }, now });
+    expect(errored.errorMessage).toMatch(/did not finish/);
+    // A fresh verifying status with its job queued is still in flight.
+    const fresh = decideGate({ state: { status: STATUS.VERIFYING, updatedAt: iso(5e3) }, job: { state: 'queued', at: iso(4e3) }, now });
+    expect(fresh.errorMessage).toMatch(/still verifying/);
+    // An old error from a previous job does not make a brand-new verification stale.
+    const newer = decideGate({ state: { status: STATUS.VERIFYING, updatedAt: iso(1e3) }, job: { state: 'error', at: iso(60e3) }, now });
+    expect(newer.errorMessage).toMatch(/still verifying/);
+  });
+
+  it('the lozenge shows a stalled verification', () => {
+    const now = Date.parse('2026-12-17T12:00:00.000Z');
+    const state = { status: STATUS.VERIFYING, updatedAt: new Date(now - 30 * 60e3).toISOString() };
+    expect(lozengeFor(state, null, now)).toEqual({ label: 'Verification stalled', type: 'moved' });
+    expect(lozengeFor({ ...state, updatedAt: new Date(now - 1000).toISOString() }, null, now).type).toBe('inprogress');
+  });
+
   it('blocks FAIL with the top reason and confidence', () => {
     const r = decideGate({ state: { status: STATUS.FAIL, verdict: verdict({ verdict: 'fail', confidence: 88, reasons: ['Oil stain still visible under pump 3', 'x'] }) } });
     expect(r.result).toBe(false);

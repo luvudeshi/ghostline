@@ -385,6 +385,7 @@ describe('audit resolver', () => {
     expect(m.jira.setState).toHaveBeenCalledWith('FAC-4', {
       status: 'override_pass',
       review: { reviewerAccountId: 'acc-rev', decision: 'approve', note: 'Checked on site', at: expect.any(String) },
+      priorStatus: null,
     });
     expect(m.sql.recordReview).toHaveBeenCalledWith(
       expect.objectContaining({ issueKey: 'FAC-4', projectKey: 'FAC', modelVerdict: 'uncertain', modelConfidence: 61, decision: 'approve', defectLabel: 'cracked tile', reviewerAccountId: 'acc-rev' }),
@@ -402,6 +403,25 @@ describe('audit resolver', () => {
     expect(res).toEqual({ ok: true, status: 'override_fail' });
     expect(m.jira.removeLabels).toHaveBeenCalledWith('FAC-4', ['ghostline-review']);
     expect(m.jira.addLabels).toHaveBeenCalledWith('FAC-4', ['ghostline-fail']);
+  });
+
+  it('submitReview leaves the issue untouched when the calibration row cannot be stored', async () => {
+    m.jira.getState.mockResolvedValue({ status: 'uncertain', verdict: { verdict: 'uncertain', confidence: 50 } });
+    m.sql.recordReview.mockRejectedValueOnce(new Error('SQL timeout'));
+    const res = await call('submitReview', { issueKey: 'FAC-4', decision: 'approve', note: '' });
+    expect(res.error).toMatch(/SQL timeout/);
+    expect(m.jira.setState).not.toHaveBeenCalled();
+  });
+
+  it('submitReview refuses a live verification but accepts a stalled one', async () => {
+    const recent = new Date(Date.now() - 5000).toISOString();
+    m.jira.getState.mockResolvedValue({ status: 'verifying', updatedAt: recent, verdict: { verdict: 'uncertain', confidence: 50 } });
+    m.kvs.getJob.mockResolvedValue({ kind: 'verify', state: 'running', at: recent });
+    expect((await call('submitReview', { issueKey: 'FAC-4', decision: 'approve' })).error).toMatch(/still running/);
+    const old = new Date(Date.now() - 60 * 60e3).toISOString();
+    m.jira.getState.mockResolvedValue({ status: 'verifying', updatedAt: old, verdict: { verdict: 'uncertain', confidence: 50 } });
+    m.kvs.getJob.mockResolvedValue({ kind: 'verify', state: 'running', at: old });
+    expect(await call('submitReview', { issueKey: 'FAC-4', decision: 'approve' })).toEqual({ ok: true, status: 'override_pass' });
   });
 
   it('submitReview validates input and state', async () => {

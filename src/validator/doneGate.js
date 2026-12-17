@@ -14,22 +14,20 @@
 import { STATUS, GATE_ALLOWED_STATUSES } from '../contracts.js';
 import { getIssue, getState } from '../pipeline/jira.js';
 import { getJob } from '../store/kvs.js';
+import { isStaleVerifying, jobIsInFlight, JOB_STALE_MS } from '../jobs/status.js';
 import { getSettings, applyGatePolicy } from '../settings.js';
 
 export const EXEMPT_LABEL = 'ghostline-exempt';
 const GATE_FIELDS = ['labels', 'attachment'];
 const MAX_MESSAGE = 300;
-/** A queued/running job older than this is considered stale for messaging purposes. */
-const JOB_FRESH_MS = 15 * 60 * 1000;
+const STALE_VERIFY_MESSAGE =
+  'Ghostline: the last verification did not finish. Open the Ghostline panel on this work item and run the verification again.';
+
+/** Job freshness and stuck-'verifying' detection are shared with the panel and the review queue. */
+const jobInFlight = (job, now) => jobIsInFlight(job, now, JOB_STALE_MS);
 
 const clip = (s) => (s.length > MAX_MESSAGE ? `${s.slice(0, MAX_MESSAGE - 1)}…` : s);
 const pct = (n) => (Number.isFinite(Number(n)) ? `${Math.round(Number(n))}%` : null);
-
-function jobInFlight(job, now = Date.now()) {
-  if (!job || !['queued', 'running'].includes(job.state)) return false;
-  const at = Date.parse(job.at || '');
-  return !Number.isFinite(at) || now - at < JOB_FRESH_MS;
-}
 
 /**
  * Pure decision function (exported for tests).
@@ -53,6 +51,10 @@ export function decideGate({ state, labels = [], attachmentIds = [], job = null,
         'Ghostline: the verified AFTER photo has been removed from this work item. Capture a new AFTER photo in the Ghostline panel to re-verify the fix.',
       ),
     };
+  }
+
+  if (isStaleVerifying(state, job, now)) {
+    return { result: false, errorMessage: STALE_VERIFY_MESSAGE };
   }
 
   if (status === STATUS.VERIFYING || jobInFlight(job, now)) {
@@ -147,7 +149,8 @@ export async function doneGate(payload) {
 // ---------------------------------------------------------------------------------------------
 
 /** Pure: lozenge label/appearance for a state. */
-export function lozengeFor(state) {
+export function lozengeFor(state, job = null, now = Date.now()) {
+  if (isStaleVerifying(state, job, now)) return { label: 'Verification stalled', type: 'moved' };
   const status = state?.status || STATUS.NONE;
   const conf = pct(state?.confidence ?? state?.verdict?.confidence);
   switch (status) {
@@ -174,13 +177,15 @@ export function lozengeFor(state) {
 export async function statusLozenge(payload) {
   const ref = issueRefOf(payload);
   let state = null;
+  let job = null;
   if (ref) {
     try {
-      state = await getState(ref);
+      // The job record only refines a 'verifying' lozenge; never let it break the read.
+      [state, job] = await Promise.all([getState(ref), Promise.resolve().then(() => getJob(ref)).catch(() => null)]);
     } catch (e) {
       console.warn(`[ghostline] lozenge state read failed for ${ref}: ${e?.message || e}`);
       return { status: { type: 'lozenge', value: { label: 'Unavailable', type: 'default' } } };
     }
   }
-  return { status: { type: 'lozenge', value: lozengeFor(state) } };
+  return { status: { type: 'lozenge', value: lozengeFor(state, job) } };
 }

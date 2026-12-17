@@ -11,7 +11,8 @@ import {
   getLatestAuditRun,
   listAuditItems,
 } from '../store/sql.js';
-import { updateIssuePhotoStatus } from '../store/kvs.js';
+import { updateIssuePhotoStatus, getJob } from '../store/kvs.js';
+import { isStaleVerifying } from '../jobs/status.js';
 import { publishEvidence } from '../graph/publish.js';
 import { handleGetGraphStatus, handlePublishEvidenceToGraph } from '../graph/backfill.js';
 import {
@@ -231,15 +232,19 @@ export async function applyReview({ issueKey, decision, note, reviewerAccountId 
   if (!(await userHasPermissions({ issueKey }, ['BROWSE_PROJECTS', 'EDIT_ISSUES']))) {
     throw new UserError('You do not have permission to review this work item.');
   }
-  const state = await getState(issueKey);
+  const [state, job] = await Promise.all([getState(issueKey), Promise.resolve().then(() => getJob(issueKey)).catch(() => null)]);
   if (!state?.verdict) throw new UserError('There is no Ghostline verdict on this work item to review.');
-  if (state.status === STATUS.VERIFYING) throw new UserError('A verification is still running; review it when it finishes.');
+  // A verification that died (consumer killed, push failed) must not lock the item out of review.
+  if (state.status === STATUS.VERIFYING && !isStaleVerifying(state, job)) {
+    throw new UserError('A verification is still running; review it when it finishes.');
+  }
 
   const at = new Date().toISOString();
   const status = decision === 'approve' ? STATUS.OVERRIDDEN_PASS : STATUS.OVERRIDDEN_FAIL;
   const review = { reviewerAccountId: reviewerAccountId ?? null, decision, note: cleanNote, at };
-  await setState(issueKey, { status, review });
 
+  // Calibration row first: if SQL is unavailable the reviewer sees the error and nothing changed,
+  // so a retry never records a duplicate decision or leaves the issue and the history disagreeing.
   const projectKey = issueKey.split('-')[0].toUpperCase();
   const model = state.verdict;
   await ensureSchema();
@@ -254,6 +259,7 @@ export async function applyReview({ issueKey, decision, note, reviewerAccountId 
     reviewerAccountId: reviewerAccountId ?? null,
     at,
   });
+  await setState(issueKey, { status, review, priorStatus: null });
 
   // Side effects are best-effort: the decision itself is already stored.
   const outcome = decision === 'approve' ? 'approved: the fix is accepted' : 'rejected: the fix is NOT accepted';
