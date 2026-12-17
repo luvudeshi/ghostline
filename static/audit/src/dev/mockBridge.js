@@ -292,7 +292,8 @@ function newRun(projectKey, days, { startMs = Date.now(), durationMs = 8000, que
     id: `audit-${projectKey.toLowerCase()}-${++runSeq}`,
     projectKey,
     days,
-    items: [...items].sort((a, b) => a.n - b.n),
+    // batches finish out of order in the real queue; a fixed interleave keeps partial results representative
+    items: [...items].sort((a, b) => ((a.n * 37) % 101) - ((b.n * 37) % 101)),
     total: items.length + Math.round(SKIPPED_IN_WINDOW * windowShare),
     startMs,
     durationMs,

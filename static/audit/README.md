@@ -22,4 +22,21 @@ Pure view-model logic lives in `src/lib/report.js` and is unit-tested from the r
 ```bash
 npm ci
 npm run build   # -> build/
+npm run dev:mock  # local preview with a simulated @forge/bridge
 ```
+
+Mock preview: open `http://localhost:5173/?scenario=<name>`. The demo data is project FAC "Facilities Maintenance": 49
+audited Done tickets over 180 days, about 20% still broken and 10% needing review. It has 3 reused-photo clusters,
+2 recurrence chains, 6 assignees/contractors (Northside HVAC Ltd has the lowest real fix rate), and generated
+before/after photos.
+
+| scenario | what you see |
+|---|---|
+| `done` (default) | Finished audit, 4 items in the review queue, 14 calibration decisions |
+| `running` | An audit already in progress; it finishes after about 15 s, and partial results fill in on each poll |
+| `review` | Same data as `done`, opened on the Review queue tab. Approve/Reject updates the audit and the calibration |
+| `empty` | No audit, review items or calibration decisions yet. **Run audit** simulates an 8 s run |
+
+**Run new audit** works in every scenario and for every project in the picker. The window (30/90/180/365 days)
+filters the tickets. The mock lives in `src/dev/mockBridge.js`. It is aliased in only for `--mode mock` and never
+ships in the Forge build.
