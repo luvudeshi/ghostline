@@ -255,7 +255,7 @@ Audit page (`auditResolver`):
 |---|---|---|
 | `listProjects` | – | `[{key, name}]` |
 | `startAudit` | `{ projectKey, days = 180 }` | `{ run }` (run also carries `batches`) |
-| `getAuditReport` | `{ projectKey }` | `{ run, items, summary:{ stillBrokenRate, byAssignee:[{name, total, fail}], reusedClusters:[[issueKey]], recurrences:[{issueKey, of}] } }`; each item also has `evidence: AuditItemEvidence\|null` |
+| `getAuditReport` | `{ projectKey }` | `{ run, items, summary:{ stillBrokenRate, byAssignee:[{name, total, fail}], reusedClusters:[[issueKey]], recurrences:[{issueKey, of}] } }`; each item also has `evidence: AuditItemEvidence\|null` and `resolvedAt` (Jira resolution date ISO \| null; one cached JQL per run, best effort) |
 | `getAuditItem` | `{ projectKey, issueKey, runId? }` (default: latest run) | `{ run, item }`: one item with `evidence` for the drill-down (`item: null` if not in the run) |
 | `listReviewQueue` | `{ projectKey? }` | `[{ issueKey, summary, projectKey, verdict, confidence, reasons, flags, beforeId, afterId }]` (via JQL `ghostlineStatus = uncertain`) |
 | `submitReview` | `{ issueKey, decision:'approve'|'reject', note }` | `{ ok }` |
