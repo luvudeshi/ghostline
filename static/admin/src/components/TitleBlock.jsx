@@ -7,7 +7,8 @@ import { fmtWhen, listKeys } from './ui.jsx';
  * regime in force at a glance (scope, review rule, pass bar, model, setup, revision). It reads the
  * draft, so it updates while you edit, and marks the cells you changed but haven't saved.
  */
-export function TitleBlock({ draft, data, setup, setupError = null, conn, dirtySections = {} }) {
+export function TitleBlock({ draft, saved, data, setup, setupError = null, conn }) {
+  const differs = (pick) => Boolean(saved) && JSON.stringify(pick(draft)) !== JSON.stringify(pick(saved));
   const e = draft.enforcement;
   const passMin = draft.thresholds.passMinConfidence;
   const modelId = draft.models.live ?? (data.envModels?.live || data.contractModels?.live || data.effectiveModels?.live?.model);
@@ -36,21 +37,21 @@ export function TitleBlock({ draft, data, setup, setupError = null, conn, dirtyS
       label: 'Done gate',
       value: e.allProjects ? 'Every project with the rule' : e.projects.length ? listKeys(e.projects) : 'No projects chosen',
       sub: e.allProjects ? 'Blocks Done until the fix is verified' : e.projects.length ? 'Blocks Done until the fix is verified' : 'Choose at least one project',
-      changed: dirtySections.enforcement,
+      changed: differs((d) => [d.enforcement.allProjects, d.enforcement.allProjects ? [] : d.enforcement.projects]),
     },
     {
       id: 'unsure',
       label: 'When Ghostline isn’t sure',
       value: e.uncertainPolicy === 'allow' ? 'Done allowed' : 'Done blocked',
       sub: e.uncertainPolicy === 'allow' ? 'The fix stays in the review queue' : 'Until a reviewer approves the fix',
-      changed: dirtySections.enforcement,
+      changed: differs((d) => d.enforcement.uncertainPolicy),
     },
     {
       id: 'bar',
       label: 'Passes on its own at',
       value: passMin === '' ? 'Not set' : `${passMin}% certainty`,
       sub: 'Reviewer decisions tune it per project',
-      changed: dirtySections.thresholds,
+      changed: differs((d) => Number(d.thresholds.passMinConfidence)),
     },
     {
       id: 'model',
@@ -58,7 +59,7 @@ export function TitleBlock({ draft, data, setup, setupError = null, conn, dirtyS
       value: modelLabel,
       sub: connLine,
       tone: connTone,
-      changed: dirtySections.models,
+      changed: differs((d) => d.models.live ?? null),
     },
     {
       id: 'setup',

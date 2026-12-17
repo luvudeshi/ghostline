@@ -210,7 +210,15 @@ export default function App() {
   const save = async () => {
     setShowErrors(true);
     if (Object.keys(clientErrors).length) {
-      toast('error', 'Changes not saved. Fix the marked fields, your edits are still here.');
+      toast('error', 'Changes not saved. Fix the marked fields first. Your edits are still here.');
+      // Take the admin to the first field that needs a fix (inputs carry aria-invalid once errors show).
+      requestAnimationFrame(() => {
+        const el = document.querySelector('[aria-invalid="true"]');
+        if (el) {
+          el.scrollIntoView({ block: 'center', behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+          el.focus({ preventScroll: true });
+        }
+      });
       return;
     }
     setSaving(true);
@@ -372,7 +380,7 @@ export default function App() {
         !loadError && <LoadingBlock label="Loading settings" />
       ) : (
         <>
-          <TitleBlock draft={draft} data={data} setup={setup} setupError={setupError} conn={conn} dirtySections={dirtySections} />
+          <TitleBlock draft={draft} saved={saved} data={data} setup={setup} setupError={setupError} conn={conn} />
           <div className="layout">
             <nav className="sidenav" aria-label="Settings sections">
               <ul>

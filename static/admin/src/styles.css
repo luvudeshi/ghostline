@@ -196,7 +196,11 @@ strong {
 /* ---------- layout: nav + one column of ruled sections ---------- */
 .layout {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--gl-space-4);
+}
+.sidenav {
+  min-width: 0;
 }
 .content {
   min-width: 0;
@@ -844,6 +848,7 @@ input[type='radio'] {
 
 /* ---------- Done gate ---------- */
 .seg {
+  justify-self: start;
   display: inline-flex;
   flex-wrap: wrap;
   max-width: 100%;
@@ -854,6 +859,7 @@ input[type='radio'] {
 }
 .seg__opt {
   position: relative;
+  flex: 1 1 auto;
   display: inline-flex;
   align-items: center;
   min-height: 28px;
@@ -1099,7 +1105,6 @@ label.scope__row:hover {
   right: 0;
   height: 56px;
   background: var(--gl-pass-bg);
-  transition: left var(--gl-dur-instant) linear;
 }
 .thr__lane {
   position: relative;
