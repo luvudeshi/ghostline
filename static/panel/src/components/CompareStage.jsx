@@ -37,7 +37,7 @@ function Layer({ shot, stage, marks, animate, alt, className = '' }) {
  * @param {{before:{image:object|null, space?:object}, after:{image:object|null, space?:object},
  *   beforeMarks:object[], afterMarks:object[], animate?:boolean, rule?:string, maxHeight?:number}} props
  */
-export function CompareStage({ before, after, beforeMarks = [], afterMarks = [], animate = false, rule, maxHeight = 460 }) {
+export function CompareStage({ before, after, beforeMarks = [], afterMarks = [], animate = false, rule, maxHeight = 460, caption: baseCaption = null }) {
   const [mode, setMode] = useState('after');
   const [pos, setPos] = useState(50);
   const [ghost, setGhost] = useState(0.45);
@@ -76,7 +76,7 @@ export function CompareStage({ before, after, beforeMarks = [], afterMarks = [],
       ? 'Before on the left, after on the right. Drag the line, or focus it and use the arrow keys.'
       : mode === 'ghost'
         ? 'The before photo laid over the after photo, as the technician saw it while capturing.'
-        : null;
+        : baseCaption;
 
   return (
     <div className="gl-compare">

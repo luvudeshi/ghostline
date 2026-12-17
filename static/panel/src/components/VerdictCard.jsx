@@ -7,7 +7,7 @@ import { CloseUp, Photo, cropRect, usePhoto } from './Photo.jsx';
 import { Button, PunchList, PunchRow, certaintyWord, toneState } from './ui.jsx';
 import { CameraIcon, LockIcon, OpenIcon, RefreshIcon, UnlockIcon, VerdictGlyph } from './Icons.jsx';
 import { photoCaption, formatWhen } from './format.js';
-import { QUESTIONS, STATUS, TERMINAL_STATUSES, answerMeta, flagText, statusMeta, timeAgo } from '../lib/status.js';
+import { QUESTIONS, STATUS, TERMINAL_STATUSES, answerMeta, flagText, statusMeta } from '../lib/status.js';
 
 /** Sentence under the verdict word when the check gave no reason of its own. Never celebrates. */
 const VERDICT_TEXT = {
@@ -157,14 +157,17 @@ export function VerdictCard({ state, photos, onCloseVerified, closing, alreadyDo
               afterMarks={afterMarks}
               animate={animate}
               rule={afterPhoto.image ? vstate : 'before'}
-              maxHeight={400}
+              maxHeight={460}
+              caption={photoCaption('After', verdict?.after?.capturedAt || verdict?.after?.created)}
             />
           ) : (
-            <Photo attachmentId={afterId || beforeId} role="after" rule={vstate} />
+            <Photo
+              attachmentId={afterId || beforeId}
+              role="after"
+              rule={vstate}
+              caption={photoCaption('After', verdict?.after?.capturedAt || verdict?.after?.created)}
+            />
           )}
-          <p className="gl-caption">
-            {photoCaption('After', verdict?.after?.capturedAt || verdict?.after?.created)}
-          </p>
         </div>
 
         <div className="gl-split-detail">

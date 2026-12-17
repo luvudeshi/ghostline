@@ -209,10 +209,10 @@ export function RegionMarks({ width, height, space, marks = [], animate = false 
 }
 
 /** Missing / failed / loading states share the vellum mat so the layout never jumps. */
-export function PhotoPlaceholder({ aspect = 4 / 3, error, onRetry, label }) {
+export function PhotoPlaceholder({ aspect = 4 / 3, error, onRetry, label, still = false }) {
   return (
     <div className="gl-photo-empty" style={{ aspectRatio: aspect }} role={error ? 'alert' : 'status'}>
-      {error ? <ImageIcon size={16} /> : label ? <SpinnerIcon size={16} /> : <ImageIcon size={16} />}
+      {error || still || !label ? <ImageIcon size={16} /> : <SpinnerIcon size={16} />}
       <span>{error || label || 'No photo'}</span>
       {error && onRetry ? (
         <Button appearance="link" onClick={onRetry}>
@@ -244,6 +244,7 @@ export function Photo({
   maxEdge = 1024,
   animate = false,
   className = '',
+  emptyLabel = 'No photo',
   children,
 }) {
   const { image, error, loading, retry } = usePhoto({ attachmentId, src, maxEdge });
@@ -256,7 +257,7 @@ export function Photo({
     <figure className={`gl-photo ${className}`}>
       <div className="gl-photo-mat">
         {!attachmentId && !src ? (
-          <PhotoPlaceholder aspect={aspect} />
+          <PhotoPlaceholder aspect={aspect} label={emptyLabel} still />
         ) : error ? (
           <PhotoPlaceholder aspect={aspect} error={error} onRetry={retry} />
         ) : loading || !image ? (

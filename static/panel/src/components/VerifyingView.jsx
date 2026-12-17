@@ -46,6 +46,7 @@ export function VerifyingView({ since, previewUrl, afterId, beforeId, timedOut, 
           role="after"
           rule="pending"
           caption="After"
+          emptyLabel="Waiting for the after photo"
           maxHeight={300}
         />
       </div>

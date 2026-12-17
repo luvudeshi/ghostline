@@ -942,6 +942,10 @@ body {
   pointer-events: none;
 }
 
+.gl-compare-clip {
+  z-index: 2;
+}
+
 .gl-compare-ghost {
   transition: opacity var(--gl-dur-quick) linear;
 }
@@ -949,7 +953,7 @@ body {
 .gl-onphoto-tag {
   position: absolute;
   top: var(--gl-space-2);
-  z-index: var(--gl-z-photo-controls);
+  z-index: 3;
   padding: 2px 7px;
   border-radius: var(--gl-radius-lozenge);
   font: var(--gl-font-caption);
@@ -976,7 +980,7 @@ body {
   bottom: 0;
   width: 44px;
   margin-left: -22px;
-  z-index: var(--gl-z-photo-controls);
+  z-index: 4;
   display: grid;
   place-items: center;
   cursor: ew-resize;
@@ -1494,7 +1498,38 @@ body {
   }
 
   .gl-ghost-controls {
-    justify-content: flex-start;
+    flex-wrap: nowrap;
+    gap: var(--gl-space-2);
+  }
+
+  .gl-rail {
+    padding: 0 var(--gl-space-2);
+  }
+
+  .gl-rail .gl-range input[type='range'] {
+    width: 100%;
+    min-width: 72px;
+  }
+
+  .gl-rail .gl-range {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  /* Icon-only segments on phones; the word stays for screen readers. */
+  .gl-segmented-rail .gl-seg {
+    width: var(--gl-target-touch);
+    padding: 0;
+    justify-content: center;
+  }
+
+  .gl-segmented-rail .gl-seg > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
   }
 
   .gl-actions-capture .gl-btn-primary {
@@ -1545,4 +1580,10 @@ body {
   .gl-lozenge {
     border: 1px solid CanvasText;
   }
+}
+
+/* Lozenges describe a state; only rows that are actually being checked trace. */
+.gl-lozenge .gl-glyph-trace {
+  animation: none;
+  opacity: 0;
 }
