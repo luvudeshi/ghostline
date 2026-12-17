@@ -1,1 +1,43 @@
-# panel Custom UI (Vite + React) — built to static/panel/build
+# Ghostline issue panel (Custom UI)
+
+Vite + React app for the `jira:issuePanel` "Ghostline · Proof of Fix" and the compact `jira:issueContext`
+status view (same resource; the app switches on `context.moduleKey`). Built to `static/panel/build`.
+
+```bash
+npm ci && npm run build      # production bundle for forge deploy
+npm run dev:mock             # local preview with a simulated @forge/bridge
+```
+
+Mock preview: open `http://localhost:5173/?scenario=<name>` with `empty`, `needs-baseline`, `baselined`,
+`verifying`, `pass`, `fail`, `uncertain`, `override_pass`, `nokey` or `context`. The mock lives in
+`src/dev/mockBridge.js`. It is aliased in only for `--mode mock` and never ships in the Forge build.
+
+## Screens
+1. **No photos.** Explains how to attach a before photo.
+2. **Baseline.** Shows the before photo with the defect box (SVG in the `analysedSize` space), the defect label
+   and description, and the **Capture after photo** button. If the before photo has not been analysed yet, the
+   panel requests `requestBaseline` and polls until the analysis is ready.
+3. **Capture.** Shows the live camera (`getUserMedia`, environment facing) under a translucent ghost of the before
+   photo, or under its Sobel edges. Every 300 ms it computes a live alignment score: normalized cross-correlation
+   (NCC) on a 64×48 grayscale image, plus a shift search that drives the pan/tilt hint. Then: Snap → confirm →
+   JPEG compression under 350 KB of base64 → `uploadAfterPhoto`. If the camera is unavailable or blocked, the
+   panel falls back to a file input with `capture="environment"`, using the same ghost and score.
+4. **Verifying.** Shows the pipeline stages and polls `getState` every 2.5 s, with a 4-minute timeout notice.
+5. **Verdict.** Shows Pass, Fail, Uncertain or an override, with:
+   - the confidence;
+   - three answer chips;
+   - flag chips;
+   - the reasons;
+   - before/after images with `afterRegionBox` and `remainingDefectBox`;
+   - the evidence image.
+
+   The available actions are Close as verified, Re-capture, Re-run, and opening the review queue.
+
+## EXIF
+Re-encoding the photo on a canvas drops EXIF, so `src/lib/jpeg.js` writes a minimal EXIF block back into the
+JPEG:
+- **Live capture:** `DateTimeOriginal` is set to the moment of the snap.
+- **Picked file:** the original file's own `DateTimeOriginal` and GPS are carried over. They are never refreshed,
+  so the forensic checks still catch old or reused photos.
+
+Pure logic lives in `src/lib/{vision,geometry,jpeg,status}.js` and is unit-tested in `test/ui-panel.*.test.js`.
