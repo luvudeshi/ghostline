@@ -21,6 +21,14 @@ import { VerdictCard } from './components/VerdictCard.jsx';
 import { ContextView } from './components/ContextView.jsx';
 
 const CONTEXT_MODULE_KEY = 'ghostline-status';
+/** Light follow-up poll for the evidence card after a fresh verdict (see startEvidenceWait). */
+const EVIDENCE_POLL_MS = 3000;
+const EVIDENCE_POLL_FOR_MS = 30000;
+
+/** Pass and fail verdicts get an evidence card (src/jobs/effects.js planEffects); uncertain ones never do. */
+function awaitsEvidence(verdict) {
+  return Boolean(verdict) && (verdict.verdict === 'pass' || verdict.verdict === 'fail') && !verdict.evidenceAttachmentId;
+}
 
 function jobActive(job) {
   return jobInFlight(job);
@@ -54,12 +62,14 @@ export default function App() {
   const [hideKeyNotice, setHideKeyNotice] = useState(false);
   const [baselineTimedOut, setBaselineTimedOut] = useState(false);
   const [closedLocally, setClosedLocally] = useState(false);
+  const [evidenceWait, setEvidenceWait] = useState(null); // { key: verdict.createdAt, until }
 
   const dataRef = useRef(null);
   const waitRef = useRef(null);
   const autoBaselineRef = useRef(false);
   const pollStartRef = useRef(0);
   const dismissedRef = useRef(new Set());
+  const evidenceTriedRef = useRef(new Set());
   waitRef.current = wait;
 
   const load = useCallback(async ({ silent = false } = {}) => {
@@ -178,6 +188,7 @@ export default function App() {
         const p = verificationProgress(next, w);
         if (p === 'done') {
           setWait(null);
+          if (awaitsEvidence(next.state?.verdict)) startEvidenceWait(next.state.verdict);
           const meta = statusMeta(next.state?.status);
           flag({
             id: `ghostline-${Date.now()}`,
@@ -202,6 +213,32 @@ export default function App() {
     }, POLL_INTERVAL_MS);
     return () => clearInterval(id);
   }, [polling, load]);
+
+  // The job reports done as soon as the verdict is stored; the evidence card is uploaded a few seconds later
+  // (src/jobs/effects.js writes state.verdict.evidenceAttachmentId). Keep polling lightly until it lands so
+  // "Show evidence image" appears without a refresh. Also covers opening the panel right after a verdict.
+  const startEvidenceWait = useCallback((verdict) => {
+    const key = verdict?.createdAt ?? 'unknown';
+    if (evidenceTriedRef.current.has(key)) return;
+    evidenceTriedRef.current.add(key);
+    setEvidenceWait({ key, until: Date.now() + EVIDENCE_POLL_FOR_MS });
+  }, []);
+  useEffect(() => {
+    if (!panelEffects || wait) return;
+    const v = data?.state?.verdict;
+    const age = Date.now() - Date.parse(v?.createdAt ?? '');
+    if (awaitsEvidence(v) && Math.abs(age) < EVIDENCE_POLL_FOR_MS) startEvidenceWait(v);
+  }, [data, wait, panelEffects, startEvidenceWait]);
+  useEffect(() => {
+    if (!evidenceWait) return undefined;
+    const id = setInterval(async () => {
+      const next = await load({ silent: true });
+      const v = next?.state?.verdict;
+      const sameVerdict = (v?.createdAt ?? 'unknown') === evidenceWait.key;
+      if (!sameVerdict || !awaitsEvidence(v) || Date.now() > evidenceWait.until) setEvidenceWait(null);
+    }, EVIDENCE_POLL_MS);
+    return () => clearInterval(id);
+  }, [evidenceWait, load]);
 
   const startWaiting = (extra = {}) => {
     setTimedOut(false);
