@@ -1,0 +1,211 @@
+# Ghostline architecture
+
+Ghostline is a Forge app for Jira. It checks that maintenance work marked "Done" is really fixed. It compares the reporter's BEFORE photo with the technician's AFTER photo and the resolution comment, then gates the Done transition on the result. This document describes the components, the data flows, the method, and how the design fits inside Forge's limits.
+
+Function-level contracts are in [INTERNAL_API.md](INTERNAL_API.md). Shared data shapes are in [`src/contracts.js`](../src/contracts.js).
+
+---
+
+## 1. System diagram
+
+```mermaid
+flowchart LR
+  subgraph Browser["Jira (browser, Custom UI)"]
+    P["Issue panel<br/>ghost-overlay capture,<br/>verdict + evidence"]
+    A["Ghostline Audit page<br/>headline, review queue,<br/>calibration"]
+    L["Issue context lozenge"]
+  end
+
+  subgraph Agents["Agents"]
+    R["Rovo: Fix Auditor agent<br/>+ ghostline-verifier skill"]
+    M["MCP clients<br/>(Claude Code, ...)<br/>via mcp.atlassian.com/forge/&lt;APP_ID&gt;"]
+  end
+
+  subgraph Forge["Forge backend (nodejs24.x, 1024 MB)"]
+    PR["panel-resolver ≤25s"]
+    AR["audit-resolver ≤25s"]
+    RA["rovo-actions ≤55s<br/>(6 actions, asUser auth)"]
+    TR["triggers<br/>created / updated"]
+    VG["done-gate<br/>workflow validator<br/>(reads property only)"]
+    SL["status-lozenge"]
+    subgraph Q["Queues (IDs only)"]
+      QB["ghostline-baseline<br/>≤300s"]
+      QV["ghostline-verify<br/>≤600s"]
+      QA["ghostline-audit<br/>≤900s"]
+    end
+    subgraph Pipe["Pipeline"]
+      F["forensics<br/>dHash, EXIF, GPS"]
+      I["image (jimp)<br/>normalize, crop,<br/>annotate, side-by-side"]
+      C["claude client<br/>structured output"]
+      V["verdict combiner"]
+    end
+  end
+
+  subgraph Store["State"]
+    IP["Issue property 'ghostline'<br/>(JQL: ghostlineStatus)"]
+    KVS["Forge KVS<br/>hash index, jobs"]
+    SQL["Forge SQL<br/>audit runs/items,<br/>review decisions"]
+    J["Jira: comments,<br/>evidence PNG, labels"]
+  end
+
+  EXT[("api.anthropic.com")]
+
+  P -- invoke --> PR
+  A -- invoke --> AR
+  L --> SL
+  R --> RA
+  M --> RA
+  PR -- enqueue --> QB & QV
+  AR -- enqueue --> QA
+  RA -- enqueue --> QV & QA
+  TR -- enqueue --> QB & QV
+  QB & QV & QA --> Pipe
+  C -- HTTPS --> EXT
+  Pipe --> IP & KVS & SQL & J
+  VG -- read --> IP
+  SL -- read --> IP
+  PR & AR & RA -- read --> IP & KVS & SQL
+```
+
+The same picture in plain text:
+
+```
+Browser (Custom UI)            Forge backend                                     External
+Issue panel ── invoke ──▶ panel-resolver (≤25s) ──┐
+Audit page  ── invoke ──▶ audit-resolver (≤25s) ──┤ enqueue IDs   ┌─────────────────────┐
+Rovo agent / MCP ───────▶ rovo-actions (≤55s) ────┼──────────────▶│ Queues (≤900s)      │── Claude vision ──▶ api.anthropic.com
+Jira events ────────────▶ triggers ───────────────┘               │ baseline / verify / │
+Workflow "Done" ────────▶ done-gate (reads property only)          │ audit consumers     │
+                                ▲                                 └─────────┬───────────┘
+                                └──── issue property `ghostline` ◀──────────┘ writes: property, comments,
+                                                                               evidence PNG, labels, KVS, SQL
+```
+
+## 2. Components and files
+
+| Component | Manifest module | Code |
+|---|---|---|
+| Issue panel (ghost capture, verdict, evidence) | `jira:issuePanel` `ghostline-panel` | `static/panel/`, resolver in `src/resolvers/` (`panelResolver`) |
+| Status lozenge | `jira:issueContext` `ghostline-status` | `src/index.js` `statusLozenge` (dynamic properties) |
+| Audit page (headline, review queue, calibration) | `jira:globalPage` `ghostline-audit` | `static/audit/`, resolver in `src/resolvers/` (`auditResolver`) |
+| Done gate | `jira:workflowValidator` `ghostline-done-gate` | `src/validator/` (`doneGate`) |
+| JQL index | `jira:entityProperty` `ghostline-index` | `ghostlineStatus`, `ghostlineConfidence` |
+| Event triggers | `trigger` `ghostline-issue-created/updated` | `src/triggers/` |
+| Queue consumers | `consumer` baseline / verify / audit | `src/jobs/baseline.js`, `verify.js`, `audit.js`, `effects.js`, `enqueue.js` |
+| Jira REST helpers | n/a | `src/pipeline/jira.js` |
+| Attachments + photo classification | n/a | `src/pipeline/attachments.js` |
+| EXIF (time, GPS, device) | n/a | `src/pipeline/exif.js` (exifr) |
+| Perceptual hash | n/a | `src/pipeline/hash.js` (dHash, 64-bit) |
+| Image ops | n/a | `src/pipeline/image.js` (jimp, pure JS, no native modules) |
+| Forensics | n/a | `src/pipeline/forensics.js` (pure) |
+| Claude client | n/a | `src/pipeline/claude.js` |
+| Prompts + JSON schemas | n/a | `src/pipeline/prompts.js` (pure) |
+| Verdict combiner | n/a | `src/pipeline/verdict.js` (pure) |
+| Orchestration | n/a | `src/pipeline/analyze.js` |
+| Recurrence candidates | n/a | `src/pipeline/recurrence.js` |
+| KVS store | n/a | `src/store/kvs.js` |
+| SQL store + calibration | `sql` `main` | `src/store/sql.js` |
+| Rovo actions (6) | `action` × 6 | `src/rovo/` (`rovoActions`, dispatch on `context.moduleKey`) |
+| Rovo agent | `rovo:agent` `fix-auditor` | `prompts/fix-auditor.txt` |
+| Rovo skill | `rovo:skill` `ghostline-verifier` | `skills/ghostline-verifier/SKILL.md` |
+| MCP server | `rovo:mcp` `ghostline-mcp` | the same 6 actions; open-source client skill in `mcp/SKILL.md` |
+| Shared shapes | n/a | `src/contracts.js` |
+
+## 3. Data flows
+
+### 3.1 Baseline (BEFORE photo)
+1. A work item is created with a photo, or the reporter adds one. The `avi:jira:created:issue` / `created:attachment` trigger fires. The panel's `requestBaseline` is the primary path, because events can lag by up to 3 minutes.
+2. `enqueueBaseline(issueKey)` puts `{issueKey}` on `ghostline-baseline`.
+3. `runBaseline`:
+   - classify photos (`classifyPhotos`);
+   - download the BEFORE photo and normalise it (EXIF orientation, ≤1568 px long edge);
+   - read EXIF and compute dHash;
+   - call `baselinePrompt`, which uses the ticket's own summary and description as the localization prompt.
+4. The result `Baseline {defectLabel, defectBox, sceneDescription, before: PhotoRef}` is written to the issue property, and status becomes `baselined`. The photo is indexed in KVS (`hash:<project>:<issue>:<att>`, role `before`).
+5. **Recurrence check:** the BEFORE hash is compared with the AFTER hashes of earlier `pass`/`override_pass` work items in the same project (`DHASH_RECURRENCE_CANDIDATE` = 18). Matches are stored in `recurrenceOf` and linked.
+
+### 3.2 Verify (AFTER photo, live)
+1. The technician opens the panel. The BEFORE photo appears as a translucent **ghost overlay** over the camera feed, with a live alignment score.
+2. The browser downscales the capture to a JPEG of 350 KB or less and sends base64 to `uploadAfterPhoto`. The resolver posts it as `ghostline-after-<ts>.jpg`, with `X-Atlassian-Token: no-check`, and enqueues verify with `{issueKey, afterAttachmentId}`.
+3. `runVerify` → `verifyFix`:
+   1. **Forensics first.** These checks are deterministic and cannot hallucinate. If there is a hard flag, the result is FAIL with confidence 95, and no model is called.
+   2. **Same place?** `pairPrompt` on the full pair gives `samePlace`, a confidence, and `afterRegionBox` (the region in AFTER that corresponds to the BEFORE defect).
+   3. **Fixed?** Crop and zoom both images: BEFORE at `baseline.defectBox`, AFTER at `afterRegionBox`, with 20% padding, at 768 px. Then run `cropComparePrompt` with recent reviewer corrections as few-shot exemplars. This gives `defectResolved` and `remainingDefectBox`, which is mapped back from crop coordinates to AFTER coordinates.
+   4. **Matches the claim?** `claimPrompt` compares the resolution comment with the visual observation.
+   5. `combine()` turns this into `pass | fail | uncertain`, confidence and reasons, using the project's calibrated threshold.
+4. `applyVerdictEffects`:
+   - write the issue property;
+   - post an ADF comment with the verdict and reasons;
+   - upload the evidence PNG: an annotated side-by-side with a verdict-coloured header, and the remaining defect boxed red on FAIL;
+   - set labels;
+   - index the AFTER hash in KVS.
+5. **Gate:** the `done-gate` validator only reads the property. It allows Done for `pass`/`override_pass` and otherwise returns an error message that says why.
+
+### 3.3 Retroactive audit
+1. `startAudit({projectKey, days})` creates an `AuditRun` in SQL. It runs JQL for work items resolved in the window, keeps the ones with a usable BEFORE+AFTER pair, and enqueues batches of ≤10 keys on `ghostline-audit`.
+2. `runAuditBatch` runs the same `verifyFix` in `audit` mode, with the cheaper audit model. It does not post comments, change labels or apply gate effects, so history is never rewritten. It writes `audit_items` rows and updates the run counters.
+3. Reused-photo clusters come from the KVS hash index (distance ≤ `DHASH_REUSED` across different work items). Recurrences come from BEFORE-vs-earlier-AFTER hash matches.
+4. `getAuditReport` returns:
+   - the **headline still-broken rate**, which is the share of audited Done work items that are not fixed;
+   - results by assignee or vendor;
+   - reused clusters and recurrence chains.
+
+### 3.4 Human review and calibration
+1. Uncertain verdicts are found with JQL `ghostlineStatus = uncertain`, which is the review queue.
+2. A reviewer approves or rejects in the Audit page. `submitReview` sets `override_pass`/`override_fail`, posts a comment, and records a `ReviewDecision` in SQL.
+3. **Calibration loop**, per project:
+   - `agreementRate` is the share of decisions where the reviewer agreed with the model. Approving a model pass and rejecting a model fail both count as agreement. An uncertain verdict counts as a disagreement.
+   - `threshold = clamp(70 + (0.8 − agreementRate) × 50, 55, 90)`, used once there are at least 3 decisions. When the model is often wrong, the bar for an automatic pass rises. When the model is reliable, it falls.
+   - The most recent corrections, `{defectLabel, modelVerdict, decision, note}`, are injected as few-shot exemplars into the crop-compare prompt. The system learns site-specific judgement, such as "a temporary patch is not a fix here", without any fine-tuning.
+
+## 4. Why localize → crop → compare
+
+Vision-language models are good at describing a scene and weak at noticing **small changes** between two whole images. In the DiffSpot benchmark (2026), the best of 13 VLMs found only **40.7%** of fine-grained changes when given whole image pairs. Maintenance defects are exactly this kind of change: a hairline crack, a drip under a pump, a missing bolt. They often take up 1 to 5% of the frame.
+
+Ghostline therefore never asks "is it fixed?" about two whole photos:
+1. **Localize.** At baseline, the model boxes the defect described in the ticket. At verify time, it boxes the matching region in the AFTER photo. Viewpoints differ, so this is a semantic correspondence, not a pixel offset.
+2. **Crop.** Both regions are cropped with context padding and upscaled to the same size. The defect now fills the frame, and the model compares like with like.
+3. **Compare.** The model judges the crops and returns any remaining defect box, which we map back and draw on the evidence image.
+
+We chose this over hosted segmentation (e.g. SAM) for two reasons. Segmentation would add a third external service, and it needs public image URLs, which Jira attachments don't have. The crops double as the "highlighted defect" evidence shown to humans.
+
+## 5. Deterministic forensics
+
+Every check below runs before any AI call, works without an API key, and gives the same answer every time:
+
+| Check | Flag | Hard |
+|---|---|---|
+| dHash(after, before) ≤ 4 | `after_identical_to_before` | yes |
+| dHash(after, any other work item's photo) ≤ 8 | `after_reused_from_other_issue` | yes |
+| EXIF capture time > 1 h before the work item was created | `after_captured_before_ticket` | yes |
+| AFTER captured before BEFORE | `after_captured_before_before` | yes |
+| GPS distance > 75 m | `gps_mismatch` | no |
+| No EXIF on AFTER | `no_exif` | no |
+| Ghost-overlay alignment too low | `low_alignment` | no |
+
+dHash is a 64-bit difference hash: 9×8 grayscale, comparing adjacent pixels. It survives recompression and resizing, and it is cheap enough to index every photo in KVS. Hard flags stop the pipeline and save model cost. A verdict needs at most one soft flag to pass.
+
+## 6. Forge limits and how the design respects them
+
+| Limit | Value | Design response |
+|---|---|---|
+| UI resolver timeout | 25 s | Resolvers only read state, upload, and enqueue. No AI work runs in a resolver. |
+| Rovo/MCP action timeout | 55 s | `verify-fix` enqueues, then polls the property for up to 40 s and returns whatever is current. `run-fix-audit` returns a run id at once. |
+| Queue consumer timeout | up to 900 s (`timeoutSeconds`) | baseline 300 s, verify 600 s, audit 900 s, with ≤10 work items per audit event. |
+| Workflow validator | undocumented (treated as 25 s) | Reads one issue property and makes no network calls beyond Jira. |
+| Browser `invoke` payload | 500 KB request | The browser downscales captures to a JPEG of 350 KB or less before base64 encoding. |
+| Invoke response | 5 MB | Images are returned one at a time as data URLs at ≤1024 px. |
+| Queue event | 100 KB (long-timeout consumers) | Payloads carry IDs only (`issueKey`, `attachmentId`, `auditRunId`), never image bytes. |
+| Function memory | 1024 MB | jimp (pure JS) on images normalised to ≤1568 px. No native modules. |
+| Forge SQL SELECT | 5 s | Paginated queries and indexed by run id and project. |
+| Event lag | up to ~3 min | The panel is the primary path. Triggers are a backup. |
+| Binary via browser `requestJira` | unreliable | Uploads and downloads go through backend resolvers (multipart POST, data-URL display). |
+
+## 7. Security and privacy
+
+- **Single egress.** The only external host is `api.anthropic.com` (`permissions.external.fetch.backend`). Photos are sent only to the Anthropic Messages API, and only for verification. No image hosting, no analytics and no third-party storage.
+- **Secret handling.** The Anthropic key lives in the encrypted Forge variable `ANTHROPIC_API_KEY`, set per environment. It is never sent to the browser, logged or stored in Jira. Without a key the app still runs forensics and routes work items to review.
+- **User-level authorization for agents.** Rovo and MCP actions check access as the calling user (`getIssueAsUser`, project browse) before they read or trigger anything. An agent can't reach work items its user can't see. MCP tools are off until a site admin enables them.
+- **Data at rest** stays inside the customer's Atlassian site and Forge storage: issue properties, attachments, Forge KVS and Forge SQL.
+- **Audits are read-only.** Retroactive audits never post comments or change workflow state on historical work items.
+- **Human override.** Every automated FAIL or UNCERTAIN can be overridden by a reviewer. Each decision is logged with the reviewer's account id, note and timestamp.
