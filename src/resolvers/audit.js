@@ -1,0 +1,343 @@
+// Audit page resolver (global page): retroactive audit, human review queue and calibration.
+import Resolver from '@forge/resolver';
+import api, { route } from '@forge/api';
+import { STATUS, VERDICT } from '../contracts.js';
+import { searchJql, getState, setState, addComment, addLabels, removeLabels, adfText } from '../pipeline/jira.js';
+import {
+  ensureSchema,
+  recordReview,
+  recentReviews,
+  calibration,
+  getLatestAuditRun,
+  listAuditItems,
+} from '../store/sql.js';
+import { updateIssuePhotoStatus } from '../store/kvs.js';
+import {
+  startAudit,
+  assertProjectKey,
+  normalizeDays,
+  dedupeItems,
+  parseList,
+  flagCodes,
+  hasReusedFlag,
+  reusedFromKeys,
+  recurrenceKeys,
+} from '../jobs/audit.js';
+import { safe, UserError, userHasPermissions, loadImageDataUrl } from './panel.js';
+
+export const REVIEW_QUEUE_LIMIT = 50;
+export const REVIEW_LABEL = 'ghostline-review';
+export const FAIL_LABEL = 'ghostline-fail';
+const ISSUE_KEY_RE = /^[A-Za-z][A-Za-z0-9_]*-\d+$/;
+const MAX_NOTE = 1000;
+
+const round = (x, digits = 4) => Math.round(x * 10 ** digits) / 10 ** digits;
+
+/** Runs `fn` over `items` with at most `limit` in flight. */
+export async function mapLimit(items, limit, fn) {
+  const out = new Array(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await fn(items[i], i);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return out;
+}
+
+export async function assertProjectAccess(projectKey) {
+  const key = assertProjectKey(projectKey);
+  if (!(await userHasPermissions({ projectKey: key }, ['BROWSE_PROJECTS']))) {
+    throw new UserError(`Project ${key} was not found or you do not have access to it.`);
+  }
+  return key;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Report aggregation (pure)
+// ---------------------------------------------------------------------------------------------
+
+/** Groups issues whose after photos were reused from each other into connected clusters. */
+export function reusedClusters(items) {
+  const parent = new Map();
+  const find = (k) => {
+    if (!parent.has(k)) parent.set(k, k);
+    let root = k;
+    while (parent.get(root) !== root) root = parent.get(root);
+    let cur = k;
+    while (parent.get(cur) !== root) {
+      const nxt = parent.get(cur);
+      parent.set(cur, root);
+      cur = nxt;
+    }
+    return root;
+  };
+  const union = (a, b) => {
+    const ra = find(a);
+    const rb = find(b);
+    if (ra !== rb) parent.set(ra, rb);
+  };
+  for (const item of items) {
+    if (!hasReusedFlag(item)) continue;
+    find(item.issueKey);
+    for (const other of reusedFromKeys(item)) union(item.issueKey, other);
+  }
+  const groups = new Map();
+  for (const key of parent.keys()) {
+    const root = find(key);
+    if (!groups.has(root)) groups.set(root, []);
+    groups.get(root).push(key);
+  }
+  return [...groups.values()]
+    .map((g) => g.sort((a, b) => a.localeCompare(b, 'en', { numeric: true })))
+    .sort((a, b) => b.length - a.length || a[0].localeCompare(b[0], 'en', { numeric: true }));
+}
+
+/** Normalizes an audit_items row for the UI (JSON columns → arrays). */
+export function normalizeItem(item) {
+  const flags = parseList(item.flags).map((f) => (typeof f === 'string' ? { code: f, hard: false, detail: '' } : f));
+  return {
+    ...item,
+    confidence: item.confidence == null ? null : Number(item.confidence),
+    flags,
+    reasons: parseList(item.reasons).map(String),
+    recurrenceOf: recurrenceKeys(item)[0] ?? null,
+  };
+}
+
+/**
+ * Aggregates audit items into the headline numbers.
+ * stillBrokenRate = fail / (pass + fail + uncertain); stillBrokenUpperBound also counts uncertain.
+ */
+export function summarizeAudit(items) {
+  const unique = dedupeItems(items);
+  const counts = { pass: 0, fail: 0, uncertain: 0, skipped: 0 };
+  const assignees = new Map();
+  for (const item of unique) {
+    const v = item.verdict;
+    const judged = v === VERDICT.PASS || v === VERDICT.FAIL || v === VERDICT.UNCERTAIN;
+    counts[judged ? v : 'skipped']++;
+    if (!judged) continue;
+    const name = item.assignee || 'Unassigned';
+    const row = assignees.get(name) ?? { name, total: 0, fail: 0, uncertain: 0 };
+    row.total++;
+    if (v === VERDICT.FAIL) row.fail++;
+    if (v === VERDICT.UNCERTAIN) row.uncertain++;
+    assignees.set(name, row);
+  }
+  const judgedTotal = counts.pass + counts.fail + counts.uncertain;
+  const byAssignee = [...assignees.values()]
+    .map((r) => ({ ...r, failRate: r.total ? round(r.fail / r.total) : 0 }))
+    .sort((a, b) => b.fail - a.fail || b.failRate - a.failRate || b.total - a.total || a.name.localeCompare(b.name));
+  const recurrences = unique
+    .map((item) => ({ issueKey: item.issueKey, of: recurrenceKeys(item)[0] }))
+    .filter((r) => r.of);
+  const flagCounts = {};
+  for (const item of unique) for (const code of flagCodes(item.flags)) flagCounts[code] = (flagCounts[code] ?? 0) + 1;
+  const worst = unique
+    .filter((i) => i.verdict === VERDICT.FAIL)
+    .sort((a, b) => (Number(b.confidence) || 0) - (Number(a.confidence) || 0))
+    .slice(0, 10)
+    .map((i) => ({
+      issueKey: i.issueKey,
+      summary: i.summary,
+      assignee: i.assignee,
+      confidence: i.confidence == null ? null : Number(i.confidence),
+      reason: parseList(i.reasons)[0] ?? null,
+    }));
+  return {
+    counts,
+    judged: judgedTotal,
+    stillBrokenRate: judgedTotal ? round(counts.fail / judgedTotal) : 0,
+    stillBrokenUpperBound: judgedTotal ? round((counts.fail + counts.uncertain) / judgedTotal) : 0,
+    byAssignee,
+    reusedClusters: reusedClusters(unique),
+    reusedPhotos: unique.filter(hasReusedFlag).length,
+    recurrences,
+    flagCounts,
+    worst,
+  };
+}
+
+export async function buildAuditReport(projectKey) {
+  await ensureSchema();
+  const run = await getLatestAuditRun(projectKey);
+  if (!run) return { run: null, items: [], summary: summarizeAudit([]) };
+  const items = dedupeItems(await listAuditItems(run.id)).map(normalizeItem);
+  return { run, items, summary: summarizeAudit(items) };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Review queue
+// ---------------------------------------------------------------------------------------------
+
+export function reviewQueueJql(projectKey) {
+  const scope = projectKey ? ` AND project = "${assertProjectKey(projectKey)}"` : '';
+  return `ghostlineStatus = ${STATUS.UNCERTAIN}${scope} ORDER BY updated DESC`;
+}
+
+/** Uncertain verdicts awaiting a reviewer, limited to projects the calling user can browse. */
+export async function fetchReviewQueue(projectKey) {
+  const key = projectKey ? await assertProjectAccess(projectKey) : null;
+  const issues = (await searchJql(reviewQueueJql(key), ['summary', 'project'], REVIEW_QUEUE_LIMIT)) ?? [];
+  const access = new Map();
+  if (key) access.set(key, true);
+  const projectKeys = [...new Set(issues.map((i) => i.fields?.project?.key ?? i.key.split('-')[0]))];
+  await mapLimit(
+    projectKeys.filter((p) => !access.has(p)),
+    5,
+    async (p) => access.set(p, await userHasPermissions({ projectKey: p }, ['BROWSE_PROJECTS']).catch(() => false)),
+  );
+  const visible = issues
+    .filter((i) => access.get(i.fields?.project?.key ?? i.key.split('-')[0]))
+    .slice(0, REVIEW_QUEUE_LIMIT);
+  const rows = await mapLimit(visible, 10, async (issue) => {
+    const state = await getState(issue.key).catch(() => null);
+    // The JQL index can lag behind the property: drop items that were already reviewed.
+    if (state && state.status !== STATUS.UNCERTAIN) return null;
+    const verdict = state?.verdict ?? null;
+    return {
+      issueKey: issue.key,
+      summary: issue.fields?.summary ?? '',
+      projectKey: issue.fields?.project?.key ?? issue.key.split('-')[0],
+      verdict: verdict?.verdict ?? VERDICT.UNCERTAIN,
+      confidence: verdict?.confidence ?? state?.confidence ?? null,
+      reasons: verdict?.reasons ?? [],
+      flags: verdict?.flags ?? [],
+      beforeId: state?.baseline?.before?.attachmentId ?? null,
+      afterId: verdict?.after?.attachmentId ?? null,
+      defectLabel: state?.baseline?.defectLabel ?? null,
+      samePlace: verdict?.samePlace ?? null,
+      defectResolved: verdict?.defectResolved ?? null,
+      claimSupported: verdict?.claimSupported ?? null,
+      updatedAt: state?.updatedAt ?? null,
+    };
+  });
+  return rows.filter(Boolean);
+}
+
+/** Applies a reviewer decision: issue property, SQL calibration row, comment, labels, photo index. */
+export async function applyReview({ issueKey, decision, note, reviewerAccountId }) {
+  if (typeof issueKey !== 'string' || !ISSUE_KEY_RE.test(issueKey)) throw new UserError('A valid issueKey is required.');
+  if (decision !== 'approve' && decision !== 'reject') throw new UserError("decision must be 'approve' or 'reject'.");
+  const cleanNote = typeof note === 'string' ? note.trim().slice(0, MAX_NOTE) : '';
+  if (!(await userHasPermissions({ issueKey }, ['BROWSE_PROJECTS', 'EDIT_ISSUES']))) {
+    throw new UserError('You do not have permission to review this work item.');
+  }
+  const state = await getState(issueKey);
+  if (!state?.verdict) throw new UserError('There is no Ghostline verdict on this work item to review.');
+  if (state.status === STATUS.VERIFYING) throw new UserError('A verification is still running; review it when it finishes.');
+
+  const at = new Date().toISOString();
+  const status = decision === 'approve' ? STATUS.OVERRIDDEN_PASS : STATUS.OVERRIDDEN_FAIL;
+  const review = { reviewerAccountId: reviewerAccountId ?? null, decision, note: cleanNote, at };
+  await setState(issueKey, { status, review });
+
+  const projectKey = issueKey.split('-')[0].toUpperCase();
+  const model = state.verdict;
+  await ensureSchema();
+  await recordReview({
+    issueKey,
+    projectKey,
+    modelVerdict: model.verdict,
+    modelConfidence: Number(model.confidence) || 0,
+    decision,
+    note: cleanNote,
+    defectLabel: state.baseline?.defectLabel ?? '',
+    reviewerAccountId: reviewerAccountId ?? null,
+    at,
+  });
+
+  // Side effects are best-effort: the decision itself is already stored.
+  const outcome = decision === 'approve' ? 'approved: the fix is accepted' : 'rejected: the fix is NOT accepted';
+  const paragraphs = [
+    [{ text: 'Ghostline review: ', bold: true }, `a reviewer ${outcome}.`],
+    `Model verdict was ${model.verdict}${model.confidence != null ? ` (${model.confidence}% confidence)` : ''}.`,
+    cleanNote ? `Reviewer note: ${cleanNote}` : null,
+  ];
+  const effects = [
+    addComment(issueKey, adfText(paragraphs)),
+    removeLabels(issueKey, decision === 'approve' ? [REVIEW_LABEL, FAIL_LABEL] : [REVIEW_LABEL]),
+    decision === 'reject' ? addLabels(issueKey, [FAIL_LABEL]) : null,
+    updateIssuePhotoStatus(issueKey, status, { role: 'after' }),
+  ].filter(Boolean);
+  const settled = await Promise.allSettled(effects);
+  for (const r of settled) {
+    if (r.status === 'rejected') console.warn(`[ghostline] review side effect failed for ${issueKey}:`, r.reason?.message);
+  }
+  return { ok: true, status };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Handlers
+// ---------------------------------------------------------------------------------------------
+
+export async function handleListProjects() {
+  const projects = [];
+  let startAt = 0;
+  for (let page = 0; page < 10; page++) {
+    const params = new URLSearchParams({ startAt: String(startAt), maxResults: '50', orderBy: 'name' });
+    const res = await api.asUser().requestJira(route`/rest/api/3/project/search?${params}`, {
+      headers: { Accept: 'application/json' },
+    });
+    if (!res.ok) throw new Error(`Could not list projects (HTTP ${res.status}).`);
+    const body = await res.json();
+    const values = body?.values ?? [];
+    projects.push(...values.map((p) => ({ key: p.key, name: p.name })));
+    if (body?.isLast !== false || values.length === 0) break;
+    startAt += values.length;
+  }
+  return projects;
+}
+
+export async function handleStartAudit(req) {
+  const { projectKey, days = 180 } = req.payload ?? {};
+  const key = await assertProjectAccess(projectKey);
+  const run = await startAudit({ projectKey: key, days: normalizeDays(days) });
+  return { run };
+}
+
+export async function handleGetAuditReport(req) {
+  const key = await assertProjectAccess(req.payload?.projectKey);
+  return buildAuditReport(key);
+}
+
+export async function handleListReviewQueue(req) {
+  return fetchReviewQueue(req.payload?.projectKey || null);
+}
+
+export async function handleSubmitReview(req) {
+  const { issueKey, decision, note } = req.payload ?? {};
+  return applyReview({ issueKey, decision, note, reviewerAccountId: req.context?.accountId });
+}
+
+export async function handleGetCalibration(req) {
+  const key = await assertProjectAccess(req.payload?.projectKey);
+  await ensureSchema();
+  const [cal, recent] = await Promise.all([calibration(key), recentReviews(key, 6)]);
+  return {
+    threshold: cal?.threshold ?? 70,
+    agreementRate: cal?.agreementRate ?? null,
+    total: cal?.total ?? 0,
+    recent: recent ?? [],
+  };
+}
+
+export async function handleGetImage(req) {
+  const { attachmentId, maxEdge = 1024 } = req.payload ?? {};
+  return loadImageDataUrl(attachmentId, maxEdge);
+}
+
+const resolver = new Resolver();
+resolver.define('listProjects', safe('listProjects', handleListProjects));
+resolver.define('startAudit', safe('startAudit', handleStartAudit));
+resolver.define('getAuditReport', safe('getAuditReport', handleGetAuditReport));
+resolver.define('listReviewQueue', safe('listReviewQueue', handleListReviewQueue));
+resolver.define('submitReview', safe('submitReview', handleSubmitReview));
+resolver.define('getCalibration', safe('getCalibration', handleGetCalibration));
+resolver.define('getImage', safe('getImage', handleGetImage));
+
+export const auditResolver = resolver.getDefinitions();
+
