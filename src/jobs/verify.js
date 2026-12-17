@@ -11,6 +11,8 @@ import { indexPhoto, listPhotoIndex, setJob, projectOf } from '../store/kvs.js';
 import { calibration, recentReviews } from '../store/sql.js';
 import { runBaseline, buildPhotoRef, mergePhotoRef, payloadOf } from './baseline.js';
 import { applyVerdictEffects, statusForVerdict } from './effects.js';
+import { getSettings, modelForMode, forensicThresholds, incrementUsage } from '../settings.js';
+import { effectiveCalibration } from '../settingsCalibration.js';
 
 const OVERRIDES = new Set([STATUS.OVERRIDDEN_PASS, STATUS.OVERRIDDEN_FAIL]);
 const FIX_WORDS = /\b(fix(ed|es)?|repair(ed|s)?|replac(ed|e)|resolv(ed|e)|done|complete(d)?|clean(ed)?|sealed|patched|install(ed)?|tighten(ed)?|swapp?ed|restored|working)\b/i;
@@ -145,6 +147,7 @@ function classifyAfter(issue, preferredAfterId) {
 export async function runVerify({ issueKey, afterAttachmentId, mode = 'live', auditRunId, alignmentScore, captureSource } = {}) {
   mode = mode === 'audit' ? 'audit' : 'live';
   if (!issueKey) return { ok: false, issueKey, mode, error: 'issueKey is required' };
+  const startedAt = Date.now(); // usage counter: time to verdict
   const job = (state, error) => setJob(issueKey, { kind: 'verify', state, ...(error ? { error } : {}) }).catch(() => {});
   await job('running');
 
@@ -205,8 +208,10 @@ export async function runVerify({ issueKey, afterAttachmentId, mode = 'live', au
         console.warn(`[ghostline] photo index unavailable: ${errMsg(e)}`);
         return [];
       }),
-      loadCalibration(projectKey),
+      // Admin settings (PASS minimum, calibration resets) first; plain SQL calibration as fallback.
+      effectiveCalibration(projectKey).catch(() => loadCalibration(projectKey)),
     ]);
+    const settings = await getSettings().catch(() => null);
     const otherPhotos = index
       .filter((p) => p.issueKey !== issueKey && p.dhash)
       .map(({ issueKey: k, attachmentId, dhash }) => ({ issueKey: k, attachmentId, dhash }));
@@ -220,7 +225,8 @@ export async function runVerify({ issueKey, afterAttachmentId, mode = 'live', au
       resolutionComment,
       otherPhotos,
       calibration: cal,
-      model: modelFor(mode),
+      model: await modelForMode(mode, modelFor), // admin setting > Forge variable > default
+      ...(settings ? { thresholds: forensicThresholds(settings) } : {}),
       beforeRef: baseline.before,
       afterRef,
       afterImage: builtAfter.image,
@@ -259,6 +265,7 @@ export async function runVerify({ issueKey, afterAttachmentId, mode = 'live', au
     }
 
     await job('done');
+    await incrementUsage({ verifications: 1, latencyMs: Date.now() - startedAt }); // never throws
     return { ok: true, issueKey, mode, auditRunId, state, verdict: state.verdict, baseline: state.baseline, recurrenceOf: state.recurrenceOf || [], effects };
   } catch (e) {
     const error = errMsg(e);

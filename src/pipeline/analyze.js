@@ -264,6 +264,7 @@ export async function verifyFix({
   afterImage = null,
   alignmentScore = null,
   captureSource = null,
+  thresholds = null, // admin forensic thresholds (src/settings.js forensicThresholds); null = contract defaults
 } = {}) {
   const modelName = model || resolveModel('live');
   const threshold = Number.isFinite(Number(calibration?.threshold)) ? Number(calibration.threshold) : THRESHOLDS.PASS_MIN_CONFIDENCE;
@@ -289,7 +290,7 @@ export async function verifyFix({
   let flags = [];
   try {
     flags =
-      runForensics({ before: before.ref, after: after.ref, issueCreated, otherPhotos: otherPhotos || [], alignmentScore, captureSource }) || [];
+      runForensics({ before: before.ref, after: after.ref, issueCreated, otherPhotos: otherPhotos || [], alignmentScore, captureSource, ...(thresholds ? { thresholds } : {}) }) || [];
   } catch (err) {
     console.error('[ghostline] forensics failed', err);
     flags = [];
