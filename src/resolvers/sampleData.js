@@ -407,9 +407,11 @@ export async function handleSampleStatus(req) {
   if (!(await userHasPermissions({ projectKey: key }, ['BROWSE_PROJECTS']))) {
     throw new UserError(`Project ${key} was not found or you do not have access to it.`);
   }
+  // indexOnly: what the search index (and so the audit) sees right now, without the KVS top-up.
+  const indexOnly = req?.payload?.indexOnly === true;
   const [found, mappings] = await Promise.all([
     searchJql(`project = "${key}" AND labels = ${SAMPLE_LABEL} ORDER BY created ASC`, ISSUE_FIELDS, 200),
-    listMappings(key),
+    indexOnly ? [] : listMappings(key),
   ]);
   // The search index lags: read every mapped (installer-created) issue directly, so a just-created
   // or just-closed sample is never re-planned as missing / still open.

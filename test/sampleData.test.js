@@ -436,6 +436,13 @@ describe('installer planning (static/audit/src/lib/samplePlan.js)', () => {
     expect(plan.planInstall(cases, [], { live: false }).map((x) => x.case.id)).toEqual(['history-01', 'history-02']);
   });
 
+  it('classifies transient errors by whole tokens, not substrings', () => {
+    for (const msg of ['429 Too Many Requests', 'Invocation timed out', 'HTTP 503', 'Could not reach Ghostline (sampleAttach).', 'Rate limited', 'socket hang up', 'Temporarily busy, retrying.'])
+      expect(plan.isTransient(new Error(msg)), msg).toBe(true);
+    for (const msg of ['Photo is too large (max 500 KB)', 'Please use a separate project', 'Could not generate the thumbnail', 'moderate', 'Field accurate is invalid'])
+      expect(plan.isTransient(new Error(msg)), msg).toBe(false);
+  });
+
   it('retries only transient errors', async () => {
     let n = 0;
     const wait = vi.fn(async () => {});

@@ -213,6 +213,12 @@
   color: var(--c-danger-text);
   font-size: 12px;
 }
+.sample-row__warning {
+  display: block;
+  white-space: normal;
+  color: var(--c-warning-text);
+  font-size: 12px;
+}
 .sample-row__note {
   overflow: hidden;
   text-overflow: ellipsis;

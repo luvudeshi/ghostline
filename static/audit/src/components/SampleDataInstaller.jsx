@@ -185,7 +185,14 @@ export function SampleDataInstaller({ projects = [], currentProjectKey, onClose,
   async function ensureProject() {
     if (target === 'existing') return existingKey;
     setProjectNote(existingGhst ? `Using existing project ${newKey}.` : `Creating project ${newKey}…`);
-    const r = await call('sampleCreateProject', { projectKey: newKey, name: newName });
+    // Creating from a template can take longer than one resolver call: the backend hands back
+    // `resume` state instead of timing out, and we call again.
+    let r = await call('sampleCreateProject', { projectKey: newKey, name: newName });
+    for (let i = 0; r?.pending && i < 6 && !stopRef.current; i++) {
+      setProjectNote(`Still creating project ${newKey}…`);
+      r = await call('sampleCreateProject', { projectKey: newKey, name: newName, resume: r.resume });
+    }
+    if (r?.pending) throw new Error(`Jira is taking too long to create project ${newKey}. Try again, or pick an existing project.`);
     const key = r?.project?.key || newKey;
     setProjectNote(r?.created ? `Created ${r.project?.style ? `${r.project.style} ` : ''}project ${key}.` : `Using existing project ${key}.`);
     onProjectReady?.(key, { created: Boolean(r?.created) });
@@ -195,7 +202,8 @@ export function SampleDataInstaller({ projects = [], currentProjectKey, onClose,
   async function runCase(row, key) {
     const c = row.case;
     let issueKey = row.issueKey;
-    patchRow(row.id, { state: 'running', error: null });
+    let warning = null;
+    patchRow(row.id, { state: 'running', error: null, warning: null });
     for (const step of row.steps) {
       if (stopRef.current) {
         patchRow(row.id, { state: 'stopped', note: 'Stopped' });
@@ -225,11 +233,12 @@ export function SampleDataInstaller({ projects = [], currentProjectKey, onClose,
       } else if (step === 'comment') {
         if (c.meta.resolutionComment) await retry(() => call('sampleComment', { issueKey, text: c.meta.resolutionComment }));
       } else if (step === 'close') {
-        await retry(() => call('sampleClose', { issueKey }));
+        const r = await retry(() => call('sampleClose', { issueKey }));
+        warning = r?.warning || null;
       }
       patchRow(row.id, (r) => ({ done: [...r.done, step] }));
     }
-    patchRow(row.id, { state: 'ok', note: row.steps.length ? (c.kind === 'history' ? 'Closed with photos' : 'Open, before photo attached') : 'Already there' });
+    patchRow(row.id, { state: 'ok', warning, note: row.steps.length ? (c.kind === 'history' ? 'Closed with photos' : 'Open, before photo attached') : 'Already there' });
   }
 
   async function install({ onlyFailed = false } = {}) {
@@ -255,7 +264,7 @@ export function SampleDataInstaller({ projects = [], currentProjectKey, onClose,
         note: p.steps.length ? 'Waiting' : 'Already there',
         error: null,
       }));
-      const work = onlyFailed ? fresh.filter((r) => prev.get(r.id)?.state === 'error' || prev.get(r.id)?.state === 'stopped') : fresh;
+      const work = onlyFailed ? fresh.filter((r) => ['error', 'stopped', 'pending'].includes(prev.get(r.id)?.state)) : fresh;
       setRows(onlyFailed ? fresh.map((r) => (work.includes(r) ? r : prev.get(r.id) || r)) : fresh);
 
       const runSet = async (set) =>
@@ -274,6 +283,8 @@ export function SampleDataInstaller({ projects = [], currentProjectKey, onClose,
       // History first: a live "came back" ticket must be newer than the closed one it repeats.
       await runSet(work.filter((r) => r.case.kind === 'history'));
       await runSet(work.filter((r) => r.case.kind !== 'history'));
+      // After "Stop", rows the pool never picked up are unfinished too (counted, retryable).
+      setRows((rs) => rs.map((r) => (r.state === 'pending' ? { ...r, state: 'stopped', note: 'Not started' } : r)));
     } catch (e) {
       setFatal(e);
     } finally {
@@ -282,9 +293,24 @@ export function SampleDataInstaller({ projects = [], currentProjectKey, onClose,
     }
   }
 
+  /** Jira's search index lags a few seconds behind; the audit finds tickets through it. */
+  async function waitForSearch() {
+    const expected = rows.filter((r) => r.case.kind === 'history' && ['ok', 'skipped'].includes(r.state)).length;
+    if (!expected) return;
+    const deadline = Date.now() + 10000;
+    while (Date.now() < deadline) {
+      const s = await call('sampleStatus', { projectKey, indexOnly: true }).catch(() => null);
+      const done = (s?.issues || []).filter((i) => i.done && String(i.caseId || '').startsWith('history')).length;
+      if (done >= expected) return;
+      await sleep(1500);
+    }
+  }
+
   async function runAudit() {
-    setAuditState('starting');
+    setAuditState('waiting');
     try {
+      await waitForSearch();
+      setAuditState('starting');
       await api.startAudit(projectKey, AUDIT_DAYS);
       setAuditState('started');
       onAuditStarted?.(projectKey);
@@ -481,7 +507,7 @@ export function SampleDataInstaller({ projects = [], currentProjectKey, onClose,
             )}
             {phase === 'done' && !fatal && projectKey && withHistory && (
               <button type="button" className="btn btn--primary" onClick={runAudit} disabled={auditState !== 'idle'}>
-                {auditState === 'starting' ? 'Starting audit…' : auditState === 'started' ? 'Audit running below' : `Run audit on ${projectKey} now`}
+                {auditState === 'waiting' ? 'Waiting for Jira search to catch up…' : auditState === 'starting' ? 'Starting audit…' : auditState === 'started' ? 'Audit running below' : `Run audit on ${projectKey} now`}
               </button>
             )}
             {phase === 'done' && (
@@ -565,6 +591,7 @@ function SampleRow({ row }) {
       <span className="sample-row__summary">
         {row.case.meta.summary}
         {row.error && <span className="sample-row__error">{row.error}</span>}
+        {row.warning && <span className="sample-row__warning">{row.warning}</span>}
       </span>
       <span className="sample-row__kind muted small">{row.case.kind === 'history' ? 'closed' : 'open'}</span>
       <span className={`pill pill--${m.tone} pill--sm`} title={m.hint}>
