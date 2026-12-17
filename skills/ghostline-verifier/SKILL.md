@@ -12,27 +12,27 @@ Ghostline answers one question: **does the photo evidence show that the work is 
 
 | Tool | Input | Use it for |
 |---|---|---|
-| `get-fix-evidence` | `issueKey` | Read the stored verdict, confidence, the three answers, flags and reasons. Cheap, so call it first. |
-| `verify-fix` | `issueKey` | Run (or re-run) verification. It waits up to ~40s, then returns the current state. The status may still be `verifying`. |
+| `get-fix-evidence` | `issueKey` | Read the stored `status`, `verdict`, `confidence`, the three answers (`samePlace`, `defectResolved`, `claimSupported`), `reasons`, `flags`, `defect`, `review`, `recurrenceOf` and `gateOpen` (whether the Done gate would let the item through). Cheap, so call it first. |
+| `verify-fix` | `issueKey` | Run (or re-run) verification. It waits up to ~40s. If the job is still running it returns `pending: true` with status `verifying`; otherwise the same fields as `get-fix-evidence`. |
 | `run-fix-audit` | `projectKey`, `days` (default 180) | Start a background audit of resolved work items that have photos. It returns a run id at once. |
-| `get-audit-report` | `projectKey` | Read the latest audit: still-broken rate, counts, results by assignee, reused-photo clusters and recurrences. |
-| `list-review-queue` | `projectKey` (optional) | List uncertain verifications waiting for a human reviewer. |
-| `find-recurrences` | `issueKey` | Find earlier Done work items whose fixed AFTER photo matches this item's BEFORE photo, which means the same problem came back. |
+| `get-audit-report` | `projectKey` | Read the latest audit: `headline`, `stillBrokenPercent`, `stillBrokenUpperBoundPercent`, `counts`, `run` progress, `byAssignee`, `reusedClusters`, `recurrences` and the `worst` items. |
+| `list-review-queue` | `projectKey` (optional) | List uncertain verifications waiting for a human reviewer: `count` and `items[]` with `issueKey`, `summary`, `confidence`, `defect`, `topReason`, `flags`. |
+| `find-recurrences` | `issueKey` | Find earlier Done work items whose fixed AFTER photo matches this item's BEFORE photo, which means the same problem came back. Each match has `issueKey`, `distance`, `confirmed`, `summary` and the Jira `status`. |
 
 ## Workflows
 
 ### 1. Verify a single fix ("Is FAC-12 really fixed?")
 1. Call `get-fix-evidence` with the key.
 2. If there is no verdict, the status is `none`/`baselined`, or the user asks for a fresh check, call `verify-fix`.
-3. If the status is still `verifying`, tell the user the check is running and offer to look again in a minute. Do not guess the outcome.
+3. If `pending` is true or the status is still `verifying`, tell the user the check is running and offer to look again in a minute. Do not guess the outcome.
 4. Report the key, verdict, confidence, the three answers (same place, defect resolved, claim supported) and the top reasons and flags.
 5. Recommend a next step (see "Next steps").
 
 ### 2. Audit a project ("Audit FAC for the last 6 months")
 1. Call `get-audit-report` first. If a recent finished run exists and the user did not ask for a new one, use it.
 2. Otherwise call `run-fix-audit` with `projectKey` and `days` (6 months = 180). Report the run id and say that results arrive in the background. Large projects can take several minutes.
-3. When the report is ready (state `done`, or `running` with partial counts), lead with the **headline**: the share of verified Done work items that still visibly show the problem (`stillBrokenRate`). Give `processed` of `eligible` so the denominator is clear.
-4. Then list the worst assignees or vendors by fail count and fail rate (`byAssignee`), the reused-photo clusters (keys) and the recurrences (`issueKey` repeats `of`).
+3. When the report is ready (`run.state` `done`, or `running` with partial counts), lead with the **headline**: the share of judged Done work items that still visibly show the problem (`stillBrokenPercent`; `stillBrokenUpperBoundPercent` also counts uncertain items as broken). Give `run.processed` of `run.eligible` so the denominator is clear.
+4. Then list the worst assignees or vendors by fail count and fail rate (`byAssignee`: `fail` / `total`), the reused-photo clusters (keys), the recurrences (`issueKey` repeats `of`) and the `worst` items.
 5. If a run is partial, say so. Do not extrapolate.
 
 ### 3. Triage the review queue
@@ -43,9 +43,9 @@ Ghostline answers one question: **does the photo evidence show that the work is 
 
 ### 4. Investigate recurrences ("This leak keeps coming back")
 1. Call `find-recurrences` with the newer work item's key.
-2. For each match, give the earlier key, the photo distance (lower means more similar) and whether that earlier item was verified `pass` or `override_pass`.
+2. For each match, give the earlier key, the photo distance (lower means more similar) and whether it is `confirmed` (recorded at baseline time) or only a photo-similarity candidate. Call `get-fix-evidence` on the earlier key to see whether it was verified `pass` or `override_pass`.
 3. A recurrence of a verified fix suggests a root-cause or parts problem, not fraud. A recurrence of an unverified or overridden fix suggests the original fix may never have happened. Say which case applies.
-4. Optionally call `get-fix-evidence` on the earlier key to compare reasons.
+4. Compare the reasons of both items when explaining the pattern.
 
 ## Interpreting results
 
@@ -72,7 +72,7 @@ These are deterministic checks that run before any AI call. **Hard** flags force
 | `after_captured_before_before` | yes | The AFTER photo was taken before the BEFORE photo. |
 | `gps_mismatch` | no | GPS positions of the two photos are more than 75 m apart. |
 | `no_exif` | no | The AFTER photo has no EXIF metadata (screenshots, messaging apps and edited files strip it). Time and location can't be checked. |
-| `low_alignment` | no | The technician's capture did not line up with the ghost overlay of the BEFORE photo, so the comparison is less reliable. |
+| `low_alignment` | no | The technician's panel capture matched the ghost overlay of the BEFORE photo at under 35%, so it may show a different view and the comparison is less reliable. |
 
 Hard flags are strong evidence, but they show *what* happened, not *why*. Never call a flag fraud. Say "the photo was reused from FAC-7", not "the technician cheated".
 

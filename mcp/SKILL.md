@@ -26,21 +26,21 @@ The app exposes six tools through Atlassian's remote MCP gateway. Every call run
 
 | Tool | Inputs | Returns (JSON) |
 |---|---|---|
-| `get-fix-evidence` | `issueKey` (string, required, e.g. `FAC-12`) | Stored state: `status`, `confidence`, verdict with `samePlace` / `defectResolved` / `claimSupported`, `reasons[]`, `flags[]`, and review if any. Read-only and fast. |
-| `verify-fix` | `issueKey` (string, required) | Queues verification and waits up to ~40s, then returns the same shape as above. `status` may still be `verifying`. Call `get-fix-evidence` again later. |
-| `run-fix-audit` | `projectKey` (string, required), `days` (integer, optional, default 180) | Starts a background audit of resolved work items with photos. Returns the audit run (`id`, `state`) at once. |
-| `get-audit-report` | `projectKey` (string, required) | The latest run (`state`, `total`, `eligible`, `processed`, `counts`) and a `summary`: `stillBrokenRate`, `byAssignee[{name,total,fail}]`, `reusedClusters[[keys]]`, `recurrences[{issueKey, of}]`, plus the worst items. |
-| `list-review-queue` | `projectKey` (string, optional) | Uncertain verifications: `[{issueKey, summary, verdict, confidence, reasons, flags}]`. |
-| `find-recurrences` | `issueKey` (string, required) | Earlier Done work items whose verified AFTER photo resembles this item's BEFORE photo: `[{issueKey, distance}]`. Lower distance means more similar. |
+| `get-fix-evidence` | `issueKey` (string, required, e.g. `FAC-12`) | Stored state: `status`, `verdict`, `confidence`, `samePlace` / `defectResolved` / `claimSupported`, `reasons[]`, `flags[{code,hard,detail}]`, `defect{label,description}`, `gateOpen`, `review` (if any), `recurrenceOf[]`, `verifiedAt` and the current `job`. Read-only and fast. |
+| `verify-fix` | `issueKey` (string, required) | Queues verification and waits up to ~40s, then returns the same shape as above with `pending: false`. If the job is still running it returns `{status: "verifying", pending: true}`; call `get-fix-evidence` again later. |
+| `run-fix-audit` | `projectKey` (string, required), `days` (integer, optional, default 180) | Starts a background audit of resolved work items with photos. Returns `runId`, `state`, `total`, `eligible` and a `message` at once. |
+| `get-audit-report` | `projectKey` (string, required) | `run` (`id`, `state`, `days`, `total`, `eligible`, `processed`), a ready-made `headline`, `stillBrokenPercent`, `stillBrokenUpperBoundPercent` (uncertain counted as broken), `counts{pass,fail,uncertain,skipped}`, `reusedPhotos`, `byAssignee[{name,total,fail}]`, `reusedClusters[[keys]]`, `recurrences[{issueKey, of}]` and `worst[]`. |
+| `list-review-queue` | `projectKey` (string, optional) | Uncertain verifications: `count` and `items[{issueKey, summary, confidence, defect, topReason, flags[codes]}]`. |
+| `find-recurrences` | `issueKey` (string, required) | Earlier Done work items whose verified AFTER photo resembles this item's BEFORE photo: `recurrences[{issueKey, distance, confirmed, summary, status}]` and a `message`. Lower distance means more similar; only items the caller can see are returned. |
 
 Errors come back as `{ "error": "..." }`, for example when there is no access, the work item is not found or has no photos, or no audit has run yet. Report the error. Do not retry in a loop.
 
 ## Example workflows
 
 **"Which vendor has the worst real fix rate in FAC over 6 months?"**
-1. `get-audit-report {projectKey: "FAC"}`. If there is no run, or the run is older than the user's window, call `run-fix-audit {projectKey: "FAC", days: 180}`, then poll `get-audit-report` every 30 to 60s until `state` is `done`.
-2. From `summary.byAssignee`, compute each assignee's real fix rate as `1 - fail/total`. Rank them. Ignore entries with fewer than 3 items, or flag them as low-sample.
-3. Answer: "Northwind HVAC: 6 of 14 verified Done tickets still show the defect (57% real fix rate, worst in FAC). Examples: FAC-31, FAC-44." Add the project headline `stillBrokenRate` and any recurrences.
+1. `get-audit-report {projectKey: "FAC"}`. If there is no run, or the run is older than the user's window, call `run-fix-audit {projectKey: "FAC", days: 180}`, then poll `get-audit-report` every 30 to 60s until `run.state` is `done`.
+2. From `byAssignee`, compute each assignee's real fix rate as `1 - fail/total`. Rank them. Ignore entries with fewer than 3 items, or flag them as low-sample.
+3. Answer: "Northwind HVAC: 6 of 14 verified Done tickets still show the defect (57% real fix rate, worst in FAC). Examples: FAC-31, FAC-44." Add the project `headline` and any recurrences.
 
 **"Is FAC-12 really fixed?"**
 1. `get-fix-evidence {issueKey: "FAC-12"}`. If `status` is `none`, `baselined` or missing a verdict, call `verify-fix`.
@@ -56,10 +56,10 @@ Errors come back as `{ "error": "..." }`, for example when there is no access, t
 
 - **Verified** means only `pass` or `override_pass` (a reviewer approved it). Everything else is *not verified*. Never report a fix as confirmed without one of those statuses.
 - `fail` blocks the Jira Done transition. `uncertain` waits for a human in the review queue. `override_fail` means a reviewer rejected the fix.
-- **Hard forensic flags** force `fail` without calling the model: `after_identical_to_before`, `after_reused_from_other_issue` (the detail names the other key), `after_captured_before_ticket`, `after_captured_before_before`. **Soft flags** only lower confidence: `gps_mismatch` (> 75 m apart), `no_exif`, `low_alignment` (the AFTER shot didn't match the ghost overlay).
+- **Hard forensic flags** force `fail` without calling the model: `after_identical_to_before`, `after_reused_from_other_issue` (the detail names the other key), `after_captured_before_ticket`, `after_captured_before_before`. **Soft flags** only lower confidence: `gps_mismatch` (> 75 m apart), `no_exif`, `low_alignment` (the panel capture matched the ghost overlay at under 35%).
 - Flags show what happened, not why. Say "the after photo is reused from FAC-7", not "fraud".
 - Confidence runs from 0 to 100. The per-project pass threshold starts at 70 and adapts from reviewer decisions (55 to 90).
-- `stillBrokenRate` is the share of audited Done work items that the audit judged not fixed. Always give the denominator (`processed` of `eligible`). Partial runs are partial: say so.
+- `stillBrokenPercent` is the share of judged Done work items (pass + fail + uncertain) that the audit found not fixed; `stillBrokenUpperBoundPercent` also counts uncertain ones. Always give the denominator (`run.processed` of `run.eligible`). Partial runs are partial: say so.
 - "AI analysis unavailable" in the reasons means only forensics ran. Suggest retrying later.
 
 ## Response style

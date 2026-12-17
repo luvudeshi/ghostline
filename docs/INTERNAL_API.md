@@ -76,6 +76,7 @@ Rules:
 - After capturedAt earlier than before.capturedAt → `AFTER_CAPTURED_BEFORE_BEFORE`.
 - GPS distance > `GPS_MAX_METERS` → `GPS_MISMATCH`.
 - No EXIF on after → `NO_EXIF`.
+- Optional `alignmentScore` (panel ghost-overlay NCC, 0..1) below `MIN_ALIGNMENT_SCORE` (0.35, exported from forensics.js) → `LOW_ALIGNMENT` (soft). `captureSource: 'camera'|'file'` only changes the wording.
 
 ## src/pipeline/claude.js
 ```js
@@ -128,6 +129,13 @@ verifyFix({ issue, baseline, beforeMeta, afterMeta, resolutionComment, otherPhot
 ```
 Both functions degrade without a key or when Claude fails: the verdict is `uncertain` with the reason "AI analysis unavailable".
 
+Backward-compatible additions (implemented):
+- `analyzeBaseline` / `verifyFix` accept precomputed `beforeRef`/`beforeImage`/`afterRef`/`afterImage` so jobs don't download twice; `analyzeBaseline` takes `model` (jobs pass `resolveModel(mode)` from claude.js, which honours `GHOSTLINE_MODEL_LIVE`/`GHOSTLINE_MODEL_AUDIT`).
+- `verifyFix` accepts `alignmentScore` and `captureSource` (forwarded to forensics).
+- `combine()` takes optional `claimApplicable = true`; verifyFix passes `false` when there is no resolution comment, so rule 5 needs only the two photo answers.
+- `claimPrompt` takes optional `images[]` (the two crops).
+- `Verdict.analysis` (extra): per-question confidences and reasoning, `claims[]`, `beforeBox` (before-image pixels, use it for the evidence card), `beforeCropRegion`, `afterCropRegion`, `models`, `threshold`. `Baseline` gains `defectVisible` and `analysisError`.
+
 ## src/pipeline/recurrence.js
 ```js
 findRecurrenceCandidates({ projectKey, beforeHash, excludeIssueKey }) -> Promise<{issueKey, attachmentId, distance}[]>  // KVS index, role 'after', status pass/override_pass, distance <= DHASH_RECURRENCE_CANDIDATE
@@ -162,6 +170,9 @@ audit.js     startAudit({ projectKey, days }) -> AuditRun  (called from resolver
 effects.js   applyVerdictEffects(issueKey, state)           // comments, evidence PNG, labels (live mode only)
 enqueue.js   enqueueBaseline(issueKey) ; enqueueVerify(issueKey, opts) ; enqueueAuditBatches(runId, keys)
 ```
+- `enqueueVerify` opts: `{ afterAttachmentId?, mode?, auditRunId?, alignmentScore?, captureSource? }`; the verify event body carries the same fields.
+- `runVerify` also reads `state.capture = {attachmentId, alignmentScore, source, at}` (written by panel `uploadAfterPhoto`) when the event has no score, so re-runs and audits keep the alignment check.
+- `runAuditBatch` records `verdict: 'skipped'` for items `runVerify` could not judge (`ok:false`); they are excluded from rates.
 
 ## Resolver API (Custom UI `invoke(name, payload)`)
 The issue key comes from `req.context.extension.issue.key`.
@@ -169,20 +180,21 @@ The issue key comes from `req.context.extension.issue.key`.
 Panel (`panelResolver`):
 | name | payload | returns |
 |---|---|---|
-| `getState` | – | `{ issueKey, state, photos:{before, after}, job, hasApiKey }` |
+| `getState` | – | `{ issueKey, state, photos:{before, after}, job, hasApiKey, issueStatusCategory }` |
 | `getImage` | `{ attachmentId, maxEdge? = 1024 }` | `{ dataUrl, width, height }` |
 | `requestBaseline` | – | `{ queued: true }` |
-| `uploadAfterPhoto` | `{ base64, mimeType, alignmentScore }` | `{ attachmentId, queued: true }` |
+| `uploadAfterPhoto` | `{ base64, mimeType, alignmentScore, source?: 'camera'\|'file' }` | `{ attachmentId, queued: true }` |
 | `requestVerify` | `{ afterAttachmentId? }` | `{ queued: true }` |
 | `closeAsVerified` | – | `{ ok, error? }` |
 
-`uploadAfterPhoto` stores the photo as `ghostline-after-<ts>.jpg` and enqueues verify.
+`uploadAfterPhoto` stores the photo as `ghostline-after-<ts>.jpg`, writes `state.capture`, and enqueues verify.
+The panel writes a minimal EXIF block into captures (DateTimeOriginal in UTC with `OffsetTimeOriginal +00:00`; picked files keep their own date/GPS), so panel uploads are not flagged `NO_EXIF`.
 
 Audit page (`auditResolver`):
 | name | payload | returns |
 |---|---|---|
 | `listProjects` | – | `[{key, name}]` |
-| `startAudit` | `{ projectKey, days = 180 }` | `{ run }` |
+| `startAudit` | `{ projectKey, days = 180 }` | `{ run }` (run also carries `batches`) |
 | `getAuditReport` | `{ projectKey }` | `{ run, items, summary:{ stillBrokenRate, byAssignee:[{name, total, fail}], reusedClusters:[[issueKey]], recurrences:[{issueKey, of}] } }` |
 | `listReviewQueue` | `{ projectKey? }` | `[{ issueKey, summary, projectKey, verdict, confidence, reasons, flags, beforeId, afterId }]` (via JQL `ghostlineStatus = uncertain`) |
 | `submitReview` | `{ issueKey, decision:'approve'|'reject', note }` | `{ ok }` |
@@ -190,6 +202,8 @@ Audit page (`auditResolver`):
 | `getImage` | (same as panel) | |
 
 `submitReview` sets `override_pass` or `override_fail`, records the review, and adds a comment.
+`summary.stillBrokenRate` / `stillBrokenUpperBound` are fractions 0..1; the summary also has `counts`, `judged`, `reusedPhotos`, `flagCounts`, `worst[]`, and `byAssignee` rows include `uncertain` and `failRate`. `getCalibration.agreementRate` is `null` with no decisions (show "n/a"). Resolver failures return `{error}`, including for `listReviewQueue`.
+The Done gate also lets through work items labelled `ghostline-exempt` (emergency bypass).
 
 ## Rovo actions (`rovoActions(payload, context)`)
 - Dispatch on `context.moduleKey`, which is one of the 6 action keys. Each returns compact JSON.

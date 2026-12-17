@@ -85,12 +85,12 @@ Workflow "Done" ────────▶ done-gate (reads property only)     
 
 | Component | Manifest module | Code |
 |---|---|---|
-| Issue panel (ghost capture, verdict, evidence) | `jira:issuePanel` `ghostline-panel` | `static/panel/`, resolver in `src/resolvers/` (`panelResolver`) |
-| Status lozenge | `jira:issueContext` `ghostline-status` | `src/index.js` `statusLozenge` (dynamic properties) |
-| Audit page (headline, review queue, calibration) | `jira:globalPage` `ghostline-audit` | `static/audit/`, resolver in `src/resolvers/` (`auditResolver`) |
-| Done gate | `jira:workflowValidator` `ghostline-done-gate` | `src/validator/` (`doneGate`) |
+| Issue panel (ghost capture, verdict, evidence) | `jira:issuePanel` `ghostline-panel` | `static/panel/`, resolver `src/resolvers/panel.js` (`panelResolver`) |
+| Status lozenge | `jira:issueContext` `ghostline-status` | `src/validator/doneGate.js` `statusLozenge` (dynamic properties, exported via `src/index.js`) |
+| Audit page (headline, review queue, calibration) | `jira:globalPage` `ghostline-audit` | `static/audit/`, resolver `src/resolvers/audit.js` (`auditResolver`) |
+| Done gate | `jira:workflowValidator` `ghostline-done-gate` | `src/validator/doneGate.js` (`doneGate`; label `ghostline-exempt` is the audited emergency bypass) |
 | JQL index | `jira:entityProperty` `ghostline-index` | `ghostlineStatus`, `ghostlineConfidence` |
-| Event triggers | `trigger` `ghostline-issue-created/updated` | `src/triggers/` |
+| Event triggers | `trigger` `ghostline-issue-created/updated` | `src/triggers/issueCreated.js`, `src/triggers/issueUpdated.js` |
 | Queue consumers | `consumer` baseline / verify / audit | `src/jobs/baseline.js`, `verify.js`, `audit.js`, `effects.js`, `enqueue.js` |
 | Jira REST helpers | n/a | `src/pipeline/jira.js` |
 | Attachments + photo classification | n/a | `src/pipeline/attachments.js` |
@@ -105,7 +105,7 @@ Workflow "Done" ────────▶ done-gate (reads property only)     
 | Recurrence candidates | n/a | `src/pipeline/recurrence.js` |
 | KVS store | n/a | `src/store/kvs.js` |
 | SQL store + calibration | `sql` `main` | `src/store/sql.js` |
-| Rovo actions (6) | `action` × 6 | `src/rovo/` (`rovoActions`, dispatch on `context.moduleKey`) |
+| Rovo actions (6) | `action` × 6 | `src/rovo/actions.js` (`rovoActions`, dispatch on `context.moduleKey`) |
 | Rovo agent | `rovo:agent` `fix-auditor` | `prompts/fix-auditor.txt` |
 | Rovo skill | `rovo:skill` `ghostline-verifier` | `skills/ghostline-verifier/SKILL.md` |
 | MCP server | `rovo:mcp` `ghostline-mcp` | the same 6 actions; open-source client skill in `mcp/SKILL.md` |
@@ -181,7 +181,7 @@ Every check below runs before any AI call, works without an API key, and gives t
 | AFTER captured before BEFORE | `after_captured_before_before` | yes |
 | GPS distance > 75 m | `gps_mismatch` | no |
 | No EXIF on AFTER | `no_exif` | no |
-| Ghost-overlay alignment too low | `low_alignment` | no |
+| Panel ghost-overlay alignment score < 0.35 (NCC, sent with the capture) | `low_alignment` | no |
 
 dHash is a 64-bit difference hash: 9×8 grayscale, comparing adjacent pixels. It survives recompression and resizing, and it is cheap enough to index every photo in KVS. Hard flags stop the pipeline and save model cost. A verdict needs at most one soft flag to pass.
 
