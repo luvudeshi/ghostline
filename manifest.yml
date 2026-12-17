@@ -126,6 +126,11 @@ modules:
           type: string
           required: true
           description: The Jira work item key, e.g. FAC-123
+        force:
+          title: Re-run even if already verified
+          type: boolean
+          required: false
+          description: Re-run the check on an AFTER photo that already has a verdict (a reviewer decision is never overridden)
     - key: get-fix-evidence
       name: Get fix evidence
       function: rovo-actions
@@ -334,6 +339,8 @@ permissions:
     - write:jira-work
     - read:jira-user
     - manage:jira-configuration
+    # One-click sample data creates the demo project (POST /rest/api/3/project, src/resolvers/sampleData.js)
+    - manage:jira-project
     - storage:app
     - read:object:jira
     - write:object:jira

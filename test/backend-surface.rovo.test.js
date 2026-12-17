@@ -161,7 +161,7 @@ describe('verify-fix', () => {
     await vi.advanceTimersByTimeAsync(9000);
     const res = await promise;
     expect(m.enqueue.enqueueVerify).toHaveBeenCalledWith('FAC-12', { mode: 'live', afterAttachmentId: '2' });
-    expect(m.jira.setState).toHaveBeenCalledWith('FAC-12', { status: 'verifying' });
+    expect(m.jira.setState).toHaveBeenCalledWith('FAC-12', { status: 'verifying', priorStatus: 'none' });
     expect(res).toMatchObject({ issueKey: 'FAC-12', verdict: 'fail', pending: false });
   });
 
@@ -186,6 +186,29 @@ describe('verify-fix', () => {
     const res = await promise;
     expect(m.enqueue.enqueueVerify).not.toHaveBeenCalled();
     expect(res.verdict).toBe('fail');
+  });
+
+  it('answers from the stored verdict for an AFTER photo that was already judged (no re-run)', async () => {
+    m.jira.getIssue.mockResolvedValue(photoIssue());
+    const stored = verdictState('2026-12-02T10:05:00.000Z');
+    stored.verdict.model = 'claude-opus-5-5';
+    m.jira.getState.mockResolvedValue(stored);
+    const res = await rovoActions({ issueKey: 'FAC-12' }, { moduleKey: 'verify-fix' });
+    expect(res).toMatchObject({ verdict: 'fail', pending: false });
+    expect(res.message).toMatch(/already verified/);
+    expect(m.enqueue.enqueueVerify).not.toHaveBeenCalled();
+    expect(m.jira.setState).not.toHaveBeenCalled();
+  });
+
+  it('never re-runs over a reviewer decision on the same photo, even with force', async () => {
+    m.jira.getIssue.mockResolvedValue(photoIssue());
+    const stored = { ...verdictState('2026-12-02T10:05:00.000Z'), status: 'override_pass' };
+    stored.verdict = { ...stored.verdict, verdict: 'uncertain', model: 'claude-opus-5-5' };
+    m.jira.getState.mockResolvedValue(stored);
+    const res = await rovoActions({ issueKey: 'FAC-12', force: true }, { moduleKey: 'verify-fix' });
+    expect(res.status).toBe('override_pass');
+    expect(res.message).toMatch(/reviewer already decided/);
+    expect(m.enqueue.enqueueVerify).not.toHaveBeenCalled();
   });
 
   it('explains when there is no after photo', async () => {

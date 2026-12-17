@@ -145,6 +145,7 @@ describe('panel resolver', () => {
     expect(mime).toBe('image/jpeg');
     expect(m.jira.setState).toHaveBeenCalledWith('FAC-7', {
       status: 'verifying',
+      priorStatus: 'none',
       capture: { attachmentId: '99', alignmentScore: 0.83, source: 'camera', at: expect.any(String) },
     });
     expect(m.enqueue.enqueueVerify).toHaveBeenCalledWith('FAC-7', {
@@ -188,6 +189,40 @@ describe('panel resolver', () => {
       issueWith([att('1', 'leak.jpg', '2026-12-01T10:01:00Z'), att('2', 'fixed.jpg', '2026-12-04T10:00:00Z', 'tech')]),
     );
     expect((await call('requestVerify', { afterAttachmentId: '777' })).error).toMatch(/not an image on this work item/);
+  });
+
+  it('requestVerify restores the previous status when the queue push fails', async () => {
+    m.jira.getIssue.mockResolvedValue(
+      issueWith([att('1', 'leak.jpg', '2026-12-01T10:01:00Z'), att('2', 'fixed.jpg', '2026-12-04T10:00:00Z', 'tech')]),
+    );
+    m.jira.getState.mockResolvedValue({ status: 'baselined', baseline: { before: { attachmentId: '1' } } });
+    m.enqueue.enqueueVerify.mockRejectedValueOnce(Object.assign(new Error('rate limited'), { name: 'RateLimitError' }));
+    const res = await call('requestVerify', {});
+    expect(res.error).toMatch(/rate limited/);
+    const statuses = m.jira.setState.mock.calls.map(([, p]) => p.status);
+    expect(statuses).toEqual(['verifying', 'baselined']);
+    expect(m.jira.setState.mock.calls[0][1].priorStatus).toBe('baselined');
+  });
+
+  it('requestVerify refuses to discard a reviewer decision on the same AFTER photo', async () => {
+    m.jira.getIssue.mockResolvedValue(
+      issueWith([att('1', 'leak.jpg', '2026-12-01T10:01:00Z'), att('2', 'fixed.jpg', '2026-12-04T10:00:00Z', 'tech')]),
+    );
+    m.jira.getState.mockResolvedValue({ status: 'override_pass', verdict: { verdict: 'uncertain', after: { attachmentId: '2' } } });
+    const res = await call('requestVerify', {});
+    expect(res.error).toMatch(/reviewer already decided/);
+    expect(m.enqueue.enqueueVerify).not.toHaveBeenCalled();
+    expect(m.jira.setState).not.toHaveBeenCalled();
+  });
+
+  it('getImage decodes the original only once even when it has to shrink', async () => {
+    m.att.downloadAttachment.mockResolvedValue(Buffer.from('original'));
+    m.image.normalize.mockImplementation(async (buf, { maxEdge }) => ({ buffer: Buffer.from(`n${maxEdge}`), width: maxEdge, height: maxEdge, mimeType: 'image/jpeg' }));
+    m.image.toDataUrl.mockImplementation((buf) => (String(buf) === 'n1024' ? 'x'.repeat(5 * 1024 * 1024) : 'data:image/jpeg;base64,AA'));
+    const res = await call('getImage', { attachmentId: '5' });
+    expect(res.width).toBe(512);
+    expect(m.image.normalize.mock.calls[0][0].toString()).toBe('original');
+    expect(m.image.normalize.mock.calls[1][0].toString()).toBe('n1024');
   });
 
   it('closeAsVerified only transitions verified issues', async () => {

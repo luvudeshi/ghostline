@@ -5,7 +5,8 @@ import { getIssue, getIssueAsUser, getState } from '../pipeline/jira.js';
 import { getJob } from '../store/kvs.js';
 import { findRecurrenceCandidates } from '../pipeline/recurrence.js';
 import { startAudit, normalizeDays } from '../jobs/audit.js';
-import { photosForIssue, queueVerify, jobInFlight } from '../resolvers/panel.js';
+import { photosForIssue, queueVerify, jobInFlight, reviewerDecided } from '../resolvers/panel.js';
+import { OVERRIDE_STATUSES } from '../jobs/status.js';
 import { assertProjectAccess, buildAuditReport, fetchReviewQueue } from '../resolvers/audit.js';
 import { publishAuditReport } from './publishReport.js';
 
@@ -25,6 +26,9 @@ const ISSUE_KEY_RE = /^[A-Za-z][A-Za-z0-9_]*-\d+$/;
 const PHOTO_FIELDS = ['summary', 'reporter', 'created', 'attachment', 'project'];
 
 class ActionError extends Error {}
+
+/** Statuses that hold a final answer for the AFTER photo they judged. */
+const SETTLED_VERDICT_STATUSES = new Set([STATUS.PASS, STATUS.FAIL, STATUS.OVERRIDDEN_PASS, STATUS.OVERRIDDEN_FAIL]);
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -131,6 +135,20 @@ async function verifyFix(payload) {
       issueKey,
       status: current?.status ?? STATUS.NONE,
       message: 'No AFTER photo yet. The technician should capture one from the Ghostline panel on the work item.',
+    };
+  }
+  // Already judged on this exact AFTER photo: answer from the stored result. Re-running would cost a
+  // model call and, for a reviewer override, discard the human decision. `force` re-runs anyway
+  // (except over a reviewer decision, which only a new AFTER photo can reopen).
+  const force = payload?.force === true || String(payload?.force).toLowerCase() === 'true';
+  const judged = current?.verdict?.model && current.verdict.model !== 'none' && String(current.verdict.after?.attachmentId ?? '') === String(after.id);
+  if (reviewerDecided(current, after.id) || (!force && judged && SETTLED_VERDICT_STATUSES.has(current?.status))) {
+    return {
+      ...compactState(issueKey, current),
+      pending: false,
+      message: OVERRIDE_STATUSES.has(current?.status)
+        ? 'A reviewer already decided on this AFTER photo; their decision stands. A new AFTER photo is needed to verify again.'
+        : 'This AFTER photo was already verified; this is the stored result. Ask again with force=true to re-run the check.',
     };
   }
   const since = Date.now();
