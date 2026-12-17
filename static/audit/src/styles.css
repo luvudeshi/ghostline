@@ -887,11 +887,11 @@ p {
   box-shadow: inset 3px 0 0 var(--c-success);
 }
 .cell-summary {
-  min-width: 200px;
+  min-width: 160px;
   max-width: 340px;
 }
 .cell-reason {
-  min-width: 200px;
+  min-width: 170px;
   max-width: 320px;
   color: var(--c-subtle);
 }
@@ -1139,93 +1139,6 @@ p {
   font-weight: 600;
 }
 
-/* ---------- drawer ---------- */
-.drawer {
-  position: fixed;
-  inset: 0;
-  z-index: 50;
-  display: flex;
-  justify-content: flex-end;
-}
-.drawer__scrim {
-  position: absolute;
-  inset: 0;
-  border: 0;
-  background: var(--blanket);
-  cursor: default;
-  animation: fade 0.15s ease;
-}
-.drawer__panel {
-  position: relative;
-  width: min(720px, 100%);
-  height: 100%;
-  overflow-y: auto;
-  background: var(--c-overlay);
-  box-shadow: var(--shadow-overlay);
-  padding: 18px 22px 24px;
-  animation: slide 0.2s ease;
-  outline: none;
-}
-@keyframes slide {
-  from {
-    transform: translateX(24px);
-    opacity: 0;
-  }
-}
-@keyframes fade {
-  from {
-    opacity: 0;
-  }
-}
-.drawer__head {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 8px;
-}
-.drawer__title {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-.drawer__nav {
-  display: flex;
-  gap: 4px;
-}
-.drawer__summary {
-  font-size: 18px;
-  margin-bottom: 12px;
-}
-.drawer__meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px 28px;
-  margin: 0 0 16px;
-}
-.drawer__meta dt {
-  font-size: 11.5px;
-  font-weight: 700;
-  color: var(--c-subtlest);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-}
-.drawer__meta dd {
-  margin: 2px 0 0;
-}
-.drawer__section {
-  margin-top: 18px;
-}
-.drawer__section h3 {
-  font-size: 14px;
-  margin-bottom: 8px;
-}
-.drawer__foot {
-  margin-top: 22px;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-}
 .reasons {
   margin: 0;
   padding-left: 20px;
@@ -1647,5 +1560,82 @@ p {
   *::after {
     animation: none !important;
     transition: none !important;
+  }
+}
+
+/* ---------- inline evidence (expanded table row) ---------- */
+.row-detail > td {
+  padding: 0 !important;
+  background: var(--c-sunken);
+  box-shadow: inset 3px 0 0 var(--c-selected-text);
+}
+.detail {
+  /* stay inside the visible card even when the table scrolls horizontally on narrow screens */
+  position: sticky;
+  left: 0;
+  max-width: min(100%, calc(100vw - 50px));
+  padding: 16px 18px 18px;
+  animation: fade 0.15s ease;
+  scroll-margin: 24px;
+}
+.detail__head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.detail__title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.detail__title h3 {
+  font-size: 15px;
+}
+.detail__body {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(240px, 1fr);
+  gap: 20px;
+}
+@media (max-width: 860px) {
+  .detail__body {
+    grid-template-columns: 1fr;
+  }
+}
+.detail__side h4 {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--c-subtlest);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  margin: 14px 0 6px;
+}
+.detail__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 28px;
+  margin: 0;
+}
+.detail__meta dt {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--c-subtlest);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.detail__meta dd {
+  margin: 2px 0 0;
+}
+.detail__foot {
+  margin-top: 16px;
+}
+.row.is-open {
+  background: var(--c-selected);
+}
+@keyframes fade {
+  from {
+    opacity: 0;
   }
 }

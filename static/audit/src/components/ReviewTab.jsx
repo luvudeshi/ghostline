@@ -14,6 +14,8 @@ export function ReviewTab({ projectKey, projects, toast, onCountChange }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [pending, setPending] = useState(() => new Set());
+  const [notes, setNotes] = useState({}); // issueKey -> draft note (survives an optimistic remove + restore)
+  const setNote = useCallback((key, v) => setNotes((n) => ({ ...n, [key]: v })), []);
 
   useEffect(() => {
     if (projectKey) setScope(projectKey);
@@ -54,6 +56,10 @@ export function ReviewTab({ projectKey, projects, toast, onCountChange }) {
     try {
       const res = await api.submitReview(item.issueKey, decision, note);
       if (res && res.ok === false) throw new Error('The review was not saved.');
+      setNotes((n) => {
+        const { [item.issueKey]: _drop, ...rest } = n;
+        return rest;
+      });
       toast(
         'success',
         decision === 'approve'
@@ -115,15 +121,22 @@ export function ReviewTab({ projectKey, projects, toast, onCountChange }) {
 
       <div className="review-list">
         {sorted.map((item) => (
-          <ReviewCard key={item.issueKey} item={item} busy={pending.has(item.issueKey)} onDecide={decide} showProject={!scope} />
+          <ReviewCard
+            key={item.issueKey}
+            item={item}
+            busy={pending.has(item.issueKey)}
+            onDecide={decide}
+            showProject={!scope}
+            note={notes[item.issueKey] || ''}
+            onNoteChange={setNote}
+          />
         ))}
       </div>
     </>
   );
 }
 
-function ReviewCard({ item, busy, onDecide, showProject }) {
-  const [note, setNote] = useState('');
+function ReviewCard({ item, busy, onDecide, showProject, note, onNoteChange }) {
   const [confirmReject, setConfirmReject] = useState(false);
 
   return (
@@ -172,7 +185,7 @@ function ReviewCard({ item, busy, onDecide, showProject }) {
             <textarea
               rows={3}
               value={note}
-              onChange={(e) => setNote(e.target.value)}
+              onChange={(e) => onNoteChange(item.issueKey, e.target.value)}
               placeholder="What did you check? e.g. “Valve replaced, drip tray dry; angle is just different.”"
               maxLength={1000}
             />

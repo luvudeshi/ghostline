@@ -18,7 +18,7 @@ import {
   sortItems,
 } from '../lib/report.js';
 import { AssigneeChart } from './AssigneeChart.jsx';
-import { ItemDrawer } from './ItemDrawer.jsx';
+import { ItemDetail } from './ItemDetail.jsx';
 import { RecurrenceChains, ReusedClusters } from './Insights.jsx';
 import { ConfidenceMeter, EmptyState, ErrorBanner, FlagChip, IssueKey, LoadingBlock, ProgressBar, VerdictPill, useNow } from './ui.jsx';
 
@@ -44,6 +44,7 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview }) {
   const [query, setQuery] = useState('');
   const [assignee, setAssignee] = useState(null);
   const [openKey, setOpenKey] = useState(null);
+  const [scrollToOpen, setScrollToOpen] = useState(false);
   const [page, setPage] = useState(1);
   const pollRef = useRef(null);
   const reqRef = useRef(0);
@@ -144,13 +145,29 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview }) {
     return c;
   }, [items, query, assignee]);
 
-  useEffect(() => setPage(1), [filter, query, assignee]);
+  const pendingPage = useRef(null);
+  useEffect(() => {
+    setPage(pendingPage.current || 1);
+    pendingPage.current = null;
+  }, [filter, query, assignee]);
 
-  const openIdx = openKey ? filtered.findIndex((it) => it.issueKey === openKey) : -1;
-  const openItem = openKey ? itemsByKey.get(openKey) : null;
-  const closeDrawer = useCallback(() => setOpenKey(null), []);
-  const prev = openIdx > 0 ? () => setOpenKey(filtered[openIdx - 1].issueKey) : undefined;
-  const next = openIdx >= 0 && openIdx < filtered.length - 1 ? () => setOpenKey(filtered[openIdx + 1].issueKey) : undefined;
+  const closeDetail = useCallback(() => setOpenKey(null), []);
+  const toggleRow = (key) => {
+    setScrollToOpen(false);
+    setOpenKey((cur) => (cur === key ? null : key));
+  };
+  // From the chains / clusters cards: clear filters, page to the row, expand it and scroll to it.
+  const revealItem = (it) => {
+    setFilter('all');
+    setQuery('');
+    setAssignee(null);
+    const idx = items.findIndex((x) => x.issueKey === it.issueKey);
+    const target = Math.max(1, Math.ceil((idx + 1) / PAGE));
+    pendingPage.current = target;
+    setPage(target);
+    setScrollToOpen(true);
+    setOpenKey(it.issueKey);
+  };
 
   if (!projectKey) {
     return (
@@ -322,14 +339,14 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview }) {
               <h2>Came back</h2>
               <span className="muted small">recurrence chains, oldest → newest</span>
             </header>
-            <RecurrenceChains chains={chains} itemsByKey={itemsByKey} onOpen={(it) => setOpenKey(it.issueKey)} />
+            <RecurrenceChains chains={chains} itemsByKey={itemsByKey} onOpen={revealItem} />
           </section>
           <section className="card">
             <header className="card__head">
               <h2>Reused photos</h2>
               <span className="muted small">one image used as proof on several tickets</span>
             </header>
-            <ReusedClusters clusters={clusters} itemsByKey={itemsByKey} onOpen={(it) => setOpenKey(it.issueKey)} />
+            <ReusedClusters clusters={clusters} itemsByKey={itemsByKey} onOpen={revealItem} />
           </section>
         </div>
       </div>
@@ -374,19 +391,20 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview }) {
               </thead>
               <tbody>
                 {visibleRows.map((it) => (
+                  <React.Fragment key={it.issueKey}>
                   <tr
-                    key={it.issueKey}
                     className={`row row--${it.verdict} ${openKey === it.issueKey ? 'is-open' : ''}`}
-                    onClick={() => setOpenKey(it.issueKey)}
+                    onClick={() => toggleRow(it.issueKey)}
                     onKeyDown={(e) => {
                       if (e.target !== e.currentTarget) return; // let the key link handle its own Enter
                       if (e.key === 'Enter' || e.key === ' ') {
                         e.preventDefault();
-                        setOpenKey(it.issueKey);
+                        toggleRow(it.issueKey);
                       }
                     }}
                     tabIndex={0}
-                    aria-label={`${it.issueKey}: ${VERDICT_META[it.verdict].label}. Open evidence`}
+                    aria-expanded={openKey === it.issueKey}
+                    aria-label={`${it.issueKey}: ${VERDICT_META[it.verdict].label}. Show evidence`}
                   >
                     <td className="nowrap">
                       <IssueKey issueKey={it.issueKey} />
@@ -411,6 +429,14 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview }) {
                       </div>
                     </td>
                   </tr>
+                  {openKey === it.issueKey && (
+                    <tr className="row-detail">
+                      <td colSpan={7}>
+                        <ItemDetail item={it} onClose={closeDetail} scrollOnOpen={scrollToOpen} />
+                      </td>
+                    </tr>
+                  )}
+                  </React.Fragment>
                 ))}
               </tbody>
             </table>
@@ -424,8 +450,6 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview }) {
           </div>
         )}
       </section>
-
-      <ItemDrawer item={openItem} onClose={closeDrawer} onPrev={prev} onNext={next} />
     </>
   );
 }

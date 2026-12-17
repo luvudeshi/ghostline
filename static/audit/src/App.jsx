@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { showFlag } from '@forge/bridge';
 import { api } from './lib/api.js';
 import { AuditTab } from './components/AuditTab.jsx';
 import { ReviewTab } from './components/ReviewTab.jsx';
@@ -37,10 +38,15 @@ export default function App() {
   const [toasts, setToasts] = useState([]);
   const toastId = useRef(0);
 
+  // Prefer native Jira flags (they sit in Jira's viewport, not inside our auto-sized iframe).
   const toast = useCallback((tone, text) => {
     toastId.current += 1;
     const id = toastId.current;
-    setToasts((t) => [...t.slice(-3), { id, tone, text }]);
+    try {
+      showFlag({ id: `ghostline-${id}`, title: text, type: tone === 'error' ? 'error' : tone === 'success' ? 'success' : 'info', isAutoDismiss: tone !== 'error' });
+    } catch {
+      setToasts((t) => [...t.slice(-3), { id, tone, text }]);
+    }
   }, []);
   const dismiss = useCallback((id) => setToasts((t) => t.filter((x) => x.id !== id)), []);
 
