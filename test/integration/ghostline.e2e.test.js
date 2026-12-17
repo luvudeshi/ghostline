@@ -303,6 +303,9 @@ describe('Ghostline e2e (real handlers, fake Forge + Jira + Claude)', () => {
     const idx = await world.kvs.get(`hash:PASS:${issue.key}:${up.attachmentId}`);
     expect(idx).toMatchObject({ role: 'after', status: 'pass' });
 
+    // The issue property must stay well inside Jira's 32 KB limit.
+    expect(Buffer.byteLength(JSON.stringify(s))).toBeLessThan(24 * 1024);
+
     // Gate + lozenge + close.
     expect(await gate(issue.key)).toEqual({ result: true });
     const loz = await world.withNoUser(() => app.statusLozenge({ extension: { issue: { key: issue.key } } }));
@@ -764,6 +767,52 @@ describe('Ghostline e2e (real handlers, fake Forge + Jira + Claude)', () => {
     expect(s.verdict.after.filename).toBe('IMG_20261217_1030.jpg');
     expect(labels(issue.key)).toEqual(expect.arrayContaining(['ghostline-exempt', 'ghostline-verified']));
   }, 60000);
+
+  it('8b. Claude overloaded / refusing -> uncertain with a reason, fallback model tried, nothing crashes', async () => {
+    const seed = SAFE_SEEDS[32];
+    const p = await photosFor(seed);
+    const marker = 'mk8boverload';
+    world.claude.when(marker, { pair: { httpStatus: 529 } });
+    const issue = await baselinedIssue('OVL', seed, { summary: `Cracked panel ${marker}` });
+    await uploadAfter(issue.key, p.afterFixed);
+    const log = await drain();
+    expect(log.find((l) => l.queue === 'ghostline-verify').result.ok).toBe(true);
+    const s = state(issue.key);
+    expect(s.status).toBe('uncertain');
+    expect(s.verdict.reasons).toContain('AI analysis unavailable');
+    const pairs = world.claude.calls.filter((c) => c.kind === 'pair');
+    // 1 + MAX_RETRIES on the live model, then the same on the fallback model.
+    expect(pairs.length).toBe(6);
+    expect(new Set(pairs.map((c) => c.model)).size).toBe(2);
+    expect((await gate(issue.key)).result).toBe(false);
+
+    const seed2 = SAFE_SEEDS[33];
+    const marker2 = 'mk8brefuse';
+    world.claude.when(marker2, { compare: { refusal: true } });
+    const issue2 = await baselinedIssue('OVL', seed2, { summary: `Cracked panel ${marker2}` });
+    await uploadAfter(issue2.key, (await photosFor(seed2)).afterFixed);
+    await drain();
+    expect(state(issue2.key).status).toBe('uncertain');
+    expect(state(issue2.key).verdict.reasons).toContain('AI analysis unavailable');
+  }, 60000);
+
+  it('8c. panel upload guards: oversized photo, non-image, missing permission', async () => {
+    const seed = SAFE_SEEDS[34];
+    const issue = await baselinedIssue('GRD', seed);
+    const attachmentsBefore = world.jira.issue(issue.key).fields.attachment.length;
+    const big = Buffer.alloc(600 * 1024, 7);
+    const tooBig = await panel('uploadAfterPhoto', { base64: big.toString('base64'), mimeType: 'image/jpeg' }, issue.key);
+    expect(tooBig.error).toMatch(/too large/);
+    const notImage = await panel('uploadAfterPhoto', { base64: 'aGVsbG8=', mimeType: 'text/plain' }, issue.key);
+    expect(notImage.error).toMatch(/image/);
+    world.jira.deny('u-viewer', 'CREATE_ATTACHMENTS', 'GRD');
+    const denied = await panel('uploadAfterPhoto', { base64: (await photosFor(seed)).afterFixed.toString('base64'), mimeType: 'image/jpeg' }, issue.key, 'u-viewer');
+    expect(denied.error).toMatch(/permission/);
+    expect(world.jira.issue(issue.key).fields.attachment.length).toBe(attachmentsBefore);
+    expect(state(issue.key).status).toBe('baselined');
+    // Closing is refused for an unverified fix and for a user without TRANSITION_ISSUES.
+    expect((await panel('closeAsVerified', {}, issue.key)).ok).toBe(false);
+  }, 30000);
 
   it('9. doneGate on an issue with no photos -> blocked with guidance; ghostline-exempt label -> allowed', async () => {
     const issue = world.jira.createIssue({ projectKey: 'EXM', summary: 'Replace door closer', reporter: REPORTER, assignee: TECH, status: 'inprogress' });
