@@ -1,0 +1,376 @@
+// Ghostline Forge SQL store (@forge/sql, module `sql: main`, MySQL-compatible engine).
+// Tables: review_decisions (calibration + few-shot exemplars), audit_runs, audit_items.
+// JSON-ish columns are stored as TEXT and (de)serialised here. Timestamps are ISO-8601 strings,
+// which sort chronologically as text.
+import { sql } from '@forge/sql';
+import { THRESHOLDS } from '../contracts.js';
+
+export const SCHEMA = [
+  `CREATE TABLE IF NOT EXISTS review_decisions (
+    id BIGINT PRIMARY KEY AUTO_INCREMENT,
+    issue_key VARCHAR(64) NOT NULL,
+    project_key VARCHAR(32) NOT NULL,
+    model_verdict VARCHAR(16) NOT NULL,
+    model_confidence INT,
+    decision VARCHAR(16) NOT NULL,
+    note TEXT,
+    defect_label VARCHAR(255),
+    reviewer_account_id VARCHAR(128),
+    at VARCHAR(32) NOT NULL,
+    INDEX idx_review_project_at (project_key, at)
+  )`,
+  `CREATE TABLE IF NOT EXISTS audit_runs (
+    id VARCHAR(64) PRIMARY KEY,
+    project_key VARCHAR(32) NOT NULL,
+    days INT NOT NULL,
+    state VARCHAR(16) NOT NULL,
+    total INT NOT NULL DEFAULT 0,
+    eligible INT NOT NULL DEFAULT 0,
+    processed INT NOT NULL DEFAULT 0,
+    counts TEXT,
+    reused_photos INT NOT NULL DEFAULT 0,
+    recurrences INT NOT NULL DEFAULT 0,
+    started_at VARCHAR(32) NOT NULL,
+    finished_at VARCHAR(32),
+    error TEXT,
+    INDEX idx_audit_runs_project (project_key, started_at)
+  )`,
+  `CREATE TABLE IF NOT EXISTS audit_items (
+    id BIGINT PRIMARY KEY AUTO_INCREMENT,
+    run_id VARCHAR(64) NOT NULL,
+    issue_key VARCHAR(64) NOT NULL,
+    summary TEXT,
+    assignee VARCHAR(255),
+    verdict VARCHAR(16),
+    confidence INT,
+    flags TEXT,
+    reasons TEXT,
+    before_id VARCHAR(64),
+    after_id VARCHAR(64),
+    recurrence_of TEXT,
+    created_at VARCHAR(32) NOT NULL,
+    UNIQUE KEY uq_audit_item (run_id, issue_key),
+    INDEX idx_audit_items_run (run_id, id)
+  )`,
+];
+
+const EMPTY_COUNTS = { pass: 0, fail: 0, uncertain: 0, skipped: 0 };
+const DEFAULT_THRESHOLD = THRESHOLDS.PASS_MIN_CONFIDENCE;
+const CALIBRATION_WINDOW = 50; // most recent decisions considered per project
+const PAGE = 500;
+const MAX_ITEMS = 5000;
+
+let schemaPromise = null;
+
+/** Idempotent schema creation, memoised per invocation (module instance). */
+export function ensureSchema() {
+  if (!schemaPromise) {
+    schemaPromise = (async () => {
+      for (const ddl of SCHEMA) await sql.executeDDL(ddl);
+    })().catch((e) => {
+      schemaPromise = null; // allow a retry on the next call
+      throw e;
+    });
+  }
+  return schemaPromise;
+}
+
+/** Test hook: forget the memoised schema promise. */
+export function _resetSchemaMemo() {
+  schemaPromise = null;
+}
+
+async function run(query, params = []) {
+  await ensureSchema();
+  const stmt = sql.prepare(query);
+  const res = params.length ? await stmt.bindParams(...params).execute() : await stmt.execute();
+  return res?.rows ?? [];
+}
+
+const parseJson = (s, fallback) => {
+  if (s == null || s === '') return fallback;
+  if (typeof s !== 'string') return s;
+  try {
+    return JSON.parse(s);
+  } catch {
+    return fallback;
+  }
+};
+const toInt = (n, d = 0) => (Number.isFinite(Number(n)) ? Math.round(Number(n)) : d);
+const nowIso = () => new Date().toISOString();
+
+// ---------------------------------------------------------------------------------------------
+// Review decisions + calibration
+// ---------------------------------------------------------------------------------------------
+
+const REVIEW_COLUMNS = `issue_key AS issueKey, project_key AS projectKey, model_verdict AS modelVerdict,
+  model_confidence AS modelConfidence, decision, note, defect_label AS defectLabel,
+  reviewer_account_id AS reviewerAccountId, at`;
+
+/** Insert a reviewer decision. @param {import('../contracts.js').ReviewDecision} d */
+export async function recordReview(d) {
+  if (!d?.issueKey || !d?.decision) throw new Error('recordReview requires issueKey and decision');
+  const projectKey = d.projectKey || String(d.issueKey).split('-')[0];
+  await run(
+    `INSERT INTO review_decisions
+      (issue_key, project_key, model_verdict, model_confidence, decision, note, defect_label, reviewer_account_id, at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      d.issueKey,
+      projectKey,
+      d.modelVerdict || 'uncertain',
+      d.modelConfidence == null ? null : toInt(d.modelConfidence),
+      d.decision,
+      d.note || '',
+      (d.defectLabel || '').slice(0, 255),
+      d.reviewerAccountId || null,
+      d.at || nowIso(),
+    ],
+  );
+  return { ...d, projectKey, at: d.at || nowIso() };
+}
+
+/** Most recent reviewer decisions for a project (newest first). */
+export async function recentReviews(projectKey, n = 6) {
+  const limit = Math.max(1, Math.min(toInt(n, 6), 200));
+  const rows = await run(
+    `SELECT ${REVIEW_COLUMNS} FROM review_decisions WHERE project_key = ? ORDER BY at DESC, id DESC LIMIT ${limit}`,
+    [projectKey],
+  );
+  return rows.map((r) => ({ ...r, modelConfidence: r.modelConfidence == null ? null : Number(r.modelConfidence) }));
+}
+
+/**
+ * Does a reviewer decision agree with the model? Approving a model PASS or rejecting a model FAIL
+ * is agreement; anything else (including any decision on an UNCERTAIN verdict) is disagreement.
+ */
+export function isAgreement({ modelVerdict, decision }) {
+  return (decision === 'approve' && modelVerdict === 'pass') || (decision === 'reject' && modelVerdict === 'fail');
+}
+
+/**
+ * Pure calibration rule:
+ *   threshold = clamp(70 + (0.8 - agreementRate) * 50, 55, 90); fewer than 3 decisions -> 70.
+ * A model that reviewers keep correcting has to be more confident before it may PASS on its own.
+ */
+export function computeCalibration(decisions = []) {
+  const total = decisions.length;
+  if (total === 0) return { threshold: DEFAULT_THRESHOLD, agreementRate: null, total: 0 };
+  const agree = decisions.filter(isAgreement).length;
+  const agreementRate = Math.round((agree / total) * 1000) / 1000;
+  if (total < 3) return { threshold: DEFAULT_THRESHOLD, agreementRate, total };
+  const raw = 70 + (0.8 - agreementRate) * 50;
+  const threshold = Math.round(Math.min(90, Math.max(55, raw)));
+  return { threshold, agreementRate, total };
+}
+
+/** Per-project calibration from the most recent reviewer decisions. */
+export async function calibration(projectKey) {
+  const rows = await run(
+    `SELECT model_verdict AS modelVerdict, decision FROM review_decisions
+     WHERE project_key = ? ORDER BY at DESC, id DESC LIMIT ${CALIBRATION_WINDOW}`,
+    [projectKey],
+  );
+  return computeCalibration(rows);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Audit runs
+// ---------------------------------------------------------------------------------------------
+
+const RUN_COLUMNS = `id, project_key AS projectKey, days, state, total, eligible, processed, counts,
+  reused_photos AS reusedPhotos, recurrences, started_at AS startedAt, finished_at AS finishedAt, error`;
+
+/** Map of AuditRun fields -> column + serialiser, used by updateAuditRun. */
+const RUN_PATCHABLE = {
+  state: ['state', (v) => String(v)],
+  total: ['total', toInt],
+  eligible: ['eligible', toInt],
+  processed: ['processed', toInt],
+  counts: ['counts', (v) => JSON.stringify({ ...EMPTY_COUNTS, ...(v || {}) })],
+  reusedPhotos: ['reused_photos', toInt],
+  recurrences: ['recurrences', toInt],
+  finishedAt: ['finished_at', (v) => (v == null ? null : String(v))],
+  error: ['error', (v) => (v == null ? null : String(v).slice(0, 2000))],
+  days: ['days', toInt],
+};
+
+export function rowToRun(r) {
+  if (!r) return null;
+  return {
+    id: r.id,
+    projectKey: r.projectKey,
+    days: toInt(r.days),
+    state: r.state,
+    total: toInt(r.total),
+    eligible: toInt(r.eligible),
+    processed: toInt(r.processed),
+    counts: { ...EMPTY_COUNTS, ...parseJson(r.counts, {}) },
+    reusedPhotos: toInt(r.reusedPhotos),
+    recurrences: toInt(r.recurrences),
+    startedAt: r.startedAt,
+    finishedAt: r.finishedAt ?? null,
+    ...(r.error ? { error: r.error } : {}),
+  };
+}
+
+/**
+ * Build the UPDATE statement for a patch (pure; exported for tests).
+ * @returns {{query:string, params:any[]}|null} null when the patch has no known fields
+ */
+export function buildRunUpdate(id, patch = {}) {
+  const sets = [];
+  const params = [];
+  for (const [field, value] of Object.entries(patch)) {
+    const spec = RUN_PATCHABLE[field];
+    if (!spec || value === undefined) continue;
+    sets.push(`${spec[0]} = ?`);
+    params.push(spec[1](value));
+  }
+  if (!sets.length) return null;
+  params.push(id);
+  return { query: `UPDATE audit_runs SET ${sets.join(', ')} WHERE id = ?`, params };
+}
+
+function newRunId(projectKey) {
+  const rand =
+    typeof globalThis.crypto?.randomUUID === 'function'
+      ? globalThis.crypto.randomUUID().slice(0, 8)
+      : Math.random().toString(36).slice(2, 10);
+  return `${projectKey}-${Date.now().toString(36)}-${rand}`;
+}
+
+/** Create a queued audit run. @returns {Promise<import('../contracts.js').AuditRun>} */
+export async function createAuditRun({ projectKey, days = 180 }) {
+  if (!projectKey) throw new Error('createAuditRun requires projectKey');
+  const run_ = {
+    id: newRunId(projectKey),
+    projectKey,
+    days: toInt(days, 180),
+    state: 'queued',
+    total: 0,
+    eligible: 0,
+    processed: 0,
+    counts: { ...EMPTY_COUNTS },
+    reusedPhotos: 0,
+    recurrences: 0,
+    startedAt: nowIso(),
+    finishedAt: null,
+  };
+  await run(
+    `INSERT INTO audit_runs (id, project_key, days, state, total, eligible, processed, counts, reused_photos, recurrences, started_at, finished_at)
+     VALUES (?, ?, ?, ?, 0, 0, 0, ?, 0, 0, ?, NULL)`,
+    [run_.id, projectKey, run_.days, run_.state, JSON.stringify(run_.counts), run_.startedAt],
+  );
+  return run_;
+}
+
+export async function getAuditRun(id) {
+  const rows = await run(`SELECT ${RUN_COLUMNS} FROM audit_runs WHERE id = ? LIMIT 1`, [id]);
+  return rowToRun(rows[0]);
+}
+
+/** Patch an audit run; returns the updated run. */
+export async function updateAuditRun(id, patch) {
+  const stmt = buildRunUpdate(id, patch);
+  if (stmt) await run(stmt.query, stmt.params);
+  return getAuditRun(id);
+}
+
+export async function getLatestAuditRun(projectKey) {
+  const rows = await run(
+    `SELECT ${RUN_COLUMNS} FROM audit_runs WHERE project_key = ? ORDER BY started_at DESC LIMIT 1`,
+    [projectKey],
+  );
+  return rowToRun(rows[0]);
+}
+
+/**
+ * Recompute processed/counts/recurrences of a run from its audit_items rows. Safe under concurrent
+ * batches (each call derives the totals from the source rows instead of incrementing).
+ */
+export async function recountAuditRun(id) {
+  const rows = await run(
+    `SELECT verdict, COUNT(*) AS n, SUM(CASE WHEN recurrence_of IS NOT NULL AND recurrence_of <> '[]' AND recurrence_of <> '' THEN 1 ELSE 0 END) AS rec
+     FROM audit_items WHERE run_id = ? GROUP BY verdict`,
+    [id],
+  );
+  const counts = { ...EMPTY_COUNTS };
+  let processed = 0;
+  let recurrences = 0;
+  for (const r of rows) {
+    const n = toInt(r.n);
+    processed += n;
+    recurrences += toInt(r.rec);
+    const key = r.verdict && counts[r.verdict] !== undefined ? r.verdict : 'skipped';
+    counts[key] += n;
+  }
+  return updateAuditRun(id, { processed, counts, recurrences });
+}
+
+// ---------------------------------------------------------------------------------------------
+// Audit items
+// ---------------------------------------------------------------------------------------------
+
+const ITEM_COLUMNS = `id, run_id AS runId, issue_key AS issueKey, summary, assignee, verdict, confidence, flags, reasons,
+  before_id AS beforeId, after_id AS afterId, recurrence_of AS recurrenceOf, created_at AS createdAt`;
+
+export function rowToItem(r) {
+  return {
+    runId: r.runId,
+    issueKey: r.issueKey,
+    summary: r.summary || '',
+    assignee: r.assignee || null,
+    verdict: r.verdict || null,
+    confidence: r.confidence == null ? null : Number(r.confidence),
+    flags: parseJson(r.flags, []),
+    reasons: parseJson(r.reasons, []),
+    beforeId: r.beforeId || null,
+    afterId: r.afterId || null,
+    recurrenceOf: parseJson(r.recurrenceOf, null),
+    createdAt: r.createdAt,
+  };
+}
+
+/** Upsert one audit item (re-running a batch for the same issue overwrites, never duplicates). */
+export async function addAuditItem({ runId, issueKey, summary, assignee, verdict, confidence, flags, reasons, beforeId, afterId, recurrenceOf }) {
+  if (!runId || !issueKey) throw new Error('addAuditItem requires runId and issueKey');
+  const rec = recurrenceOf == null || (Array.isArray(recurrenceOf) && recurrenceOf.length === 0) ? null : JSON.stringify(recurrenceOf);
+  await run(
+    `INSERT INTO audit_items (run_id, issue_key, summary, assignee, verdict, confidence, flags, reasons, before_id, after_id, recurrence_of, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON DUPLICATE KEY UPDATE summary = VALUES(summary), assignee = VALUES(assignee), verdict = VALUES(verdict),
+       confidence = VALUES(confidence), flags = VALUES(flags), reasons = VALUES(reasons), before_id = VALUES(before_id),
+       after_id = VALUES(after_id), recurrence_of = VALUES(recurrence_of)`,
+    [
+      runId,
+      issueKey,
+      summary || '',
+      assignee ? String(assignee).slice(0, 255) : null,
+      verdict || null,
+      confidence == null ? null : toInt(confidence),
+      JSON.stringify(flags || []),
+      JSON.stringify(reasons || []),
+      beforeId == null ? null : String(beforeId),
+      afterId == null ? null : String(afterId),
+      rec,
+      nowIso(),
+    ],
+  );
+}
+
+/** All items of a run, read in keyset-paginated pages to stay under the 5s SELECT limit. */
+export async function listAuditItems(runId) {
+  const out = [];
+  let lastId = 0;
+  while (out.length < MAX_ITEMS) {
+    const rows = await run(
+      `SELECT ${ITEM_COLUMNS} FROM audit_items WHERE run_id = ? AND id > ? ORDER BY id ASC LIMIT ${PAGE}`,
+      [runId, lastId],
+    );
+    for (const r of rows) out.push(rowToItem(r));
+    if (rows.length < PAGE) break;
+    lastId = rows[rows.length - 1].id;
+  }
+  return out;
+}
