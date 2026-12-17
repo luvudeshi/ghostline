@@ -21,7 +21,16 @@ export default function App() {
       .catch((e) => setCtxError(e?.message || 'Could not read the gadget context.'));
   }, []);
 
-  if (ctxError) return <Shell><p className="state state--error">{ctxError}</p></Shell>;
+  if (ctxError) {
+    return (
+      <Shell>
+        <div className="state state--error" role="alert">
+          <h2>Jira didn't load this gadget</h2>
+          <p>{ctxError} Reload the dashboard to try again.</p>
+        </div>
+      </Shell>
+    );
+  }
   if (!ctx) return <Shell><Skeleton /></Shell>;
 
   const ext = ctx.extension ?? {};
@@ -63,11 +72,11 @@ function ViewMode({ projectKey, days }) {
   if (!projectKey) {
     return (
       <div className="state">
-        <GhostMark size={36} />
-        <h2>Pick a project to measure</h2>
-        <p className="muted">
-          Open this gadget's menu and choose <strong>Configure</strong> to select a project and window. Ghostline will
-          compare Jira's "Done" rate with photo-verified fixes.
+        <GhostMark size={32} />
+        <h2>Choose a project to measure</h2>
+        <p>
+          This gadget compares how many tickets Jira marks Done with how many Ghostline has proven fixed by photo.
+          Open the gadget menu and choose <strong>Configure</strong> to pick a project.
         </p>
       </div>
     );
@@ -75,8 +84,9 @@ function ViewMode({ projectKey, days }) {
   if (error) {
     return (
       <div className="state state--error" role="alert">
+        <h2>Fix rate didn't load</h2>
         <p>{error}</p>
-        <button type="button" className="btn btn--sm" onClick={load}>Try again</button>
+        <button type="button" className="btn" onClick={load}>Try again</button>
       </div>
     );
   }
@@ -87,13 +97,10 @@ function ViewMode({ projectKey, days }) {
 function Skeleton() {
   return (
     <div className="skeleton" aria-busy="true" aria-label="Loading fix rate">
-      <div className="sk sk--title" />
-      <div className="sk-row">
-        <div className="sk sk--num" />
-        <div className="sk sk--num" />
-      </div>
-      <div className="sk sk--bar" />
-      <div className="sk sk--chart" />
+      <div className="sk sk--line" />
+      <div className="sk sk--fig" />
+      <div className="sk sk--gauge" />
+      <div className="sk sk--text" />
     </div>
   );
 }

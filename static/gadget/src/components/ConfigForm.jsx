@@ -42,14 +42,14 @@ export function ConfigForm({ initial }) {
         <GhostMark />
         <div>
           <h2>Real fix rate</h2>
-          <p className="muted small">Compare Jira's "Done" with Ghostline-verified fixes.</p>
+          <p>Compare what Jira marks Done with what Ghostline has proven fixed.</p>
         </div>
       </div>
 
       <label className="field">
         <span className="field__label">Project</span>
         {loadError ? (
-          <span className="state--error small">{loadError}</span>
+          <span className="field__error">{loadError}</span>
         ) : (
           <select
             value={projectKey}
@@ -69,8 +69,8 @@ export function ConfigForm({ initial }) {
       </label>
 
       <fieldset className="field">
-        <legend className="field__label">Window</legend>
-        <div className="seg" role="radiogroup" aria-label="Window">
+        <legend className="field__label">Resolved in the last</legend>
+        <div className="seg" role="radiogroup" aria-label="Resolved in the last">
           {WINDOW_OPTIONS.map((d) => (
             <label key={d} className={`seg__opt ${days === d ? 'is-on' : ''}`}>
               <input type="radio" name="days" value={d} checked={days === d} onChange={() => setDays(d)} />
@@ -80,7 +80,7 @@ export function ConfigForm({ initial }) {
         </div>
       </fieldset>
 
-      {saveError && <p className="state--error small" role="alert">{saveError}</p>}
+      {saveError && <p className="field__error" role="alert">{saveError}</p>}
       <div className="config__actions">
         <button type="button" className="btn" onClick={() => view.close().catch(() => {})} disabled={saving}>
           Cancel

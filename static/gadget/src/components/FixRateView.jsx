@@ -31,10 +31,9 @@ export function FixRateView({ data, refreshing, onRefresh }) {
     <article className={`fr ${hasEvidence ? '' : 'fr--no-evidence'} ${refreshing ? 'is-refreshing' : ''}`} aria-busy={refreshing || undefined}>
       <header className="fr__head">
         <GhostMark />
-        <h2 className="fr__title">Real fix rate</h2>
-        <span className="fr__scope">
-          {projectKey}, last {days} days
-        </span>
+        <h2 className="fr__scope">
+          <span className="fr__project">{projectKey}</span> Done tickets, last {days} days
+        </h2>
         <button type="button" className="icon-btn" onClick={onRefresh} disabled={refreshing} aria-label="Refresh">
           <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
             <path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2.5v3h-3" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />

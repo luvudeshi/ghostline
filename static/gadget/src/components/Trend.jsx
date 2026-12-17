@@ -84,7 +84,7 @@ export function Trend({ trend, reportedRate }) {
           </defs>
 
           {/* active month column */}
-          <rect className="trend__col" x={shown * col + 2} y="0" width={col - 4} height={H} rx="4" />
+          <line className="trend__guide" x1={xs[shown]} x2={xs[shown]} y1={TOP} y2={H} />
 
           {yRep != null &&
             runs.map((run) => {
@@ -109,7 +109,7 @@ export function Trend({ trend, reportedRate }) {
             ) : null,
           )}
           {yRep != null && (
-            <text className="trend__replabel" x={W - 4} y={yRep - 6} textAnchor="end">
+            <text className="trend__replabel" x={0} y={yRep - 6}>
               {pct(reportedRate)} reported
             </text>
           )}
