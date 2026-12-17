@@ -11,6 +11,7 @@ import { VERDICT, ANSWER, STATUS } from '../contracts.js';
 import { addComment, addLabels, removeLabels, setState } from '../pipeline/jira.js';
 import { downloadAttachment, uploadAttachment } from '../pipeline/attachments.js';
 import { sideBySide } from '../pipeline/image.js';
+import { publishEvidence } from '../graph/publish.js';
 
 export const LABELS = {
   VERIFIED: 'ghostline-verified',
@@ -215,6 +216,15 @@ export async function applyVerdictEffects(issueKey, state) {
   await step('comment', () => addComment(issueKey, buildVerdictComment(state.verdict, { baseline: state.baseline, evidenceFilename })));
   if (plan.removeLabels.length) await step('remove-labels', () => removeLabels(issueKey, plan.removeLabels));
   if (plan.addLabels.length) await step('add-labels', () => addLabels(issueKey, plan.addLabels));
+
+  // Teamwork Graph: publish the evidence document (no-op until an admin connects; never fails the job).
+  try {
+    const verdict = evidenceAttachmentId ? { ...state.verdict, evidenceAttachmentId } : state.verdict;
+    const r = await publishEvidence(issueKey, { ...state, verdict });
+    if (r?.error) console.warn(`[ghostline] teamwork graph publish skipped for ${issueKey}: ${r.error}`);
+  } catch (e) {
+    console.warn(`[ghostline] teamwork graph publish failed for ${issueKey}: ${errMsg(e)}`);
+  }
 
   return { actions, errors, evidenceAttachmentId };
 }
