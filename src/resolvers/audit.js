@@ -218,6 +218,13 @@ export async function fetchReviewQueue(projectKey) {
       samePlace: verdict?.samePlace ?? null,
       defectResolved: verdict?.defectResolved ?? null,
       claimSupported: verdict?.claimSupported ?? null,
+      resolutionComment: verdict?.resolutionComment ?? null,
+      // Boxes are in the analysed image space; the sizes let the UI scale them onto any rendering.
+      defectBox: state?.baseline?.defectBox ?? null,
+      beforeSize: state?.baseline?.before?.analysedSize ?? null,
+      afterRegionBox: verdict?.afterRegionBox ?? null,
+      remainingDefectBox: verdict?.remainingDefectBox ?? null,
+      afterSize: verdict?.after?.analysedSize ?? null,
       updatedAt: state?.updatedAt ?? null,
     };
   });

@@ -231,8 +231,24 @@ export function runProgress(run) {
   return Math.max(0, Math.min(100, ((Number(run.processed) || 0) / denom) * 100));
 }
 
-export function isRunActive(run) {
-  return !!run && ACTIVE_RUN_STATES.includes(run.state);
+/** A queued/running run whose progress has not moved for this long is treated as stalled. */
+export const RUN_STALL_MS = 20 * 60 * 1000;
+
+/**
+ * The run says queued/running but nothing has moved for RUN_STALL_MS (a consumer died). `lastChangeAt`
+ * is when this page last saw `processed` change (ms); the run's start time is the floor.
+ */
+export function isRunStalled(run, lastChangeAt = 0, now = Date.now()) {
+  if (!run || !ACTIVE_RUN_STATES.includes(run.state)) return false;
+  const started = Date.parse(run.startedAt || '');
+  const since = Math.max(Number.isFinite(started) ? started : 0, Number(lastChangeAt) || 0);
+  return since > 0 && now - since > RUN_STALL_MS;
+}
+
+/** Queued/running and not stalled. Without `opts` only the state is checked. */
+export function isRunActive(run, opts = null) {
+  if (!run || !ACTIVE_RUN_STATES.includes(run.state)) return false;
+  return opts ? !isRunStalled(run, opts.lastChangeAt, opts.now) : true;
 }
 
 /**

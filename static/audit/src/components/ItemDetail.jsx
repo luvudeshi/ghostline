@@ -63,7 +63,7 @@ export function ItemDetail({ item, onClose, scrollOnOpen = false }) {
                   </ul>
                 ) : (
                   <span className="muted">
-                    {checked ? 'Ghostline recorded no description for this work item.' : 'Not checked: this work item does not have both a before and an after photo.'}
+                    {checked ? 'Ghostline recorded no description for this work item.' : 'Not checked: verification did not complete for this work item. Run the audit again to retry it.'}
                   </span>
                 )}
               </dd>

@@ -13,6 +13,18 @@ import { certaintyWord, cleanDetail, flagWords } from './copy.js';
  * because the decision tunes Ghostline and the UI must not steer it.
  * Shortcuts: A approve, R reject, J/K next/previous, arrow keys move the wipe.
  */
+/** The verification questions, in the order the model answers them. */
+const CHECKS = [
+  ['samePlace', 'Same place and asset as the before photo?'],
+  ['defectResolved', 'Is the reported problem gone?'],
+  ['claimSupported', 'Does the photo back up the technician’s comment?'],
+];
+const ANSWER_WORDS = {
+  yes: { word: 'Yes', tone: 'pass' },
+  no: { word: 'No', tone: 'fail' },
+  uncertain: { word: 'Unclear', tone: 'uncertain' },
+};
+
 export function ReviewTab({ projectKey, projects, ready = true, toast, onCountChange }) {
   const [scope, setScope] = useState(projectKey || '');
   const reqRef = useRef(0);
@@ -43,6 +55,11 @@ export function ReviewTab({ projectKey, projects, ready = true, toast, onCountCh
           ...normalizeItem(r),
           projectKey: r.projectKey || String(r.issueKey || '').split('-')[0],
           defectLabel: r.defectLabel || r.baseline?.defectLabel || '',
+          // The three questions the model answered: the reviewer sees which one was unclear.
+          samePlace: r.samePlace ?? null,
+          defectResolved: r.defectResolved ?? null,
+          claimSupported: r.claimSupported ?? null,
+          resolutionComment: r.resolutionComment ?? null,
         })),
       );
       setError(null);
@@ -275,6 +292,26 @@ function ReviewDetail({ item, busy, onDecide, note, onNoteChange, stageRef, acti
             </dd>
           </div>
         )}
+        <div className="punch__row">
+          <dt>The three checks</dt>
+          <dd>
+            <ul className="punch__checks">
+              {CHECKS.map(([field, question]) => {
+                const answer = ANSWER_WORDS[item[field]] || ANSWER_WORDS.uncertain;
+                if (field === 'claimSupported' && !item.resolutionComment && item[field] !== 'yes' && item[field] !== 'no') return null;
+                return (
+                  <li key={field}>
+                    <span className={`answer answer--${answer.tone}`}>
+                      <VerdictGlyph verdict={answer.tone} />
+                      {answer.word}
+                    </span>
+                    <span>{question}</span>
+                  </li>
+                );
+              })}
+            </ul>
+          </dd>
+        </div>
         <div className="punch__row">
           <dt>Fixed?</dt>
           <dd>

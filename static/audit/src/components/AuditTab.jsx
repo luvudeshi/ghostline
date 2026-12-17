@@ -3,12 +3,14 @@ import { api } from '../lib/api.js';
 import {
   DEFAULT_WINDOW,
   POLL_MS,
+  RUN_STALL_MS,
   WINDOWS,
   assigneeBreakdown,
   buildRecurrenceChains,
   computeHeadline,
   filterItems,
   isRunActive,
+  isRunStalled,
   normalizeClusters,
   normalizeItem,
   runProgress,
@@ -23,6 +25,10 @@ import { Thumb } from './ImagePair.jsx';
 import { ConfidenceMeter, EmptyState, ErrorBanner, FlagChip, LoadingBlock, ProgressBar, VerdictPill, useNow } from './ui.jsx';
 import { LoopIcon, SearchIcon, StackIcon, VerdictGlyph } from './Icons.jsx';
 import { agoWords, pct, periodButton, periodWords, plural, share } from './copy.js';
+
+/** Poll interval once a run looks stalled (it may still recover). */
+const STALLED_POLL_MS = 30000;
+const RUN_STALL_MINUTES = RUN_STALL_MS / 60000;
 
 const FILTERS = [
   { id: 'all', label: 'All' },
@@ -94,22 +100,32 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview }) {
   }, [load]);
 
   const run = report?.run || null;
-  const active = isRunActive(run);
+  // When this page last saw the run move (processed count or state). A run that has not moved for
+  // RUN_STALL_MS is stalled: the Run button comes back and polling slows down instead of spinning forever.
+  const progressSeen = useRef({ id: null, sig: null, at: 0 });
+  const progressSig = run ? `${run.state}:${run.processed ?? 0}:${run.eligible ?? 0}` : null;
+  if (run && (progressSeen.current.id !== run.id || progressSeen.current.sig !== progressSig)) {
+    // First sight of a run counts from its start time; later changes count from now.
+    progressSeen.current = { id: run.id, sig: progressSig, at: progressSeen.current.id === run.id ? Date.now() : 0 };
+  }
+  const stalled = isRunStalled(run, progressSeen.current.at, now);
+  const active = isRunActive(run) && !stalled;
 
-  // Poll every 3s while the run is queued/running; stop when it finishes.
+  // Poll every 3s while the run is queued/running (every 30s once it looks stalled, in case it recovers).
+  const polling = isRunActive(run);
   useEffect(() => {
-    if (!active) return undefined;
+    if (!polling) return undefined;
     let cancelled = false;
     const tick = async () => {
       await load({ quiet: true });
-      if (!cancelled) pollRef.current = setTimeout(tick, POLL_MS);
+      if (!cancelled) pollRef.current = setTimeout(tick, stalled ? STALLED_POLL_MS : POLL_MS);
     };
-    pollRef.current = setTimeout(tick, POLL_MS);
+    pollRef.current = setTimeout(tick, stalled ? STALLED_POLL_MS : POLL_MS);
     return () => {
       cancelled = true;
       clearTimeout(pollRef.current);
     };
-  }, [active, load]);
+  }, [polling, stalled, load]);
 
   // Toast when a run we were watching completes.
   const prevState = useRef(run?.state);
@@ -308,12 +324,24 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview }) {
   else if (audited > 0 && counts.uncertain === 0) sentence = `All ${audited} checked work items show the fix.`;
   else if (audited > 0) sentence = `No checked work item still shows the problem.`;
   else if (active) sentence = `Checking work items closed as Done in ${periodWords(run.days)}.`;
+  else if (Number(run.eligible) > 0 && counts.skipped > 0)
+    sentence = `None of the ${plural(counts.skipped, 'work item')} with both photos could be checked.`;
   else sentence = `None of the ${plural(run.total || 0, 'work item')} closed as Done in ${periodWords(run.days)} have both photos.`;
 
   return (
     <>
       {controls}
       <ErrorBanner error={error} onRetry={() => load()} />
+
+      {stalled && (
+        <div className="banner banner--error" role="status">
+          <VerdictGlyph verdict="uncertain" />
+          <span className="banner__text">
+            This audit appears stalled: nothing has moved for over {Math.round(RUN_STALL_MINUTES)} minutes. Partial results are shown below. Run the
+            audit again to finish it.
+          </span>
+        </div>
+      )}
 
       {run.state === 'error' && (
         <div className="banner banner--error" role="alert">
@@ -351,12 +379,17 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview }) {
                   </button>
                 </>
               )}
-              {counts.skipped > 0 && ` ${counts.skipped} had only one photo and were not checked.`}
+              {counts.skipped > 0 && ` ${counts.skipped} could not be checked; the reasons are in the table.`}
             </p>
             <ReportedVsVerified counts={counts} audited={audited} />
           </div>
         ) : (
-          !active && <p className="lede">Ghostline can only check work items with a before and an after photo. Attach both and run the audit again.</p>
+          !active &&
+          (Number(run.eligible) > 0 && counts.skipped > 0 ? (
+            <p className="lede">Verification did not complete for these work items. The reason for each is in the table below; run the audit again to retry them.</p>
+          ) : (
+            <p className="lede">Ghostline can only check work items with a before and an after photo. Attach both and run the audit again.</p>
+          ))
         )}
       </section>
 

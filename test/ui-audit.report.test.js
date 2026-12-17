@@ -12,6 +12,8 @@ import {
   normalizeClusters,
   decisionAgrees,
   decisionOutcome,
+  isRunStalled,
+  isRunActive as isRunActiveFn,
   thresholdFor,
   toPercent,
   rateToPercent,
@@ -163,5 +165,22 @@ describe('ui-audit report helpers', () => {
     const now = Date.parse('2026-12-17T12:00:00Z');
     expect(relativeTime('2026-12-17T11:59:50Z', now)).toBe('just now');
     expect(relativeTime('2026-12-17T10:00:00Z', now)).toBe('2 h ago');
+  });
+});
+
+describe('stalled audit runs', () => {
+  const now = Date.parse('2026-12-17T12:00:00Z');
+  const ago = (min) => new Date(now - min * 60e3).toISOString();
+  it('a running run that has not moved for 20+ minutes is stalled and no longer active', () => {
+    const run = { id: 'r', state: 'running', startedAt: ago(45), processed: 3, eligible: 10 };
+    expect(isRunStalled(run, 0, now)).toBe(true);
+    expect(isRunActiveFn(run, { lastChangeAt: 0, now })).toBe(false);
+    // Progress seen 2 minutes ago: still active.
+    expect(isRunStalled(run, now - 2 * 60e3, now)).toBe(false);
+    expect(isRunActiveFn(run, { lastChangeAt: now - 2 * 60e3, now })).toBe(true);
+  });
+  it('fresh and finished runs are never stalled', () => {
+    expect(isRunStalled({ state: 'queued', startedAt: ago(1) }, 0, now)).toBe(false);
+    expect(isRunStalled({ state: 'done', startedAt: ago(600) }, 0, now)).toBe(false);
   });
 });
