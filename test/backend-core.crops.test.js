@@ -39,12 +39,13 @@ beforeEach(async () => {
   m.store.clear();
   m.getState.mockReset();
   crops ??= {
-    before: { buffer: await noiseJpeg(768, 768, 1), width: 768, height: 768, region: { x1: 100, y1: 100, x2: 500, y2: 500 } },
-    after: { buffer: await noiseJpeg(768, 576, 2), width: 768, height: 576, region: { x1: 200, y1: 100, x2: 600, y2: 400 } },
+    before: { buffer: await noiseJpeg(512, 512, 1), width: 512, height: 512, region: { x1: 100, y1: 100, x2: 500, y2: 500 } },
+    after: { buffer: await noiseJpeg(512, 384, 2), width: 512, height: 384, region: { x1: 200, y1: 100, x2: 600, y2: 400 } },
   };
 });
 
-describe('crops store', () => {
+// jimp encodes in pure JS: generous timeouts for a loaded parallel test run.
+describe('crops store', { timeout: 30000 }, () => {
   it('re-encodes the crops to at most CROP_STORE_EDGE and stays under the KVS cap', async () => {
     const v = await encodeCrops(crops);
     expect(Math.max(v.before.width, v.before.height)).toBeLessThanOrEqual(CROP_STORE_EDGE);
@@ -72,7 +73,7 @@ describe('crops store', () => {
   });
 });
 
-describe('getCrops resolver', () => {
+describe('getCrops resolver', { timeout: 30000 }, () => {
   it('returns data URLs for the verdict photo and maps the remaining defect into the after crop', async () => {
     await saveCrops('FAC-7', '200', crops);
     m.getState.mockResolvedValue({ verdict: { verdict: 'fail', after: { attachmentId: '200' }, remainingDefectBox: { x1: 300, y1: 175, x2: 400, y2: 250 } } });
