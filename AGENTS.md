@@ -81,3 +81,6 @@ Use Node 22 or 24 for the Forge CLI.
 5. **Validator:** `done-gate` only reads the property, so it is fast.
 6. **Audit job:** replays the verify pipeline over closed issues.
 7. **Rovo actions:** the six actions back the Fix Auditor agent, the `ghostline-verifier` skill, and the `ghostline-mcp` server.
+
+## Keep the README current
+When you ship a user-visible feature or the live demo changes (deployed version, site, new surface), update the matching row in README.md, the "What's in the app" table or the "Live demo" table, in the same PR or commit. The teammate agent updates the **Deployed** row after each deploy.
