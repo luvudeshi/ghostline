@@ -1,7 +1,7 @@
 # Ghostline — Proof-of-Fix for Jira
 # NOTE: app.id is a placeholder. The Atlassian-side agent runs `forge register` once and commits the real id.
 app:
-  id: ari:cloud:ecosystem::app/00000000-0000-0000-0000-000000000000
+  id: ari:cloud:ecosystem::app/48cba205-2753-4edb-90e6-8dad3a7321b4
   runtime:
     name: nodejs24.x
     memoryMB: 1024
