@@ -10,12 +10,24 @@
 //   verifyJob       consumer ghostline-verify                                (src/jobs/verify.js)
 //   auditJob        consumer ghostline-audit                                 (src/jobs/audit.js)
 //   rovoActions     Rovo actions / MCP tools                                 (src/rovo/actions.js)
-export { panelResolver } from './resolvers/panel.js';
-export { auditResolver } from './resolvers/audit.js';
-export { rovoActions } from './rovo/actions.js';
-export { auditJob } from './jobs/audit.js';
-export { doneGate, statusLozenge } from './validator/doneGate.js';
-export { onIssueCreated } from './triggers/issueCreated.js';
-export { onIssueUpdated } from './triggers/issueUpdated.js';
-export { baselineJob } from './jobs/baseline.js';
-export { verifyJob } from './jobs/verify.js';
+// (Explicit `export const` form so scripts/check-manifest.mjs can verify every handler textually.)
+import { panelResolver as panelResolverImpl } from './resolvers/panel.js';
+import { auditResolver as auditResolverImpl } from './resolvers/audit.js';
+import { rovoActions as rovoActionsImpl } from './rovo/actions.js';
+import { auditJob as auditJobImpl } from './jobs/audit.js';
+import { doneGate as doneGateImpl, statusLozenge as statusLozengeImpl } from './validator/doneGate.js';
+import { onIssueCreated as onIssueCreatedImpl } from './triggers/issueCreated.js';
+import { onIssueUpdated as onIssueUpdatedImpl } from './triggers/issueUpdated.js';
+import { baselineJob as baselineJobImpl } from './jobs/baseline.js';
+import { verifyJob as verifyJobImpl } from './jobs/verify.js';
+
+export const panelResolver = panelResolverImpl;
+export const auditResolver = auditResolverImpl;
+export const statusLozenge = statusLozengeImpl;
+export const doneGate = doneGateImpl;
+export const onIssueCreated = onIssueCreatedImpl;
+export const onIssueUpdated = onIssueUpdatedImpl;
+export const baselineJob = baselineJobImpl;
+export const verifyJob = verifyJobImpl;
+export const auditJob = auditJobImpl;
+export const rovoActions = rovoActionsImpl;
