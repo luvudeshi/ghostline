@@ -43,6 +43,7 @@ legend {
 }
 code {
   font-family: inherit;
+  font-variant-ligatures: none;
   font-weight: var(--gl-weight-medium);
   padding: 0 var(--gl-space-1);
   border-radius: var(--gl-radius-photo);
@@ -727,6 +728,30 @@ input[type='radio'] {
   }
 }
 
+.punch__row.is-next {
+  margin-left: calc(var(--gl-space-3) * -1);
+  padding-left: calc(var(--gl-space-3) - 3px);
+  border-left: 3px solid var(--gl-ink-fill);
+}
+.punch__state.is-next,
+.punch__row.is-next .punch__state {
+  color: var(--gl-text);
+  font-weight: var(--gl-weight-semibold);
+}
+.punch__signoff {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  gap: var(--gl-space-3);
+  align-items: start;
+  padding: var(--gl-space-3) var(--gl-space-3) var(--gl-space-3) calc(var(--gl-space-3) - 3px);
+  margin-left: calc(var(--gl-space-3) * -1);
+  border-left: 3px solid var(--gl-pass);
+  background: var(--gl-pass-bg);
+  color: var(--gl-text);
+}
+.punch__signoff .glyph {
+  margin-top: 2px;
+}
 .steps {
   display: grid;
   gap: var(--gl-space-1);
@@ -933,7 +958,7 @@ label.scope__row:hover {
 }
 .gate--blocked {
   color: var(--gl-text);
-  font-weight: var(--gl-weight-semibold);
+  font-weight: var(--gl-weight-medium);
 }
 .gate .icon {
   width: 14px;

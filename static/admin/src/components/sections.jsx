@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { api, openUrl } from '../api.js';
-import { Field, LoadingBlock, Section, Spinner, StatusDot, fmtInt, fmtMonth, fmtMs, fmtUsd, fmtWhen, withCode } from './ui.jsx';
+import { Field, LoadingBlock, Section, Spinner, StatusDot, fmtInt, fmtMonth, fmtMs, fmtUsd, fmtWhen, listKeys, withCode } from './ui.jsx';
 import { ExternalIcon, Glyph, LockIcon, OpenLockIcon } from './Icons.jsx';
 import { MiniRuler, ThresholdControl } from './Ruler.jsx';
 
@@ -37,7 +37,7 @@ function ConnectionResult({ result, label }) {
         <Glyph tone={result.ok ? 'pass' : 'fail'} className="ink-in" />
         <span>
           <strong>{result.ok ? 'Connected to Claude.' : 'Claude is not reachable.'}</strong>{' '}
-          {!result.ok && result.message ? withCode(result.message) : null}
+          {result.ok ? null : result.keyConfigured === false ? 'No API key is set yet. Follow the two steps above, then test again.' : result.message ? withCode(result.message) : null}
           {at ? ` Checked ${at}.` : ''}
         </span>
       </p>
@@ -173,6 +173,11 @@ export function SetupSection({ setup, setupError, checking, onReload, data, conn
   const checkable = rows.filter((r) => r.id !== 'mcp');
   const done = checkable.filter((r) => r.ok === true).length;
   const ready = setup && done === checkable.length;
+  // The first open item is the next thing to do: it gets the ink rule and says so.
+  const nextId = setup ? checkable.find((r) => r.ok === false || r.ok === 'warn')?.id : null;
+  const scopeLine = data.settings.enforcement.allProjects
+    ? 'every project whose workflow has the rule'
+    : listKeys(data.settings.enforcement.projects) || 'the projects you choose';
   const at = setup?.checkedAt ? fmtWhen(setup.checkedAt) : null;
 
   const description = !setup
@@ -205,12 +210,14 @@ export function SetupSection({ setup, setupError, checking, onReload, data, conn
         <ul className={`punch ${ready ? 'is-ready' : ''}`}>
           {rows.map((r, i) => {
             const tone = checking ? 'pending' : rowTone(r.ok);
+            const isNext = !checking && r.id === nextId;
+            const word = isNext ? 'Next step' : !setup && tone === 'idle' ? 'Not checked' : STATE_WORD[tone];
             return (
-              <li key={r.id} className={`punch__row punch__row--${tone}`} style={{ '--i': i }}>
+              <li key={r.id} className={`punch__row punch__row--${tone} ${isNext ? 'is-next' : ''}`} style={{ '--i': i }}>
                 <StatusDot
                   key={`${tone}-${setup?.checkedAt || ''}`}
                   ok={checking ? 'pending' : r.ok}
-                  label={STATE_WORD[tone]}
+                  label={word}
                   className={checking ? '' : 'ink-in'}
                 />
                 <div className="punch__body">
@@ -222,7 +229,7 @@ export function SetupSection({ setup, setupError, checking, onReload, data, conn
                 </div>
                 <div className="punch__side">
                   <span className={`punch__state punch__state--${tone}`} aria-hidden="true">
-                    {STATE_WORD[tone]}
+                    {word}
                   </span>
                   {r.action &&
                     (React.isValidElement(r.action) ? (
@@ -237,6 +244,14 @@ export function SetupSection({ setup, setupError, checking, onReload, data, conn
               </li>
             );
           })}
+          {ready && !checking && (
+            <li className="punch__signoff" key={`signoff-${setup.checkedAt || ''}`} style={{ '--i': rows.length }}>
+              <Glyph tone="pass" className="ink-in" />
+              <p>
+                <strong>Signed off.</strong> Ghostline will block Done in {scopeLine} until an after photo shows the fix.
+              </p>
+            </li>
+          )}
         </ul>
       )}
     </Section>

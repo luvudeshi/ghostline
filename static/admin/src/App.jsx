@@ -372,7 +372,7 @@ export default function App() {
         !loadError && <LoadingBlock label="Loading settings" />
       ) : (
         <>
-          <TitleBlock draft={draft} data={data} setup={setup} conn={conn} dirtySections={dirtySections} />
+          <TitleBlock draft={draft} data={data} setup={setup} setupError={setupError} conn={conn} dirtySections={dirtySections} />
           <div className="layout">
             <nav className="sidenav" aria-label="Settings sections">
               <ul>

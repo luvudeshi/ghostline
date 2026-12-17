@@ -7,7 +7,7 @@ import { fmtWhen, listKeys } from './ui.jsx';
  * regime in force at a glance (scope, review rule, pass bar, model, setup, revision). It reads the
  * draft, so it updates while you edit, and marks the cells you changed but haven't saved.
  */
-export function TitleBlock({ draft, data, setup, conn, dirtySections = {} }) {
+export function TitleBlock({ draft, data, setup, setupError = null, conn, dirtySections = {} }) {
   const e = draft.enforcement;
   const passMin = draft.thresholds.passMinConfidence;
   const modelId = draft.models.live ?? (data.envModels?.live || data.contractModels?.live || data.effectiveModels?.live?.model);
@@ -63,9 +63,9 @@ export function TitleBlock({ draft, data, setup, conn, dirtySections = {} }) {
     {
       id: 'setup',
       label: 'Setup',
-      value: setup ? `${done} of ${checks.length} checks pass` : 'Checking',
-      sub: setup ? (ready ? 'Ready to check fixes' : 'Finish the setup checklist') : 'Reading this site’s setup',
-      tone: setup ? (ready ? 'pass' : 'fail') : 'pending',
+      value: setup ? `${done} of ${checks.length} checks pass` : setupError ? 'Not checked' : 'Checking',
+      sub: setup ? (ready ? 'Ready to check fixes' : 'Finish the setup checklist') : setupError ? 'Setup status didn’t load' : 'Reading this site’s setup',
+      tone: setup ? (ready ? 'pass' : 'fail') : setupError ? 'idle' : 'pending',
     },
     {
       id: 'saved',
