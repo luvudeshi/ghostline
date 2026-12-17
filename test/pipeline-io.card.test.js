@@ -52,7 +52,8 @@ const full = (verdict) => ({
   },
 });
 
-describe('evidence card', () => {
+// Rendering decodes and encodes full-size images: give CI under load room (measured 0.3-0.9 s each).
+describe('evidence card', { timeout: 30000 }, () => {
   for (const verdict of ['pass', 'fail', 'uncertain']) {
     it(`renders a ${verdict} card with every optional field, under 2 MB`, async () => {
       const [before, after] = await Promise.all([photo({ seed: 3 }), photo({ seed: 5, w: 1200, h: 1600 })]);

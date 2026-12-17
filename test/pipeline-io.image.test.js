@@ -142,7 +142,7 @@ describe('annotate', () => {
   });
 });
 
-describe('sideBySide', () => {
+describe('sideBySide', { timeout: 30000 }, () => {
   const verdictColorAt = async (verdict) => {
     const before = await marked({ w: 640, h: 480, mime: JimpMime.jpeg });
     const after = await marked({ w: 480, h: 640, color: 0x00ff00ff, mime: JimpMime.jpeg });
