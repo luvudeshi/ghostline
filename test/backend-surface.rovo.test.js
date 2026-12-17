@@ -1,0 +1,272 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+
+const m = vi.hoisted(() => ({
+  requestJira: vi.fn(),
+  jira: {
+    getIssue: vi.fn(),
+    getIssueAsUser: vi.fn(),
+    getState: vi.fn(),
+    setState: vi.fn(async (k, p) => p),
+    searchJql: vi.fn(async () => []),
+    addComment: vi.fn(),
+    addLabels: vi.fn(),
+    removeLabels: vi.fn(),
+    transitionToDone: vi.fn(),
+    adfText: (p) => p,
+  },
+  kvs: { getJob: vi.fn(async () => null), setJob: vi.fn(), updateIssuePhotoStatus: vi.fn() },
+  enqueue: { enqueueBaseline: vi.fn(), enqueueVerify: vi.fn(async () => ({ queued: true })), enqueueAuditBatches: vi.fn(async () => ({ batches: 1 })) },
+  sql: {
+    ensureSchema: vi.fn(async () => {}),
+    createAuditRun: vi.fn(),
+    updateAuditRun: vi.fn(),
+    getLatestAuditRun: vi.fn(async () => null),
+    getAuditRun: vi.fn(),
+    addAuditItem: vi.fn(),
+    listAuditItems: vi.fn(async () => []),
+    recordReview: vi.fn(),
+    recentReviews: vi.fn(),
+    calibration: vi.fn(),
+  },
+  recurrence: { findRecurrenceCandidates: vi.fn(async () => []) },
+}));
+
+vi.mock('@forge/api', () => {
+  const route = (strings, ...vals) => ({
+    value: strings.reduce((acc, s, i) => acc + s + (i < vals.length ? (vals[i] instanceof URLSearchParams ? vals[i].toString() : encodeURIComponent(vals[i])) : ''), ''),
+  });
+  const api = { asUser: () => ({ requestJira: m.requestJira }), asApp: () => ({ requestJira: m.requestJira }) };
+  return { default: api, route, asUser: api.asUser, asApp: api.asApp };
+});
+vi.mock('../src/pipeline/jira.js', () => m.jira);
+vi.mock('../src/store/kvs.js', () => m.kvs);
+vi.mock('../src/store/sql.js', () => m.sql);
+vi.mock('../src/jobs/enqueue.js', () => m.enqueue);
+vi.mock('../src/jobs/verify.js', () => ({ runVerify: vi.fn() }));
+vi.mock('../src/pipeline/recurrence.js', () => m.recurrence);
+vi.mock('../src/pipeline/image.js', () => ({ normalize: vi.fn(), toDataUrl: vi.fn() }));
+
+const { rovoActions, resolveActionKey, compactState } = await import('../src/rovo/actions.js');
+
+const jsonRes = (body, status = 200) => ({ ok: status < 300, status, json: async () => body });
+const att = (id, filename, created, author) => ({ id, filename, mimeType: 'image/jpeg', size: 1, created, author: { accountId: author } });
+const photoIssue = (withAfter = true) => ({
+  key: 'FAC-12',
+  fields: {
+    reporter: { accountId: 'rep' },
+    created: '2026-12-01T10:00:00.000Z',
+    project: { key: 'FAC' },
+    attachment: [
+      att('1', 'leak.jpg', '2026-12-01T10:01:00.000Z', 'rep'),
+      ...(withAfter ? [att('2', 'ghostline-after-1.jpg', '2026-12-02T10:00:00.000Z', 'tech')] : []),
+    ],
+  },
+});
+const verdictState = (createdAt) => ({
+  status: 'fail',
+  confidence: 95,
+  baseline: { defectLabel: 'water leak', before: { attachmentId: '1', dhash: 'aa' } },
+  verdict: {
+    verdict: 'fail',
+    confidence: 95,
+    samePlace: 'yes',
+    defectResolved: 'no',
+    claimSupported: 'no',
+    reasons: ['The leak is still visible under the sink.'],
+    flags: [{ code: 'no_exif', hard: false, detail: '' }],
+    after: { attachmentId: '2', dhash: 'bb' },
+    evidenceAttachmentId: '3',
+    createdAt,
+  },
+  recurrenceOf: [],
+  updatedAt: createdAt,
+});
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  m.kvs.getJob.mockResolvedValue(null);
+  m.jira.getIssueAsUser.mockResolvedValue({ key: 'FAC-12', fields: { summary: 'Leak', project: { key: 'FAC' } } });
+  m.requestJira.mockImplementation(async (r) => {
+    const perms = new URLSearchParams(r.value.split('?')[1]).get('permissions')?.split(',') ?? [];
+    return jsonRes({ permissions: Object.fromEntries(perms.map((p) => [p, { havePermission: true }])) });
+  });
+});
+afterEach(() => vi.useRealTimers());
+
+describe('rovo action dispatch', () => {
+  it('resolves the action key from context.moduleKey, payload.context or payload.actionKey', () => {
+    expect(resolveActionKey({}, { moduleKey: 'get-fix-evidence' })).toBe('get-fix-evidence');
+    expect(resolveActionKey({ context: { moduleKey: 'run-fix-audit' } }, undefined)).toBe('run-fix-audit');
+    expect(resolveActionKey({ actionKey: 'find-recurrences' }, {})).toBe('find-recurrences');
+    expect(resolveActionKey({}, { moduleKey: 'ghostline:list-review-queue' })).toBe('list-review-queue');
+    expect(resolveActionKey({}, { moduleKey: 'nope' })).toBeNull();
+  });
+
+  it('unknown actions return an error object', async () => {
+    expect((await rovoActions({}, { moduleKey: 'delete-everything' })).error).toMatch(/Unknown Ghostline action/);
+  });
+
+  it('get-fix-evidence returns a compact state with no images', async () => {
+    m.jira.getState.mockResolvedValue(verdictState('2026-12-02T10:05:00.000Z'));
+    const res = await rovoActions({ issueKey: 'fac-12' }, { moduleKey: 'get-fix-evidence' });
+    expect(res).toMatchObject({
+      issueKey: 'FAC-12',
+      status: 'fail',
+      gateOpen: false,
+      verdict: 'fail',
+      samePlace: 'yes',
+      defectResolved: 'no',
+      claimSupported: 'no',
+      defect: { label: 'water leak' },
+      evidenceAttachmentId: '3',
+    });
+    expect(JSON.stringify(res)).not.toMatch(/base64|data:image/);
+    expect(m.jira.getIssueAsUser).toHaveBeenCalledWith('FAC-12');
+  });
+
+  it('refuses issues the user cannot see (unauthorized path)', async () => {
+    m.jira.getIssueAsUser.mockResolvedValue(null);
+    for (const moduleKey of ['verify-fix', 'get-fix-evidence', 'find-recurrences']) {
+      const res = await rovoActions({ issueKey: 'SEC-1' }, { moduleKey });
+      expect(res.error).toMatch(/not found or you do not have permission/);
+    }
+    expect(m.jira.getState).not.toHaveBeenCalled();
+    expect(m.enqueue.enqueueVerify).not.toHaveBeenCalled();
+  });
+
+  it('refuses projects the user cannot browse', async () => {
+    m.requestJira.mockResolvedValue(jsonRes({ permissions: { BROWSE_PROJECTS: { havePermission: false } } }));
+    expect((await rovoActions({ projectKey: 'SEC' }, { moduleKey: 'run-fix-audit' })).error).toMatch(/do not have access/);
+    expect((await rovoActions({ projectKey: 'SEC' }, { moduleKey: 'get-audit-report' })).error).toMatch(/do not have access/);
+    expect(m.sql.createAuditRun).not.toHaveBeenCalled();
+  });
+
+  it('validates required inputs', async () => {
+    expect((await rovoActions({}, { moduleKey: 'verify-fix' })).error).toMatch(/work item key/);
+    expect((await rovoActions({}, { moduleKey: 'run-fix-audit' })).error).toMatch(/project key/);
+  });
+});
+
+describe('verify-fix', () => {
+  it('enqueues and polls every 3s until a fresh verdict lands', async () => {
+    vi.useFakeTimers({ now: new Date('2026-12-17T12:00:00.000Z') });
+    m.jira.getIssue.mockResolvedValue(photoIssue());
+    let polls = 0;
+    m.jira.getState.mockImplementation(async () => {
+      polls++;
+      if (polls <= 3) return { status: 'verifying' }; // initial read + 2 polls
+      return verdictState(new Date().toISOString());
+    });
+    const promise = rovoActions({ issueKey: 'FAC-12' }, { moduleKey: 'verify-fix' });
+    await vi.advanceTimersByTimeAsync(9000);
+    const res = await promise;
+    expect(m.enqueue.enqueueVerify).toHaveBeenCalledWith('FAC-12', { mode: 'live', afterAttachmentId: '2' });
+    expect(m.jira.setState).toHaveBeenCalledWith('FAC-12', { status: 'verifying' });
+    expect(res).toMatchObject({ issueKey: 'FAC-12', verdict: 'fail', pending: false });
+  });
+
+  it('returns pending after ~40s without a verdict', async () => {
+    vi.useFakeTimers({ now: new Date('2026-12-17T12:00:00.000Z') });
+    m.jira.getIssue.mockResolvedValue(photoIssue());
+    m.jira.getState.mockResolvedValue({ status: 'verifying' });
+    const promise = rovoActions({ issueKey: 'FAC-12' }, { moduleKey: 'verify-fix' });
+    await vi.advanceTimersByTimeAsync(41000);
+    const res = await promise;
+    expect(res).toMatchObject({ status: 'verifying', pending: true });
+    expect(m.jira.getState.mock.calls.length).toBeLessThanOrEqual(15);
+  });
+
+  it('does not re-enqueue while a verify job is already in flight', async () => {
+    vi.useFakeTimers({ now: new Date('2026-12-17T12:00:00.000Z') });
+    m.jira.getIssue.mockResolvedValue(photoIssue());
+    m.kvs.getJob.mockResolvedValue({ kind: 'verify', state: 'running', at: new Date().toISOString() });
+    m.jira.getState.mockResolvedValueOnce({ status: 'verifying' }).mockResolvedValue(verdictState('2026-12-17T11:59:59.000Z'));
+    const promise = rovoActions({ issueKey: 'FAC-12' }, { moduleKey: 'verify-fix' });
+    await vi.advanceTimersByTimeAsync(3000);
+    const res = await promise;
+    expect(m.enqueue.enqueueVerify).not.toHaveBeenCalled();
+    expect(res.verdict).toBe('fail');
+  });
+
+  it('explains when there is no after photo', async () => {
+    m.jira.getIssue.mockResolvedValue(photoIssue(false));
+    m.jira.getState.mockResolvedValue(null);
+    const res = await rovoActions({ issueKey: 'FAC-12' }, { moduleKey: 'verify-fix' });
+    expect(res.message).toMatch(/No AFTER photo/);
+    expect(m.enqueue.enqueueVerify).not.toHaveBeenCalled();
+  });
+});
+
+describe('audit, review queue and recurrence actions', () => {
+  it('run-fix-audit returns a runId immediately', async () => {
+    m.sql.createAuditRun.mockResolvedValue({ id: 'run-7', projectKey: 'FAC', days: 90, state: 'queued' });
+    m.jira.searchJql.mockResolvedValue([{ ...photoIssue(), key: 'FAC-12' }]);
+    const res = await rovoActions({ projectKey: 'fac', days: 90 }, { moduleKey: 'run-fix-audit' });
+    expect(res).toMatchObject({ runId: 'run-7', projectKey: 'FAC', state: 'running', eligible: 1, total: 1 });
+    expect(m.enqueue.enqueueAuditBatches).toHaveBeenCalledWith('run-7', ['FAC-12']);
+  });
+
+  it('get-audit-report summarizes the latest run as percentages', async () => {
+    m.sql.getLatestAuditRun.mockResolvedValue({ id: 'run-7', state: 'done', days: 180, total: 10, eligible: 4, processed: 4 });
+    m.sql.listAuditItems.mockResolvedValue([
+      { issueKey: 'FAC-1', verdict: 'fail', confidence: 90, assignee: 'Ann', flags: [], reasons: ['still cracked'], summary: 'Tile' },
+      { issueKey: 'FAC-2', verdict: 'pass', confidence: 90, assignee: 'Ann', flags: [], reasons: [] },
+      { issueKey: 'FAC-3', verdict: 'uncertain', confidence: 40, assignee: 'Bob', flags: [], reasons: [] },
+      { issueKey: 'FAC-4', verdict: 'pass', confidence: 90, assignee: 'Bob', flags: [], reasons: [], recurrenceOf: 'FAC-0' },
+    ]);
+    const res = await rovoActions({ projectKey: 'FAC' }, { moduleKey: 'get-audit-report' });
+    expect(res.stillBrokenPercent).toBe(25);
+    expect(res.stillBrokenUpperBoundPercent).toBe(50);
+    expect(res.headline).toMatch(/^25% of 4 audited/);
+    expect(res.worst[0]).toMatchObject({ issueKey: 'FAC-1', reason: 'still cracked' });
+    expect(res.recurrences).toEqual([{ issueKey: 'FAC-4', of: 'FAC-0' }]);
+  });
+
+  it('get-audit-report without a run suggests starting one', async () => {
+    m.sql.getLatestAuditRun.mockResolvedValue(null);
+    const res = await rovoActions({ projectKey: 'FAC' }, { moduleKey: 'get-audit-report' });
+    expect(res.message).toMatch(/run-fix-audit/);
+  });
+
+  it('list-review-queue returns compact items', async () => {
+    m.jira.searchJql.mockResolvedValue([{ key: 'FAC-4', fields: { summary: 'Light', project: { key: 'FAC' } } }]);
+    m.jira.getState.mockResolvedValue({
+      status: 'uncertain',
+      baseline: { defectLabel: 'broken light' },
+      verdict: { verdict: 'uncertain', confidence: 50, reasons: ['angle changed'], flags: [{ code: 'gps_mismatch' }] },
+    });
+    const res = await rovoActions({}, { moduleKey: 'list-review-queue' });
+    expect(res).toEqual({
+      projectKey: null,
+      count: 1,
+      items: [{ issueKey: 'FAC-4', summary: 'Light', confidence: 50, defect: 'broken light', topReason: 'angle changed', flags: ['gps_mismatch'] }],
+    });
+  });
+
+  it('find-recurrences merges known + candidate issues the user can see', async () => {
+    m.jira.getState.mockResolvedValue({ ...verdictState('x'), recurrenceOf: [{ issueKey: 'FAC-3', distance: 6 }] });
+    m.recurrence.findRecurrenceCandidates.mockResolvedValue([
+      { issueKey: 'FAC-3', attachmentId: '9', distance: 6 },
+      { issueKey: 'FAC-5', attachmentId: '8', distance: 12 },
+      { issueKey: 'SEC-2', attachmentId: '7', distance: 2 },
+    ]);
+    m.jira.getIssueAsUser.mockImplementation(async (key) =>
+      key.startsWith('SEC') ? null : { key, fields: { summary: `S ${key}`, project: { key: 'FAC' }, status: { name: 'Done' } } },
+    );
+    const res = await rovoActions({ issueKey: 'FAC-12' }, { moduleKey: 'find-recurrences' });
+    expect(m.recurrence.findRecurrenceCandidates).toHaveBeenCalledWith({ projectKey: 'FAC', beforeHash: 'aa', excludeIssueKey: 'FAC-12' });
+    expect(res.recurrences.map((r) => [r.issueKey, r.confirmed])).toEqual([
+      ['FAC-3', true],
+      ['FAC-5', false],
+    ]);
+  });
+
+  it('compactState handles empty state', () => {
+    expect(compactState('FAC-1', null)).toMatchObject({ issueKey: 'FAC-1', status: 'none' });
+  });
+
+  it('never throws: dependency failures become { error }', async () => {
+    m.jira.getState.mockRejectedValue(new Error('Jira 503'));
+    expect(await rovoActions({ issueKey: 'FAC-12' }, { moduleKey: 'get-fix-evidence' })).toEqual({ error: 'Jira 503' });
+  });
+});
