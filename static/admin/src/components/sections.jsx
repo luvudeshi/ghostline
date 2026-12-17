@@ -1,9 +1,11 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { api, openUrl } from '../api.js';
-import { Field, LoadingBlock, Pill, Section, Spinner, StatusDot, fmtInt, fmtMonth, fmtMs, fmtUsd, fmtWhen } from './ui.jsx';
+import { Field, LoadingBlock, Section, Spinner, StatusDot, fmtInt, fmtMonth, fmtMs, fmtUsd, fmtWhen, withCode } from './ui.jsx';
+import { ExternalIcon, Glyph, LockIcon, OpenLockIcon } from './Icons.jsx';
+import { MiniRuler, ThresholdControl } from './Ruler.jsx';
 
-const ROLE_LABEL = { live: 'Live verification', audit: 'Retro audit', fallback: 'Fallback' };
-const SOURCE_LABEL = { settings: 'set on this page', 'forge-variable': 'Forge variable', default: 'Ghostline default' };
+export const ROLE_LABEL = { live: 'Live verification', audit: 'Audit', fallback: 'Fallback' };
+const SOURCE_LABEL = { settings: 'set on this page', 'forge-variable': 'from a Forge variable', default: 'Ghostline default' };
 
 /* Rough token profile of one live verification (localize + compare + claim check + baseline share),
    used only to show a per-verification price hint before real usage exists. */
@@ -13,117 +15,246 @@ export function estimateVerificationCost(option) {
   const { calls, inputTokens, outputTokens } = TYPICAL_VERIFICATION;
   return (calls * (inputTokens * option.inputPerMTok + outputTokens * option.outputPerMTok)) / 1e6;
 }
+const fmtEst = (est) => (est == null ? '' : `about ${fmtUsd(est, est < 0.01 ? 4 : 3)}`);
 
 /* ============================================================================================= */
-/* 1. Status                                                                                      */
+/* Setup checklist, with the connection test on the API key row                                  */
 /* ============================================================================================= */
 
-export function StatusSection({ data, toast }) {
-  const [result, setResult] = useState(null);
-  const [testing, setTesting] = useState(false);
+const STATE_WORD = { pass: 'Done', fail: 'To do', review: 'Draft only', idle: 'Check by hand', pending: 'Checking' };
+
+function rowTone(ok) {
+  return ok === true ? 'pass' : ok === false ? 'fail' : ok === 'warn' ? 'review' : 'idle';
+}
+
+/** Results of "Test connection": one ruled row per model, inked in one by one as they arrive. */
+function ConnectionResult({ result, label }) {
+  if (!result) return null;
+  const at = fmtWhen(result.checkedAt);
+  return (
+    <div className={`conn ${result.ok ? 'conn--pass' : 'conn--fail'}`} role="status" key={result.checkedAt || 'r'}>
+      <p className="conn__head">
+        <Glyph tone={result.ok ? 'pass' : 'fail'} className="ink-in" />
+        <span>
+          <strong>{result.ok ? 'Connected to Claude.' : 'Claude is not reachable.'}</strong>{' '}
+          {!result.ok && result.message ? withCode(result.message) : null}
+          {at ? ` Checked ${at}.` : ''}
+        </span>
+      </p>
+      {result.checks?.length > 0 && (
+        <ul className="conn__rows">
+          {result.checks.map((c, i) => (
+            <li key={c.model} className="conn__row" style={{ '--i': i + 1 }}>
+              <Glyph tone={c.ok ? 'pass' : 'fail'} className="ink-in" />
+              <span className="conn__model">
+                <strong>{c.displayName || label(c.model)}</strong>
+                <span className="conn__roles">{(c.roles || []).map((r) => ROLE_LABEL[r]).join(', ') || 'Not in use'}</span>
+              </span>
+              <span className="conn__latency" data-gl-numeric>
+                {fmtMs(c.latencyMs)}
+              </span>
+              <span className={`conn__state ${c.ok ? '' : 'is-fail'}`}>{c.ok ? 'Reachable' : c.status ? `Failed with HTTP ${c.status}` : 'Failed'}</span>
+              {!c.ok && c.message && <span className="conn__msg">{withCode(c.message)}</span>}
+            </li>
+          ))}
+        </ul>
+      )}
+      <p className="conn__note">The test only reads model details, so it uses no tokens.</p>
+    </div>
+  );
+}
+
+export function SetupSection({ setup, setupError, checking, onReload, data, conn, onTest }) {
+  const items = setup?.items || {};
+  const v = items.validator || {};
+  const keyOk = conn.result ? conn.result.keyConfigured : (items.apiKey?.ok ?? data.apiKeyConfigured);
   const label = (id) => data.modelOptions.find((o) => o.id === id)?.label || id;
+  const activeWorkflows = (v.workflows || []).filter((w) => !w.draft);
 
-  const test = async () => {
-    setTesting(true);
-    try {
-      const r = await api.testConnection();
-      setResult(r);
-      toast(r.ok ? 'success' : 'error', r.ok ? 'Claude connection OK' : r.message || 'Connection check failed');
-    } catch (e) {
-      setResult({ ok: false, keyConfigured: data.apiKeyConfigured, checks: [], message: e.message });
-    } finally {
-      setTesting(false);
-    }
-  };
+  const rows = [
+    {
+      id: 'apiKey',
+      ok: setup ? keyOk : null,
+      title: 'Claude API key',
+      body: keyOk ? (
+        <p>Stored as an encrypted Forge variable. Photo checks run even without it.</p>
+      ) : (
+        <>
+          <p>Not set yet. Until it is, every fix waits for a reviewer.</p>
+          <ol className="steps">
+            <li>
+              From the app folder, run <code>forge variables set --encrypt ANTHROPIC_API_KEY &lt;key&gt;</code>.
+            </li>
+            <li>
+              Run <code>forge deploy</code>, then test the connection here.
+            </li>
+          </ol>
+        </>
+      ),
+      extra: <ConnectionResult result={conn.result} label={label} />,
+      action: (
+        <button type="button" className="btn" onClick={onTest} disabled={conn.testing} aria-describedby="setup-apiKey-title">
+          {conn.testing && <Spinner label="Testing connection" />}
+          {conn.testing ? 'Testing connection' : 'Test connection'}
+        </button>
+      ),
+    },
+    {
+      id: 'validator',
+      ok: v.ok === true ? true : v.draftOnly ? 'warn' : v.ok,
+      title: 'Done gate rule on a workflow',
+      body:
+        v.ok === true ? (
+          <p>
+            Active in{' '}
+            {activeWorkflows.map((w, i) => (
+              <React.Fragment key={w.name}>
+                {i > 0 && (i === activeWorkflows.length - 1 ? ' and ' : ', ')}
+                <strong>{w.name}</strong>
+                {w.transitions?.length ? `, on ${w.transitions.join(', ')}` : ''}
+              </React.Fragment>
+            ))}
+            .
+          </p>
+        ) : (
+          <>
+            <p>
+              {v.error ? `${v.error} ` : v.draftOnly ? 'Found only in a draft workflow. Publish it to switch the gate on. ' : ''}
+              Add the rule to the transition that moves work items to Done:
+            </p>
+            <ol className="steps">
+              <li>Open the project’s workflow and select the transition to Done.</li>
+              <li>
+                Choose <strong>Rules</strong>, then <strong>Add rule</strong>, then <strong>Validate details</strong>.
+              </li>
+              <li>
+                Pick <strong>Ghostline proof-of-fix</strong>, then publish the workflow.
+              </li>
+            </ol>
+          </>
+        ),
+      action: v.ok !== true && { label: 'Open workflows', url: '/secure/admin/workflows/ListWorkflows.jspa' },
+    },
+    {
+      id: 'mcp',
+      ok: null,
+      title: 'Rovo agent and MCP tools',
+      body: (
+        <>
+          <p>Apps can’t read this setting, so confirm it yourself:</p>
+          <ol className="steps">
+            <li>
+              In <strong>Atlassian Administration</strong>, open <strong>Apps</strong>, then <strong>Sites</strong>, then your site.
+            </li>
+            <li>
+              Open <strong>Connected apps</strong>, then <strong>Ghostline</strong>, then <strong>Tools</strong>, and switch the tools on.
+            </li>
+          </ol>
+        </>
+      ),
+      action: { label: 'Open Administration', url: 'https://admin.atlassian.com' },
+    },
+    {
+      id: 'sampleData',
+      ok: items.sampleData?.ok ?? null,
+      title: 'Work items with photos to check',
+      body: items.sampleData?.ok ? (
+        <p>{items.sampleData.seeded ? 'Sample data is loaded (labels ghostline-sample or ghostline-seed).' : 'Ghostline has already checked work items on this site.'}</p>
+      ) : items.sampleData?.error ? (
+        <p>{items.sampleData.error}</p>
+      ) : (
+        <p>
+          Attach a before photo to a work item, then capture the after photo in the Ghostline panel. Or open <strong>Ghostline Audit</strong> and choose{' '}
+          <strong>Load sample data</strong> for a ready-made demo project.
+        </p>
+      ),
+    },
+  ];
+  const checkable = rows.filter((r) => r.id !== 'mcp');
+  const done = checkable.filter((r) => r.ok === true).length;
+  const ready = setup && done === checkable.length;
+  const at = setup?.checkedAt ? fmtWhen(setup.checkedAt) : null;
 
-  const keyOk = result ? result.keyConfigured : data.apiKeyConfigured;
+  const description = !setup
+    ? 'Everything Ghostline needs to check fixes end to end.'
+    : ready
+      ? `Ghostline is ready to check fixes. ${done} of ${checkable.length} checks pass${at ? `, checked ${at}` : ''}. Confirm the Rovo tools by hand.`
+      : `${done} of ${checkable.length} checks pass${at ? `, checked ${at}` : ''}. Work down the list to finish setup.`;
+
   return (
     <Section
-      id="status"
-      title="Status"
-      description="Ghostline sends before/after photos to Claude vision from Forge. Photo forensics (hashes, EXIF, reuse) run even without AI."
+      id="setup"
+      title="Setup checklist"
+      description={description}
       aside={
-        <button type="button" className="btn btn--primary" onClick={test} disabled={testing}>
-          {testing ? <Spinner label="Testing" /> : null}
-          {testing ? 'Testing…' : 'Test connection'}
+        <button type="button" className="btn btn--subtle" onClick={onReload} disabled={checking}>
+          {checking && <Spinner label="Checking setup" />}
+          {checking ? 'Checking' : 'Check again'}
         </button>
       }
     >
-      <div className="status-grid">
-        <div className="status-tile">
-          <StatusDot ok={keyOk} />
-          <div>
-            <div className="status-tile__title">Anthropic API key</div>
-            <div className="muted small">
-              {keyOk ? 'Configured as an encrypted Forge variable.' : (
-                <>
-                  Not set. Run <code>forge variables set --encrypt ANTHROPIC_API_KEY …</code> and redeploy. Until then every verdict goes to human review.
-                </>
-              )}
-            </div>
-          </div>
-        </div>
-        {['live', 'audit'].map((mode) => {
-          const eff = data.effectiveModels?.[mode];
-          return (
-            <div className="status-tile" key={mode}>
-              <StatusDot ok={result ? (result.checks.find((c) => c.model === eff?.model)?.ok ?? null) : null} />
-              <div>
-                <div className="status-tile__title">{ROLE_LABEL[mode]} model</div>
-                <div className="small">
-                  <strong>{label(eff?.model)}</strong> <span className="muted">· {SOURCE_LABEL[eff?.source] || eff?.source}</span>
+      {setupError && (
+        <p className="field__error">
+          <Glyph tone="fail" />
+          <span>Setup status didn’t load. {setupError.message}</span>
+        </p>
+      )}
+      {!setup && !setupError ? (
+        <LoadingBlock label="Checking setup" />
+      ) : (
+        <ul className={`punch ${ready ? 'is-ready' : ''}`}>
+          {rows.map((r, i) => {
+            const tone = checking ? 'pending' : rowTone(r.ok);
+            return (
+              <li key={r.id} className={`punch__row punch__row--${tone}`} style={{ '--i': i }}>
+                <StatusDot
+                  key={`${tone}-${setup?.checkedAt || ''}`}
+                  ok={checking ? 'pending' : r.ok}
+                  label={STATE_WORD[tone]}
+                  className={checking ? '' : 'ink-in'}
+                />
+                <div className="punch__body">
+                  <h3 className="punch__title" id={`setup-${r.id}-title`}>
+                    {r.title}
+                  </h3>
+                  <div className="punch__text">{r.body}</div>
+                  {r.extra}
                 </div>
-              </div>
-            </div>
-          );
-        })}
-      </div>
-
-      {result && (
-        <div className={`conn-result ${result.ok ? 'conn-result--ok' : 'conn-result--bad'}`} role="status">
-          <div className="conn-result__head">
-            <StatusDot ok={result.ok} />
-            <strong>{result.message}</strong>
-            <span className="muted small">checked {fmtWhen(result.checkedAt)}</span>
-          </div>
-          {result.checks?.length > 0 && (
-            <table className="mini-table">
-              <thead>
-                <tr>
-                  <th>Model</th>
-                  <th>Used for</th>
-                  <th className="num">Latency</th>
-                  <th>Result</th>
-                </tr>
-              </thead>
-              <tbody>
-                {result.checks.map((c) => (
-                  <tr key={c.model}>
-                    <td>
-                      <strong>{c.displayName || label(c.model)}</strong>
-                      <div className="muted small mono">{c.model}</div>
-                    </td>
-                    <td>{(c.roles || []).map((r) => ROLE_LABEL[r]).join(', ') || '–'}</td>
-                    <td className="num">{fmtMs(c.latencyMs)}</td>
-                    <td>
-                      <Pill tone={c.ok ? 'success' : 'danger'}>{c.ok ? 'Reachable' : c.status ? `HTTP ${c.status}` : 'Failed'}</Pill>
-                      {!c.ok && <div className="small conn-msg">{c.message}</div>}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-          <p className="muted small conn-note">The check reads model metadata (GET /v1/models), so it costs no tokens.</p>
-        </div>
+                <div className="punch__side">
+                  <span className={`punch__state punch__state--${tone}`} aria-hidden="true">
+                    {STATE_WORD[tone]}
+                  </span>
+                  {r.action &&
+                    (React.isValidElement(r.action) ? (
+                      r.action
+                    ) : (
+                      <a className="btn btn--link" href={r.action.url} onClick={(e) => openUrl(r.action.url, e)} target="_blank" rel="noreferrer">
+                        {r.action.label}
+                        <ExternalIcon />
+                      </a>
+                    ))}
+                </div>
+              </li>
+            );
+          })}
+        </ul>
       )}
     </Section>
   );
 }
 
 /* ============================================================================================= */
-/* 2. Enforcement                                                                                 */
+/* Done gate (enforcement)                                                                        */
 /* ============================================================================================= */
+
+function GateState({ blocked, children }) {
+  return (
+    <span className={`gate ${blocked ? 'gate--blocked' : 'gate--open'}`}>
+      {blocked ? <LockIcon /> : <OpenLockIcon />}
+      {children}
+    </span>
+  );
+}
 
 export function EnforcementSection({ draft, setDraft, data, projects, projectsError, errors, aside = null }) {
   const e = draft.enforcement;
@@ -137,89 +268,125 @@ export function EnforcementSection({ draft, setDraft, data, projects, projectsEr
   }, [projects, q]);
   const toggle = (key) => set({ projects: selected.has(key) ? e.projects.filter((k) => k !== key) : [...e.projects, key] });
   const unknown = e.projects.filter((k) => projects && !projects.some((p) => p.key === k));
+  const showFilter = (projects?.length || 0) > 6;
 
   return (
-    <Section
-      id="enforcement"
-      title="Enforcement"
-      description="Where the “Ghostline proof-of-fix” workflow validator blocks a transition until the repair photo is verified."
-      aside={aside}
-    >
-      <Field label="Projects that require proof-of-fix" error={errors.projects}>
-        <div className="seg" role="radiogroup" aria-label="Enforced projects">
-          <button type="button" role="radio" aria-checked={e.allProjects} className={`seg__btn ${e.allProjects ? 'is-on' : ''}`} onClick={() => set({ allProjects: true })}>
-            All projects
-          </button>
-          <button type="button" role="radio" aria-checked={!e.allProjects} className={`seg__btn ${!e.allProjects ? 'is-on' : ''}`} onClick={() => set({ allProjects: false })}>
-            Selected projects{!e.allProjects && e.projects.length ? ` (${e.projects.length})` : ''}
-          </button>
+    <Section id="enforcement" title="Done gate" description="Where Ghostline’s proof-of-fix rule blocks Done until an after photo shows the fix." aside={aside}>
+      <Field as="fieldset" label="Where Done is blocked" error={errors.projects}>
+        <div className="seg" role="radiogroup" aria-label="Where Done is blocked">
+          {[
+            { on: e.allProjects, text: 'Every project with the rule', value: true },
+            { on: !e.allProjects, text: `Selected projects${!e.allProjects && e.projects.length ? ` (${e.projects.length})` : ''}`, value: false },
+          ].map((o) => (
+            <label key={String(o.value)} className={`seg__opt ${o.on ? 'is-on' : ''}`}>
+              <input type="radio" name="allProjects" checked={o.on} onChange={() => set({ allProjects: o.value })} />
+              <span>{o.text}</span>
+            </label>
+          ))}
         </div>
       </Field>
-      {e.allProjects ? (
-        <p className="muted small">Every workflow that includes the Ghostline validator enforces it. Projects without the validator are never affected.</p>
-      ) : (
-        <div className="picker">
-          <div className="picker__bar">
-            <input className="search" type="search" placeholder="Filter projects" value={q} onChange={(ev) => setQ(ev.target.value)} aria-label="Filter projects" />
-            <span className="muted small">
-              {e.projects.length} selected · in other projects the validator lets transitions through
-            </span>
-          </div>
-          {projects === null ? (
-            <LoadingBlock label="Loading projects…" />
-          ) : projectsError ? (
-            <p className="field__error">Could not load projects: {projectsError.message}</p>
-          ) : (
-            <ul className="picker__list" role="group" aria-label="Projects">
-              {filtered.map((p) => (
-                <li key={p.key}>
-                  <label className={`picker__item ${selected.has(p.key) ? 'is-on' : ''}`}>
-                    <input type="checkbox" checked={selected.has(p.key)} onChange={() => toggle(p.key)} />
-                    <span className="tag">{p.key}</span>
-                    <span className="picker__name">{p.name}</span>
-                  </label>
-                </li>
-              ))}
-              {unknown.map((k) => (
-                <li key={k}>
-                  <label className="picker__item is-on">
-                    <input type="checkbox" checked onChange={() => toggle(k)} />
-                    <span className="tag">{k}</span>
-                    <span className="picker__name muted">Not visible to you</span>
-                  </label>
-                </li>
-              ))}
-              {!filtered.length && !unknown.length && <li className="muted small picker__empty">No projects match “{q}”.</li>}
-            </ul>
-          )}
-          <p className="muted small picker__note">
-            Projects that are not enforced are still verified (and use Claude) whenever an AFTER photo is captured: technicians still see the verdict, but the
-            transition is never blocked. Enforcement scope does not reduce Claude spend.
-          </p>
-        </div>
-      )}
 
-      <Field label="When the AI is uncertain" error={errors.uncertainPolicy}>
-        <div className="choice-cards" role="radiogroup" aria-label="Uncertain verdict policy">
+      <div className="scope">
+        {showFilter && !e.allProjects && (
+          <div className="scope__bar">
+            <input className="input search" type="search" placeholder="Filter projects" value={q} onChange={(ev) => setQ(ev.target.value)} aria-label="Filter projects" />
+          </div>
+        )}
+        {projects === null ? (
+          <LoadingBlock label="Loading projects" />
+        ) : projectsError ? (
+          <p className="field__error">
+            <Glyph tone="fail" />
+            <span>Projects didn’t load. {projectsError.message}</span>
+          </p>
+        ) : (
+          <ul className="scope__list" aria-label={e.allProjects ? 'Projects' : 'Choose projects'}>
+            {(e.allProjects ? projects : filtered).map((p) => {
+              const on = e.allProjects || selected.has(p.key);
+              const inner = (
+                <>
+                  <span className="key">{p.key}</span>
+                  <span className="scope__name">{p.name}</span>
+                  <GateState blocked={on}>{on ? 'Done blocked until verified' : 'Checked, never blocked'}</GateState>
+                </>
+              );
+              return (
+                <li key={p.key}>
+                  {e.allProjects ? (
+                    <div className="scope__row is-on">
+                      <span className="scope__check" aria-hidden="true" />
+                      {inner}
+                    </div>
+                  ) : (
+                    <label className={`scope__row ${on ? 'is-on' : ''}`}>
+                      <input type="checkbox" checked={on} onChange={() => toggle(p.key)} />
+                      {inner}
+                    </label>
+                  )}
+                </li>
+              );
+            })}
+            {!e.allProjects &&
+              unknown.map((k) => (
+                <li key={k}>
+                  <label className="scope__row is-on">
+                    <input type="checkbox" checked onChange={() => toggle(k)} />
+                    <span className="key">{k}</span>
+                    <span className="scope__name scope__name--muted">Not visible to you</span>
+                    <GateState blocked>Done blocked until verified</GateState>
+                  </label>
+                </li>
+              ))}
+            {!e.allProjects && !filtered.length && !unknown.length && <li className="scope__empty">No projects match “{q}”.</li>}
+          </ul>
+        )}
+        <p className="field__hint">
+          {e.allProjects
+            ? 'Workflows without the Ghostline rule are never blocked. '
+            : 'Projects outside the gate are still checked when a technician verifies a fix, and still use Claude. Ghostline shows the verdict but never blocks Done there. '}
+          The gate only works on workflows that have the rule (see the setup checklist).
+        </p>
+      </div>
+
+      <Field as="fieldset" label="When Ghostline isn’t sure" error={errors.uncertainPolicy}>
+        <div className="policy" role="radiogroup" aria-label="When Ghostline isn’t sure">
           {[
             {
               id: 'block',
-              title: 'Block until a reviewer decides',
-              body: 'The transition is blocked and the work item appears in Ghostline Audit → Review queue. Safest choice for regulated work.',
+              title: 'Block Done until a reviewer decides',
+              body: 'The work item waits in the review queue in Ghostline Audit. Safest for regulated work.',
+              blocked: true,
+              outcome: 'Done blocked',
               tag: 'Recommended',
             },
             {
               id: 'allow',
-              title: 'Allow, flagged for review',
-              body: 'The technician can close the work item; it keeps the “Needs review” status and stays in the review queue (JQL: ghostlineStatus = uncertain).',
+              title: 'Allow Done, keep it in the review queue',
+              body: (
+                <>
+                  The technician can close the work item. It keeps the Needs review status until a reviewer decides. Find these with{' '}
+                  <code>ghostlineStatus = uncertain</code>.
+                </>
+              ),
+              blocked: false,
+              outcome: 'Done allowed',
             },
           ].map((c) => (
-            <label key={c.id} className={`choice-card ${e.uncertainPolicy === c.id ? 'is-on' : ''}`}>
+            <label key={c.id} className={`policy__opt ${e.uncertainPolicy === c.id ? 'is-on' : ''}`}>
               <input type="radio" name="uncertainPolicy" value={c.id} checked={e.uncertainPolicy === c.id} onChange={() => set({ uncertainPolicy: c.id })} />
-              <span className="choice-card__title">
-                {c.title} {c.tag && <Pill tone="disc">{c.tag}</Pill>}
+              <span className="policy__text">
+                <span className="policy__title">
+                  {c.title}
+                  {c.tag && <span className="policy__tag">{c.tag}</span>}
+                </span>
+                <span className="policy__body">{c.body}</span>
               </span>
-              <span className="choice-card__body">{c.body}</span>
+              <span className="policy__outcome" aria-hidden="true">
+                <span className="policy__verdict">
+                  <Glyph tone="review" /> Needs review
+                </span>
+                <GateState blocked={c.blocked}>{c.outcome}</GateState>
+              </span>
             </label>
           ))}
         </div>
@@ -231,7 +398,7 @@ export function EnforcementSection({ draft, setDraft, data, projects, projectsEr
         error={errors.exemptLabel}
         hint={
           <>
-            Work items with this label skip the check (emergencies, work that can’t be photographed). Find them with{' '}
+            Work items with this label skip the gate, for emergencies or work that can’t be photographed. Find them with{' '}
             <code>labels = {e.exemptLabel || '…'}</code>.{' '}
             {e.exemptLabel !== data.defaults.enforcement.exemptLabel && (
               <>
@@ -241,27 +408,47 @@ export function EnforcementSection({ draft, setDraft, data, projects, projectsEr
           </>
         }
       >
-        <input id="exemptLabel" className="input input--md" value={e.exemptLabel} onChange={(ev) => set({ exemptLabel: ev.target.value.replace(/\s+/g, '-') })} maxLength={255} spellCheck={false} />
+        <input
+          id="exemptLabel"
+          className="input input--md"
+          value={e.exemptLabel}
+          onChange={(ev) => set({ exemptLabel: ev.target.value.replace(/\s+/g, '-') })}
+          maxLength={255}
+          spellCheck={false}
+          aria-invalid={errors.exemptLabel ? true : undefined}
+        />
       </Field>
     </Section>
   );
 }
 
 /* ============================================================================================= */
-/* 3. Thresholds                                                                                  */
+/* When to ask a reviewer (pass threshold + calibration readout)                                  */
 /* ============================================================================================= */
 
 function NumberField({ id, label, hint, value, onChange, limits, unit, error }) {
   const [min, max] = limits || [0, 100];
   return (
     <Field label={label} htmlFor={id} hint={hint} error={error}>
-      <div className="num-input">
-        <input id={id} className="input input--num" type="number" inputMode="numeric" min={min} max={max} step={1} value={value} onChange={(e) => onChange(e.target.value)} />
-        {unit && <span className="muted small">{unit}</span>}
-        <span className="muted small num-input__range">
-          {min}–{max}
+      <span className="num-input">
+        <input
+          id={id}
+          className="input input--num"
+          type="number"
+          inputMode="numeric"
+          min={min}
+          max={max}
+          step={1}
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={`${id}-range`}
+        />
+        {unit && <span className="num-input__unit">{unit}</span>}
+        <span className="num-input__range" id={`${id}-range`}>
+          {min} to {max}
         </span>
-      </div>
+      </span>
     </Field>
   );
 }
@@ -269,13 +456,36 @@ function NumberField({ id, label, hint, value, onChange, limits, unit, error }) 
 /** The calibration table loads at most this many projects at once (resolver MAX_CALIBRATION_PROJECTS). */
 export const CALIBRATION_PAGE = 30;
 
+/** One sentence that tells the reviewer-decision story behind a project's bar. */
+export function calibrationStory(c, base) {
+  if (c.error) return c.error;
+  const thr = Number(c.threshold);
+  const total = Number(c.total) || 0;
+  if (!c.calibrated) {
+    if (!total) return c.resetAt ? `Reset ${fmtWhen(c.resetAt)}. No reviewer decisions since, so the bar sits at the minimum.` : 'No reviewer decisions yet. The bar starts moving after 3.';
+    return `${total} reviewer decision${total === 1 ? '' : 's'} so far. The bar starts moving after 3.`;
+  }
+  const parts = [];
+  const decided = Number.isFinite(Number(c.decided)) ? Number(c.decided) : total;
+  if (c.agreementRate != null && decided > 0) {
+    parts.push(`Reviewers agreed with ${Math.round(c.agreementRate * decided)} of ${decided} of Ghostline’s own calls`);
+  }
+  if (Number(c.uncertainReviewed) > 0) {
+    parts.push(`approved ${c.uncertainApproved || 0} of ${c.uncertainReviewed} fixes it sent to review`);
+  }
+  const lead = parts.length ? `${parts.join(' and ')}. ` : `${total} reviewer decisions. `;
+  const delta = thr - Number(base);
+  const move = !Number.isFinite(delta) || delta === 0 ? `The bar stays at ${thr}%.` : delta > 0 ? `The bar rose ${delta} points to ${thr}%.` : `The bar eased ${-delta} points to ${thr}%.`;
+  return lead + move;
+}
+
 export function ThresholdsSection({ draft, setDraft, data, projects, savedPassMin, errors, toast, aside = null }) {
   const t = draft.thresholds;
   const limits = data.limits;
   const set = (k, v) => setDraft((d) => ({ ...d, thresholds: { ...d.thresholds, [k]: v } }));
-  const [advanced, setAdvanced] = useState(false);
   const [cals, setCals] = useState(null);
   const [calError, setCalError] = useState(null);
+  const [calLoading, setCalLoading] = useState(false);
   const [busyKey, setBusyKey] = useState(null);
   const [confirmKey, setConfirmKey] = useState(null);
   const [calQ, setCalQ] = useState('');
@@ -298,14 +508,25 @@ export function ThresholdsSection({ draft, setDraft, data, projects, savedPassMi
 
   const load = async () => {
     setCalError(null);
+    setCalLoading(true);
     try {
       const r = await api.getCalibrations(candidateKeys);
       setCals(r.calibrations || []);
     } catch (e) {
       setCalError(e);
       setCals([]);
+    } finally {
+      setCalLoading(false);
     }
   };
+
+  // Read the calibration once the project list is known, so the reviewer story is on screen without a click.
+  const autoLoaded = useRef(false);
+  useEffect(() => {
+    if (autoLoaded.current || projects === null || !candidateKeys.length) return;
+    autoLoaded.current = true;
+    load();
+  }, [projects, candidateKeys.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const reset = async (key) => {
     setBusyKey(key);
@@ -322,192 +543,231 @@ export function ThresholdsSection({ draft, setDraft, data, projects, savedPassMi
   };
 
   const passMin = Number(t.passMinConfidence);
+  const saved = Number(savedPassMin);
   const name = (key) => projects?.find((p) => p.key === key)?.name || key;
 
   return (
     <Section
       id="thresholds"
-      title="Thresholds"
-      description="How sure Claude must be before Ghostline passes a fix on its own. Anything less confident goes to a human."
+      title="When to ask a reviewer"
+      description="Ghostline passes a fix on its own only when it is at least this sure about all three questions: same place, fixed, and matches the comment. Anything less waits for a reviewer."
       aside={aside}
     >
-      <Field label="Minimum confidence to PASS" htmlFor="passMin" error={errors.passMinConfidence}>
-        <div className="slider-row">
-          <input
-            id="passMin"
-            type="range"
-            min={limits.passMinConfidence[0]}
-            max={limits.passMinConfidence[1]}
-            value={Number.isFinite(passMin) ? passMin : 70}
-            onChange={(e) => set('passMinConfidence', e.target.value)}
-            aria-describedby="passMin-scale"
-          />
-          <input className="input input--num" type="number" min={limits.passMinConfidence[0]} max={limits.passMinConfidence[1]} value={t.passMinConfidence} onChange={(e) => set('passMinConfidence', e.target.value)} aria-label="Minimum confidence percent" />
-          <span className="muted">%</span>
-        </div>
-        <div id="passMin-scale" className="slider-scale small muted">
-          <span>More automatic passes</span>
-          <span>More human review</span>
-        </div>
-        <p className="field__hint">
-          Default {data.defaults.thresholds.passMinConfidence}%. Projects with 3+ reviewer decisions are calibrated automatically: when reviewers often
-          overrule the model, its bar rises (and vice versa), relative to this value.
-        </p>
-      </Field>
-
-      <div className="subhead">
-        <h3>Calibrated thresholds by project</h3>
-        <span className="subhead__tools">
-          {allCandidateKeys.length > CALIBRATION_PAGE && (
+      <div className={`field thr-field ${errors.passMinConfidence ? 'field--error' : ''}`}>
+        <div className="thr-field__head">
+          <label className="field__label" htmlFor="passMinNum">
+            Minimum certainty to pass on its own
+          </label>
+          <span className="num-input">
             <input
-              className="search search--sm"
-              type="search"
-              placeholder="Find a project"
-              value={calQ}
-              onChange={(ev) => setCalQ(ev.target.value)}
-              onKeyDown={(ev) => {
-                if (ev.key === 'Enter') load();
-              }}
-              aria-label="Find a project to show its calibration"
+              id="passMinNum"
+              className="input input--num"
+              type="number"
+              min={limits.passMinConfidence[0]}
+              max={limits.passMinConfidence[1]}
+              value={t.passMinConfidence}
+              onChange={(e) => set('passMinConfidence', e.target.value)}
+              aria-invalid={errors.passMinConfidence ? true : undefined}
+              aria-describedby="passMin-help"
             />
-          )}
-          <button type="button" className="btn btn--sm" onClick={load} disabled={!candidateKeys.length}>
-            {cals ? 'Refresh' : 'Load calibration'}
-          </button>
-        </span>
-      </div>
-      {truncated && (
-        <p className="muted small">
-          Showing {candidateKeys.length} of {matchingKeys.length} {calQ.trim() ? 'matching' : 'enforced'} projects. Search by key or name to see the others.
-        </p>
-      )}
-      {calQ.trim() && !matchingKeys.length && <p className="muted small">No enforced project matches “{calQ}”.</p>}
-      {passMin !== Number(savedPassMin) && cals && <p className="muted small">Values below use the saved minimum ({savedPassMin}%). Save to recalculate.</p>}
-      {calError && <p className="field__error">{calError.message}</p>}
-      {!cals ? (
-        <p className="muted small">
-          {candidateKeys.length
-            ? `Shows the effective PASS threshold for ${candidateKeys.length} enforced project${candidateKeys.length === 1 ? '' : 's'} (read from reviewer decisions).`
-            : 'Select at least one project to see calibration.'}
-        </p>
-      ) : cals.length === 0 ? (
-        <p className="muted small">No projects to show.</p>
-      ) : (
-        <table className="mini-table">
-          <thead>
-            <tr>
-              <th>Project</th>
-              <th className="num">PASS threshold</th>
-              <th className="num">Reviewer agreement</th>
-              <th className="num">Decisions</th>
-              <th />
-            </tr>
-          </thead>
-          <tbody>
-            {cals.map((c) => (
-              <tr key={c.projectKey}>
-                <td>
-                  <span className="tag">{c.projectKey}</span> {name(c.projectKey)}
-                  {c.resetAt && <div className="muted small">reset {fmtWhen(c.resetAt)}</div>}
-                </td>
-                <td className="num">
-                  {c.error ? (
-                    <span className="muted small">{c.error}</span>
-                  ) : (
-                    <>
-                      <strong>{c.threshold}%</strong>{' '}
-                      {c.calibrated ? (
-                        <Pill tone={c.threshold > Number(savedPassMin) ? 'warning' : 'success'} title="Adjusted from reviewer decisions">
-                          {c.threshold > Number(savedPassMin) ? `+${c.threshold - Number(savedPassMin)}` : c.threshold < Number(savedPassMin) ? `${c.threshold - Number(savedPassMin)}` : '±0'}
-                        </Pill>
-                      ) : (
-                        <Pill tone="neutral" title="Fewer than 3 reviewer decisions">default</Pill>
-                      )}
-                    </>
-                  )}
-                </td>
-                <td className="num">{c.agreementRate == null ? '–' : `${Math.round(c.agreementRate * 100)}%`}</td>
-                <td className="num">{fmtInt(c.total)}</td>
-                <td className="num">
-                  {confirmKey === c.projectKey ? (
-                    <span className="confirm-inline">
-                      <span className="small">Ignore past decisions?</span>
-                      <button type="button" className="btn btn--sm btn--danger" onClick={() => reset(c.projectKey)}>
-                        Reset
-                      </button>
-                      <button type="button" className="btn btn--sm btn--subtle" onClick={() => setConfirmKey(null)}>
-                        Cancel
-                      </button>
-                    </span>
-                  ) : (
-                    <button type="button" className="btn btn--sm btn--subtle" disabled={busyKey === c.projectKey || (!c.total && !c.resetAt)} onClick={() => setConfirmKey(c.projectKey)}>
-                      {busyKey === c.projectKey ? <Spinner label="Resetting" /> : 'Reset'}
-                    </button>
-                  )}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
-      <p className="muted small">Reset keeps the reviewer history for audits; calibration simply starts counting again from now.</p>
-
-      <button type="button" className="disclosure" aria-expanded={advanced} onClick={() => setAdvanced((v) => !v)}>
-        <span className={`disclosure__chev ${advanced ? 'is-open' : ''}`} aria-hidden="true">
-          ›
-        </span>
-        Advanced forensics
-      </button>
-      {advanced && (
-        <div className="advanced-grid">
-          <NumberField
-            id="dhashIdentical"
-            label="Identical photo (hash distance)"
-            hint="AFTER this close to BEFORE fails as the same photo. Lower = stricter matching."
-            value={t.dhashIdentical}
-            onChange={(v) => set('dhashIdentical', v)}
-            limits={limits.dhashIdentical}
-            unit="/ 64 bits"
-            error={errors.dhashIdentical}
-          />
-          <NumberField
-            id="dhashReused"
-            label="Reused photo (hash distance)"
-            hint="AFTER this close to any other work item’s photo fails as reused."
-            value={t.dhashReused}
-            onChange={(v) => set('dhashReused', v)}
-            limits={limits.dhashReused}
-            unit="/ 64 bits"
-            error={errors.dhashReused}
-          />
-          <NumberField
-            id="dhashRecurrence"
-            label="Recurrence candidate (hash distance)"
-            hint="Earlier Done work items this similar are checked by Claude for “same asset, problem came back”."
-            value={t.dhashRecurrence}
-            onChange={(v) => set('dhashRecurrence', v)}
-            limits={limits.dhashRecurrence}
-            unit="/ 64 bits"
-            error={errors.dhashRecurrence}
-          />
-          <NumberField
-            id="gpsMaxMeters"
-            label="GPS mismatch distance"
-            hint="BEFORE and AFTER taken further apart than this get a soft warning."
-            value={t.gpsMaxMeters}
-            onChange={(v) => set('gpsMaxMeters', v)}
-            limits={limits.gpsMaxMeters}
-            unit="metres"
-            error={errors.gpsMaxMeters}
-          />
+            <span className="num-input__unit">%</span>
+          </span>
         </div>
-      )}
+        <ThresholdControl
+          id="passMin"
+          value={t.passMinConfidence}
+          savedValue={savedPassMin}
+          limits={limits.passMinConfidence}
+          onChange={(v) => set('passMinConfidence', v)}
+          describedBy="passMin-help"
+        />
+        {errors.passMinConfidence && (
+          <p className="field__error">
+            <Glyph tone="fail" />
+            <span>{errors.passMinConfidence}</span>
+          </p>
+        )}
+        <p className="field__hint" id="passMin-help">
+          Default {data.defaults.thresholds.passMinConfidence}%{Number.isFinite(saved) && saved !== passMin ? `, saved ${saved}% (the dashed tick)` : ''}. The example fixes are
+          illustrations. When Ghostline is sure the problem is still there, it fails the fix on its own, whatever this setting.
+        </p>
+      </div>
+
+      <div className="calib">
+        <div className="calib__head">
+          <div>
+            <h3>How reviewer decisions moved the bar</h3>
+            <p className="calib__lede">
+              Every Approve fix or Reject fix in the review queue tunes the project it belongs to. After 3 decisions, a project whose reviewers often overrule Ghostline gets
+              a higher bar than this minimum, and one whose reviewers agree gets a lower one.
+            </p>
+          </div>
+          <span className="calib__tools">
+            {allCandidateKeys.length > CALIBRATION_PAGE && (
+              <input
+                className="input search"
+                type="search"
+                placeholder="Find a project"
+                value={calQ}
+                onChange={(ev) => setCalQ(ev.target.value)}
+                onKeyDown={(ev) => {
+                  if (ev.key === 'Enter') load();
+                }}
+                aria-label="Find a project to show its calibration"
+              />
+            )}
+            <button type="button" className="btn btn--subtle" onClick={load} disabled={!candidateKeys.length || calLoading}>
+              {calLoading && <Spinner label="Loading calibration" />}
+              {cals ? 'Refresh' : 'Load calibration'}
+            </button>
+          </span>
+        </div>
+        {truncated && (
+          <p className="field__hint">
+            Showing {candidateKeys.length} of {matchingKeys.length} {calQ.trim() ? 'matching' : 'gated'} projects. Search by key or name to see the others.
+          </p>
+        )}
+        {calQ.trim() && !matchingKeys.length && <p className="field__hint">No gated project matches “{calQ}”.</p>}
+        {passMin !== saved && cals && cals.length > 0 && <p className="field__hint">These bars use the saved minimum of {saved}%. Save to recalculate.</p>}
+        {calError && (
+          <p className="field__error">
+            <Glyph tone="fail" />
+            <span>Calibration didn’t load. {calError.message}</span>
+          </p>
+        )}
+        {!cals ? (
+          calLoading ? (
+            <LoadingBlock label="Reading reviewer decisions" />
+          ) : (
+            <p className="field__hint">{candidateKeys.length ? 'Load calibration to see each project’s bar.' : 'Choose at least one project for the Done gate to see its calibration.'}</p>
+          )
+        ) : cals.length === 0 ? (
+          !calError && <p className="field__hint">No projects to show.</p>
+        ) : (
+          <ul className="calib__list">
+            {cals.map((c) => {
+              const thr = Number(c.threshold);
+              return (
+                <li key={c.projectKey} className="calib__row">
+                  <span className="calib__project">
+                    <span className="key">{c.projectKey}</span>
+                    <span className="calib__name">{name(c.projectKey)}</span>
+                  </span>
+                  <span className="calib__meter">
+                    {c.error ? (
+                      <span className="calib__value calib__value--none">–</span>
+                    ) : (
+                      <>
+                        <MiniRuler
+                          value={thr}
+                          base={saved}
+                          lo={limits.passMinConfidence[0]}
+                          label={`${c.projectKey} bar at ${thr}%, site minimum ${saved}%`}
+                        />
+                        <span className="calib__value" data-gl-numeric>
+                          {thr}%
+                        </span>
+                      </>
+                    )}
+                  </span>
+                  <p className="calib__story">{calibrationStory(c, saved)}</p>
+                  <span className="calib__action">
+                    {confirmKey === c.projectKey ? (
+                      <span className="confirm-inline" role="group" aria-label={`Reset calibration for ${c.projectKey}`}>
+                        <span>Ignore past decisions?</span>
+                        <button type="button" className="btn btn--sm btn--danger" onClick={() => reset(c.projectKey)}>
+                          Reset
+                        </button>
+                        <button type="button" className="btn btn--sm btn--subtle" onClick={() => setConfirmKey(null)}>
+                          Cancel
+                        </button>
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn btn--sm btn--subtle"
+                        disabled={busyKey === c.projectKey || (!c.total && !c.resetAt)}
+                        onClick={() => setConfirmKey(c.projectKey)}
+                        aria-label={`Reset calibration for ${c.projectKey}`}
+                      >
+                        {busyKey === c.projectKey ? <Spinner label="Resetting" /> : 'Reset'}
+                      </button>
+                    )}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        <p className="field__hint">Reset keeps the reviewer history for audits. Calibration simply starts counting again from now.</p>
+      </div>
     </Section>
   );
 }
 
 /* ============================================================================================= */
-/* 4. Models                                                                                      */
+/* Photo checks (forensic thresholds; same draft slice as the pass threshold)                     */
+/* ============================================================================================= */
+
+export function ForensicsSection({ draft, setDraft, data, errors, aside = null }) {
+  const t = draft.thresholds;
+  const limits = data.limits;
+  const set = (k, v) => setDraft((d) => ({ ...d, thresholds: { ...d.thresholds, [k]: v } }));
+  return (
+    <Section
+      id="forensics"
+      title="Photo checks"
+      description="Checks on the photo files themselves. They need no AI, can’t be argued with, and run before the visual check. Similarity is scored out of 64: 0 means the same picture."
+      aside={aside}
+    >
+      <div className="forensics">
+        <NumberField
+          id="dhashIdentical"
+          label="After photo is the before photo"
+          hint="Fails when the after photo is within this many points of the before photo. Lower is stricter."
+          value={t.dhashIdentical}
+          onChange={(v) => set('dhashIdentical', v)}
+          limits={limits.dhashIdentical}
+          unit="of 64"
+          error={errors.dhashIdentical}
+        />
+        <NumberField
+          id="dhashReused"
+          label="Photo reused from another work item"
+          hint="Fails when the after photo is this close to a photo on any other work item."
+          value={t.dhashReused}
+          onChange={(v) => set('dhashReused', v)}
+          limits={limits.dhashReused}
+          unit="of 64"
+          error={errors.dhashReused}
+        />
+        <NumberField
+          id="dhashRecurrence"
+          label="Problem came back"
+          hint="Earlier Done work items this close to a new before photo are checked for the same problem returning."
+          value={t.dhashRecurrence}
+          onChange={(v) => set('dhashRecurrence', v)}
+          limits={limits.dhashRecurrence}
+          unit="of 64"
+          error={errors.dhashRecurrence}
+        />
+        <NumberField
+          id="gpsMaxMeters"
+          label="Taken somewhere else"
+          hint="Warns when the before and after photos were taken further apart than this."
+          value={t.gpsMaxMeters}
+          onChange={(v) => set('gpsMaxMeters', v)}
+          limits={limits.gpsMaxMeters}
+          unit="meters"
+          error={errors.gpsMaxMeters}
+        />
+      </div>
+    </Section>
+  );
+}
+
+/* ============================================================================================= */
+/* Visual check (models)                                                                          */
 /* ============================================================================================= */
 
 export function ModelsSection({ draft, setDraft, data, aside = null }) {
@@ -518,8 +778,8 @@ export function ModelsSection({ draft, setDraft, data, aside = null }) {
   return (
     <Section
       id="models"
-      title="Models"
-      description="Which Claude model verifies fixes. Live verification runs when a technician captures an AFTER photo; retro audits re-check closed work in bulk."
+      title="Visual check"
+      description="Which Claude model looks at the photos. Live verification runs when a technician verifies a fix. Audits re-check closed work items in bulk."
       aside={aside}
     >
       {['live', 'audit'].map((mode) => {
@@ -528,67 +788,75 @@ export function ModelsSection({ draft, setDraft, data, aside = null }) {
         const autoModel = env[mode] || contract[mode] || null;
         const autoOption = data.modelOptions.find((o) => o.id === autoModel);
         const autoEst = autoOption ? estimateVerificationCost(autoOption) : null;
+        const per = mode === 'audit' ? 'per work item' : 'per verification';
+        const eff = data.effectiveModels?.[mode];
+        const pending = eff && chosen !== (eff.source === 'settings' ? eff.model : null);
         return (
-        <Field key={mode} label={ROLE_LABEL[mode]}>
-          <div className="model-cards" role="radiogroup" aria-label={`${ROLE_LABEL[mode]} model`}>
-            <label className={`model-card model-card--auto ${chosen === null ? 'is-on' : ''}`}>
-              <input type="radio" name={`model-${mode}`} value="" checked={chosen === null} onChange={() => set(mode, null)} />
-              <span className="model-card__name">{env[mode] ? 'Use Forge variable' : 'Ghostline default'}</span>
-              <span className="model-card__tier">{autoModel ? optionLabel(autoModel) : 'Default model'}</span>
-              <span className="model-card__price small muted">{env[mode] ? 'Set with forge variables' : 'Follows Ghostline updates'}</span>
-              {autoEst != null && <span className="model-card__est small">≈ {fmtUsd(autoEst, autoEst < 0.01 ? 4 : 3)} per {mode === 'audit' ? 'item' : 'verification'}</span>}
-            </label>
-            {data.modelOptions.map((o) => {
-              const est = estimateVerificationCost(o);
-              const on = chosen === o.id;
-              return (
-                <label key={o.id} className={`model-card ${on ? 'is-on' : ''}`}>
-                  <input type="radio" name={`model-${mode}`} value={o.id} checked={on} onChange={() => set(mode, o.id)} />
-                  <span className="model-card__name">{o.label}</span>
-                  <span className="model-card__tier">{o.tier}</span>
-                  <span className="model-card__price small muted">
-                    ${o.inputPerMTok} / ${o.outputPerMTok} per M tokens
-                  </span>
-                  <span className="model-card__est small">≈ {fmtUsd(est, est < 0.01 ? 4 : 3)} per {mode === 'audit' ? 'item' : 'verification'}</span>
-                </label>
-              );
-            })}
-          </div>
-          {env[mode] && (
-            <p className="field__hint">
-              Forge variable <code>{variable}</code> = <code>{env[mode]}</code>
-              {chosen === null ? ' is in use.' : '. The model picked here overrides it; choose “Use Forge variable” to follow it again.'}
-            </p>
-          )}
-          {data.effectiveModels?.[mode] && (
-            <p className="field__hint">
-              Currently in use: <strong>{optionLabel(data.effectiveModels[mode].model)}</strong> ({SOURCE_LABEL[data.effectiveModels[mode].source] || data.effectiveModels[mode].source})
-              {chosen !== (data.effectiveModels[mode].source === 'settings' ? data.effectiveModels[mode].model : null) ? ' · changes after you save' : ''}.
-            </p>
-          )}
-        </Field>
+          <Field key={mode} as="fieldset" label={ROLE_LABEL[mode]}>
+            <div className="models" role="radiogroup" aria-label={`${ROLE_LABEL[mode]} model`}>
+              <label className={`models__opt ${chosen === null ? 'is-on' : ''}`}>
+                <input type="radio" name={`model-${mode}`} value="" checked={chosen === null} onChange={() => set(mode, null)} />
+                <span className="models__name">{env[mode] ? 'Use the Forge variable' : 'Ghostline default'}</span>
+                <span className="models__tier">
+                  {autoModel ? optionLabel(autoModel) : 'Default model'}, {env[mode] ? 'set with forge variables' : 'follows Ghostline updates'}
+                </span>
+                <span className="models__est" data-gl-numeric>
+                  {autoEst != null && (
+                    <>
+                      {fmtEst(autoEst)} <span className="models__per">{per}</span>
+                    </>
+                  )}
+                </span>
+              </label>
+              {data.modelOptions.map((o) => {
+                const est = estimateVerificationCost(o);
+                const on = chosen === o.id;
+                return (
+                  <label key={o.id} className={`models__opt ${on ? 'is-on' : ''}`}>
+                    <input type="radio" name={`model-${mode}`} value={o.id} checked={on} onChange={() => set(mode, o.id)} />
+                    <span className="models__name">{o.label}</span>
+                    <span className="models__tier" data-gl-numeric>
+                      {o.tier.replace(' / ', ' and ').replace(/^./, (c) => c.toUpperCase())}, ${o.inputPerMTok} in and ${o.outputPerMTok} out per million tokens
+                    </span>
+                    <span className="models__est" data-gl-numeric>
+                      {fmtEst(est)} <span className="models__per">{per}</span>
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+            {env[mode] && (
+              <p className="field__hint">
+                Forge variable <code>{variable}</code> is <code>{env[mode]}</code>.
+                {chosen === null ? ' It is in use.' : ' The model picked here overrides it. Choose “Use the Forge variable” to follow it again.'}
+              </p>
+            )}
+            {eff && (
+              <p className="field__hint">
+                In use now: <strong>{optionLabel(eff.model)}</strong>, {SOURCE_LABEL[eff.source] || eff.source}.{pending ? ' Your choice applies after you save.' : ''}
+              </p>
+            )}
+          </Field>
         );
       })}
-      <p className="muted small">
-        If the chosen model is unavailable, Ghostline retries on {data.modelOptions.find((o) => o.id === data.effectiveModels?.fallback)?.label || 'the fallback model'}. Per-verification prices are
-        estimates for a typical photo pair; the Usage section shows real spend.
+      <p className="field__hint">
+        If the chosen model is unavailable, Ghostline retries on {data.modelOptions.find((o) => o.id === data.effectiveModels?.fallback)?.label || 'the fallback model'}. Prices per
+        verification are estimates for a typical photo pair. Usage below shows real spend.
       </p>
     </Section>
   );
 }
 
 /* ============================================================================================= */
-/* 5. Usage                                                                                       */
+/* Usage                                                                                          */
 /* ============================================================================================= */
 
-function Delta({ now, before, invert = false, fmt = (x) => x }) {
-  if (before == null || now == null || !Number.isFinite(Number(before)) || Number(before) === 0) return null;
+function Change({ now, before, fmt = (x) => x }) {
+  if (before == null || now == null || !Number.isFinite(Number(before)) || Number(before) === 0) return <span className="usage__change">–</span>;
   const pct = Math.round(((Number(now) - Number(before)) / Number(before)) * 100);
-  if (!pct) return <span className="delta">same as last month</span>;
-  const good = invert ? pct < 0 : pct > 0;
   return (
-    <span className={`delta ${good ? 'delta--good' : 'delta--bad'}`} title={`Last month: ${fmt(before)}`}>
-      {pct > 0 ? '▲' : '▼'} {Math.abs(pct)}% vs last month
+    <span className="usage__change" title={`Last month: ${fmt(before)}`}>
+      {!pct ? 'Same' : `${pct > 0 ? 'Up' : 'Down'} ${Math.abs(pct)}%`}
     </span>
   );
 }
@@ -597,193 +865,122 @@ export function UsageSection({ usage, usageError, onReload, modelOptions }) {
   const cur = usage?.current;
   const prev = usage?.previous;
   const label = (id) => modelOptions.find((o) => o.id === id)?.label || id;
+  const monthName = cur ? fmtMonth(cur.month, { month: 'long' }) : '';
+  const prevName = prev ? fmtMonth(prev.month, { month: 'long' }) : 'Last month';
+  const nothing = cur && !cur.verifications && !cur.auditItems && !cur.calls;
+  const rows = cur
+    ? [
+        { label: 'Live verifications', now: cur.verifications, before: prev?.verifications, fmt: fmtInt },
+        { label: 'Audit work items', now: cur.auditItems || 0, before: prev?.auditItems, fmt: fmtInt },
+        { label: 'Average time to verdict', now: cur.avgLatencyMs, before: prev?.avgLatencyMs, fmt: fmtMs, note: 'live only' },
+        { label: 'Claude calls', now: cur.calls, before: prev?.calls, fmt: fmtInt },
+        { label: 'Tokens read', now: cur.inputTokens, before: prev?.inputTokens, fmt: fmtInt },
+        { label: 'Tokens written', now: cur.outputTokens, before: prev?.outputTokens, fmt: fmtInt },
+        { label: 'Estimated cost', now: cur.estimatedCostUsd, before: prev?.estimatedCostUsd, fmt: (n) => fmtUsd(n) },
+        { label: 'Cost per verdict', now: cur.costPerVerificationUsd, before: prev?.costPerVerificationUsd, fmt: (n) => fmtUsd(n, 3), note: 'live and audit' },
+      ]
+    : [];
   return (
     <Section
       id="usage"
       title="Usage"
-      description={cur ? `${fmtMonth(cur.month)} so far.` : 'Verifications and Claude spend this month.'}
+      description={cur ? `${fmtMonth(cur.month)} so far, compared with ${prevName}.` : 'Verifications and Claude spend this month.'}
       aside={
-        <button type="button" className="btn btn--sm btn--subtle" onClick={onReload}>
+        <button type="button" className="btn btn--subtle" onClick={onReload}>
           Refresh
         </button>
       }
     >
       {usageError ? (
-        <p className="field__error">{usageError.message}</p>
+        <p className="field__error">
+          <Glyph tone="fail" />
+          <span>Usage didn’t load. {usageError.message}</span>
+        </p>
       ) : !usage ? (
-        <LoadingBlock label="Loading usage…" />
+        <LoadingBlock label="Loading usage" />
+      ) : nothing ? (
+        <p className="usage__lede">No Claude use recorded in {monthName} yet. Counts start with the first verification.</p>
       ) : (
         <>
-          <div className="stat-row">
-            <div className="stat">
-              <div className="stat__label">Live verifications</div>
-              <div className="stat__value">{fmtInt(cur.verifications)}</div>
-              <Delta now={cur.verifications} before={prev?.verifications} />
-            </div>
-            <div className="stat">
-              <div className="stat__label">Avg. time to verdict</div>
-              <div className="stat__value">{fmtMs(cur.avgLatencyMs)}</div>
-              <Delta now={cur.avgLatencyMs} before={prev?.avgLatencyMs} invert fmt={fmtMs} />
-            </div>
-            <div className="stat">
-              <div className="stat__label">Retro-audit items</div>
-              <div className="stat__value">{fmtInt(cur.auditItems || 0)}</div>
-              <span className="muted small">counted apart from live verifications</span>
-            </div>
-            <div className="stat">
-              <div className="stat__label">Estimated Claude cost</div>
-              <div className="stat__value">{fmtUsd(cur.estimatedCostUsd)}</div>
-              <span className="muted small">{cur.costPerVerificationUsd != null ? `${fmtUsd(cur.costPerVerificationUsd, 3)} per verdict (live + audit)` : 'list prices'}</span>
-            </div>
-            <div className="stat">
-              <div className="stat__label">Model calls</div>
-              <div className="stat__value">{fmtInt(cur.calls)}</div>
-              <span className="muted small">
-                {fmtInt(cur.inputTokens)} in · {fmtInt(cur.outputTokens)} out tokens
-              </span>
-            </div>
-          </div>
-          {cur.byModel?.length > 0 ? (
-            <table className="mini-table">
+          <p className="usage__lede" data-gl-numeric>
+            {fmtInt(cur.verifications)} live verification{cur.verifications === 1 ? '' : 's'}
+            {cur.auditItems ? ` and ${fmtInt(cur.auditItems)} audit work item${cur.auditItems === 1 ? '' : 's'}` : ''} in {monthName} so far, about {fmtUsd(cur.estimatedCostUsd)} of
+            Claude use.
+          </p>
+          <div className="table-wrap">
+            <table className="ruled usage">
+              <caption className="gl-visually-hidden">Usage this month compared with last month</caption>
               <thead>
                 <tr>
-                  <th>Model</th>
-                  <th className="num">Calls</th>
-                  <th className="num">Input tokens</th>
-                  <th className="num">Output tokens</th>
-                  <th className="num">Est. cost</th>
+                  <th scope="col">Measure</th>
+                  <th scope="col" className="num">
+                    {monthName}
+                  </th>
+                  <th scope="col" className="num">
+                    {prevName}
+                  </th>
+                  <th scope="col" className="num">
+                    Change
+                  </th>
                 </tr>
               </thead>
               <tbody>
-                {cur.byModel.map((m) => (
-                  <tr key={m.model}>
-                    <td>{label(m.model)}</td>
-                    <td className="num">{fmtInt(m.calls)}</td>
-                    <td className="num">{fmtInt(m.inputTokens)}</td>
-                    <td className="num">{fmtInt(m.outputTokens)}</td>
-                    <td className="num">{fmtUsd(m.costUsd)}</td>
+                {rows.map((r) => (
+                  <tr key={r.label}>
+                    <th scope="row">
+                      {r.label}
+                      {r.note && <span className="usage__note">, {r.note}</span>}
+                    </th>
+                    <td className="num">{r.fmt(r.now)}</td>
+                    <td className="num usage__prev">{r.before == null ? '–' : r.fmt(r.before)}</td>
+                    <td className="num">
+                      <Change now={r.now} before={r.before} fmt={r.fmt} />
+                    </td>
                   </tr>
                 ))}
               </tbody>
             </table>
-          ) : (
-            <p className="muted small">No Claude calls recorded this month yet. Counters start with the first verification.</p>
+          </div>
+          {cur.byModel?.length > 0 && (
+            <div className="table-wrap">
+              <table className="ruled">
+                <caption className="ruled__caption">By model, {monthName}</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Model</th>
+                    <th scope="col" className="num">
+                      Calls
+                    </th>
+                    <th scope="col" className="num">
+                      Tokens read
+                    </th>
+                    <th scope="col" className="num">
+                      Tokens written
+                    </th>
+                    <th scope="col" className="num">
+                      Estimated cost
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {cur.byModel.map((m) => (
+                    <tr key={m.model}>
+                      <th scope="row">{label(m.model)}</th>
+                      <td className="num">{fmtInt(m.calls)}</td>
+                      <td className="num">{fmtInt(m.inputTokens)}</td>
+                      <td className="num">{fmtInt(m.outputTokens)}</td>
+                      <td className="num">{fmtUsd(m.costUsd)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           )}
-          {cur.partial && <p className="muted small">Very busy month: totals include the first {fmtInt(4000)} recorded jobs only.</p>}
-          <p className="muted small">Costs are estimated from token counts at Anthropic list prices; your Anthropic invoice is authoritative.</p>
+          {cur.partial && <p className="field__hint">Very busy month: totals include the first {fmtInt(4000)} recorded jobs only.</p>}
         </>
       )}
+      <p className="field__hint">Costs are estimated from token counts at Anthropic list prices. Your Anthropic invoice is the final word.</p>
     </Section>
   );
 }
 
-/* ============================================================================================= */
-/* 6. Setup checklist                                                                             */
-/* ============================================================================================= */
-
-export function SetupSection({ setup, setupError, onReload }) {
-  const items = setup?.items || {};
-  const v = items.validator || {};
-  const rows = [
-    {
-      id: 'apiKey',
-      ok: items.apiKey?.ok ?? null,
-      title: 'Claude API key configured',
-      body: items.apiKey?.ok ? (
-        'Ghostline can call Claude vision.'
-      ) : (
-        <>
-          From the app directory run <code>forge variables set --encrypt ANTHROPIC_API_KEY &lt;key&gt;</code>, then <code>forge deploy</code>.
-        </>
-      ),
-    },
-    {
-      id: 'validator',
-      ok: v.ok === true ? true : v.draftOnly ? 'warn' : v.ok,
-      title: 'Proof-of-fix validator added to a workflow',
-      body:
-        v.ok === true ? (
-          <>
-            Active in{' '}
-            {v.workflows
-              .filter((w) => !w.draft)
-              .map((w) => `${w.name}${w.transitions?.length ? ` (${w.transitions.join(', ')})` : ''}`)
-              .join('; ')}
-            .
-          </>
-        ) : (
-          <>
-            {v.error ? `${v.error} ` : v.draftOnly ? 'Found only in a draft workflow: publish it. ' : ''}
-            In the workflow editor select the transition to Done → <strong>Rules</strong> → <strong>Add rule</strong> → <strong>Validate details</strong> →{' '}
-            <strong>Ghostline proof-of-fix</strong>, then <strong>Publish</strong>.
-          </>
-        ),
-      action: { label: 'Open workflows', url: '/secure/admin/workflows/ListWorkflows.jspa' },
-    },
-    {
-      id: 'mcp',
-      ok: null,
-      title: 'Rovo agent & MCP tools enabled',
-      body: (
-        <>
-          A site admin must switch the tools on: <strong>Atlassian Administration</strong> → <strong>Apps</strong> → <strong>Sites</strong> → your site →{' '}
-          <strong>Connected apps</strong> → <strong>Ghostline</strong> → <strong>Tools</strong>. Apps cannot read this setting, so check it there.
-        </>
-      ),
-      action: { label: 'Open Administration', url: 'https://admin.atlassian.com' },
-    },
-    {
-      id: 'sampleData',
-      ok: items.sampleData?.ok ?? null,
-      title: 'Work items with photos to verify',
-      body: items.sampleData?.ok ? (
-        items.sampleData.seeded ? 'Sample data is loaded (label ghostline-sample or ghostline-seed).' : 'Ghostline has already verified work items on this site.'
-      ) : items.sampleData?.error ? (
-        items.sampleData.error
-      ) : (
-        <>
-          Attach a BEFORE photo to a work item and capture the AFTER photo in the Ghostline panel, or open <strong>Ghostline Audit</strong> →{' '}
-          <strong>Load sample data</strong> to install a ready-made demo project.
-        </>
-      ),
-    },
-  ];
-  const done = rows.filter((r) => r.ok === true).length;
-
-  return (
-    <Section
-      id="setup"
-      title="Setup checklist"
-      description={setup ? `${done} of ${rows.length} confirmed${setup.checkedAt ? ` · checked ${fmtWhen(setup.checkedAt)}` : ''}` : 'Everything Ghostline needs to run end to end.'}
-      aside={
-        <button type="button" className="btn btn--sm btn--subtle" onClick={onReload}>
-          Re-check
-        </button>
-      }
-    >
-      {setupError && <p className="field__error">{setupError.message}</p>}
-      {!setup && !setupError ? (
-        <LoadingBlock label="Checking setup…" />
-      ) : (
-        <ol className="checklist">
-          {rows.map((r) => (
-            <li key={r.id} className={`checklist__item ${r.ok === true ? 'is-done' : ''}`}>
-              <StatusDot ok={r.ok} label={r.ok === true ? 'done' : r.ok === false ? 'to do' : 'check manually'} />
-              <div className="checklist__body">
-                <div className="checklist__title">
-                  {r.title} {r.ok === null && <Pill tone="neutral">manual check</Pill>}
-                </div>
-                <div className="small checklist__text">{r.body}</div>
-              </div>
-              {r.action && r.ok !== true && (
-                <button type="button" className="btn btn--sm" onClick={(e) => openUrl(r.action.url, e)}>
-                  {r.action.label}
-                </button>
-              )}
-            </li>
-          ))}
-        </ol>
-      )}
-    </Section>
-  );
-}

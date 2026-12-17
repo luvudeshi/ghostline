@@ -130,9 +130,12 @@ export function evidenceBoxes(verdict, baseline) {
   if (v.verdict === VERDICT.FAIL && v.remainingDefectBox) {
     afterBoxes.push({ box: v.remainingDefectBox, color: 'red', label: 'still visible' });
   } else if (v.afterRegionBox) {
-    const color = v.verdict === VERDICT.PASS ? 'green' : 'amber';
-    const label = v.verdict === VERDICT.PASS ? 'fixed' : v.verdict === VERDICT.FAIL ? 'not fixed' : 'check';
-    afterBoxes.push({ box: v.afterRegionBox, color, label });
+    // A FAIL with only the region box (defect framed out) is still a fail mark, never the
+    // amber "unsure" cloud: the mark kind is explicit so the card cannot contradict the verdict.
+    const kind = v.verdict === VERDICT.PASS ? 'pass' : v.verdict === VERDICT.FAIL ? 'fail' : 'uncertain';
+    const color = { pass: 'green', fail: 'red', uncertain: 'amber' }[kind];
+    const label = { pass: 'fixed', fail: 'not fixed', uncertain: 'check' }[kind];
+    afterBoxes.push({ box: v.afterRegionBox, color, label, kind });
   }
   return { beforeBoxes, afterBoxes };
 }

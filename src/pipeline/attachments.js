@@ -7,12 +7,11 @@ import { requestJiraRaw, route, ensureJiraOk } from './jira.js';
 export const EVIDENCE_PREFIX = 'ghostline-evidence-';
 export const AFTER_PREFIX = 'ghostline-after-';
 
-// Only formats the server can decode (image.js: JPEG / PNG). A HEIC, HEIF or WebP attachment would be
-// picked as the BEFORE or AFTER photo and then fail every baseline / verify attempt, leaving the work
-// item stuck; skipping it lets a JPEG/PNG attached alongside (or later) be used instead. The panel
-// converts camera captures to JPEG in the browser, so it never uploads these formats itself.
-const IMAGE_MIME_TYPES = new Set(['image/jpeg', 'image/jpg', 'image/pjpeg', 'image/png']);
-const IMAGE_EXTENSIONS = /\.(jpe?g|png)$/i;
+// Photo formats Ghostline accepts. JPEG / PNG are decoded on the server directly; HEIC / HEIF (iPhone
+// default) and WebP cannot be decoded by jimp, so photoSource.js swaps them for Jira's server-rendered
+// JPEG/PNG thumbnail (GET /rest/api/3/attachment/thumbnail/{id}) before any pixel work.
+const IMAGE_MIME_TYPES = new Set(['image/jpeg', 'image/jpg', 'image/pjpeg', 'image/png', 'image/heic', 'image/heif', 'image/heic-sequence', 'image/heif-sequence', 'image/webp']);
+const IMAGE_EXTENSIONS = /\.(jpe?g|png|heic|heif|webp)$/i;
 /** Photos uploaded this close to issue creation (or by the same person this close together) are "before" shots. */
 const BEFORE_WINDOW_MS = 15 * 60 * 1000;
 
@@ -61,17 +60,79 @@ export function listImageAttachments(issue) {
 /**
  * GET /rest/api/3/attachment/content/{id}. `redirect=false` asks Jira to stream the bytes itself
  * instead of 303-redirecting to the media CDN (a host outside the Forge product proxy); if a
- * redirect is still returned, requestJira follows it.
+ * redirect is still returned, requestJira follows it. With `maxBytes`, a declared Content-Length
+ * above it throws AttachmentTooLargeError before the body is read.
+ * Callers that need pixels should use downloadAttachmentDecodable (photoSource.js) instead.
  */
-export async function downloadAttachment(id) {
+export async function downloadAttachment(id, { maxBytes } = {}) {
   const res = await requestJiraRaw(route`/rest/api/3/attachment/content/${String(id)}?redirect=${'false'}`, {
     redirect: 'follow',
     headers: { Accept: '*/*' },
   });
   await ensureJiraOk(res, `download attachment ${id}`);
+  if (Number(maxBytes) > 0) {
+    const declared = Number(headerOf(res, 'content-length'));
+    if (Number.isFinite(declared) && declared > maxBytes) throw new AttachmentTooLargeError(id, declared, maxBytes);
+  }
   const buf = Buffer.from(await res.arrayBuffer());
   if (!buf.length) throw new Error(`Attachment ${id} is empty`);
   return buf;
+}
+
+/** Thrown by downloadAttachment when Content-Length exceeds `maxBytes` (the body is not read). */
+export class AttachmentTooLargeError extends Error {
+  constructor(id, bytes, maxBytes) {
+    super(`Attachment ${id} is ${bytes} bytes (limit ${maxBytes})`);
+    this.name = 'AttachmentTooLargeError';
+    this.code = 'TOO_LARGE';
+    this.bytes = bytes;
+  }
+}
+
+const headerOf = (res, name) => {
+  try {
+    return res?.headers?.get?.(name) ?? null;
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * GET /rest/api/3/attachment/thumbnail/{id}: Jira renders a JPEG/PNG preview of the attachment
+ * (including HEIC/HEIF/WebP originals) scaled to fit `width` x `height`. `fallbackToDefault=false`
+ * makes Jira answer 404 instead of a generic file-type icon, which must never be analysed as a photo.
+ * Thumbnails carry no EXIF; read it from the original bytes (see photoSource.js).
+ * @returns {Promise<{buffer:Buffer, mimeType:string}>}
+ */
+export async function downloadAttachmentThumbnail(id, { width = 1600, height = 1600 } = {}) {
+  const w = String(Math.max(16, Math.round(Number(width) || 1600)));
+  const h = String(Math.max(16, Math.round(Number(height) || 1600)));
+  const res = await requestJiraRaw(
+    route`/rest/api/3/attachment/thumbnail/${String(id)}?redirect=${'false'}&fallbackToDefault=${'false'}&width=${w}&height=${h}`,
+    { redirect: 'follow', headers: { Accept: 'image/jpeg, image/png, image/*;q=0.8' } },
+  );
+  await ensureJiraOk(res, `download thumbnail ${id}`);
+  const buf = Buffer.from(await res.arrayBuffer());
+  if (!buf.length) throw new Error(`Thumbnail of attachment ${id} is empty`);
+  const declared = String(headerOf(res, 'content-type') ?? '').split(';')[0].trim().toLowerCase();
+  const mimeType = declared.startsWith('image/') ? declared : buf[0] === 0x89 ? 'image/png' : 'image/jpeg';
+  return { buffer: buf, mimeType };
+}
+
+/**
+ * First `bytes` of an attachment via a Range request (Jira answers 206 with redirect=false). Used to
+ * read EXIF from originals too large to download whole. If Jira ignores the Range header the
+ * full body comes back and is truncated.
+ */
+export async function downloadAttachmentHead(id, bytes = 512 * 1024) {
+  const n = Math.max(1024, Math.round(Number(bytes) || 512 * 1024));
+  const res = await requestJiraRaw(route`/rest/api/3/attachment/content/${String(id)}?redirect=${'false'}`, {
+    redirect: 'follow',
+    headers: { Accept: '*/*', Range: `bytes=0-${n - 1}` },
+  });
+  await ensureJiraOk(res, `download head of attachment ${id}`);
+  const buf = Buffer.from(await res.arrayBuffer());
+  return buf.length > n ? buf.subarray(0, n) : buf;
 }
 
 /**

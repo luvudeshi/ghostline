@@ -1,16 +1,16 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { showFlag } from '@forge/bridge';
 import { api } from './api.js';
-import { ErrorBanner, GhostMark, LoadingBlock, Spinner, Toasts, fmtWhen } from './components/ui.jsx';
-import { EnforcementSection, ModelsSection, SetupSection, StatusSection, ThresholdsSection, UsageSection } from './components/sections.jsx';
+import { ErrorBanner, GhostMark, LoadingBlock, Spinner, Toasts, fmtWhen, listKeys } from './components/ui.jsx';
+import { EnforcementSection, ForensicsSection, ModelsSection, SetupSection, ThresholdsSection, UsageSection } from './components/sections.jsx';
 
 const NAV = [
-  { id: 'status', label: 'Status' },
-  { id: 'enforcement', label: 'Enforcement' },
-  { id: 'thresholds', label: 'Thresholds' },
-  { id: 'models', label: 'Models' },
-  { id: 'usage', label: 'Usage' },
   { id: 'setup', label: 'Setup checklist' },
+  { id: 'enforcement', label: 'Done gate' },
+  { id: 'thresholds', label: 'When to ask a reviewer' },
+  { id: 'forensics', label: 'Photo checks' },
+  { id: 'models', label: 'Visual check' },
+  { id: 'usage', label: 'Usage' },
 ];
 
 /** The editable slice of the settings (what Save sends). models.live/audit: null = Forge variable / default. */
@@ -22,8 +22,14 @@ function editable(s) {
   };
 }
 
-/** Sections with editable fields, and the draft slice each one owns (for per-section Save buttons). */
-const EDITABLE_SECTIONS = { enforcement: 'enforcement', thresholds: 'thresholds', models: 'models' };
+/** Sections with editable fields, and the part of the draft each one owns (for per-section Save buttons). */
+const FORENSIC_KEYS = ['dhashIdentical', 'dhashReused', 'dhashRecurrence', 'gpsMaxMeters'];
+const EDITABLE_SECTIONS = {
+  enforcement: (d) => d.enforcement,
+  thresholds: (d) => d.thresholds.passMinConfidence,
+  forensics: (d) => FORENSIC_KEYS.map((k) => d.thresholds[k]),
+  models: (d) => d.models,
+};
 
 /** Inline Save / Discard controls (normal document flow: the admin-page iframe is sized to its content). */
 function SaveControls({ saving, onSave, onDiscard, compact = false }) {
@@ -36,7 +42,7 @@ function SaveControls({ saving, onSave, onDiscard, compact = false }) {
       )}
       <button type="button" className={`btn btn--primary ${compact ? 'btn--sm' : ''}`} onClick={onSave} disabled={saving}>
         {saving && <Spinner label="Saving" />}
-        {saving ? 'Saving…' : compact ? 'Save' : 'Save changes'}
+        {saving ? 'Saving' : compact ? 'Save' : 'Save changes'}
       </button>
     </span>
   );
@@ -89,7 +95,9 @@ export default function App() {
   const [usageError, setUsageError] = useState(null);
   const [setup, setSetup] = useState(null);
   const [setupError, setSetupError] = useState(null);
-  const [active, setActive] = useState('status');
+  const [setupChecking, setSetupChecking] = useState(false);
+  const [conn, setConn] = useState({ result: null, testing: false });
+  const [active, setActive] = useState(NAV[0].id);
   const [conflict, setConflict] = useState(null);
   const [toasts, setToasts] = useState([]);
   const toastId = useRef(0);
@@ -124,13 +132,16 @@ export default function App() {
       setUsageError(e);
     }
   }, []);
+  // Keeps the previous rows on screen while re-checking, so each row can resolve in place.
   const loadSetup = useCallback(async () => {
     setSetupError(null);
-    setSetup(null);
+    setSetupChecking(true);
     try {
       setSetup(await api.getSetupStatus());
     } catch (e) {
       setSetupError(e);
+    } finally {
+      setSetupChecking(false);
     }
   }, []);
   const loadProjects = useCallback(async () => {
@@ -184,7 +195,7 @@ export default function App() {
     if (!dirty) return {};
     const a = normalizeDraft(draft);
     const b = normalizeDraft(saved);
-    return Object.fromEntries(Object.entries(EDITABLE_SECTIONS).map(([id, slice]) => [id, JSON.stringify(a[slice]) !== JSON.stringify(b[slice])]));
+    return Object.fromEntries(Object.entries(EDITABLE_SECTIONS).map(([id, pick]) => [id, JSON.stringify(pick(a)) !== JSON.stringify(pick(b))]));
   }, [dirty, draft, saved]);
   const clientErrors = useMemo(() => (draft && data ? validateDraft(draft, data.limits) : {}), [draft, data]);
   const errors = showErrors ? { ...clientErrors, ...serverErrors } : serverErrors;
@@ -198,7 +209,7 @@ export default function App() {
   const save = async () => {
     setShowErrors(true);
     if (Object.keys(clientErrors).length) {
-      toast('error', 'Fix the highlighted fields before saving.');
+      toast('error', 'Changes not saved. Fix the marked fields, your edits are still here.');
       return;
     }
     setSaving(true);
@@ -209,11 +220,11 @@ export default function App() {
       setServerErrors({});
       setShowErrors(false);
       setConflict(null);
-      toast('success', 'Ghostline settings saved');
+      toast('success', 'Changes saved');
     } catch (e) {
       if (e.code === 'conflict') setConflict(e.message);
       if (e.errors) setServerErrors(serverErrorsToFields(e.errors));
-      toast('error', e.message);
+      toast('error', `Changes not saved: ${e.message} Your edits are still here.`);
     } finally {
       setSaving(false);
     }

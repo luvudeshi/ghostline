@@ -75,6 +75,14 @@ describe('evidenceBoxes', () => {
     const v = mkState({ verdict: 'fail', remainingDefectBox: { x1: 1, y1: 2, x2: 3, y2: 4 } }).verdict;
     expect(evidenceBoxes(v, baseline).afterBoxes).toEqual([{ box: { x1: 1, y1: 2, x2: 3, y2: 4 }, color: 'red', label: 'still visible' }]);
   });
+  it('FAIL with only the region box (defect framed out) is a fail mark, not the unsure cloud', () => {
+    const v = mkState({ verdict: 'fail', remainingDefectBox: null }).verdict;
+    expect(evidenceBoxes(v, baseline).afterBoxes).toEqual([{ box: v.afterRegionBox, color: 'red', label: 'not fixed', kind: 'fail' }]);
+  });
+  it('UNCERTAIN region is an uncertain mark; PASS is a pass mark', () => {
+    expect(evidenceBoxes(mkState({ verdict: 'uncertain' }).verdict, baseline).afterBoxes[0]).toMatchObject({ kind: 'uncertain', color: 'amber' });
+    expect(evidenceBoxes(mkState().verdict, baseline).afterBoxes[0]).toMatchObject({ kind: 'pass' });
+  });
 });
 
 describe('buildVerdictComment', () => {
