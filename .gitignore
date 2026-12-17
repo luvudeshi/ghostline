@@ -6,3 +6,4 @@ static/*/node_modules/
 *.log
 .DS_Store
 coverage/
+fixtures/photos/.seed-output.json
