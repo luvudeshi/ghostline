@@ -1,0 +1,371 @@
+/**
+ * Pure helpers that turn resolver payloads into what the audit page renders.
+ * No React, no @forge/bridge: unit-tested from the repo root (test/ui-audit.report.test.js).
+ */
+import { FLAGS, STATUS, THRESHOLDS } from '../../../../src/contracts.js';
+
+export const WINDOWS = [30, 90, 180, 365];
+export const DEFAULT_WINDOW = 180;
+export const POLL_MS = 3000;
+export const ACTIVE_RUN_STATES = ['queued', 'running'];
+
+/** Display metadata per normalised verdict. `tone` maps to CSS classes. */
+export const VERDICT_META = {
+  fail: { label: 'Still broken', short: 'Broken', tone: 'danger', rank: 0 },
+  uncertain: { label: 'Needs review', short: 'Review', tone: 'warning', rank: 1 },
+  pass: { label: 'Verified fixed', short: 'Fixed', tone: 'success', rank: 2 },
+  skipped: { label: 'Skipped', short: 'Skipped', tone: 'neutral', rank: 3 },
+};
+
+/** Human copy for each forensic flag code from contracts FLAGS. */
+export const FLAG_COPY = {
+  [FLAGS.AFTER_IDENTICAL_TO_BEFORE.code]: {
+    label: 'After = before',
+    explain: 'The "after" photo is the same image as the "before" photo.',
+  },
+  [FLAGS.AFTER_REUSED_FROM_OTHER_ISSUE.code]: {
+    label: 'Reused photo',
+    explain: 'The "after" photo matches a photo already attached to another work item.',
+  },
+  [FLAGS.AFTER_CAPTURED_BEFORE_TICKET.code]: {
+    label: 'Taken before ticket',
+    explain: 'Camera metadata says the "after" photo was taken before the ticket was opened.',
+  },
+  [FLAGS.AFTER_CAPTURED_BEFORE_BEFORE.code]: {
+    label: 'Taken before "before"',
+    explain: 'The "after" photo was captured earlier than the "before" photo.',
+  },
+  [FLAGS.GPS_MISMATCH.code]: {
+    label: 'GPS mismatch',
+    explain: `The photos were taken more than ${THRESHOLDS.GPS_MAX_METERS} m apart.`,
+  },
+  [FLAGS.NO_EXIF.code]: {
+    label: 'No EXIF',
+    explain: 'The "after" photo has no camera metadata (time or place), so it cannot be dated.',
+  },
+  [FLAGS.LOW_ALIGNMENT.code]: {
+    label: 'Low alignment',
+    explain: 'The "after" photo was framed very differently from the "before" photo.',
+  },
+};
+
+const HARD_CODES = new Set(Object.values(FLAGS).filter((f) => f.hard).map((f) => f.code));
+
+/** Map any stored status/verdict (including reviewer overrides) onto pass/fail/uncertain/skipped. */
+export function normalizeVerdict(v) {
+  const s = String(v || '').toLowerCase();
+  if (s === STATUS.PASS || s === STATUS.OVERRIDDEN_PASS) return 'pass';
+  if (s === STATUS.FAIL || s === STATUS.OVERRIDDEN_FAIL) return 'fail';
+  if (s === STATUS.UNCERTAIN) return 'uncertain';
+  return 'skipped';
+}
+
+/** True when a reviewer, not the model, decided this verdict. */
+export function isOverride(v) {
+  return v === STATUS.OVERRIDDEN_PASS || v === STATUS.OVERRIDDEN_FAIL;
+}
+
+/** Flags may arrive as {code, hard, detail}, as bare code strings, or as a JSON string (SQL column). */
+export function normalizeFlags(flags) {
+  let list = flags;
+  if (typeof list === 'string') {
+    try {
+      list = JSON.parse(list);
+    } catch {
+      list = list ? list.split(',').map((s) => s.trim()).filter(Boolean) : [];
+    }
+  }
+  if (!Array.isArray(list)) return [];
+  return list
+    .map((f) => {
+      if (!f) return null;
+      if (typeof f === 'string') return { code: f, hard: HARD_CODES.has(f), detail: '' };
+      const code = f.code || '';
+      return { code, hard: typeof f.hard === 'boolean' ? f.hard : HARD_CODES.has(code), detail: f.detail || '' };
+    })
+    .filter((f) => f && f.code);
+}
+
+export function flagLabel(code) {
+  return FLAG_COPY[code]?.label || String(code).replace(/_/g, ' ');
+}
+
+export function flagExplain(flag) {
+  const base = FLAG_COPY[flag.code]?.explain || '';
+  return flag.detail ? `${base}${base ? ' ' : ''}${flag.detail}`.trim() : base;
+}
+
+/** Reasons may be an array or a JSON-encoded array (SQL column). */
+export function normalizeReasons(reasons) {
+  if (Array.isArray(reasons)) return reasons.filter(Boolean).map(String);
+  if (typeof reasons === 'string' && reasons) {
+    try {
+      const parsed = JSON.parse(reasons);
+      if (Array.isArray(parsed)) return parsed.filter(Boolean).map(String);
+    } catch {
+      /* plain text reason */
+    }
+    return [reasons];
+  }
+  return [];
+}
+
+/** Assignee can be a display name, a Jira user object or empty. */
+export function assigneeName(a) {
+  if (!a) return 'Unassigned';
+  if (typeof a === 'string') return a.trim() || 'Unassigned';
+  return a.displayName || a.name || a.emailAddress || 'Unassigned';
+}
+
+/** Confidence as an integer 0-100, or null. Accepts 0-1 fractions too. */
+export function toPercent(n) {
+  if (n === null || n === undefined || n === '' || Number.isNaN(Number(n))) return null;
+  const x = Number(n);
+  return Math.round(x <= 1 && x > 0 && !Number.isInteger(x) ? x * 100 : x);
+}
+
+/** Rates may be fractions (0.23) or percents (23). Returns 0-100 float or null. */
+export function rateToPercent(r) {
+  if (r === null || r === undefined || Number.isNaN(Number(r))) return null;
+  const x = Number(r);
+  return x <= 1 ? x * 100 : x;
+}
+
+export function formatPct(p, digits = 0) {
+  if (p === null || p === undefined || !Number.isFinite(p)) return '–';
+  return `${p.toFixed(digits)}%`;
+}
+
+/** Normalise one audit item row into the shape the UI uses. */
+export function normalizeItem(raw) {
+  const flags = normalizeFlags(raw.flags);
+  const reasons = normalizeReasons(raw.reasons);
+  let recurrenceOf = raw.recurrenceOf ?? null;
+  if (typeof recurrenceOf === 'string' && recurrenceOf.startsWith('[')) {
+    try {
+      recurrenceOf = JSON.parse(recurrenceOf);
+    } catch {
+      /* keep string */
+    }
+  }
+  if (Array.isArray(recurrenceOf)) {
+    recurrenceOf = recurrenceOf.map((r) => (typeof r === 'string' ? r : r?.issueKey)).filter(Boolean);
+  } else if (recurrenceOf && typeof recurrenceOf === 'object') {
+    recurrenceOf = [recurrenceOf.issueKey].filter(Boolean);
+  } else if (typeof recurrenceOf === 'string' && recurrenceOf) {
+    recurrenceOf = [recurrenceOf];
+  } else {
+    recurrenceOf = [];
+  }
+  return {
+    issueKey: raw.issueKey,
+    summary: raw.summary || '',
+    assignee: assigneeName(raw.assignee),
+    rawVerdict: raw.verdict,
+    verdict: normalizeVerdict(raw.verdict),
+    override: isOverride(raw.verdict),
+    confidence: toPercent(raw.confidence),
+    flags,
+    reasons,
+    topReason: reasons[0] || (flags[0] ? flagExplain(flags[0]) : ''),
+    beforeId: raw.beforeId ? String(raw.beforeId) : null,
+    afterId: raw.afterId ? String(raw.afterId) : null,
+    recurrenceOf,
+  };
+}
+
+export function countVerdicts(items) {
+  const counts = { pass: 0, fail: 0, uncertain: 0, skipped: 0 };
+  for (const it of items) counts[it.verdict] = (counts[it.verdict] || 0) + 1;
+  return counts;
+}
+
+/**
+ * Headline numbers. Items (if any) are the source of truth because they reflect reviewer overrides;
+ * otherwise fall back to the run counters and the server summary.
+ */
+export function computeHeadline({ run, items = [], summary = {} }) {
+  const fromItems = items.length > 0;
+  const counts = fromItems ? countVerdicts(items) : { pass: 0, fail: 0, uncertain: 0, skipped: 0, ...(run?.counts || {}) };
+  const audited = counts.pass + counts.fail + counts.uncertain;
+
+  let stillBroken = audited > 0 ? (counts.fail / audited) * 100 : null;
+  if (stillBroken === null && summary?.stillBrokenRate != null) stillBroken = rateToPercent(summary.stillBrokenRate);
+  const upTo = audited > 0 ? ((counts.fail + counts.uncertain) / audited) * 100 : stillBroken;
+
+  const reusedFromClusters = (summary?.reusedClusters || []).reduce((n, c) => n + (Array.isArray(c) ? c.length : 0), 0);
+  const reusedFromFlags = items.filter((it) =>
+    it.flags.some((f) => f.code === FLAGS.AFTER_REUSED_FROM_OTHER_ISSUE.code || f.code === FLAGS.AFTER_IDENTICAL_TO_BEFORE.code),
+  ).length;
+  const recurrences = Math.max(
+    Number(run?.recurrences) || 0,
+    (summary?.recurrences || []).length,
+    items.filter((it) => it.recurrenceOf.length > 0).length,
+  );
+
+  return {
+    counts,
+    audited,
+    stillBroken,
+    upTo,
+    reusedPhotos: Math.max(Number(run?.reusedPhotos) || 0, reusedFromClusters, reusedFromFlags),
+    recurrences,
+  };
+}
+
+/** Run progress 0-100 (processed / eligible, falling back to total). */
+export function runProgress(run) {
+  if (!run) return 0;
+  if (run.state === 'done') return 100;
+  const denom = Number(run.eligible) || Number(run.total) || 0;
+  if (!denom) return run.state === 'running' ? 3 : 0;
+  return Math.max(0, Math.min(100, ((Number(run.processed) || 0) / denom) * 100));
+}
+
+export function isRunActive(run) {
+  return !!run && ACTIVE_RUN_STATES.includes(run.state);
+}
+
+/**
+ * Per-assignee (vendor / technician) breakdown, worst real-fix-rate first.
+ * "Real fix rate" = verified fixed / audited. Items win; summary.byAssignee is the fallback.
+ */
+export function assigneeBreakdown(items = [], byAssignee = []) {
+  const map = new Map();
+  if (items.length) {
+    for (const it of items) {
+      if (it.verdict === 'skipped') continue;
+      const row = map.get(it.assignee) || { name: it.assignee, total: 0, pass: 0, fail: 0, uncertain: 0 };
+      row.total += 1;
+      row[it.verdict] += 1;
+      map.set(it.assignee, row);
+    }
+  } else {
+    for (const r of byAssignee || []) {
+      const total = Number(r.total) || 0;
+      const fail = Number(r.fail) || 0;
+      const uncertain = Number(r.uncertain) || 0;
+      const pass = r.pass != null ? Number(r.pass) : Math.max(0, total - fail - uncertain);
+      map.set(assigneeName(r.name), { name: assigneeName(r.name), total, pass, fail, uncertain });
+    }
+  }
+  return [...map.values()]
+    .filter((r) => r.total > 0)
+    .map((r) => ({ ...r, fixRate: (r.pass / r.total) * 100, brokenRate: (r.fail / r.total) * 100 }))
+    .sort((a, b) => a.fixRate - b.fixRate || b.fail - a.fail || b.total - a.total || a.name.localeCompare(b.name));
+}
+
+/** Sort: still broken first, then needs review, then verified; lower confidence first within a group. */
+export function sortItems(items) {
+  return [...items].sort((a, b) => {
+    const r = VERDICT_META[a.verdict].rank - VERDICT_META[b.verdict].rank;
+    if (r) return r;
+    return (b.confidence ?? -1) - (a.confidence ?? -1) || String(a.issueKey).localeCompare(String(b.issueKey), undefined, { numeric: true });
+  });
+}
+
+export function filterItems(items, { verdict = 'all', query = '', assignee = null } = {}) {
+  const q = query.trim().toLowerCase();
+  return items.filter((it) => {
+    if (verdict === 'flagged') {
+      if (!it.flags.length) return false;
+    } else if (verdict === 'recurring') {
+      if (!it.recurrenceOf.length) return false;
+    } else if (verdict !== 'all' && it.verdict !== verdict) return false;
+    if (assignee && it.assignee !== assignee) return false;
+    if (!q) return true;
+    return (
+      String(it.issueKey).toLowerCase().includes(q) ||
+      it.summary.toLowerCase().includes(q) ||
+      it.assignee.toLowerCase().includes(q)
+    );
+  });
+}
+
+/**
+ * Turn pairwise recurrences [{issueKey, of}] into chains oldest -> newest: e.g. FAC-3 -> FAC-9 -> FAC-17.
+ * `of` may be a key, a {issueKey} object or an array of either. Items' recurrenceOf is merged in.
+ */
+export function buildRecurrenceChains(recurrences = [], items = []) {
+  const parentsOf = new Map(); // newer -> Set(older)
+  const add = (newer, older) => {
+    if (!newer || !older || newer === older) return;
+    if (!parentsOf.has(newer)) parentsOf.set(newer, new Set());
+    parentsOf.get(newer).add(older);
+  };
+  const keysOf = (of) => (Array.isArray(of) ? of : [of]).map((o) => (typeof o === 'string' ? o : o?.issueKey)).filter(Boolean);
+  for (const r of recurrences || []) for (const older of keysOf(r.of)) add(r.issueKey, older);
+  for (const it of items) for (const older of it.recurrenceOf) add(it.issueKey, older);
+
+  const childrenOf = new Map();
+  for (const [newer, olds] of parentsOf) {
+    for (const o of olds) {
+      if (!childrenOf.has(o)) childrenOf.set(o, new Set());
+      childrenOf.get(o).add(newer);
+    }
+  }
+  const roots = [...childrenOf.keys()].filter((k) => !parentsOf.has(k));
+  const chains = [];
+  const walk = (key, path, seen) => {
+    const kids = [...(childrenOf.get(key) || [])].filter((k) => !seen.has(k));
+    if (!kids.length) {
+      chains.push(path);
+      return;
+    }
+    for (const k of kids.sort(cmpKey)) walk(k, [...path, k], new Set([...seen, k]));
+  };
+  for (const root of roots.sort(cmpKey)) walk(root, [root], new Set([root]));
+  // Cycles with no root (shouldn't happen, but be defensive): emit each pair once.
+  if (!chains.length && parentsOf.size) {
+    for (const [newer, olds] of parentsOf) for (const o of olds) chains.push([o, newer]);
+  }
+  return chains.sort((a, b) => b.length - a.length || cmpKey(a[0], b[0]));
+}
+
+function cmpKey(a, b) {
+  return String(a).localeCompare(String(b), undefined, { numeric: true });
+}
+
+/** Reused-photo clusters: dedupe, drop singletons, biggest first. Falls back to grouping items by reused flag detail. */
+export function normalizeClusters(clusters = []) {
+  const seen = new Set();
+  const out = [];
+  for (const c of clusters || []) {
+    if (!Array.isArray(c)) continue;
+    const keys = [...new Set(c.map((k) => (typeof k === 'string' ? k : k?.issueKey)).filter(Boolean))].sort(cmpKey);
+    if (keys.length < 2) continue;
+    const sig = keys.join('|');
+    if (seen.has(sig)) continue;
+    seen.add(sig);
+    out.push(keys);
+  }
+  return out.sort((a, b) => b.length - a.length || cmpKey(a[0], b[0]));
+}
+
+/** Agreement between a reviewer decision and the model verdict (mirrors the server calibration rule). */
+export function decisionAgrees(d) {
+  const mv = normalizeVerdict(d.modelVerdict);
+  return (d.decision === 'approve' && mv === 'pass') || (d.decision === 'reject' && mv === 'fail');
+}
+
+/** Server rule: clamp(70 + (0.8 - agreement) * 50, 55, 90); with < 3 decisions use the default. */
+export function thresholdFor(agreementRate, total) {
+  if (!total || total < 3 || agreementRate == null) return THRESHOLDS.PASS_MIN_CONFIDENCE;
+  const a = rateToPercent(agreementRate) / 100;
+  return Math.max(55, Math.min(90, 70 + (0.8 - a) * 50));
+}
+
+export function relativeTime(iso, now = Date.now()) {
+  if (!iso) return '';
+  const t = new Date(iso).getTime();
+  if (Number.isNaN(t)) return '';
+  const s = Math.round((now - t) / 1000);
+  if (s < 45) return 'just now';
+  const m = Math.round(s / 60);
+  if (m < 60) return `${m} min ago`;
+  const h = Math.round(m / 60);
+  if (h < 24) return `${h} h ago`;
+  const d = Math.round(h / 24);
+  if (d < 30) return `${d} d ago`;
+  return new Date(t).toLocaleDateString();
+}

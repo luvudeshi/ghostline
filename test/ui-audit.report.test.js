@@ -1,0 +1,154 @@
+import { describe, it, expect } from 'vitest';
+import {
+  normalizeVerdict,
+  normalizeFlags,
+  normalizeItem,
+  computeHeadline,
+  runProgress,
+  assigneeBreakdown,
+  sortItems,
+  filterItems,
+  buildRecurrenceChains,
+  normalizeClusters,
+  decisionAgrees,
+  thresholdFor,
+  toPercent,
+  rateToPercent,
+  relativeTime,
+} from '../static/audit/src/lib/report.js';
+
+const raw = (o) => ({ issueKey: 'FAC-1', summary: 's', assignee: 'Ann', verdict: 'pass', confidence: 80, flags: [], reasons: [], ...o });
+
+describe('ui-audit report helpers', () => {
+  it('normalizes verdicts including reviewer overrides', () => {
+    expect(normalizeVerdict('pass')).toBe('pass');
+    expect(normalizeVerdict('override_pass')).toBe('pass');
+    expect(normalizeVerdict('override_fail')).toBe('fail');
+    expect(normalizeVerdict('uncertain')).toBe('uncertain');
+    expect(normalizeVerdict('skipped')).toBe('skipped');
+    expect(normalizeVerdict(undefined)).toBe('skipped');
+  });
+
+  it('normalizes flags from objects, strings and JSON', () => {
+    expect(normalizeFlags([{ code: 'no_exif', hard: false, detail: '' }])).toEqual([{ code: 'no_exif', hard: false, detail: '' }]);
+    expect(normalizeFlags(['after_reused_from_other_issue'])[0].hard).toBe(true);
+    expect(normalizeFlags('[{"code":"gps_mismatch"}]')).toEqual([{ code: 'gps_mismatch', hard: false, detail: '' }]);
+    expect(normalizeFlags(null)).toEqual([]);
+  });
+
+  it('normalizes items (assignee objects, JSON reasons, recurrenceOf variants)', () => {
+    const it1 = normalizeItem(raw({ assignee: { displayName: 'Bo' }, reasons: '["leak still visible"]', recurrenceOf: 'FAC-0' }));
+    expect(it1.assignee).toBe('Bo');
+    expect(it1.topReason).toBe('leak still visible');
+    expect(it1.recurrenceOf).toEqual(['FAC-0']);
+    const it2 = normalizeItem(raw({ assignee: null, recurrenceOf: [{ issueKey: 'FAC-2', distance: 3 }], confidence: 0.42 }));
+    expect(it2.assignee).toBe('Unassigned');
+    expect(it2.recurrenceOf).toEqual(['FAC-2']);
+    expect(it2.confidence).toBe(42);
+    const it3 = normalizeItem(raw({ reasons: [], flags: [{ code: 'after_identical_to_before', detail: '' }] }));
+    expect(it3.topReason).toMatch(/same image/);
+  });
+
+  it('computes the headline from items, with the uncertain upper bound', () => {
+    const items = [
+      raw({ issueKey: 'A-1', verdict: 'fail' }),
+      raw({ issueKey: 'A-2', verdict: 'pass' }),
+      raw({ issueKey: 'A-3', verdict: 'uncertain' }),
+      raw({ issueKey: 'A-4', verdict: 'override_fail' }),
+      raw({ issueKey: 'A-5', verdict: 'skipped' }),
+    ].map(normalizeItem);
+    const h = computeHeadline({ run: { reusedPhotos: 1, recurrences: 0 }, items, summary: { recurrences: [{ issueKey: 'A-1', of: 'A-0' }] } });
+    expect(h.audited).toBe(4);
+    expect(h.stillBroken).toBe(50);
+    expect(h.upTo).toBe(75);
+    expect(h.recurrences).toBe(1);
+    expect(h.reusedPhotos).toBe(1);
+  });
+
+  it('falls back to run counters and summary rate without items', () => {
+    const h = computeHeadline({ run: { counts: { pass: 6, fail: 3, uncertain: 1, skipped: 2 } }, items: [], summary: {} });
+    expect(h.audited).toBe(10);
+    expect(h.stillBroken).toBe(30);
+    expect(h.upTo).toBe(40);
+    const h2 = computeHeadline({ run: null, items: [], summary: { stillBrokenRate: 0.25 } });
+    expect(h2.stillBroken).toBe(25);
+  });
+
+  it('reports run progress', () => {
+    expect(runProgress(null)).toBe(0);
+    expect(runProgress({ state: 'running', eligible: 10, processed: 4 })).toBe(40);
+    expect(runProgress({ state: 'done', eligible: 10, processed: 4 })).toBe(100);
+    expect(runProgress({ state: 'running', total: 0 })).toBe(3);
+  });
+
+  it('ranks assignees by real fix rate, worst first', () => {
+    const items = [
+      raw({ assignee: 'Ann', verdict: 'pass' }),
+      raw({ assignee: 'Ann', verdict: 'pass' }),
+      raw({ assignee: 'Bo', verdict: 'fail' }),
+      raw({ assignee: 'Bo', verdict: 'pass' }),
+      raw({ assignee: 'Cy', verdict: 'skipped' }),
+    ].map(normalizeItem);
+    const rows = assigneeBreakdown(items);
+    expect(rows.map((r) => r.name)).toEqual(['Bo', 'Ann']);
+    expect(rows[0].fixRate).toBe(50);
+    const fallback = assigneeBreakdown([], [{ name: 'Vendor X', total: 4, fail: 1 }]);
+    expect(fallback[0]).toMatchObject({ name: 'Vendor X', pass: 3, fail: 1, fixRate: 75 });
+  });
+
+  it('sorts and filters items', () => {
+    const items = [
+      raw({ issueKey: 'A-1', verdict: 'pass', confidence: 90 }),
+      raw({ issueKey: 'A-2', verdict: 'fail', confidence: 95, summary: 'Leaking pump' }),
+      raw({ issueKey: 'A-3', verdict: 'uncertain', flags: ['no_exif'] }),
+      raw({ issueKey: 'A-4', verdict: 'fail', recurrenceOf: 'A-0' }),
+    ].map(normalizeItem);
+    expect(sortItems(items).map((i) => i.issueKey)).toEqual(['A-2', 'A-4', 'A-3', 'A-1']);
+    expect(filterItems(items, { verdict: 'fail' })).toHaveLength(2);
+    expect(filterItems(items, { verdict: 'flagged' }).map((i) => i.issueKey)).toEqual(['A-3']);
+    expect(filterItems(items, { verdict: 'recurring' }).map((i) => i.issueKey)).toEqual(['A-4']);
+    expect(filterItems(items, { query: 'pump' }).map((i) => i.issueKey)).toEqual(['A-2']);
+    expect(filterItems(items, { assignee: 'Nobody' })).toHaveLength(0);
+  });
+
+  it('builds recurrence chains oldest -> newest', () => {
+    const chains = buildRecurrenceChains([
+      { issueKey: 'FAC-9', of: 'FAC-3' },
+      { issueKey: 'FAC-17', of: { issueKey: 'FAC-9' } },
+      { issueKey: 'FAC-30', of: ['FAC-21'] },
+    ]);
+    expect(chains).toEqual([
+      ['FAC-3', 'FAC-9', 'FAC-17'],
+      ['FAC-21', 'FAC-30'],
+    ]);
+    expect(buildRecurrenceChains([])).toEqual([]);
+  });
+
+  it('normalizes reused clusters', () => {
+    expect(normalizeClusters([['B-2', 'B-1'], ['B-1', 'B-2'], ['C-1'], ['D-1', 'D-2', 'D-3']])).toEqual([
+      ['D-1', 'D-2', 'D-3'],
+      ['B-1', 'B-2'],
+    ]);
+  });
+
+  it('mirrors the calibration rule', () => {
+    expect(decisionAgrees({ decision: 'approve', modelVerdict: 'pass' })).toBe(true);
+    expect(decisionAgrees({ decision: 'approve', modelVerdict: 'uncertain' })).toBe(false);
+    expect(decisionAgrees({ decision: 'reject', modelVerdict: 'fail' })).toBe(true);
+    expect(thresholdFor(0.5, 2)).toBe(70);
+    expect(thresholdFor(0.8, 10)).toBe(70);
+    expect(thresholdFor(0.5, 10)).toBe(85);
+    expect(thresholdFor(0, 10)).toBe(90);
+    expect(thresholdFor(1, 10)).toBe(60);
+  });
+
+  it('formats numbers and times', () => {
+    expect(toPercent(null)).toBe(null);
+    expect(toPercent(77)).toBe(77);
+    expect(rateToPercent(0.5)).toBe(50);
+    expect(rateToPercent(65)).toBe(65);
+    const now = Date.parse('2026-12-17T12:00:00Z');
+    expect(relativeTime('2026-12-17T11:59:50Z', now)).toBe('just now');
+    expect(relativeTime('2026-12-17T10:00:00Z', now)).toBe('2 h ago');
+  });
+});
