@@ -1,0 +1,33 @@
+.twg {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 24px;
+  padding: 8px 12px;
+  border: 1px solid var(--c-border);
+  border-radius: 8px;
+  background: var(--c-sunken);
+  color: var(--c-subtle);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.twg > span:nth-child(2) {
+  flex: 1;
+}
+.twg strong {
+  color: var(--c-text);
+}
+.twg__dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--c-border-bold);
+}
+.twg--on .twg__dot {
+  background: var(--c-success);
+  box-shadow: 0 0 0 3px var(--c-success-bg);
+}
+.twg__err {
+  color: var(--c-danger-text);
+}

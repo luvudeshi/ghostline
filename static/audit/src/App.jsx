@@ -6,6 +6,7 @@ import { ReviewTab } from './components/ReviewTab.jsx';
 import { CalibrationTab } from './components/CalibrationTab.jsx';
 import { ErrorBanner, GhostMark, Spinner, Toasts } from './components/ui.jsx';
 import { SampleDataCta, SampleDataInstaller } from './components/SampleDataInstaller.jsx';
+import { TeamworkGraphStatus } from './components/TeamworkGraphStatus.jsx';
 
 const TABS = [
   { id: 'audit', label: 'Audit' },
@@ -162,6 +163,8 @@ export default function App() {
           {tab === 'calibration' && <CalibrationTab projectKey={projectKey} projectName={project?.name} reloadToken={calibrationVisits} />}
         </section>
       </main>
+
+      <TeamworkGraphStatus projectKey={projectKey} toast={toast} />
 
       <footer className="foot muted small">
         Ghostline never edits closed work items during an audit. Verdicts combine deterministic photo forensics with Claude vision; uncertain calls go
