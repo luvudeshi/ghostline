@@ -2,6 +2,7 @@
 //
 //   panelResolver   jira:issuePanel / jira:issueContext Custom UI resolver   (src/resolvers/panel.js)
 //   auditResolver   jira:globalPage Custom UI resolver                       (src/resolvers/audit.js)
+//   gadgetResolver  jira:dashboardGadget Custom UI resolver                  (src/resolvers/gadget.js)
 //   statusLozenge   jira:issueContext dynamicProperties                      (src/validator/doneGate.js)
 //   doneGate        jira:workflowValidator                                   (src/validator/doneGate.js)
 //   onIssueCreated  trigger avi:jira:created:issue / created:attachment      (src/triggers/issueCreated.js)
@@ -13,6 +14,7 @@
 // (Explicit `export const` form so scripts/check-manifest.mjs can verify every handler textually.)
 import { panelResolver as panelResolverImpl } from './resolvers/panel.js';
 import { auditResolver as auditResolverImpl } from './resolvers/audit.js';
+import { gadgetResolver as gadgetResolverImpl } from './resolvers/gadget.js';
 import { rovoActions as rovoActionsImpl } from './rovo/actions.js';
 import { auditJob as auditJobImpl } from './jobs/audit.js';
 import { doneGate as doneGateImpl, statusLozenge as statusLozengeImpl } from './validator/doneGate.js';
@@ -23,6 +25,7 @@ import { verifyJob as verifyJobImpl } from './jobs/verify.js';
 
 export const panelResolver = panelResolverImpl;
 export const auditResolver = auditResolverImpl;
+export const gadgetResolver = gadgetResolverImpl;
 export const statusLozenge = statusLozengeImpl;
 export const doneGate = doneGateImpl;
 export const onIssueCreated = onIssueCreatedImpl;

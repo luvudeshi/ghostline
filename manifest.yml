@@ -35,6 +35,16 @@ modules:
         function: audit-resolver
       title: Ghostline Audit
       icon: resource:audit;icon.svg
+  jira:dashboardGadget:
+    - key: ghostline-fix-rate-gadget
+      title: Ghostline — Real fix rate
+      description: Jira's reported resolution rate next to the share of Done work items Ghostline verified as really fixed, with trend and worst offenders.
+      thumbnail: resource:gadget;icon.svg
+      resource: gadget
+      resolver:
+        function: gadget-resolver
+      edit:
+        resource: gadget
 
   # ---------- Workflow gate ----------
   jira:workflowValidator:
@@ -222,6 +232,8 @@ modules:
       handler: index.panelResolver
     - key: audit-resolver
       handler: index.auditResolver
+    - key: gadget-resolver
+      handler: index.gadgetResolver
     - key: status-lozenge
       handler: index.statusLozenge
     - key: done-gate
@@ -247,6 +259,8 @@ resources:
     path: static/panel/build
   - key: audit
     path: static/audit/build
+  - key: gadget
+    path: static/gadget/build
   - key: prompts
     path: prompts
 

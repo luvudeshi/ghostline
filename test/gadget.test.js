@@ -1,0 +1,194 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+
+const m = vi.hoisted(() => ({
+  requestJira: vi.fn(),
+  jira: {
+    searchJql: vi.fn(),
+    requestJiraRaw: vi.fn(),
+    route: (strings, ...vals) => ({ value: strings.reduce((a, s, i) => a + s + (vals[i] ?? ''), '') }),
+    getIssue: vi.fn(),
+    getState: vi.fn(),
+    setState: vi.fn(),
+    addComment: vi.fn(),
+    addLabels: vi.fn(),
+    removeLabels: vi.fn(),
+    transitionToDone: vi.fn(),
+    adfText: vi.fn(),
+  },
+  sql: {
+    ensureSchema: vi.fn(async () => {}),
+    getLatestAuditRun: vi.fn(async () => null),
+    listAuditItems: vi.fn(async () => []),
+    recordReview: vi.fn(),
+    recentReviews: vi.fn(),
+    calibration: vi.fn(),
+    createAuditRun: vi.fn(),
+    updateAuditRun: vi.fn(),
+    getAuditRun: vi.fn(),
+    addAuditItem: vi.fn(),
+  },
+}));
+
+vi.mock('@forge/api', () => {
+  const route = (strings, ...vals) => ({ value: strings.reduce((a, s, i) => a + s + (vals[i] ?? ''), '') });
+  const api = { asUser: () => ({ requestJira: m.requestJira }), asApp: () => ({ requestJira: m.requestJira }) };
+  return { default: api, route, asUser: api.asUser, asApp: api.asApp };
+});
+vi.mock('@forge/events', () => ({ Queue: class { push() {} } }));
+vi.mock('../src/pipeline/jira.js', () => m.jira);
+vi.mock('../src/store/sql.js', () => m.sql);
+vi.mock('../src/store/kvs.js', () => ({ getJob: vi.fn(), setJob: vi.fn(), updateIssuePhotoStatus: vi.fn() }));
+vi.mock('../src/jobs/verify.js', () => ({ runVerify: vi.fn() }));
+vi.mock('../src/pipeline/recurrence.js', () => ({ findRecurrenceCandidates: vi.fn(async () => []) }));
+vi.mock('../src/pipeline/image.js', () => ({ normalize: vi.fn(), toDataUrl: vi.fn() }));
+
+const { gadgetResolver, aggregateFixRate, fixRateJql, windowMonths, normalizeWindow } = await import(
+  '../src/resolvers/gadget.js'
+);
+
+const call = (functionKey, payload) => gadgetResolver({ call: { functionKey, payload }, context: {} }, {});
+const jsonRes = (body, status = 200) => ({ ok: status < 300, status, json: async () => body });
+const NOW = new Date('2026-12-17T12:00:00Z');
+const issue = (n, resolved, assignee) => ({
+  key: `FAC-${n}`,
+  fields: { resolutiondate: resolved, assignee: assignee ? { displayName: assignee } : null },
+});
+
+describe('gadget JQL', () => {
+  it('scopes done/active/status queries to the project and window', () => {
+    const q = fixRateJql('fac', 90);
+    expect(q.done).toBe('project = "FAC" AND statusCategory = Done AND resolved >= -90d ORDER BY resolved DESC');
+    expect(q.active).toBe('project = "FAC" AND (created >= -90d OR resolved >= -90d)');
+    expect(q.status.verified).toContain('ghostlineStatus in (pass, override_pass)');
+    expect(q.status.broken).toContain('ghostlineStatus in (fail, override_fail)');
+    expect(q.status.review).toContain('ghostlineStatus in (uncertain)');
+    expect(() => fixRateJql('FAC" OR 1=1', 90)).toThrow();
+  });
+
+  it('normalizes the window and lists covered months', () => {
+    expect(normalizeWindow(undefined)).toBe(90);
+    expect(normalizeWindow('abc')).toBe(90);
+    expect(normalizeWindow(9999)).toBe(365);
+    expect(windowMonths(90, NOW)).toEqual(['2026-09', '2026-10', '2026-11', '2026-12']);
+    expect(windowMonths(30, NOW)).toEqual(['2026-11', '2026-12']);
+  });
+});
+
+describe('aggregateFixRate', () => {
+  it('prefers live status over audit verdicts and computes reported vs verified', () => {
+    const doneIssues = [
+      issue(1, '2026-11-02T10:00:00Z', 'Ana'),
+      issue(2, '2026-11-03T10:00:00Z', 'Ana'),
+      issue(3, '2026-12-01T10:00:00Z', 'Bo'),
+      issue(4, '2026-12-02T10:00:00Z', 'Bo'),
+      issue(5, '2026-12-03T10:00:00Z', 'Bo'),
+      issue(6, '2026-10-10T10:00:00Z', null),
+    ];
+    const live = { verified: new Set(['FAC-1', 'FAC-3']), broken: new Set(['FAC-4']), review: new Set() };
+    const auditItems = [
+      { issueKey: 'FAC-1', verdict: 'fail', assignee: 'Ana' }, // overridden by live pass
+      { issueKey: 'FAC-2', verdict: 'fail', assignee: 'Ana' },
+      { issueKey: 'FAC-5', verdict: 'uncertain', assignee: 'Bo' },
+      { issueKey: 'FAC-6', verdict: 'skipped' },
+    ];
+    const r = aggregateFixRate({ doneIssues, activeCount: 8, live, auditItems, days: 90, now: NOW });
+
+    expect(r.breakdown).toEqual({ verified: 2, broken: 2, review: 1, unverified: 1 });
+    expect(r.reported).toEqual({ done: 6, active: 8, rate: 0.75 });
+    expect(r.verified.judged).toBe(5);
+    expect(r.verified.passShare).toBe(0.4);
+    expect(r.verified.rate).toBe(0.3);
+    expect(r.verified.coverage).toBe(0.8333);
+    expect(r.verified.fromLive).toBe(3);
+    expect(r.verified.fromAudit).toBe(2);
+    expect(r.gapPts).toBe(45);
+
+    const nov = r.trend.find((t) => t.month === '2026-11');
+    expect(nov).toMatchObject({ label: 'Nov', done: 2, verified: 1, broken: 1, judged: 2, passShare: 0.5 });
+    const oct = r.trend.find((t) => t.month === '2026-10');
+    expect(oct).toMatchObject({ done: 1, unverified: 1, judged: 0, passShare: null, verifiedRate: null });
+    expect(r.trend.map((t) => t.month)).toEqual(['2026-09', '2026-10', '2026-11', '2026-12']);
+
+    // Bo: 1 verified of 3 judged (33%), Ana: 1 of 2 (50%). Unassigned is never an offender.
+    expect(r.offenders.map((o) => [o.name, o.verifiedRate])).toEqual([
+      ['Bo', 0.3333],
+      ['Ana', 0.5],
+    ]);
+  });
+
+  it('counts done items beyond the search cap as unverified and handles no evidence', () => {
+    const r = aggregateFixRate({ doneIssues: [issue(1, '2026-12-01T00:00:00Z', 'Ana')], doneCount: 4, activeCount: 5, days: 30, now: NOW });
+    expect(r.reported).toEqual({ done: 4, active: 5, rate: 0.8 });
+    expect(r.breakdown).toEqual({ verified: 0, broken: 0, review: 0, unverified: 4 });
+    expect(r.verified.rate).toBeNull();
+    expect(r.gapPts).toBeNull();
+    expect(r.offenders).toEqual([]);
+  });
+
+  it('keeps the active denominator at least as large as done', () => {
+    const r = aggregateFixRate({ doneIssues: [issue(1, '2026-12-01T00:00:00Z')], activeCount: 0, days: 30, now: NOW });
+    expect(r.reported.rate).toBe(1);
+  });
+});
+
+describe('getFixRate resolver', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    m.requestJira.mockImplementation(async () =>
+      jsonRes({ permissions: { BROWSE_PROJECTS: { havePermission: true } } }),
+    );
+    m.jira.requestJiraRaw.mockResolvedValue(jsonRes({ count: 20 }));
+  });
+
+  it('joins JQL, live statuses and the latest audit run', async () => {
+    const done = Array.from({ length: 19 }, (_, i) => issue(i + 1, '2026-12-05T00:00:00Z', i < 10 ? 'Ana' : 'Bo'));
+    m.jira.searchJql.mockImplementation(async (jql) => {
+      if (jql.includes('pass, override_pass')) return done.slice(0, 14).map((i) => ({ key: i.key }));
+      if (jql.includes('fail, override_fail')) return [{ key: 'FAC-15' }];
+      if (jql.includes('uncertain')) return [];
+      return done;
+    });
+    m.sql.getLatestAuditRun.mockResolvedValue({ id: 'run-1', state: 'done', startedAt: '2026-12-10T00:00:00Z' });
+    m.sql.listAuditItems.mockResolvedValue([
+      { issueKey: 'FAC-16', verdict: 'fail', assignee: 'Bo' },
+      { issueKey: 'FAC-17', verdict: 'uncertain', assignee: 'Bo' },
+    ]);
+
+    const r = await call('getFixRate', { projectKey: 'FAC', days: 90 });
+    expect(r.error).toBeUndefined();
+    expect(r.projectKey).toBe('FAC');
+    expect(r.reported).toEqual({ done: 19, active: 20, rate: 0.95 });
+    expect(r.breakdown).toEqual({ verified: 14, broken: 2, review: 1, unverified: 2 });
+    expect(r.verified.rate).toBe(0.7824);
+    expect(r.gapPts).toBe(17);
+    expect(r.offenders[0].name).toBe('Bo');
+    expect(r.auditRun).toMatchObject({ id: 'run-1', state: 'done' });
+    expect(m.sql.listAuditItems).toHaveBeenCalledWith('run-1');
+    expect(m.jira.requestJiraRaw.mock.calls[0][1].body).toContain('created >= -90d');
+  });
+
+  it('degrades when the status JQL alias or SQL is unavailable', async () => {
+    m.jira.requestJiraRaw.mockRejectedValue(new Error('nope'));
+    m.jira.searchJql.mockImplementation(async (jql, fields) => {
+      if (jql.includes('ghostlineStatus')) throw new Error("Field 'ghostlineStatus' does not exist");
+      return [issue(1, '2026-12-05T00:00:00Z', 'Ana')];
+    });
+    m.sql.ensureSchema.mockRejectedValueOnce(new Error('sql down'));
+    const r = await call('getFixRate', { projectKey: 'FAC', days: 30 });
+    expect(r.error).toBeUndefined();
+    expect(r.reported.done).toBe(1);
+    expect(r.breakdown.unverified).toBe(1);
+    expect(r.auditRun).toBeNull();
+  });
+
+  it('returns {error} without project access or a valid key', async () => {
+    m.requestJira.mockResolvedValue(jsonRes({ permissions: { BROWSE_PROJECTS: { havePermission: false } } }));
+    expect((await call('getFixRate', { projectKey: 'FAC' })).error).toMatch(/do not have access/);
+    expect((await call('getFixRate', {})).error).toMatch(/project key/);
+  });
+
+  it('lists projects through the shared audit handler', async () => {
+    m.requestJira.mockResolvedValue(jsonRes({ values: [{ key: 'FAC', name: 'Facilities' }], isLast: true }));
+    expect(await call('listProjects')).toEqual([{ key: 'FAC', name: 'Facilities' }]);
+  });
+});
