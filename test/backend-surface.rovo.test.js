@@ -297,3 +297,127 @@ describe('audit, review queue and recurrence actions', () => {
     expect(await rovoActions({ issueKey: 'FAC-12' }, { moduleKey: 'get-fix-evidence' })).toEqual({ error: 'Jira 503' });
   });
 });
+
+const { _resetSiteBaseCache } = await import('../src/rovo/format.js');
+
+describe('human summaries, links and explain-verdict', () => {
+  const withSite = () =>
+    m.requestJira.mockImplementation(async (r) => {
+      if (r.value === '/rest/api/3/serverInfo') return jsonRes({ baseUrl: 'https://acme.atlassian.net' });
+      const perms = new URLSearchParams(r.value.split('?')[1]).get('permissions')?.split(',') ?? [];
+      return jsonRes({ permissions: Object.fromEntries(perms.map((p) => [p, { havePermission: true }])) });
+    });
+  beforeEach(() => _resetSiteBaseCache());
+
+  it('get-fix-evidence adds the work item title, a 2-5 line summary and browse links (incl. reused-from keys)', async () => {
+    withSite();
+    const st = verdictState('2026-12-02T10:05:00.000Z');
+    st.verdict.flags = [{ code: 'after_reused_from_other_issue', hard: true, detail: 'matches the after photo of FAC-7' }];
+    m.jira.getState.mockResolvedValue(st);
+    const res = await rovoActions({ issueKey: 'FAC-12' }, { moduleKey: 'get-fix-evidence' });
+    expect(res.title).toBe('Leak');
+    const lines = res.summary.split('\n');
+    expect(lines[0]).toBe('FAC-12 (Leak): FAIL (not fixed), 95% confidence. Defect: water leak.');
+    expect(lines.length).toBeGreaterThanOrEqual(2);
+    expect(lines.length).toBeLessThanOrEqual(5);
+    expect(lines.at(-1)).toMatch(/^Next: /);
+    expect(res.links).toEqual({ 'FAC-12': 'https://acme.atlassian.net/browse/FAC-12', 'FAC-7': 'https://acme.atlassian.net/browse/FAC-7' });
+  });
+
+  it('uses the Rovo context page URL for links without calling /serverInfo', async () => {
+    m.jira.getState.mockResolvedValue(verdictState('x'));
+    const res = await rovoActions(
+      { issueKey: 'FAC-12', context: { jira: { url: 'https://ctx.atlassian.net/browse/FAC-12' } } },
+      { moduleKey: 'get-fix-evidence' },
+    );
+    expect(res.links).toEqual({ 'FAC-12': 'https://ctx.atlassian.net/browse/FAC-12' });
+    expect(m.requestJira.mock.calls.some(([r]) => r.value === '/rest/api/3/serverInfo')).toBe(false);
+  });
+
+  it('get-audit-report ranks contractors by real fix rate, explains worst offenders, chains recurrences', async () => {
+    withSite();
+    m.sql.getLatestAuditRun.mockResolvedValue({ id: 'run-9', state: 'done', days: 180, total: 12, eligible: 8, processed: 8 });
+    const it_ = (issueKey, verdict, assignee, extra = {}) => ({ issueKey, verdict, confidence: 90, assignee, flags: [], reasons: [], summary: issueKey, ...extra });
+    m.sql.listAuditItems.mockResolvedValue([
+      it_('FAC-1', 'fail', 'Northside', { reasons: ['crack still visible'] }),
+      it_('FAC-2', 'fail', 'Northside', { confidence: 95, flags: [{ code: 'after_reused_from_other_issue', hard: true, detail: 'FAC-3' }] }),
+      it_('FAC-3', 'pass', 'Northside', { flags: [{ code: 'after_reused_from_other_issue', hard: true, detail: 'FAC-2' }] }),
+      it_('FAC-4', 'pass', 'Priya'),
+      it_('FAC-5', 'pass', 'Priya'),
+      it_('FAC-6', 'pass', 'Priya', { recurrenceOf: 'FAC-5' }),
+      it_('FAC-7', 'uncertain', 'Priya', { recurrenceOf: 'FAC-6' }),
+      it_('FAC-8', 'pass', 'Solo'),
+    ]);
+    const res = await rovoActions({ projectKey: 'FAC' }, { moduleKey: 'get-audit-report' });
+    expect(res.headline).toBe(
+      '25% of 8 audited Done work items still show the problem (up to 37.5% including 1 needing review); worst real fix rate: Northside 33.3% (1 of 3).',
+    );
+    expect(res.worstContractor).toMatchObject({ rank: 1, name: 'Northside', realFixRatePercent: 33.3, audited: 3, stillBroken: 2 });
+    expect(res.assigneeRanking.map((r) => [r.name, r.realFixRatePercent, r.lowSample])).toEqual([
+      ['Northside', 33.3, false],
+      ['Priya', 75, false],
+      ['Solo', 100, true],
+    ]);
+    expect(res.worstOffenders[0]).toMatchObject({ issueKey: 'FAC-2', assignee: 'Northside', reason: expect.stringMatching(/^Forensics: the AFTER photo matches/) });
+    expect(res.worstOffenders[1]).toMatchObject({ issueKey: 'FAC-1', reason: 'crack still visible' });
+    expect(res.reusedPhotoClusters).toEqual([{ issueKeys: ['FAC-2', 'FAC-3'], size: 2, assignees: ['Northside'] }]);
+    expect(res.recurrenceChains).toEqual([{ chain: ['FAC-5', 'FAC-6', 'FAC-7'], times: 3, latest: 'FAC-7', assignees: ['Priya'] }]);
+    expect(res.summary.split('\n')[0]).toMatch(/^FAC, last 180 days: 25% of 8 audited/);
+    expect(res.summary.split('\n').length).toBeLessThanOrEqual(5);
+    expect(res.links['FAC-2']).toBe('https://acme.atlassian.net/browse/FAC-2');
+    expect(Object.keys(res.links)).toEqual(expect.arrayContaining(['FAC-1', 'FAC-3', 'FAC-5', 'FAC-6', 'FAC-7']));
+  });
+
+  it('list-review-queue puts the quickest decisions first', async () => {
+    m.jira.searchJql.mockResolvedValue([
+      { key: 'FAC-1', fields: { summary: 'Hard', project: { key: 'FAC' } } },
+      { key: 'FAC-2', fields: { summary: 'Easy', project: { key: 'FAC' } } },
+    ]);
+    m.jira.getState.mockImplementation(async (key) => ({
+      status: 'uncertain',
+      verdict:
+        key === 'FAC-1'
+          ? { verdict: 'uncertain', confidence: 40, samePlace: 'no', defectResolved: 'uncertain', reasons: ['different angle'], flags: [] }
+          : { verdict: 'uncertain', confidence: 65, samePlace: 'yes', defectResolved: 'yes', reasons: ['no EXIF'], flags: [{ code: 'no_exif' }] },
+    }));
+    const res = await rovoActions({}, { moduleKey: 'list-review-queue' });
+    expect(res.items.map((i) => i.issueKey)).toEqual(['FAC-2', 'FAC-1']);
+    expect(res.summary).toMatch(/^2 verifications waiting/);
+  });
+
+  it('find-recurrences and run-fix-audit carry summaries with a next step', async () => {
+    m.jira.getState.mockResolvedValue({ ...verdictState('x'), recurrenceOf: [{ issueKey: 'FAC-3', distance: 6 }] });
+    m.jira.getIssueAsUser.mockImplementation(async (key) => ({ key, fields: { summary: `S ${key}`, project: { key: 'FAC' }, status: { name: 'Done' } } }));
+    m.recurrence.findRecurrenceCandidates.mockResolvedValue([]);
+    const rec = await rovoActions({ issueKey: 'FAC-12' }, { moduleKey: 'find-recurrences' });
+    expect(rec.summary).toMatch(/^FAC-12: this problem has been closed as Done before: FAC-3 \(Done\)\./);
+    expect(rec.summary).toMatch(/Next: run get-fix-evidence on FAC-3/);
+
+    m.sql.createAuditRun.mockResolvedValue({ id: 'run-8', projectKey: 'FAC', days: 180, state: 'queued' });
+    m.jira.searchJql.mockResolvedValue([]);
+    const run = await rovoActions({ projectKey: 'FAC' }, { moduleKey: 'run-fix-audit' });
+    expect(run.summary).toMatch(/^FAC: .*\nNext: call get-audit-report for FAC/);
+  });
+
+  it('explain-verdict is authorized as the user and returns the narrative', async () => {
+    withSite();
+    const st = verdictState('2026-12-02T10:05:00.000Z');
+    st.verdict.analysis = { samePlaceConfidence: 92, resolvedConfidence: 88, claimConfidence: 80, observation: 'water pooling under the trap', threshold: 70, beforeCropRegion: {}, afterCropRegion: {} };
+    m.jira.getState.mockResolvedValue(st);
+    const res = await rovoActions({ issueKey: 'fac-12' }, { moduleKey: 'explain-verdict' });
+    expect(m.jira.getIssueAsUser).toHaveBeenCalledWith('FAC-12');
+    expect(res).toMatchObject({ issueKey: 'FAC-12', title: 'Leak', status: 'fail', verdict: 'fail', confidence: 95 });
+    expect(res.questions.find((q) => q.key === 'defectResolved')).toMatchObject({ answer: 'no', confidence: 88, reason: 'water pooling under the trap' });
+    expect(res.decisionRule).toMatch(/defect is still visible/);
+    expect(res.summary.split('\n')[0]).toMatch(/^1\. Forensics first/);
+    expect(res.summary.split('\n').length).toBeLessThanOrEqual(5);
+    expect(res.reviewerChecklist.length).toBeGreaterThan(0);
+    expect(res.links).toEqual({ 'FAC-12': 'https://acme.atlassian.net/browse/FAC-12' });
+    expect(JSON.stringify(res)).not.toMatch(/base64|data:image/);
+
+    m.jira.getIssueAsUser.mockResolvedValue(null);
+    m.jira.getState.mockClear();
+    expect((await rovoActions({ issueKey: 'SEC-1' }, { moduleKey: 'explain-verdict' })).error).toMatch(/not found or you do not have permission/);
+    expect(m.jira.getState).not.toHaveBeenCalled();
+  });
+});
