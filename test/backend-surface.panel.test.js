@@ -1,0 +1,189 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+
+const m = vi.hoisted(() => ({
+  requestJira: vi.fn(),
+  jira: {
+    getIssue: vi.fn(),
+    getState: vi.fn(),
+    setState: vi.fn(async (k, p) => p),
+    transitionToDone: vi.fn(),
+  },
+  att: { downloadAttachment: vi.fn(), uploadAttachment: vi.fn() },
+  image: { normalize: vi.fn(), toDataUrl: vi.fn() },
+  kvs: { getJob: vi.fn(), setJob: vi.fn() },
+  enqueue: { enqueueBaseline: vi.fn(), enqueueVerify: vi.fn() },
+}));
+
+vi.mock('@forge/api', () => {
+  const route = (strings, ...vals) => ({
+    value: strings.reduce((acc, s, i) => acc + s + (i < vals.length ? (vals[i] instanceof URLSearchParams ? vals[i].toString() : encodeURIComponent(vals[i])) : ''), ''),
+  });
+  const api = { asUser: () => ({ requestJira: m.requestJira }), asApp: () => ({ requestJira: m.requestJira }) };
+  return { default: api, route, asUser: api.asUser, asApp: api.asApp };
+});
+vi.mock('../src/pipeline/jira.js', () => m.jira);
+vi.mock('../src/pipeline/attachments.js', async (importOriginal) => ({ ...(await importOriginal()), ...m.att }));
+vi.mock('../src/pipeline/image.js', () => m.image);
+vi.mock('../src/store/kvs.js', () => m.kvs);
+vi.mock('../src/jobs/enqueue.js', () => m.enqueue);
+
+const { panelResolver, decodeUpload, MAX_UPLOAD_BYTES } = await import('../src/resolvers/panel.js');
+
+const call = (functionKey, payload, issueKey = 'FAC-7') =>
+  panelResolver(
+    { call: { functionKey, payload }, context: { extension: { issue: { key: issueKey } } } },
+    { principal: { accountId: 'acc-me' } },
+  );
+
+const jsonRes = (body, status = 200) => ({ ok: status < 300, status, json: async () => body });
+const att = (id, filename, created, author = 'rep') => ({
+  id,
+  filename,
+  mimeType: 'image/jpeg',
+  size: 1000,
+  created,
+  author: { accountId: author },
+});
+const issueWith = (attachments) => ({
+  key: 'FAC-7',
+  fields: { reporter: { accountId: 'rep' }, created: '2026-12-01T10:00:00.000Z', attachment: attachments, summary: 'Leak' },
+});
+const permsRes = (granted) => jsonRes({ permissions: Object.fromEntries(granted.map((p) => [p, { havePermission: true }])) });
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  m.kvs.getJob.mockResolvedValue(null);
+  m.jira.getState.mockResolvedValue(null);
+  m.requestJira.mockImplementation(async (r) => {
+    if (r.value.startsWith('/rest/api/3/mypermissions')) {
+      const perms = new URLSearchParams(r.value.split('?')[1]).get('permissions').split(',');
+      return permsRes(perms);
+    }
+    if (r.value.startsWith('/rest/api/3/attachment/')) return jsonRes({ id: 1 });
+    return jsonRes({}, 404);
+  });
+});
+
+describe('panel resolver', () => {
+  it('getState returns state, classified photos, job and key flag', async () => {
+    m.jira.getIssue.mockResolvedValue(
+      issueWith([att('1', 'leak.jpg', '2026-12-01T10:01:00Z'), att('2', 'ghostline-after-1.jpg', '2026-12-03T10:00:00Z', 'tech')]),
+    );
+    m.jira.getState.mockResolvedValue({ status: 'baselined', baseline: { defectLabel: 'leak' } });
+    m.kvs.getJob.mockResolvedValue({ kind: 'baseline', state: 'done', at: 'x' });
+    const res = await call('getState');
+    expect(res.issueKey).toBe('FAC-7');
+    expect(res.state.status).toBe('baselined');
+    expect(res.photos.before.id).toBe('1');
+    expect(res.photos.after.id).toBe('2');
+    expect(res.job.state).toBe('done');
+    expect(typeof res.hasApiKey).toBe('boolean');
+  });
+
+  it('getState without issue context returns an error object, never throws', async () => {
+    const res = await panelResolver({ call: { functionKey: 'getState' }, context: {} });
+    expect(res.error).toMatch(/not attached/);
+  });
+
+  it('getImage checks user access, normalizes and returns a data URL', async () => {
+    m.att.downloadAttachment.mockResolvedValue(Buffer.from('raw'));
+    m.image.normalize.mockResolvedValue({ buffer: Buffer.from('jpg'), width: 800, height: 600, mimeType: 'image/jpeg' });
+    m.image.toDataUrl.mockReturnValue('data:image/jpeg;base64,AAAA');
+    const res = await call('getImage', { attachmentId: '55', maxEdge: 800 });
+    expect(res).toEqual({ dataUrl: 'data:image/jpeg;base64,AAAA', width: 800, height: 600 });
+    expect(m.image.normalize).toHaveBeenCalledWith(expect.any(Buffer), { maxEdge: 800 });
+  });
+
+  it('getImage shrinks until the data URL fits in a resolver response', async () => {
+    m.att.downloadAttachment.mockResolvedValue(Buffer.from('raw'));
+    m.image.normalize.mockImplementation(async (_b, { maxEdge }) => ({ buffer: Buffer.alloc(1), width: maxEdge, height: maxEdge, mimeType: 'image/jpeg' }));
+    m.image.toDataUrl.mockReturnValueOnce('x'.repeat(5 * 1024 * 1024)).mockReturnValueOnce('data:ok');
+    const res = await call('getImage', { attachmentId: '55', maxEdge: 1024 });
+    expect(res.width).toBe(512);
+  });
+
+  it('getImage refuses attachments the user cannot see and bad ids', async () => {
+    m.requestJira.mockResolvedValue(jsonRes({}, 403));
+    expect((await call('getImage', { attachmentId: '55' })).error).toMatch(/do not have access/);
+    expect((await call('getImage', { attachmentId: '../x' })).error).toMatch(/Invalid attachmentId/);
+    expect(m.att.downloadAttachment).not.toHaveBeenCalled();
+  });
+
+  it('requestBaseline enqueues when a before photo exists, dedupes in-flight jobs', async () => {
+    m.jira.getIssue.mockResolvedValue(issueWith([att('1', 'leak.jpg', '2026-12-01T10:01:00Z')]));
+    expect(await call('requestBaseline')).toEqual({ queued: true });
+    expect(m.enqueue.enqueueBaseline).toHaveBeenCalledWith('FAC-7');
+
+    m.kvs.getJob.mockResolvedValue({ kind: 'baseline', state: 'running', at: new Date().toISOString() });
+    expect(await call('requestBaseline')).toEqual({ queued: true, alreadyQueued: true });
+    expect(m.enqueue.enqueueBaseline).toHaveBeenCalledTimes(1);
+  });
+
+  it('requestBaseline without photos returns an error', async () => {
+    m.jira.getIssue.mockResolvedValue(issueWith([]));
+    expect((await call('requestBaseline')).error).toMatch(/BEFORE photo/);
+  });
+
+  it('uploadAfterPhoto validates, uploads as ghostline-after-<ts>, sets verifying and enqueues verify', async () => {
+    m.att.uploadAttachment.mockResolvedValue({ id: '99', filename: 'ghostline-after-1.jpg' });
+    const b64 = Buffer.from('fake-jpeg-bytes').toString('base64');
+    const res = await call('uploadAfterPhoto', { base64: `data:image/jpeg;base64,${b64}`, mimeType: 'image/jpeg', alignmentScore: 0.83 });
+    expect(res).toEqual({ attachmentId: '99', queued: true });
+    const [key, filename, buf, mime] = m.att.uploadAttachment.mock.calls[0];
+    expect(key).toBe('FAC-7');
+    expect(filename).toMatch(/^ghostline-after-\d+\.jpg$/);
+    expect(buf.toString()).toBe('fake-jpeg-bytes');
+    expect(mime).toBe('image/jpeg');
+    expect(m.jira.setState).toHaveBeenCalledWith('FAC-7', { status: 'verifying' });
+    expect(m.enqueue.enqueueVerify).toHaveBeenCalledWith('FAC-7', { mode: 'live', afterAttachmentId: '99', alignmentScore: 0.83 });
+  });
+
+  it('uploadAfterPhoto rejects non-images, oversized and malformed payloads', async () => {
+    expect((await call('uploadAfterPhoto', { base64: 'AAAA', mimeType: 'application/pdf' })).error).toMatch(/image/);
+    const big = Buffer.alloc(MAX_UPLOAD_BYTES + 10).toString('base64');
+    expect((await call('uploadAfterPhoto', { base64: big, mimeType: 'image/jpeg' })).error).toMatch(/too large/);
+    expect((await call('uploadAfterPhoto', { base64: '@@@', mimeType: 'image/jpeg' })).error).toMatch(/base64/);
+    expect(m.att.uploadAttachment).not.toHaveBeenCalled();
+  });
+
+  it('uploadAfterPhoto requires attachment permission', async () => {
+    m.requestJira.mockResolvedValue(jsonRes({ permissions: { CREATE_ATTACHMENTS: { havePermission: false } } }));
+    const res = await call('uploadAfterPhoto', { base64: 'AAAA', mimeType: 'image/jpeg' });
+    expect(res.error).toMatch(/permission/);
+  });
+
+  it('decodeUpload accepts exactly the limit', () => {
+    expect(decodeUpload(Buffer.alloc(MAX_UPLOAD_BYTES).toString('base64'), 'image/jpeg').length).toBe(MAX_UPLOAD_BYTES);
+  });
+
+  it('requestVerify picks the after photo and enqueues', async () => {
+    m.jira.getIssue.mockResolvedValue(
+      issueWith([att('1', 'leak.jpg', '2026-12-01T10:01:00Z'), att('2', 'fixed.jpg', '2026-12-04T10:00:00Z', 'tech')]),
+    );
+    expect(await call('requestVerify', {})).toEqual({ queued: true });
+    expect(m.enqueue.enqueueVerify).toHaveBeenCalledWith('FAC-7', { mode: 'live', afterAttachmentId: '2' });
+  });
+
+  it('requestVerify errors without an after photo or with a foreign attachment id', async () => {
+    m.jira.getIssue.mockResolvedValue(issueWith([att('1', 'leak.jpg', '2026-12-01T10:01:00Z')]));
+    expect((await call('requestVerify', {})).error).toMatch(/No AFTER photo/);
+    m.jira.getIssue.mockResolvedValue(
+      issueWith([att('1', 'leak.jpg', '2026-12-01T10:01:00Z'), att('2', 'fixed.jpg', '2026-12-04T10:00:00Z', 'tech')]),
+    );
+    expect((await call('requestVerify', { afterAttachmentId: '777' })).error).toMatch(/not an image on this work item/);
+  });
+
+  it('closeAsVerified only transitions verified issues', async () => {
+    m.jira.getState.mockResolvedValue({ status: 'uncertain' });
+    expect(await call('closeAsVerified')).toMatchObject({ ok: false });
+    expect(m.jira.transitionToDone).not.toHaveBeenCalled();
+
+    m.jira.getState.mockResolvedValue({ status: 'override_pass' });
+    m.jira.transitionToDone.mockResolvedValue({ ok: true });
+    expect(await call('closeAsVerified')).toEqual({ ok: true });
+
+    m.jira.getState.mockResolvedValue({ status: 'pass' });
+    m.jira.transitionToDone.mockResolvedValue({ ok: false, error: 'no done transition' });
+    expect(await call('closeAsVerified')).toEqual({ ok: false, error: 'no done transition' });
+  });
+});
