@@ -414,12 +414,21 @@ describe('confluence/publish', () => {
   });
 
   describe('resolver + rovo surfaces', () => {
-    it('registers listConfluenceSpaces and publishReport, returning {error} instead of throwing', async () => {
+    it('registers listConfluenceSpaces, publishReport and getConfluenceStatus, returning {error} instead of throwing', async () => {
       const defs = {};
       registerConfluence({ define: (name, fn) => (defs[name] = fn) });
-      expect(Object.keys(defs)).toEqual(['listConfluenceSpaces', 'publishReport']);
+      expect(Object.keys(defs)).toEqual(['listConfluenceSpaces', 'publishReport', 'getConfluenceStatus']);
+
+      // getConfluenceStatus: Jira-only install (Forge throws / 401 / 403) hides the button; other failures don't.
+      m.requestConfluence.mockRejectedValueOnce(new Error('permission-scope-required'));
+      expect(await defs.getConfluenceStatus({ payload: {} })).toMatchObject({ enabled: false, reason: expect.any(String) });
+      m.requestConfluence.mockResolvedValueOnce(res({}, 403));
+      expect((await defs.getConfluenceStatus({ payload: {} })).enabled).toBe(false);
+      m.requestConfluence.mockResolvedValueOnce(res({}, 503));
+      expect(await defs.getConfluenceStatus({ payload: {} })).toEqual({ enabled: true });
 
       site();
+      expect(await defs.getConfluenceStatus({ payload: {} })).toEqual({ enabled: true });
       const list = await defs.listConfluenceSpaces({ payload: {} });
       expect(list.spaces.map((s) => s.key)).toEqual(['OPS', 'TEAM', '~7120204b1c9e']);
       expect(list.defaultSpaceKey).toBe('~7120204b1c9e'); // own personal space: least exposure
