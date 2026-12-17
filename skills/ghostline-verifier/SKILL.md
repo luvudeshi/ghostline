@@ -68,7 +68,7 @@ These are deterministic checks that run before any AI call. **Hard** flags force
 |---|---|---|
 | `after_identical_to_before` | yes | The AFTER photo is perceptually the same image as BEFORE (dHash distance ≤ 4). Nothing was re-photographed. |
 | `after_reused_from_other_issue` | yes | The AFTER photo matches a photo already attached to another work item (distance ≤ 8). The detail names that key. |
-| `after_captured_before_ticket` | yes | EXIF capture time is more than 1 hour before the work item was created, so the photo cannot show the fix. |
+| `after_captured_before_ticket` | yes | EXIF capture time is more than 1 hour before the work item was created (with up to 14 h extra allowance when the camera did not record its time zone), so the photo cannot show the fix. |
 | `after_captured_before_before` | yes | The AFTER photo was taken before the BEFORE photo. |
 | `gps_mismatch` | no | GPS positions of the two photos are more than 75 m apart. |
 | `no_exif` | no | The AFTER photo has no EXIF metadata (screenshots, messaging apps and edited files strip it). Time and location can't be checked. |
