@@ -1,0 +1,301 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { showFlag } from '@forge/bridge';
+import { api } from './api.js';
+import { ErrorBanner, GhostMark, LoadingBlock, Spinner, Toasts, fmtWhen } from './components/ui.jsx';
+import { EnforcementSection, ModelsSection, SetupSection, StatusSection, ThresholdsSection, UsageSection } from './components/sections.jsx';
+
+const NAV = [
+  { id: 'status', label: 'Status' },
+  { id: 'enforcement', label: 'Enforcement' },
+  { id: 'thresholds', label: 'Thresholds' },
+  { id: 'models', label: 'Models' },
+  { id: 'usage', label: 'Usage' },
+  { id: 'setup', label: 'Setup checklist' },
+];
+
+/** The editable slice of the settings (what Save sends). */
+function editable(s) {
+  return {
+    enforcement: { ...s.enforcement, projects: [...(s.enforcement.projects || [])] },
+    thresholds: { ...s.thresholds },
+    models: { ...s.models },
+  };
+}
+
+function normalizeDraft(d) {
+  const thresholds = Object.fromEntries(Object.entries(d.thresholds).map(([k, v]) => [k, v === '' ? v : Number(v)]));
+  return { ...d, thresholds, enforcement: { ...d.enforcement, exemptLabel: String(d.enforcement.exemptLabel || '').trim() } };
+}
+
+/** Client-side mirror of src/settings.js validation, keyed by field for inline messages. */
+export function validateDraft(d, limits) {
+  const errors = {};
+  for (const [k, [min, max]] of Object.entries(limits || {})) {
+    const v = d.thresholds[k];
+    if (v === '' || !Number.isInteger(Number(v)) || Number(v) < min || Number(v) > max) errors[k] = `Enter a whole number from ${min} to ${max}.`;
+  }
+  if (!errors.dhashIdentical && !errors.dhashReused && Number(d.thresholds.dhashIdentical) > Number(d.thresholds.dhashReused)) {
+    errors.dhashIdentical = 'Must not be larger than the reused-photo distance.';
+  }
+  if (!d.enforcement.allProjects && !d.enforcement.projects.length) errors.projects = 'Choose at least one project, or enforce all projects.';
+  if (!/^[^\s,]{1,255}$/.test(String(d.enforcement.exemptLabel || '').trim())) errors.exemptLabel = 'Use 1–255 characters without spaces or commas.';
+  return errors;
+}
+
+/** Map server validation messages onto fields (anything unmatched shows in the save bar). */
+function serverErrorsToFields(messages = []) {
+  const out = {};
+  const keys = ['passMinConfidence', 'dhashIdentical', 'dhashReused', 'dhashRecurrence', 'gpsMaxMeters', 'uncertainPolicy'];
+  for (const msg of messages) {
+    const k = keys.find((key) => msg.includes(key));
+    if (k) out[k] = msg;
+    else if (/project/i.test(msg)) out.projects = msg;
+    else if (/exempt label/i.test(msg)) out.exemptLabel = msg;
+    else out._form = out._form ? `${out._form} ${msg}` : msg;
+  }
+  return out;
+}
+
+export default function App() {
+  const [data, setData] = useState(null);
+  const [loadError, setLoadError] = useState(null);
+  const [draft, setDraft] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const [serverErrors, setServerErrors] = useState({});
+  const [showErrors, setShowErrors] = useState(false);
+  const [projects, setProjects] = useState(null);
+  const [projectsError, setProjectsError] = useState(null);
+  const [usage, setUsage] = useState(null);
+  const [usageError, setUsageError] = useState(null);
+  const [setup, setSetup] = useState(null);
+  const [setupError, setSetupError] = useState(null);
+  const [active, setActive] = useState('status');
+  const [toasts, setToasts] = useState([]);
+  const toastId = useRef(0);
+
+  const toast = useCallback((tone, text) => {
+    toastId.current += 1;
+    const id = toastId.current;
+    try {
+      showFlag({ id: `ghostline-admin-${id}`, title: text, type: tone === 'error' ? 'error' : tone === 'success' ? 'success' : 'info', isAutoDismiss: tone !== 'error' });
+    } catch {
+      setToasts((t) => [...t.slice(-3), { id, tone, text }]);
+    }
+  }, []);
+  const dismiss = useCallback((id) => setToasts((t) => t.filter((x) => x.id !== id)), []);
+
+  const load = useCallback(async () => {
+    setLoadError(null);
+    try {
+      const r = await api.getSettings();
+      setData(r);
+      setDraft(editable(r.settings));
+    } catch (e) {
+      setLoadError(e);
+    }
+  }, []);
+  const loadUsage = useCallback(async () => {
+    setUsageError(null);
+    try {
+      setUsage(await api.getUsage());
+    } catch (e) {
+      setUsageError(e);
+    }
+  }, []);
+  const loadSetup = useCallback(async () => {
+    setSetupError(null);
+    setSetup(null);
+    try {
+      setSetup(await api.getSetupStatus());
+    } catch (e) {
+      setSetupError(e);
+    }
+  }, []);
+  const loadProjects = useCallback(async () => {
+    setProjectsError(null);
+    try {
+      setProjects((await api.listProjects()).filter((p) => p && p.key));
+    } catch (e) {
+      setProjectsError(e);
+      setProjects([]);
+    }
+  }, []);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+  const forbidden = loadError?.code === 'forbidden';
+  useEffect(() => {
+    if (!data) return;
+    loadProjects();
+    loadUsage();
+    loadSetup();
+  }, [data != null, loadProjects, loadUsage, loadSetup]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Highlight the section in view (when the iframe scrolls itself; inside Jira it is auto-sized).
+  useEffect(() => {
+    if (!data) return undefined;
+    let frame = 0;
+    const onScroll = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        const line = Math.min(160, window.innerHeight * 0.3);
+        let current = NAV[0].id;
+        for (const n of NAV) {
+          const el = document.getElementById(n.id);
+          if (el && el.getBoundingClientRect().top <= line) current = n.id;
+        }
+        const atBottom = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4;
+        setActive(atBottom ? NAV[NAV.length - 1].id : current);
+      });
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener('scroll', onScroll);
+    };
+  }, [data]);
+
+  const saved = data ? editable(data.settings) : null;
+  const dirty = useMemo(() => Boolean(draft && saved && JSON.stringify(normalizeDraft(draft)) !== JSON.stringify(normalizeDraft(saved))), [draft, saved]);
+  const clientErrors = useMemo(() => (draft && data ? validateDraft(draft, data.limits) : {}), [draft, data]);
+  const errors = showErrors ? { ...clientErrors, ...serverErrors } : serverErrors;
+  const errorCount = Object.keys(clientErrors).length;
+
+  const editDraft = useCallback((fn) => {
+    setServerErrors({});
+    setDraft(fn);
+  }, []);
+
+  const save = async () => {
+    setShowErrors(true);
+    if (Object.keys(clientErrors).length) {
+      toast('error', 'Fix the highlighted fields before saving.');
+      return;
+    }
+    setSaving(true);
+    try {
+      const r = await api.saveSettings(normalizeDraft(draft));
+      setData((d) => ({ ...d, settings: r.settings, effectiveModels: r.effectiveModels || d.effectiveModels }));
+      setDraft(editable(r.settings));
+      setServerErrors({});
+      setShowErrors(false);
+      toast('success', 'Ghostline settings saved');
+    } catch (e) {
+      if (e.errors) setServerErrors(serverErrorsToFields(e.errors));
+      toast('error', e.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const discard = () => {
+    setDraft(editable(data.settings));
+    setServerErrors({});
+    setShowErrors(false);
+  };
+
+  const jump = (id, e) => {
+    e.preventDefault();
+    setActive(id);
+    document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
+  const setupDone = setup ? Object.values(setup.items || {}).filter((i) => i?.ok === true).length : null;
+  const setupTotal = setup ? Object.keys(setup.items || {}).length : null;
+
+  if (forbidden) {
+    return (
+      <div className="app app--narrow">
+        <div className="empty">
+          <div className="empty__art">
+            <GhostMark size={44} />
+          </div>
+          <h1 className="empty__title">Ghostline settings are for Jira admins</h1>
+          <p className="empty__body">
+            <span>Ask a Jira administrator to change how Ghostline enforces proof-of-fix. You can still use the Ghostline panel on work items and the Ghostline Audit page.</span>
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="app">
+      <header className="masthead">
+        <div className="brand">
+          <GhostMark />
+          <div>
+            <h1>Ghostline settings</h1>
+            <p className="brand__tag">Configure proof-of-fix enforcement, AI models and thresholds for this site.</p>
+          </div>
+        </div>
+        {data?.settings?.updatedAt && <span className="muted small">Last saved {fmtWhen(data.settings.updatedAt)}</span>}
+      </header>
+
+      <ErrorBanner error={loadError} onRetry={load} />
+
+      {!data || !draft ? (
+        !loadError && <LoadingBlock label="Loading settings…" />
+      ) : (
+        <div className="layout">
+          <nav className="sidenav" aria-label="Settings sections">
+            <ul>
+              {NAV.map((n) => (
+                <li key={n.id}>
+                  <a href={`#${n.id}`} className={`sidenav__link ${active === n.id ? 'is-on' : ''}`} onClick={(e) => jump(n.id, e)} aria-current={active === n.id ? 'true' : undefined}>
+                    {n.label}
+                    {n.id === 'setup' && setupTotal != null && (
+                      <span className={`sidenav__badge ${setupDone === setupTotal ? 'is-done' : ''}`}>
+                        {setupDone}/{setupTotal}
+                      </span>
+                    )}
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </nav>
+          <main className="content">
+            <StatusSection data={data} toast={toast} />
+            <EnforcementSection draft={draft} setDraft={editDraft} projects={projects} projectsError={projectsError} errors={errors} />
+            <ThresholdsSection
+              draft={draft}
+              setDraft={editDraft}
+              data={data}
+              projects={projects}
+              savedPassMin={data.settings.thresholds.passMinConfidence}
+              errors={errors}
+              toast={toast}
+            />
+            <ModelsSection draft={draft} setDraft={editDraft} data={data} />
+            <UsageSection usage={usage} usageError={usageError} onReload={loadUsage} modelOptions={data.modelOptions} />
+            <SetupSection setup={setup} setupError={setupError} onReload={loadSetup} />
+            <footer className="foot muted small">
+              Settings apply to new verifications and workflow checks within about a minute. Verdicts already recorded on work items are not changed.
+            </footer>
+          </main>
+        </div>
+      )}
+
+      {dirty && (
+        <div className="savebar" role="region" aria-label="Unsaved changes">
+          <div className="savebar__inner">
+            <span className="savebar__msg">
+              <strong>Unsaved changes</strong>
+              {showErrors && errorCount > 0 && <span className="savebar__err"> · {errorCount} field{errorCount === 1 ? '' : 's'} need attention</span>}
+              {serverErrors._form && <span className="savebar__err"> · {serverErrors._form}</span>}
+            </span>
+            <button type="button" className="btn btn--subtle" onClick={discard} disabled={saving}>
+              Discard
+            </button>
+            <button type="button" className="btn btn--primary" onClick={save} disabled={saving}>
+              {saving && <Spinner label="Saving" />}
+              {saving ? 'Saving…' : 'Save changes'}
+            </button>
+          </div>
+        </div>
+      )}
+      <Toasts toasts={toasts} onDismiss={dismiss} />
+    </div>
+  );
+}

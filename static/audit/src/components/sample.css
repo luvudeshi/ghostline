@@ -185,7 +185,7 @@
 }
 .sample-row {
   display: grid;
-  grid-template-columns: 22px 78px minmax(0, 1fr) 48px 118px 200px;
+  grid-template-columns: 22px 78px minmax(0, 1fr) 48px 136px 190px;
   align-items: center;
   gap: 10px;
   padding: 7px 12px;
@@ -223,7 +223,7 @@
 }
 @media (max-width: 900px) {
   .sample-row {
-    grid-template-columns: 22px 78px minmax(0, 1fr) 118px;
+    grid-template-columns: 22px 78px minmax(0, 1fr) 136px;
   }
   .sample-row__kind,
   .sample-row__note {
@@ -285,7 +285,7 @@
 }
 .sample-live__item {
   display: grid;
-  grid-template-columns: 78px minmax(0, 1fr) auto auto;
+  grid-template-columns: 78px minmax(0, 1fr) 136px 250px;
   align-items: center;
   gap: 10px;
   padding: 6px 10px;
@@ -306,4 +306,22 @@
   .sample-live__item {
     grid-template-columns: 78px minmax(0, 1fr);
   }
+}
+
+/* inputs inside the target card must shrink with it */
+.sample-target__fields .search {
+  width: 100%;
+  min-width: 0;
+}
+.sample-target__fields .field {
+  min-width: 0;
+}
+.sample-target__fields .sample-key {
+  width: 96px;
+}
+.sample-target__fields .field:not(.field--grow) {
+  flex: none;
+}
+.sample-live__item .pill {
+  justify-self: start;
 }

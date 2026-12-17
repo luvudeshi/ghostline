@@ -1,0 +1,811 @@
+/**
+ * In-memory Jira Cloud REST v3 fake for the Ghostline e2e suite.
+ *
+ * Implements exactly the endpoints src/ calls through api.asApp()/asUser().requestJira(route`...`):
+ *
+ *   GET  /rest/api/3/issue/{key|id}?fields=...            (asApp + asUser, permission-aware)
+ *   PUT  /rest/api/3/issue/{key}[?notifyUsers=false]       (update.labels add/remove, fields.labels)
+ *   GET  /rest/api/3/issue/{key}/properties/{prop}
+ *   PUT  /rest/api/3/issue/{key}/properties/{prop}         (32 KB limit, like Jira)
+ *   POST /rest/api/3/issue/{key}/comment
+ *   POST /rest/api/3/issue/{key}/attachments               (multipart/form-data, X-Atlassian-Token)
+ *   GET  /rest/api/3/attachment/content/{id}               (bytes)
+ *   GET  /rest/api/3/attachment/{id}                       (metadata, permission-aware)
+ *   GET  /rest/api/3/issue/{key}/transitions
+ *   POST /rest/api/3/issue/{key}/transitions               (runs registered workflow validators)
+ *   POST /rest/api/3/search/jql                            (nextPageToken paging)
+ *   POST /rest/api/3/search/approximate-count
+ *   POST /rest/api/3/issueLink
+ *   GET  /rest/api/3/mypermissions
+ *   GET  /rest/api/3/project/search
+ *
+ * Supported JQL (the shapes src/ builds): project = X, statusCategory = Done, resolved >= -Nd,
+ * created >= -Nd, labels = x / labels in (..), ghostlineStatus = x / in (..) (entity property
+ * alias from manifest.yml), ghostlineConfidence (number), key in (..), key = X, parenthesised OR
+ * groups, ORDER BY resolved|updated|created|key ASC|DESC.
+ *
+ * Anything else is recorded in `jira.unhandled` AND throws, so gaps in the fake are loud.
+ * Jira also emits product events (avi:jira:created:issue, created:attachment, updated:issue) into
+ * `jira.events`; the suite delivers them to the app's triggers honouring `ignoreSelf: true`.
+ */
+
+export const APP_ACCOUNT_ID = 'ghostline-app-account';
+const BASE = 'https://fake-site.atlassian.net';
+const MAX_PROPERTY_BYTES = 32768;
+
+/** manifest.yml jira:entityProperty: searchAlias -> { property, path, type } */
+export const ENTITY_ALIASES = {
+  ghostlinestatus: { property: 'ghostline', path: 'status', type: 'string' },
+  ghostlineconfidence: { property: 'ghostline', path: 'confidence', type: 'number' },
+};
+
+const STATUSES = {
+  todo: { id: '10000', name: 'To Do', statusCategory: { id: 2, key: 'new', name: 'To Do' } },
+  inprogress: { id: '3', name: 'In Progress', statusCategory: { id: 4, key: 'indeterminate', name: 'In Progress' } },
+  done: { id: '10001', name: 'Done', statusCategory: { id: 3, key: 'done', name: 'Done' } },
+};
+const TRANSITIONS = [
+  { id: '11', name: 'To Do', to: 'todo' },
+  { id: '21', name: 'In Progress', to: 'inprogress' },
+  { id: '31', name: 'Done', to: 'done' },
+];
+
+const DAY = 24 * 60 * 60 * 1000;
+const clone = (x) => (x === undefined ? undefined : JSON.parse(JSON.stringify(x)));
+
+function json(status, body) {
+  return new Response(body == null ? null : JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json' },
+  });
+}
+const noContent = () => new Response(null, { status: 204 });
+const jiraError = (status, ...messages) => json(status, { errorMessages: messages, errors: {} });
+
+export class FakeJira {
+  constructor() {
+    this.reset();
+  }
+
+  reset() {
+    this.projects = new Map();
+    this.issues = new Map(); // key -> issue record
+    this.attachments = new Map(); // id -> { meta, bytes, issueKey }
+    this.users = new Map();
+    this.links = [];
+    this.events = [];
+    this.requests = [];
+    this.unhandled = [];
+    this.validators = []; // async ({issue, transition, actorAccountId}) => {result, errorMessage}
+    this.denied = new Map(); // accountId -> Set(permission | `${perm}:${projectKey}`)
+    this.nextIssueId = 10000;
+    this.nextAttachmentId = 50000;
+    this.nextCommentId = 70000;
+    this.nextLinkId = 90000;
+    this.addUser({ accountId: APP_ACCOUNT_ID, displayName: 'Ghostline', accountType: 'app' });
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // Seeding helpers (test side)
+  // -------------------------------------------------------------------------------------------
+
+  addUser({ accountId, displayName = accountId, accountType = 'atlassian' }) {
+    this.users.set(accountId, { accountId, displayName, accountType, active: true });
+    return this.users.get(accountId);
+  }
+
+  userRef(accountId) {
+    const u = this.users.get(accountId) || this.addUser({ accountId });
+    return { accountId: u.accountId, displayName: u.displayName, accountType: u.accountType, active: true };
+  }
+
+  addProject(key, name = `${key} project`) {
+    if (!this.projects.has(key)) this.projects.set(key, { id: String(20000 + this.projects.size), key, name });
+    return this.projects.get(key);
+  }
+
+  /** Deny a permission for a user, optionally scoped to one project. */
+  deny(accountId, permission, projectKey = null) {
+    if (!this.denied.has(accountId)) this.denied.set(accountId, new Set());
+    this.denied.get(accountId).add(projectKey ? `${permission}:${projectKey}` : permission);
+  }
+
+  hasPermission(accountId, permission, projectKey) {
+    if (accountId === APP_ACCOUNT_ID) return true;
+    const d = this.denied.get(accountId);
+    if (!d) return true;
+    return !(d.has(permission) || (projectKey && d.has(`${permission}:${projectKey}`)));
+  }
+
+  /**
+   * Create an issue as a user (emits avi:jira:created:issue and created:attachment events).
+   * @param {{projectKey:string, summary:string, description?:string, reporter:string, assignee?:string,
+   *          created?:string, status?:'todo'|'inprogress'|'done', resolutiondate?:string, labels?:string[],
+   *          attachments?:{filename:string, bytes:Buffer, mimeType?:string, author?:string, created?:string}[],
+   *          comments?:{author:string, text:string, created?:string}[]}} spec
+   */
+  createIssue(spec) {
+    const project = this.addProject(spec.projectKey);
+    const n = [...this.issues.values()].filter((i) => i.fields.project.key === project.key).length + 1;
+    const key = `${project.key}-${n}`;
+    const created = spec.created || new Date().toISOString();
+    const status = spec.status || 'todo';
+    const issue = {
+      id: String(this.nextIssueId++),
+      key,
+      properties: {},
+      fields: {
+        summary: spec.summary,
+        description: spec.description
+          ? { type: 'doc', version: 1, content: [{ type: 'paragraph', content: [{ type: 'text', text: spec.description }] }] }
+          : null,
+        reporter: this.userRef(spec.reporter),
+        assignee: spec.assignee ? this.userRef(spec.assignee) : null,
+        created,
+        updated: created,
+        resolutiondate: status === 'done' ? spec.resolutiondate || new Date().toISOString() : null,
+        status: clone(STATUSES[status]),
+        project: { id: project.id, key: project.key, name: project.name },
+        labels: [...(spec.labels || [])],
+        attachment: [],
+        comment: { comments: [], maxResults: 0, total: 0, startAt: 0 },
+        issuelinks: [],
+      },
+    };
+    this.issues.set(key, issue);
+    this.emit('avi:jira:created:issue', spec.reporter, { issue: this.eventIssue(issue) });
+    for (const a of spec.attachments || []) {
+      this.addAttachment(key, { ...a, author: a.author || spec.reporter, created: a.created || created });
+    }
+    for (const c of spec.comments || []) this.addCommentAs(key, c.author, c.text, c.created);
+    return issue;
+  }
+
+  /** Attach a file as a user (or the app); emits avi:jira:created:attachment. */
+  addAttachment(issueKey, { filename, bytes, mimeType = 'image/jpeg', author, created }) {
+    const issue = this.mustIssue(issueKey);
+    const id = String(this.nextAttachmentId++);
+    const meta = {
+      self: `${BASE}/rest/api/3/attachment/${id}`,
+      id,
+      filename,
+      author: this.userRef(author),
+      created: created || new Date().toISOString(),
+      size: bytes.length,
+      mimeType,
+      content: `${BASE}/rest/api/3/attachment/content/${id}`,
+      thumbnail: `${BASE}/rest/api/3/attachment/thumbnail/${id}`,
+    };
+    this.attachments.set(id, { meta, bytes: Buffer.from(bytes), issueKey: issue.key });
+    issue.fields.attachment.push(meta);
+    this.touch(issue);
+    this.emit('avi:jira:created:attachment', author, {
+      attachment: { id, fileName: filename, mimeType, size: bytes.length, issueId: issue.id, issueKey: issue.key, author: this.userRef(author) },
+    });
+    return meta;
+  }
+
+  removeAttachment(id) {
+    const a = this.attachments.get(String(id));
+    if (!a) return;
+    const issue = this.mustIssue(a.issueKey);
+    issue.fields.attachment = issue.fields.attachment.filter((m) => m.id !== String(id));
+    this.attachments.delete(String(id));
+  }
+
+  addCommentAs(issueKey, accountId, text, created) {
+    const issue = this.mustIssue(issueKey);
+    const body = { type: 'doc', version: 1, content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] };
+    return this.pushComment(issue, accountId, body, created);
+  }
+
+  /** A user moves the issue through the workflow (runs validators, emits updated:issue). */
+  async transitionAs(accountId, issueKey, to) {
+    const t = TRANSITIONS.find((x) => x.to === to);
+    const res = await this.doTransition(accountId, this.mustIssue(issueKey), t.id);
+    return { status: res.status, body: res.status === 204 ? null : await res.json() };
+  }
+
+  /** A user edits labels in the UI. */
+  setLabelsAs(accountId, issueKey, labels) {
+    const issue = this.mustIssue(issueKey);
+    const from = issue.fields.labels.join(' ');
+    issue.fields.labels = [...labels];
+    this.touch(issue);
+    this.emit('avi:jira:updated:issue', accountId, {
+      issue: this.eventIssue(issue),
+      changelog: { items: [{ field: 'labels', fieldId: 'labels', fromString: from, toString: labels.join(' ') }] },
+    });
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // Introspection (test side)
+  // -------------------------------------------------------------------------------------------
+
+  issue(key) {
+    return this.issues.get(key) || [...this.issues.values()].find((i) => i.id === String(key)) || null;
+  }
+
+  mustIssue(ref) {
+    const i = this.issue(ref);
+    if (!i) throw new Error(`FakeJira: no issue ${ref}`);
+    return i;
+  }
+
+  property(issueKey, prop = 'ghostline') {
+    return clone(this.mustIssue(issueKey).properties[prop]);
+  }
+
+  comments(issueKey) {
+    return this.mustIssue(issueKey).fields.comment.comments;
+  }
+
+  commentTexts(issueKey) {
+    return this.comments(issueKey).map((c) => adfText(c.body));
+  }
+
+  attachmentBytes(id) {
+    return this.attachments.get(String(id))?.bytes ?? null;
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // Internals
+  // -------------------------------------------------------------------------------------------
+
+  emit(type, actorAccountId, payload) {
+    this.events.push({ eventType: type, atlassianId: actorAccountId, selfGenerated: actorAccountId === APP_ACCOUNT_ID, ...clone(payload) });
+  }
+
+  eventIssue(issue) {
+    return { id: issue.id, key: issue.key, fields: clone({ summary: issue.fields.summary, status: issue.fields.status, project: issue.fields.project, issuetype: { name: 'Task' } }) };
+  }
+
+  touch(issue) {
+    const now = Date.now();
+    const prev = Date.parse(issue.fields.updated) || 0;
+    issue.fields.updated = new Date(Math.max(now, prev + 1)).toISOString();
+  }
+
+  pushComment(issue, accountId, body, created) {
+    const c = {
+      self: `${BASE}/rest/api/3/issue/${issue.id}/comment/${this.nextCommentId}`,
+      id: String(this.nextCommentId++),
+      author: this.userRef(accountId),
+      body: clone(body),
+      created: created || new Date().toISOString(),
+      updated: created || new Date().toISOString(),
+    };
+    issue.fields.comment.comments.push(c);
+    issue.fields.comment.total = issue.fields.comment.comments.length;
+    issue.fields.comment.maxResults = issue.fields.comment.total;
+    this.touch(issue);
+    return c;
+  }
+
+  canBrowse(accountId, issue) {
+    return this.hasPermission(accountId, 'BROWSE_PROJECTS', issue.fields.project.key);
+  }
+
+  /** Issue JSON as Jira returns it for a `fields` list. */
+  render(issue, fieldsParam) {
+    const wanted = fieldsParam == null || fieldsParam === '' || fieldsParam === '*all' || fieldsParam === '*navigable'
+      ? Object.keys(issue.fields)
+      : String(fieldsParam).split(',').map((f) => f.trim()).filter(Boolean);
+    const fields = {};
+    for (const f of wanted) {
+      if (f.startsWith('-')) continue;
+      if (f in issue.fields) fields[f] = clone(issue.fields[f]);
+      // Unknown fields are silently omitted by Jira, but we want to know if src asks for one.
+      else this.unhandledNote(`unknown issue field requested: ${f}`);
+    }
+    return { expand: '', id: issue.id, self: `${BASE}/rest/api/3/issue/${issue.id}`, key: issue.key, fields };
+  }
+
+  unhandledNote(what) {
+    if (!this.unhandled.includes(what)) this.unhandled.push(what);
+  }
+
+  async doTransition(accountId, issue, transitionId) {
+    const t = TRANSITIONS.find((x) => x.id === String(transitionId));
+    if (!t) return jiraError(400, `Transition id '${transitionId}' is not valid for this issue.`);
+    if (!this.hasPermission(accountId, 'TRANSITION_ISSUES', issue.fields.project.key)) {
+      return jiraError(403, 'You do not have permission to transition this issue.');
+    }
+    if (issue.fields.status.name === STATUSES[t.to].name) return jiraError(400, `Issue is already in ${STATUSES[t.to].name}.`);
+    if (t.to === 'done') {
+      for (const v of this.validators) {
+        const verdict = await v({ issue: { id: issue.id, key: issue.key }, transition: { id: t.id, name: t.name }, actorAccountId: accountId });
+        if (!verdict || verdict.result !== true) {
+          return jiraError(400, verdict?.errorMessage || 'Workflow validator rejected the transition.');
+        }
+      }
+    }
+    const from = issue.fields.status;
+    issue.fields.status = clone(STATUSES[t.to]);
+    issue.fields.resolutiondate = t.to === 'done' ? new Date().toISOString() : null;
+    this.touch(issue);
+    this.emit('avi:jira:updated:issue', accountId, {
+      issue: this.eventIssue(issue),
+      changelog: { items: [{ field: 'status', fieldId: 'status', from: from.id, fromString: from.name, to: issue.fields.status.id, toString: issue.fields.status.name }] },
+    });
+    return noContent();
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // HTTP entry point
+  // -------------------------------------------------------------------------------------------
+
+  /**
+   * @param {{principal:'app'|'user', accountId:string, path:string, init?:RequestInit}} req
+   * @returns {Promise<Response>}
+   */
+  async handle({ principal, accountId, path, init = {} }) {
+    const method = String(init.method || 'GET').toUpperCase();
+    const url = new URL(path, BASE);
+    const p = url.pathname;
+    const q = url.searchParams;
+    const actor = principal === 'app' ? APP_ACCOUNT_ID : accountId;
+    this.requests.push({ principal, accountId: actor, method, path });
+    const body = () => {
+      if (init.body == null) return {};
+      const text = typeof init.body === 'string' ? init.body : Buffer.from(init.body).toString('utf8');
+      return JSON.parse(text);
+    };
+    let m;
+
+    // ---- issue property ----
+    if ((m = p.match(/^\/rest\/api\/3\/issue\/([^/]+)\/properties\/([^/]+)$/))) {
+      const issue = this.issue(decodeURIComponent(m[1]));
+      if (!issue || (principal === 'user' && !this.canBrowse(actor, issue))) return jiraError(404, 'Issue does not exist or you do not have permission to see it.');
+      const prop = decodeURIComponent(m[2]);
+      if (method === 'GET') {
+        if (!(prop in issue.properties)) return jiraError(404, `The property with key '${prop}' does not exist.`);
+        return json(200, { key: prop, value: clone(issue.properties[prop]) });
+      }
+      if (method === 'PUT') {
+        const raw = typeof init.body === 'string' ? init.body : Buffer.from(init.body).toString('utf8');
+        if (Buffer.byteLength(raw, 'utf8') > MAX_PROPERTY_BYTES) return jiraError(400, 'The property value is too long.');
+        const existed = prop in issue.properties;
+        issue.properties[prop] = JSON.parse(raw);
+        this.touch(issue);
+        return json(existed ? 200 : 201, null);
+      }
+    }
+
+    // ---- comments ----
+    if ((m = p.match(/^\/rest\/api\/3\/issue\/([^/]+)\/comment$/)) && method === 'POST') {
+      const issue = this.issue(decodeURIComponent(m[1]));
+      if (!issue) return jiraError(404, 'Issue does not exist.');
+      const b = body();
+      if (!b.body || b.body.type !== 'doc') return jiraError(400, 'Comment body must be an ADF document.');
+      assertAdf(b.body);
+      const c = this.pushComment(issue, actor, b.body);
+      return json(201, clone(c));
+    }
+
+    // ---- attachments upload ----
+    if ((m = p.match(/^\/rest\/api\/3\/issue\/([^/]+)\/attachments$/)) && method === 'POST') {
+      const issue = this.issue(decodeURIComponent(m[1]));
+      if (!issue) return jiraError(404, 'Issue does not exist.');
+      const headers = new Headers(init.headers || {});
+      if (headers.get('x-atlassian-token') !== 'no-check') return jiraError(403, 'XSRF check failed');
+      const ct = headers.get('content-type') || '';
+      if (!ct.startsWith('multipart/form-data')) return jiraError(415, 'Unsupported media type');
+      const form = await new Request(`${BASE}/upload`, { method: 'POST', headers: { 'content-type': ct }, body: init.body }).formData();
+      const file = form.get('file');
+      if (!file || typeof file === 'string') return jiraError(400, 'No file part named "file"');
+      const bytes = Buffer.from(await file.arrayBuffer());
+      const meta = this.addAttachment(issue.key, { filename: file.name, bytes, mimeType: file.type || 'application/octet-stream', author: actor });
+      return json(200, [clone(meta)]);
+    }
+
+    // ---- attachment content / metadata ----
+    if ((m = p.match(/^\/rest\/api\/3\/attachment\/content\/([^/]+)$/)) && method === 'GET') {
+      const a = this.attachments.get(decodeURIComponent(m[1]));
+      if (!a) return jiraError(404, 'Attachment not found');
+      if (principal === 'user' && !this.canBrowse(actor, this.mustIssue(a.issueKey))) return jiraError(404, 'Attachment not found');
+      return new Response(a.bytes, { status: 200, headers: { 'content-type': a.meta.mimeType, 'content-length': String(a.bytes.length) } });
+    }
+    if ((m = p.match(/^\/rest\/api\/3\/attachment\/(\d+)$/)) && method === 'GET') {
+      const a = this.attachments.get(m[1]);
+      if (!a || (principal === 'user' && !this.canBrowse(actor, this.mustIssue(a.issueKey)))) return jiraError(404, 'Attachment not found');
+      return json(200, clone(a.meta));
+    }
+
+    // ---- transitions ----
+    if ((m = p.match(/^\/rest\/api\/3\/issue\/([^/]+)\/transitions$/))) {
+      const issue = this.issue(decodeURIComponent(m[1]));
+      if (!issue) return jiraError(404, 'Issue does not exist.');
+      if (method === 'GET') {
+        const transitions = TRANSITIONS.filter((t) => STATUSES[t.to].name !== issue.fields.status.name).map((t) => ({
+          id: t.id,
+          name: t.name,
+          to: clone(STATUSES[t.to]),
+          hasScreen: false,
+          isGlobal: true,
+          isInitial: false,
+          isAvailable: true,
+          isConditional: false,
+        }));
+        return json(200, { expand: 'transitions', transitions });
+      }
+      if (method === 'POST') {
+        const b = body();
+        return this.doTransition(actor, issue, b?.transition?.id);
+      }
+    }
+
+    // ---- issue GET / PUT ----
+    if ((m = p.match(/^\/rest\/api\/3\/issue\/([^/]+)$/))) {
+      const issue = this.issue(decodeURIComponent(m[1]));
+      if (method === 'GET') {
+        if (!issue || (principal === 'user' && !this.canBrowse(actor, issue))) {
+          return jiraError(404, 'Issue does not exist or you do not have permission to see it.');
+        }
+        return json(200, this.render(issue, q.get('fields')));
+      }
+      if (method === 'PUT') {
+        if (!issue) return jiraError(404, 'Issue does not exist.');
+        const b = body();
+        const before = [...issue.fields.labels];
+        for (const op of b?.update?.labels || []) {
+          if ('add' in op && !issue.fields.labels.includes(op.add)) issue.fields.labels.push(op.add);
+          else if ('remove' in op) issue.fields.labels = issue.fields.labels.filter((l) => l !== op.remove);
+          else if ('set' in op) issue.fields.labels = [...op.set];
+        }
+        if (Array.isArray(b?.fields?.labels)) issue.fields.labels = [...b.fields.labels];
+        const other = Object.keys(b?.update || {}).filter((k) => k !== 'labels').concat(Object.keys(b?.fields || {}).filter((k) => k !== 'labels'));
+        if (other.length) {
+          this.unhandledNote(`issue edit of unsupported fields: ${other.join(',')}`);
+          throw new Error(`FakeJira: unsupported issue edit fields ${other.join(',')}`);
+        }
+        for (const l of issue.fields.labels) if (/\s/.test(l)) return jiraError(400, 'Labels cannot contain spaces.');
+        this.touch(issue);
+        this.emit('avi:jira:updated:issue', actor, {
+          issue: this.eventIssue(issue),
+          changelog: { items: [{ field: 'labels', fieldId: 'labels', fromString: before.join(' '), toString: issue.fields.labels.join(' ') }] },
+        });
+        return noContent();
+      }
+    }
+
+    // ---- issue links ----
+    if (p === '/rest/api/3/issueLink' && method === 'POST') {
+      const b = body();
+      const inward = this.issue(b?.inwardIssue?.key);
+      const outward = this.issue(b?.outwardIssue?.key);
+      if (!inward || !outward) return jiraError(404, 'Issue does not exist.');
+      if (!['Relates', 'Blocks', 'Duplicate', 'Cloners'].includes(b?.type?.name)) return jiraError(404, `No issue link type with name '${b?.type?.name}' found.`);
+      const link = { id: String(this.nextLinkId++), type: b.type.name, inward: inward.key, outward: outward.key };
+      this.links.push(link);
+      inward.fields.issuelinks.push({ id: link.id, type: { name: link.type }, outwardIssue: { key: outward.key } });
+      outward.fields.issuelinks.push({ id: link.id, type: { name: link.type }, inwardIssue: { key: inward.key } });
+      return json(201, null);
+    }
+
+    // ---- search ----
+    if (p === '/rest/api/3/search/jql' && method === 'POST') {
+      const b = body();
+      const all = this.runJql(b.jql, principal === 'user' ? actor : null);
+      const start = b.nextPageToken ? Number(Buffer.from(b.nextPageToken, 'base64').toString('utf8')) : 0;
+      const pageSize = Math.min(Number(b.maxResults) || 50, 5000);
+      const page = all.slice(start, start + pageSize);
+      const next = start + page.length;
+      const fieldsParam = Array.isArray(b.fields) ? b.fields.join(',') : b.fields || 'id';
+      const out = { issues: page.map((i) => this.render(i, fieldsParam === 'id' ? '' : fieldsParam)) };
+      if (fieldsParam === 'id') for (const i of out.issues) i.fields = {};
+      if (next < all.length) out.nextPageToken = Buffer.from(String(next)).toString('base64');
+      out.isLast = next >= all.length;
+      return json(200, out);
+    }
+    if (p === '/rest/api/3/search/approximate-count' && method === 'POST') {
+      const b = body();
+      return json(200, { count: this.runJql(b.jql, principal === 'user' ? actor : null).length });
+    }
+
+    // ---- permissions ----
+    if (p === '/rest/api/3/mypermissions' && method === 'GET') {
+      const perms = String(q.get('permissions') || '').split(',').filter(Boolean);
+      if (!perms.length) return jiraError(400, 'The permissions query parameter is required.');
+      let projectKey = q.get('projectKey');
+      const issueKey = q.get('issueKey');
+      if (issueKey) {
+        const issue = this.issue(issueKey);
+        if (!issue) return jiraError(404, 'Issue does not exist.');
+        projectKey = issue.fields.project.key;
+      }
+      if (projectKey && !this.projects.has(projectKey)) return jiraError(404, `No project could be found with key '${projectKey}'.`);
+      const permissions = {};
+      for (const perm of perms) {
+        permissions[perm] = { key: perm, name: perm, type: 'PROJECT', havePermission: this.hasPermission(actor, perm, projectKey) };
+      }
+      return json(200, { permissions });
+    }
+
+    // ---- projects ----
+    if (p === '/rest/api/3/project/search' && method === 'GET') {
+      const startAt = Number(q.get('startAt') || 0);
+      const maxResults = Number(q.get('maxResults') || 50);
+      const visible = [...this.projects.values()]
+        .filter((pr) => principal === 'app' || this.hasPermission(actor, 'BROWSE_PROJECTS', pr.key))
+        .sort((a, b) => (q.get('orderBy') === 'name' ? a.name.localeCompare(b.name) : a.key.localeCompare(b.key)));
+      const values = visible.slice(startAt, startAt + maxResults).map((pr) => ({ ...pr, self: `${BASE}/rest/api/3/project/${pr.id}` }));
+      return json(200, { startAt, maxResults, total: visible.length, isLast: startAt + values.length >= visible.length, values });
+    }
+
+    const what = `${principal} ${method} ${path}`;
+    this.unhandled.push(what);
+    throw new Error(`FakeJira: unhandled route ${what}`);
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // JQL
+  // -------------------------------------------------------------------------------------------
+
+  runJql(jql, userAccountId) {
+    const { where, orderBy } = parseJql(jql, (msg) => {
+      this.unhandled.push(`JQL: ${msg} in «${jql}»`);
+      throw new Error(`FakeJira: unsupported JQL (${msg}): ${jql}`);
+    });
+    let list = [...this.issues.values()].filter((i) => where(i, this));
+    if (userAccountId) list = list.filter((i) => this.canBrowse(userAccountId, i));
+    if (orderBy.length) {
+      list.sort((a, b) => {
+        for (const { field, dir } of orderBy) {
+          const va = sortValue(a, field);
+          const vb = sortValue(b, field);
+          if (va < vb) return dir === 'DESC' ? 1 : -1;
+          if (va > vb) return dir === 'DESC' ? -1 : 1;
+        }
+        return 0;
+      });
+    } else {
+      list.sort((a, b) => Number(b.id) - Number(a.id));
+    }
+    return list;
+  }
+}
+
+function sortValue(issue, field) {
+  switch (field) {
+    case 'resolved':
+    case 'resolutiondate':
+      return issue.fields.resolutiondate || '';
+    case 'updated':
+      return issue.fields.updated || '';
+    case 'created':
+      return issue.fields.created || '';
+    case 'key':
+      return Number(issue.id);
+    default:
+      throw new Error(`FakeJira: unsupported ORDER BY ${field}`);
+  }
+}
+
+/** Plain text of an ADF doc. */
+export function adfText(node) {
+  if (!node) return '';
+  if (typeof node === 'string') return node;
+  if (Array.isArray(node)) return node.map(adfText).join('');
+  if (node.type === 'text') return node.text || '';
+  const inner = adfText(node.content || []);
+  return ['paragraph', 'heading', 'listItem', 'tableRow'].includes(node.type) ? `${inner}\n` : inner;
+}
+
+/** Light ADF validation: Jira rejects text nodes with empty text and unknown node types. */
+function assertAdf(node) {
+  const KNOWN = new Set(['doc', 'paragraph', 'text', 'heading', 'bulletList', 'orderedList', 'listItem', 'table', 'tableRow', 'tableHeader', 'tableCell', 'hardBreak', 'rule', 'panel', 'codeBlock', 'blockquote', 'mention', 'emoji']);
+  const walk = (n) => {
+    if (!n || typeof n !== 'object') throw new Error('FakeJira: ADF node is not an object');
+    if (!KNOWN.has(n.type)) throw new Error(`FakeJira: unknown ADF node type ${n.type}`);
+    if (n.type === 'text' && (typeof n.text !== 'string' || n.text.length === 0)) throw new Error('FakeJira: ADF text node with empty text (Jira returns 400)');
+    for (const c of n.content || []) walk(c);
+  };
+  walk(node);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Tiny JQL parser: AND/OR of simple clauses with parentheses, plus ORDER BY.
+// ---------------------------------------------------------------------------------------------
+
+function tokenize(s, fail) {
+  const out = [];
+  const re = /\s*(?:(\()|(\))|(,)|(>=|<=|!=|=|>|<)|("(?:[^"\\]|\\.)*")|('(?:[^'\\]|\\.)*')|([A-Za-z0-9_.\-+]+))/y;
+  let i = 0;
+  while (i < s.length) {
+    if (/^\s*$/.test(s.slice(i))) break;
+    re.lastIndex = i;
+    const m = re.exec(s);
+    if (!m) fail(`cannot tokenize at «${s.slice(i)}»`);
+    i = re.lastIndex;
+    if (m[1]) out.push({ t: '(' });
+    else if (m[2]) out.push({ t: ')' });
+    else if (m[3]) out.push({ t: ',' });
+    else if (m[4]) out.push({ t: 'op', v: m[4] });
+    else if (m[5] || m[6]) out.push({ t: 'str', v: (m[5] || m[6]).slice(1, -1) });
+    else out.push({ t: 'word', v: m[7] });
+  }
+  return out;
+}
+
+function relativeDate(v, fail) {
+  const m = String(v).match(/^([-+]?\d+)([dwh])$/);
+  if (m) {
+    const unit = { d: DAY, w: 7 * DAY, h: 60 * 60 * 1000 }[m[2]];
+    return Date.now() + Number(m[1]) * unit;
+  }
+  const t = Date.parse(v);
+  if (!Number.isFinite(t)) fail(`bad date ${v}`);
+  return t;
+}
+
+function compare(a, op, b) {
+  switch (op) {
+    case '=':
+      return a === b;
+    case '!=':
+      return a !== b;
+    case '>=':
+      return a >= b;
+    case '<=':
+      return a <= b;
+    case '>':
+      return a > b;
+    case '<':
+      return a < b;
+    default:
+      return false;
+  }
+}
+
+export function parseJql(jql, fail) {
+  const tokens = tokenize(String(jql || ''), fail);
+  let pos = 0;
+  const peek = () => tokens[pos];
+  const next = () => tokens[pos++];
+  const isWord = (tok, w) => tok && tok.t === 'word' && tok.v.toUpperCase() === w;
+
+  const value = () => {
+    const tok = next();
+    if (!tok || (tok.t !== 'word' && tok.t !== 'str')) fail('expected a value');
+    return tok.v;
+  };
+  const list = () => {
+    if (next()?.t !== '(') fail('expected (');
+    const vals = [value()];
+    while (peek()?.t === ',') {
+      next();
+      vals.push(value());
+    }
+    if (next()?.t !== ')') fail('expected )');
+    return vals;
+  };
+
+  const clause = () => {
+    if (peek()?.t === '(') {
+      next();
+      const e = orExpr();
+      if (next()?.t !== ')') fail('expected )');
+      return e;
+    }
+    const fieldTok = next();
+    if (!fieldTok || fieldTok.t !== 'word') fail('expected a field');
+    const field = fieldTok.v.toLowerCase();
+    let op;
+    if (isWord(peek(), 'IN')) {
+      next();
+      op = 'in';
+    } else if (isWord(peek(), 'NOT') && isWord(tokens[pos + 1], 'IN')) {
+      pos += 2;
+      op = 'not in';
+    } else if (isWord(peek(), 'IS')) {
+      next();
+      const neg = isWord(peek(), 'NOT');
+      if (neg) next();
+      if (!isWord(next(), 'EMPTY')) fail('expected EMPTY');
+      op = neg ? 'is not empty' : 'is empty';
+    } else {
+      const o = next();
+      if (!o || o.t !== 'op') fail(`expected an operator after ${field}`);
+      op = o.v;
+    }
+    const rhs = op === 'in' || op === 'not in' ? list() : op.startsWith('is') ? null : value();
+    return buildPredicate(field, op, rhs, fail);
+  };
+  const andExpr = () => {
+    const parts = [clause()];
+    while (isWord(peek(), 'AND')) {
+      next();
+      parts.push(clause());
+    }
+    return (i, j) => parts.every((p) => p(i, j));
+  };
+  function orExpr() {
+    const parts = [andExpr()];
+    while (isWord(peek(), 'OR')) {
+      next();
+      parts.push(andExpr());
+    }
+    return (i, j) => parts.some((p) => p(i, j));
+  }
+
+  let where = () => true;
+  if (tokens.length && !isWord(tokens[0], 'ORDER')) where = orExpr();
+  const orderBy = [];
+  if (isWord(peek(), 'ORDER')) {
+    next();
+    if (!isWord(next(), 'BY')) fail('expected BY');
+    do {
+      if (peek()?.t === ',') next();
+      const f = next();
+      if (!f || f.t !== 'word') fail('expected an ORDER BY field');
+      let dir = 'ASC';
+      if (isWord(peek(), 'ASC') || isWord(peek(), 'DESC')) dir = next().v.toUpperCase();
+      orderBy.push({ field: f.v.toLowerCase(), dir });
+    } while (peek()?.t === ',');
+  }
+  if (pos < tokens.length) fail(`unexpected «${tokens[pos].v ?? tokens[pos].t}»`);
+  return { where, orderBy };
+}
+
+function buildPredicate(field, op, rhs, fail) {
+  const ci = (s) => String(s).toLowerCase();
+  const setOp = (getter) => {
+    if (op === '=') return (i) => ci(getter(i)) === ci(rhs);
+    if (op === '!=') return (i) => ci(getter(i)) !== ci(rhs);
+    if (op === 'in') return (i) => rhs.map(ci).includes(ci(getter(i)));
+    if (op === 'not in') return (i) => !rhs.map(ci).includes(ci(getter(i)));
+    fail(`operator ${op} not supported for ${field}`);
+  };
+  switch (field) {
+    case 'project':
+      return setOp((i) => i.fields.project.key);
+    case 'key':
+    case 'issuekey':
+      return setOp((i) => i.key);
+    case 'statuscategory':
+      return setOp((i) => i.fields.status.statusCategory.name);
+    case 'status':
+      return setOp((i) => i.fields.status.name);
+    case 'labels': {
+      const has = (i, l) => i.fields.labels.map(ci).includes(ci(l));
+      if (op === '=') return (i) => has(i, rhs);
+      if (op === '!=') return (i) => !has(i, rhs);
+      if (op === 'in') return (i) => rhs.some((l) => has(i, l));
+      if (op === 'not in') return (i) => !rhs.some((l) => has(i, l));
+      if (op === 'is empty') return (i) => i.fields.labels.length === 0;
+      if (op === 'is not empty') return (i) => i.fields.labels.length > 0;
+      return fail(`operator ${op} not supported for labels`);
+    }
+    case 'resolved':
+    case 'resolutiondate':
+    case 'created':
+    case 'updated': {
+      const key = field === 'resolved' ? 'resolutiondate' : field;
+      if (op === 'is empty') return (i) => !i.fields[key];
+      if (op === 'is not empty') return (i) => Boolean(i.fields[key]);
+      if (!['>=', '<=', '>', '<', '='].includes(op)) return fail(`operator ${op} not supported for ${field}`);
+      const t = relativeDate(rhs, fail);
+      return (i) => {
+        const v = Date.parse(i.fields[key] || '');
+        return Number.isFinite(v) && compare(v, op, t);
+      };
+    }
+    default: {
+      const alias = ENTITY_ALIASES[field];
+      if (!alias) return fail(`unknown field ${field}`);
+      const get = (i) => i.properties[alias.property]?.[alias.path];
+      if (alias.type === 'number') {
+        if (!['>=', '<=', '>', '<', '=', '!='].includes(op)) return fail(`operator ${op} not supported for ${field}`);
+        return (i) => {
+          const v = get(i);
+          return typeof v === 'number' && compare(v, op, Number(rhs));
+        };
+      }
+      if (op === 'is empty') return (i) => get(i) == null;
+      if (op === 'is not empty') return (i) => get(i) != null;
+      const pred = setOp((i) => get(i) ?? '\u0000');
+      return (i) => get(i) != null && pred(i);
+    }
+  }
+}
