@@ -348,7 +348,7 @@ describe('Ghostline e2e (real handlers, fake Forge + Jira + Claude)', () => {
     const s = state(issue.key);
     expect(s.status).toBe('fail');
     expect(s.verdict).toMatchObject({ verdict: 'fail', samePlace: 'yes', defectResolved: 'no' });
-    expect(s.verdict.reasons[0]).toMatch(/defect is still visible/i);
+    expect(s.verdict.reasons[0]).toMatch(/^The reported problem is still visible in the after photo \((sure|fairly sure), \d+%\)$/);
     // The remaining-defect box, mapped back from crop coordinates, lands on the real crack.
     const truth = darkRegion(await decodeBitmap(p.afterBroken)).box;
     expect(s.verdict.remainingDefectBox).toBeTruthy();
@@ -390,7 +390,7 @@ describe('Ghostline e2e (real handlers, fake Forge + Jira + Claude)', () => {
     const s = state(issue.key);
     expect(s.status).toBe('fail');
     expect(s.verdict.samePlace).toBe('no');
-    expect(s.verdict.reasons[0]).toMatch(/does not show the same place/);
+    expect(s.verdict.reasons[0]).toMatch(/^The after photo shows a different place \((sure|fairly sure), \d+%\)$/);
     expect(world.claude.byKind.compare).toBe(0); // no point zooming into a different place
     expect((await gate(issue.key)).result).toBe(false);
   }, 60000);
@@ -448,7 +448,7 @@ describe('Ghostline e2e (real handlers, fake Forge + Jira + Claude)', () => {
     const s = state(issue.key);
     expect(s.status).toBe('uncertain');
     expect(s.verdict.verdict).toBe('uncertain');
-    expect(s.verdict.reasons.join(' ')).toMatch(/below this project's pass threshold of 70%/);
+    expect(s.verdict.reasons).toContain('Ghostline is unsure (55%), but this project needs 70% to verify a fix');
     expect(labels(issue.key)).toContain('ghostline-review');
     const g = await gate(issue.key);
     expect(g.result).toBe(false);
@@ -731,7 +731,7 @@ describe('Ghostline e2e (real handlers, fake Forge + Jira + Claude)', () => {
     expect(vlog.find((l) => l.queue === 'ghostline-verify').result.ok).toBe(true);
     const s = state(issue.key);
     expect(s.status).toBe('uncertain');
-    expect(s.verdict.reasons).toContain('AI analysis unavailable');
+    expect(s.verdict.reasons).toContain('The visual check is unavailable right now, so a reviewer will decide');
     expect(world.claude.count).toBe(0);
     expect(world.fetchLog).toEqual([]);
     expect((await world.kvs.get(`job:${issue.key}`)).state).toBe('done');
@@ -779,7 +779,7 @@ describe('Ghostline e2e (real handlers, fake Forge + Jira + Claude)', () => {
     expect(log.find((l) => l.queue === 'ghostline-verify').result.ok).toBe(true);
     const s = state(issue.key);
     expect(s.status).toBe('uncertain');
-    expect(s.verdict.reasons).toContain('AI analysis unavailable');
+    expect(s.verdict.reasons).toContain('The visual check is unavailable right now, so a reviewer will decide');
     const pairs = world.claude.calls.filter((c) => c.kind === 'pair');
     // 1 + MAX_RETRIES on the live model, then the same on the fallback model.
     expect(pairs.length).toBe(6);
@@ -793,7 +793,7 @@ describe('Ghostline e2e (real handlers, fake Forge + Jira + Claude)', () => {
     await uploadAfter(issue2.key, (await photosFor(seed2)).afterFixed);
     await drain();
     expect(state(issue2.key).status).toBe('uncertain');
-    expect(state(issue2.key).verdict.reasons).toContain('AI analysis unavailable');
+    expect(state(issue2.key).verdict.reasons).toContain('The visual check is unavailable right now, so a reviewer will decide');
   }, 60000);
 
   it('8c. panel upload guards: oversized photo, non-image, missing permission', async () => {

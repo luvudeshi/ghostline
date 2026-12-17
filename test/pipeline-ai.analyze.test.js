@@ -249,7 +249,7 @@ describe('verifyFix', () => {
     claude.callClaude.mockRejectedValue(new claude.ClaudeUnavailableError('overloaded'));
     const v = await verifyFix(args);
     expect(v.verdict).toBe('uncertain');
-    expect(v.reasons[0]).toBe(AI_UNAVAILABLE);
+    expect(v.reasons[0]).toBe('The visual check is unavailable right now, so a reviewer will decide');
     expect(v.reasons.join(' ')).toMatch(/overloaded/);
   });
 
@@ -258,7 +258,7 @@ describe('verifyFix', () => {
     runForensics.mockReturnValue([{ code: 'no_exif', hard: false, detail: 'No metadata.' }]);
     const v = await verifyFix(args);
     expect(v.verdict).toBe('uncertain');
-    expect(v.reasons).toEqual([AI_UNAVAILABLE, 'No metadata.']);
+    expect(v.reasons).toEqual(['The visual check is unavailable right now, so a reviewer will decide', 'No metadata.']);
     expect(v.flags).toHaveLength(1);
   });
 
