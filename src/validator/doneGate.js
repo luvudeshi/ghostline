@@ -14,6 +14,7 @@
 import { STATUS, GATE_ALLOWED_STATUSES } from '../contracts.js';
 import { getIssue, getState } from '../pipeline/jira.js';
 import { getJob } from '../store/kvs.js';
+import { getSettings, applyGatePolicy } from '../settings.js';
 
 export const EXEMPT_LABEL = 'ghostline-exempt';
 const GATE_FIELDS = ['labels', 'attachment'];
@@ -117,17 +118,19 @@ export async function doneGate(payload) {
     return { result: false, errorMessage: 'Ghostline could not identify the work item for proof-of-fix validation.' };
   }
   try {
-    const [issue, state, job] = await Promise.all([
+    const [issue, state, job, settings] = await Promise.all([
       getIssue(ref, GATE_FIELDS),
       getState(ref),
       getJob(ref).catch(() => null), // job status only refines the message
+      getSettings().catch(() => null), // admin settings (src/settings.js); null keeps default behaviour
     ]);
     if (!issue) {
       return { result: false, errorMessage: 'Ghostline could not read this work item to check its proof-of-fix photo.' };
     }
     const labels = issue.fields?.labels || [];
     const attachmentIds = (issue.fields?.attachment || []).map((a) => String(a.id));
-    return decideGate({ state, labels, attachmentIds, job });
+    const decision = decideGate({ state, labels, attachmentIds, job });
+    return applyGatePolicy(decision, { settings, issueKey: issue.key || ref, labels, state });
   } catch (e) {
     console.error(`[ghostline] done gate error for ${ref}: ${e?.message || e}`);
     return {

@@ -46,6 +46,7 @@ import {
   saveSettings,
   resetProjectCalibration,
   isEnforcedFor,
+  applyGatePolicy,
   modelForMode,
   forensicThresholds,
   applyThresholdSettings,
@@ -194,6 +195,31 @@ describe('settings helpers used by the pipeline', () => {
     expect(after.total).toBe(1);
     expect(after.threshold).toBe(70);
     expect(after.resetAt).toBeTruthy();
+  });
+});
+
+describe('workflow gate policy', () => {
+  const block = { result: false, errorMessage: 'blocked' };
+  it('never changes an allow and keeps blocks when settings are unavailable', () => {
+    expect(applyGatePolicy({ result: true }, { settings: null })).toEqual({ result: true });
+    expect(applyGatePolicy(block, { settings: null, issueKey: 'FAC-1' })).toBe(block);
+    expect(applyGatePolicy(block, { settings: withDefaults(null), issueKey: 'FAC-1' })).toBe(block);
+  });
+  it('allows projects that are not enforced (derived from the issue key)', () => {
+    const s = withDefaults({ enforcement: { allProjects: false, projects: ['FAC'] } });
+    expect(applyGatePolicy(block, { settings: s, issueKey: 'OPS-9' })).toEqual({ result: true });
+    expect(applyGatePolicy(block, { settings: s, issueKey: 'FAC-9' })).toBe(block);
+  });
+  it('honours a custom exempt label', () => {
+    const s = withDefaults({ enforcement: { exemptLabel: 'no-photo-needed' } });
+    expect(applyGatePolicy(block, { settings: s, issueKey: 'FAC-1', labels: ['no-photo-needed'] })).toEqual({ result: true });
+  });
+  it('uncertain verdicts pass only with the allow policy', () => {
+    const state = { status: 'uncertain' };
+    expect(applyGatePolicy(block, { settings: withDefaults(null), issueKey: 'FAC-1', state })).toBe(block);
+    const allow = withDefaults({ enforcement: { uncertainPolicy: 'allow' } });
+    expect(applyGatePolicy(block, { settings: allow, issueKey: 'FAC-1', state })).toEqual({ result: true });
+    expect(applyGatePolicy(block, { settings: allow, issueKey: 'FAC-1', state: { status: 'fail' } })).toBe(block);
   });
 });
 

@@ -7,7 +7,7 @@
 // Every reader degrades gracefully: when KVS is unavailable or the stored value is malformed, the
 // app behaves exactly as it did before settings existed (contracts.js THRESHOLDS / MODELS).
 import { kvs } from '@forge/kvs';
-import { MODELS, THRESHOLDS } from './contracts.js';
+import { MODELS, THRESHOLDS, STATUS } from './contracts.js';
 
 export const SETTINGS_KEY = 'settings:v1';
 export const USAGE_PREFIX = 'usage:';
@@ -250,6 +250,29 @@ export function isEnforcedFor(settings, projectKey) {
   if (!e || e.allProjects !== false) return true;
   if (!projectKey) return true; // unknown project: fail closed
   return (e.projects || []).includes(String(projectKey).toUpperCase());
+}
+
+/**
+ * Pure: refine a workflow-validator decision with the admin settings. Only ever turns a block into
+ * an allow (never the reverse), so a settings failure (settings = null) keeps the default behaviour.
+ *   - project not in the enforced list            -> allow
+ *   - work item carries the configured exempt label -> allow (the default label keeps working too)
+ *   - verdict uncertain and policy is 'allow'      -> allow (it stays in the review queue)
+ * @param {{result:boolean, errorMessage?:string}} decision
+ * @param {{settings:object|null, projectKey?:string|null, issueKey?:string|null, labels?:string[], state?:object|null}} ctx
+ */
+export function applyGatePolicy(decision, { settings, projectKey = null, issueKey = null, labels = [], state = null } = {}) {
+  if (!decision || decision.result || !settings) return decision;
+  try {
+    if (!projectKey && /^[A-Za-z][A-Za-z0-9_]*-\d+$/.test(String(issueKey || ''))) projectKey = String(issueKey).replace(/-\d+$/, '');
+    if (!isEnforcedFor(settings, projectKey)) return { result: true };
+    const label = settings.enforcement?.exemptLabel;
+    if (label && (labels || []).includes(label)) return { result: true };
+    if (state?.status === STATUS.UNCERTAIN && settings.enforcement?.uncertainPolicy === UNCERTAIN_POLICY.ALLOW) return { result: true };
+  } catch {
+    /* keep the original decision */
+  }
+  return decision;
 }
 
 /** Model for a pipeline mode: admin setting > Forge variable > contracts default. */
