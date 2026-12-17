@@ -5,10 +5,12 @@ app:
   runtime:
     name: nodejs24.x
     memoryMB: 1024
-  rovo:
-    tag: ghostln
-    description: Verifies field repairs by comparing before/after photos on Jira work items
-    keywords: [proof-of-fix, photo-audit, maintenance]
+  # app.rovo metadata is rejected by every released schema (@forge/manifest <=13.11.0, CLI 16.2.0):
+  # "app should NOT have additional property 'rovo'". Re-enable once the CLI schema supports it (needed from Jan 5 2027).
+  # rovo:
+  #   tag: ghostln
+  #   description: Verifies field repairs by comparing before/after photos on Jira work items
+  #   keywords: [proof-of-fix, photo-audit, maintenance]
 
 modules:
   # ---------- Jira UI ----------
