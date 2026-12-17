@@ -432,7 +432,7 @@ describe('runVerify', () => {
     expect(db.state.get('FAC-1').status).toBe('baselined');
   });
 
-  it('photos of confirmed recurrences are not used as reuse evidence', async () => {
+  it('photos of confirmed recurrences stay in the reuse check, marked so only a near-identical copy counts', async () => {
     getIssue.mockResolvedValue(mkIssue());
     db.state.set('FAC-1', { status: 'baselined', baseline: baselineResult, recurrenceOf: [{ issueKey: 'FAC-7', distance: 6 }] });
     db.index = [
@@ -440,7 +440,11 @@ describe('runVerify', () => {
       { issueKey: 'FAC-8', attachmentId: '800', role: 'after', dhash: 'c'.repeat(16) },
     ];
     await runVerify({ issueKey: 'FAC-1' });
-    expect(verifyFix.mock.calls[0][0].otherPhotos.map((p) => p.issueKey)).toEqual(['FAC-8']);
+    const others = verifyFix.mock.calls[0][0].otherPhotos;
+    expect(others.map((p) => [p.issueKey, p.recurrence === true])).toEqual([
+      ['FAC-7', true],
+      ['FAC-8', false],
+    ]);
   });
 
   it('re-derives a baseline stored while the model was unavailable once a key is set', async () => {

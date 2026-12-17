@@ -65,6 +65,18 @@ describe('runForensics', () => {
     expect(flags[0].detail).not.toMatch(/FAC-7/);
   });
 
+  it('a recurrence source tolerates a similar photo but a near-identical copy is still reuse (ghost fix)', () => {
+    // B is linked as a recurrence of FAC-4: a re-shot of the same spot is expected, no flag.
+    const similar = [{ issueKey: 'FAC-4', attachmentId: '400', dhash: flip(FAR_HASH, 7), recurrence: true }];
+    expect(runForensics({ before, after: goodAfter, issueCreated, otherPhotos: similar })).toEqual([]);
+    // B's AFTER is a byte copy of FAC-4's old AFTER: hard reuse flag despite the recurrence link.
+    for (const dhash of [FAR_HASH, flip(FAR_HASH, 4)]) {
+      const flags = runForensics({ before, after: goodAfter, issueCreated, otherPhotos: [{ issueKey: 'FAC-4', attachmentId: '400', dhash, recurrence: true }] });
+      expect(codes(flags)).toEqual([FLAGS.AFTER_REUSED_FROM_OTHER_ISSUE.code]);
+      expect(hasHardFlag(flags)).toBe(true);
+    }
+  });
+
   it('ignores the after photo itself and photos beyond DHASH_REUSED', () => {
     const otherPhotos = [
       { issueKey: 'FAC-1', attachmentId: '2', dhash: FAR_HASH }, // same attachment id as after
