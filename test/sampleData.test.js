@@ -34,6 +34,7 @@ const sd = await import('../src/resolvers/sampleData.js');
 const plan = await import('../static/audit/src/lib/samplePlan.js');
 const { planPhotos, buildManifest } = await import('../tools/make-sample-placeholders.mjs');
 const { SAMPLE_CASES } = await import('../tools/sample-cases.mjs');
+const { toSampleCases, caseIdFor } = await import('../tools/import-photos-to-sample.mjs');
 
 const res = (status, body) => ({
   ok: status >= 200 && status < 300,
@@ -385,5 +386,23 @@ describe('bundled sample set (static/audit/public/sample)', () => {
     expect(photos.find((p) => p.id === 'history-08').after.copyOf).toEqual({ id: 'history-01', which: 'after' });
     expect(photos.find((p) => p.id === 'live-06').before.seed).toBe(photos.find((p) => p.id === 'history-04').before.seed);
     expect(buildManifest(SAMPLE_CASES).cases[0].kind).toBe('history');
+  });
+});
+
+describe('import-photos-to-sample', () => {
+  it('maps seed-demo cases to sample cases and rewrites references', () => {
+    const raw = [
+      { name: '_example', template: true, errors: [], meta: { summary: 't' } },
+      { name: 'history/01', history: true, template: false, errors: [], meta: { summary: 'a', resolutionComment: 'r', expected: 'pass' }, before: 'b1', after: 'a1' },
+      { name: 'history/02', history: true, template: false, errors: [], meta: { summary: 'b', resolutionComment: 'r', reuseAfterFrom: 'history/01/' }, before: 'b2', after: null },
+      { name: 'Leak Again', history: false, template: false, errors: [], meta: { summary: 'c', recurrenceOf: 'history/01', notes: 'x' }, before: 'b3', after: 'a3' },
+      { name: 'broken', history: false, template: false, errors: ['missing meta.json'], meta: {} },
+    ];
+    const out = toSampleCases(raw);
+    expect(out.map((c) => c.id)).toEqual(['history-01', 'history-02', 'leak-again']);
+    expect(out[1]).toMatchObject({ kind: 'history', scenario: 'reused', meta: { reuseAfterFrom: 'history-01', history: true } });
+    expect(out[2]).toMatchObject({ kind: 'live', scenario: 'recurrence', meta: { recurrenceOf: 'history-01', history: false } });
+    expect(out[2].meta.notes).toBeUndefined();
+    expect(caseIdFor('history/07/')).toBe('history-07');
   });
 });
