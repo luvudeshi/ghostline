@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none">
+  <title>Ghostline proof of fix</title>
+  <!-- ghost outline (the BEFORE photo overlay) -->
+  <path d="M5 20V10a7 7 0 0 1 14 0v10l-2.33-1.6L14.33 20 12 18.4 9.67 20l-2.34-1.6L5 20Z" stroke="#0C66E4" stroke-width="1.6" stroke-linejoin="round" opacity="0.55"/>
+  <circle cx="9.5" cy="10" r="1.1" fill="#0C66E4" opacity="0.55"/>
+  <circle cx="14.5" cy="10" r="1.1" fill="#0C66E4" opacity="0.55"/>
+  <!-- verified check -->
+  <circle cx="17.5" cy="17.5" r="4.5" fill="#1F845A"/>
+  <path d="m15.4 17.6 1.5 1.5 2.8-3" stroke="#fff" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

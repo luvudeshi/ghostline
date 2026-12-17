@@ -25,5 +25,16 @@ for (const r of m.resources) {
   const base = r.path.replace(/\/build$/, '');
   if (!existsSync(base)) { console.error(`resource ${r.key} path ${base} missing`); bad++; }
 }
+// `resource:<key>;<file>` references (icons, agent prompts) must exist in the resource source.
+const resourceBase = new Map(m.resources.map((r) => [r.key, r.path]));
+const refs = JSON.stringify(m.modules).match(/resource:[A-Za-z0-9_-]+;[^"\s]+/g) || [];
+for (const ref of new Set(refs)) {
+  const [, key, file] = ref.match(/^resource:([^;]+);(.+)$/);
+  const path = resourceBase.get(key);
+  if (!path) { console.error(`${ref} references unknown resource ${key}`); bad++; continue; }
+  const src = path.replace(/\/build$/, '');
+  const candidates = [`${path}/${file}`, `${src}/public/${file}`, `${src}/${file}`];
+  if (!candidates.some((c) => existsSync(c))) { console.error(`${ref}: ${file} not found in ${candidates.join(' | ')}`); bad++; }
+}
 if (bad) process.exit(1);
 console.log('manifest OK');

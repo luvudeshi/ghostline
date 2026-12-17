@@ -199,6 +199,8 @@ export function VerdictCard({ state, photos, onCloseVerified, closing, alreadyDo
           }
         >
           The Done transition stays blocked until a reviewer approves this fix in the Ghostline review queue.
+          For an emergency, the label <code>ghostline-exempt</code> lets the transition through; the bypass
+          stays visible on the work item.
         </Banner>
       ) : null}
 
