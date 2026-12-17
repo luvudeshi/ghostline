@@ -635,3 +635,37 @@ describe('import-photos-to-sample', () => {
     expect(caseIdFor('history/07/')).toBe('history-07');
   });
 });
+
+describe('sample photo capture times (EXIF)', () => {
+  const dir = path.resolve(__dirname, '..', 'static', 'audit', 'public', 'sample');
+  const photo = (rel) => readFileSync(path.join(dir, '..', rel));
+  const manifest = JSON.parse(readFileSync(path.join(dir, 'manifest.json'), 'utf8'));
+
+  it('bundled photos carry camera EXIF with an unset clock (never dated before the ticket)', async () => {
+    const { readExif } = await import('../src/pipeline/exif.js');
+    for (const c of manifest.cases.slice(0, 6)) {
+      const meta = await readExif(photo(c.before));
+      expect(meta, c.id).toMatchObject({ capturedAt: null, make: 'Ghostline' });
+    }
+  });
+
+  it('stampCaptureTime dates the photo in place: same length, same pixels, readable capture time', async () => {
+    const { readExif } = await import('../src/pipeline/exif.js');
+    const { dhash } = await import('../src/pipeline/hash.js');
+    const src = photo(manifest.cases[0].before);
+    const at = Date.UTC(2027, 0, 5, 9, 30, 15);
+    expect(plan.exifTime(at)).toBe('2027:01:05 09:30:15');
+    const out = plan.stampCaptureTime(new Uint8Array(src), at);
+    expect(out.length).toBe(src.length);
+    expect(Buffer.from(src).equals(Buffer.from(plan.stampCaptureTime(new Uint8Array(src), at)))).toBe(false);
+    const meta = await readExif(Buffer.from(out));
+    expect(meta.capturedAt).toBe('2027-01-05T09:30:15.000Z');
+    expect(meta.capturedAtZoned).toBe(false);
+    expect(await dhash(Buffer.from(out))).toBe(await dhash(src));
+    // Deterministic, and a no-op for bytes without an EXIF block.
+    expect(Buffer.from(plan.stampCaptureTime(out, at)).equals(Buffer.from(out))).toBe(true);
+    const bare = new Uint8Array([0xff, 0xd8, 0xff, 0xdb, 0x00, 0x04, 0x00, 0x00]);
+    expect(plan.stampCaptureTime(bare, at)).toBe(bare);
+    expect(plan.stampCaptureTime(new Uint8Array([1, 2, 3]), at)).toEqual(new Uint8Array([1, 2, 3]));
+  });
+});

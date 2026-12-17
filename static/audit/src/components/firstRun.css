@@ -1,0 +1,244 @@
+/* Getting started guide (FirstRunGuide.jsx). The sample repair photos lead, on the vellum mat like every
+   photo; the steps are a ruled punch list, not cards. Tokens only. */
+
+.guide {
+  margin-top: var(--gl-space-6);
+}
+
+.guide--open {
+  margin-bottom: var(--gl-space-6);
+  padding-bottom: var(--gl-space-6);
+  border-bottom: 1px solid var(--gl-rule);
+}
+
+.guide__head .lede {
+  margin-top: var(--gl-space-3);
+}
+
+.guide__grid {
+  display: grid;
+  gap: var(--gl-space-5);
+  margin-top: var(--gl-space-5);
+  align-items: start;
+}
+
+@container app (min-width: 760px) {
+  .guide__grid {
+    grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+    gap: var(--gl-space-6);
+  }
+}
+
+/* ---------- the sample repair: before and after on the mat ---------- */
+.guide-pair {
+  margin: 0;
+  padding: var(--gl-space-3);
+  border-radius: var(--gl-radius-container);
+  background: var(--gl-mat);
+}
+
+.guide-pair__photos {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--gl-space-2);
+}
+
+.guide-pair__photo {
+  display: grid;
+  gap: var(--gl-space-1);
+  min-width: 0;
+}
+
+.guide-pair__photo img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+  border-radius: var(--gl-radius-photo);
+  background: var(--gl-surface-sunken);
+}
+
+.guide-pair__cap {
+  font: var(--gl-font-caption);
+  color: var(--gl-text-subtle);
+}
+
+.guide-pair figcaption {
+  margin-top: var(--gl-space-3);
+  max-width: var(--gl-measure);
+  color: var(--gl-text);
+}
+
+/* ---------- the steps ---------- */
+.guide-steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.guide-step {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  gap: var(--gl-space-3);
+  align-items: start;
+  padding: var(--gl-space-4) 0;
+  border-top: 1px solid var(--gl-rule);
+}
+
+.guide-step:last-child {
+  border-bottom: 1px solid var(--gl-rule);
+}
+
+.guide-step__glyph {
+  margin-top: 3px;
+}
+
+.guide-step__glyph--done {
+  color: var(--gl-pass);
+}
+
+.guide-step__glyph--next,
+.guide-step__glyph--ready {
+  color: var(--gl-blueline-ink);
+}
+
+.guide-step__glyph--waiting {
+  color: var(--gl-text-subtlest);
+}
+
+.guide-step__title {
+  margin: 0;
+  font: var(--gl-font-h3);
+  color: var(--gl-text);
+}
+
+.guide-step--waiting .guide-step__title {
+  color: var(--gl-text-subtle);
+}
+
+.guide-step__text {
+  margin: var(--gl-space-1) 0 0;
+  max-width: var(--gl-measure);
+  color: var(--gl-text-subtle);
+}
+
+.guide-step__side {
+  display: grid;
+  justify-items: end;
+  gap: var(--gl-space-2);
+}
+
+.guide-step__state {
+  font: var(--gl-font-caption);
+  color: var(--gl-text-subtle);
+}
+
+.guide-step--next .guide-step__state {
+  color: var(--gl-blueline-ink);
+  font-weight: var(--gl-weight-semibold);
+}
+
+.guide-step--done .guide-step__state {
+  color: var(--gl-pass);
+}
+
+.guide-step .btn .tracing {
+  display: inline-flex;
+}
+
+@container app (max-width: 519px) {
+  .guide-step {
+    grid-template-columns: 16px minmax(0, 1fr);
+  }
+
+  .guide-step__side {
+    grid-column: 2;
+    justify-items: start;
+  }
+}
+
+/* ---------- open sample work items to verify ---------- */
+.guide-live {
+  display: grid;
+  gap: var(--gl-space-2);
+  margin: var(--gl-space-3) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.guide-live__item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--gl-space-1) var(--gl-space-2);
+}
+
+.guide-live__summary {
+  color: var(--gl-text);
+}
+
+.guide-live__done {
+  font: var(--gl-font-caption);
+  color: var(--gl-pass);
+}
+
+.guide-live--inline {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gl-space-1) var(--gl-space-4);
+  margin-top: var(--gl-space-1);
+}
+
+.guide__foot {
+  margin-top: var(--gl-space-4);
+  max-width: var(--gl-measure);
+  color: var(--gl-text-subtle);
+}
+
+.guide__foot .btn--link {
+  padding: 0;
+}
+
+/* ---------- one line above the sample audit ---------- */
+.guide-strip {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--gl-space-3) var(--gl-space-4);
+  margin-top: var(--gl-space-4);
+  padding: var(--gl-space-3) var(--gl-space-4);
+  border: 1px solid var(--gl-pending-border);
+  border-radius: var(--gl-radius-container);
+  background: var(--gl-pending-bg);
+}
+
+.guide-strip__marks {
+  display: inline-flex;
+  gap: var(--gl-space-1);
+  padding-top: 2px;
+}
+
+.guide-strip__marks .guide-step__glyph {
+  margin-top: 0;
+}
+
+.guide-strip__text p {
+  margin: 0;
+  max-width: var(--gl-measure);
+}
+
+.guide-strip__actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--gl-space-2);
+}
+
+@container app (max-width: 759px) {
+  .guide-strip {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .guide-strip__actions {
+    grid-column: 2;
+  }
+}

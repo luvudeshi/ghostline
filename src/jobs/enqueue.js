@@ -116,6 +116,16 @@ export async function enqueueAuditBatches(runId, keys = []) {
   return { batches: batches.length, jobIds };
 }
 
+/**
+ * Continue a run's post-audit recurrence sweep that ran out of time: `{ auditRunId, sweep: {
+ * onlyIssueKeys, round } }` on the audit queue (work item keys only).
+ */
+export async function enqueueAuditSweep(runId, onlyIssueKeys = [], round = 1) {
+  if (!runId || !onlyIssueKeys.length) throw new Error('enqueueAuditSweep requires runId and issue keys');
+  const res = await queue(QUEUES.AUDIT).push({ body: { auditRunId: runId, sweep: { onlyIssueKeys: [...new Set(onlyIssueKeys)].slice(0, 100), round } } });
+  return { jobId: res?.jobId ?? null };
+}
+
 /** Hand the JQL scan of a run to the audit consumer (used when it does not fit in a resolver). */
 export async function enqueueAuditScan(runId, projectKey, days) {
   if (!runId || !projectKey) throw new Error('enqueueAuditScan requires runId and projectKey');

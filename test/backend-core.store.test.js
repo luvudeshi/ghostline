@@ -47,7 +47,10 @@ vi.mock('@forge/kvs', () => {
   };
   const kvs = {
     get: async (k) => kv.get(k),
-    set: async (k, v) => void kv.set(k, v),
+    set: async (k, v, o) => {
+      if (o?.keyPolicy === 'FAIL_IF_EXISTS' && kv.has(k)) throw new Error('KEY_ALREADY_EXISTS');
+      kv.set(k, v);
+    },
     delete: async (k) => void kv.delete(k),
     query,
   };
@@ -72,9 +75,9 @@ vi.mock('@forge/events', () => ({
 
 import * as store from '../src/store/sql.js';
 import { computeCalibration, isAgreement, buildRunUpdate, rowToRun, SCHEMA } from '../src/store/sql.js';
-import { indexPhoto, listPhotoIndex, setJob, getJob, updateIssuePhotoStatus, projectOf } from '../src/store/kvs.js';
+import { indexPhoto, listPhotoIndex, setJob, getJob, updateIssuePhotoStatus, projectOf, claimOnce } from '../src/store/kvs.js';
 import { enqueueBaseline, enqueueVerify, enqueueAuditBatches, issueConcurrency, chunk } from '../src/jobs/enqueue.js';
-import { rankCandidates, confirmRecurrences, findRecurrenceCandidates, keepDone } from '../src/pipeline/recurrence.js';
+import { rankCandidates, confirmRecurrences, findRecurrenceCandidates, keepDone, recycledBeforeMatches } from '../src/pipeline/recurrence.js';
 import { QUEUES } from '../src/contracts.js';
 
 beforeEach(() => {
@@ -349,33 +352,59 @@ describe('recurrence', () => {
     expect(rankCandidates(index, { beforeHash: H0, excludeIssueKey: 'FAC-9', maxDistance: 1 }).map((c) => c.issueKey)).toEqual(['FAC-3', 'FAC-6']);
   });
 
-  it('keepDone: pass/override_pass/closed count; fail/uncertain only when Jira says Done', async () => {
+  const jiraIssue = (category, resolutiondate = null) => ({ fields: { status: { statusCategory: { key: category } }, resolutiondate } });
+
+  it('keepDone: every candidate must be Done in Jira now (index status is not proof), resolved before the report', async () => {
     const cands = rankCandidates(index, { beforeHash: H0, excludeIssueKey: 'FAC-9' });
-    const done = (key) => ({ fields: { status: { statusCategory: { key } }, resolutiondate: key === 'done' ? '2026-11-01T00:00:00Z' : null } });
-    const lookup = vi.fn(async () => done('indeterminate'));
-    expect((await keepDone(cands, { lookup })).map((c) => c.issueKey)).toEqual(['FAC-6', 'FAC-1', 'FAC-2']);
-    expect(lookup).toHaveBeenCalledTimes(1);
-    expect(lookup).toHaveBeenCalledWith('FAC-3');
-    const kept = await keepDone(cands, { lookup: async () => done('done') });
+    // FAC-6 was indexed as 'closed' and then reopened: no longer a source. FAC-2 was resolved after the report.
+    const jira = {
+      'FAC-3': jiraIssue('done', '2026-11-01T00:00:00Z'),
+      'FAC-6': jiraIssue('indeterminate'),
+      'FAC-1': jiraIssue('done', '2026-10-01T00:00:00Z'),
+      'FAC-2': jiraIssue('done', '2026-12-05T00:00:00Z'),
+    };
+    const lookup = vi.fn(async (k) => jira[k] ?? null);
+    const kept = await keepDone(cands, { lookup, reportedAt: '2026-12-01T00:00:00Z' });
+    expect(kept.map((c) => c.issueKey)).toEqual(['FAC-3', 'FAC-1']);
     expect(kept[0]).toMatchObject({ issueKey: 'FAC-3', resolved: '2026-11-01T00:00:00Z' });
-    expect((await keepDone(cands, { lookup: async () => { throw new Error('403'); } })).map((c) => c.issueKey)).toEqual(['FAC-6', 'FAC-1', 'FAC-2']);
+    expect(lookup.mock.calls.map((c) => c[0])).toEqual(['FAC-3', 'FAC-6', 'FAC-1', 'FAC-2']);
+    // Without a report time only the Done check applies; failed lookups drop the candidate.
+    expect((await keepDone(cands, { lookup })).map((c) => c.issueKey)).toEqual(['FAC-3', 'FAC-1', 'FAC-2']);
+    expect(await keepDone(cands, { lookup: async () => { throw new Error('403'); } })).toEqual([]);
   });
 
-  it('accepts near-identical hashes; loose ones need confirmation', async () => {
-    const cands = rankCandidates(index, { beforeHash: H0, excludeIssueKey: 'FAC-9' }).filter((c) => ['FAC-1', 'FAC-2'].includes(c.issueKey));
-    expect(await confirmRecurrences(cands)).toEqual([{ issueKey: 'FAC-1', distance: 2, attachmentId: '1', method: 'hash' }]);
+  it('accepts close hashes; loose ones need confirmation; the same picture is never a recurrence', async () => {
+    const c = (issueKey, distance) => ({ issueKey, attachmentId: issueKey.slice(4), distance });
+    const cands = [c('FAC-1', 6), c('FAC-2', 12)];
+    expect(await confirmRecurrences(cands)).toEqual([{ issueKey: 'FAC-1', distance: 6, attachmentId: '1', method: 'hash' }]);
     const confirm = vi.fn(async () => ({ samePlace: 'yes' }));
     const r = await confirmRecurrences(cands, confirm);
     expect(r.map((x) => x.method)).toEqual(['hash', 'model']);
     expect(confirm).toHaveBeenCalledTimes(1);
     expect(await confirmRecurrences(cands, async () => { throw new Error('x'); })).toHaveLength(1);
+    // A new BEFORE ("broken") photo that is the same picture as an earlier AFTER ("fixed") photo is a
+    // recycled photo: never linked, not even with a model "yes".
+    const same = [c('FAC-3', 0), c('FAC-4', 4)];
+    expect(await confirmRecurrences(same, async () => ({ samePlace: 'yes' }))).toEqual([]);
+    expect(recycledBeforeMatches([...same, ...cands]).map((x) => x.issueKey)).toEqual(['FAC-3', 'FAC-4']);
+    // Out of time: no model check is started and the result says so.
+    const late = await confirmRecurrences(cands, confirm, { deadline: Date.now() - 1 });
+    expect(late.map((x) => x.issueKey)).toEqual(['FAC-1']);
+    expect(late.incomplete).toBe(true);
   });
 
-  it('findRecurrenceCandidates reads the KVS index', async () => {
+  it('findRecurrenceCandidates reads the KVS index and applies the shared Done rule', async () => {
     for (const p of index) await indexPhoto({ projectKey: 'FAC', ...p });
-    const r = await findRecurrenceCandidates({ projectKey: 'FAC', beforeHash: H0, excludeIssueKey: 'FAC-9' });
-    // FAC-3 (fail) is dropped: its Jira lookup does not say Done here.
+    const lookup = async (k) => (k === 'FAC-3' ? jiraIssue('indeterminate') : jiraIssue('done', '2026-11-01T00:00:00Z'));
+    const r = await findRecurrenceCandidates({ projectKey: 'FAC', beforeHash: H0, excludeIssueKey: 'FAC-9', reportedAt: '2026-12-01T00:00:00Z', lookup });
+    // FAC-3 (fail) is dropped: Jira does not say Done.
     expect(r.map((c) => c.issueKey)).toEqual(['FAC-6', 'FAC-1', 'FAC-2']);
     expect(await findRecurrenceCandidates({ projectKey: 'FAC', beforeHash: null })).toEqual([]);
+  });
+
+  it('claimOnce is atomic: of two concurrent claims only one wins', async () => {
+    expect(await Promise.all([claimOnce('recsweep:r1'), claimOnce('recsweep:r1')])).toEqual([true, false]);
+    expect(await claimOnce('recsweep:r1')).toBe(false);
+    expect(await claimOnce('recsweep:r2')).toBe(true);
   });
 });

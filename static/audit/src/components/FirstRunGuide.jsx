@@ -74,13 +74,13 @@ export function useFirstRun({ projectKey, projects, reloadToken, forced = false 
 
   const derived = useMemo(() => deriveSteps({ sampleKey: info.sampleKey, issues: info.issues, run: info.sampleRun }), [info]);
   const suggestions = useMemo(() => liveSuggestions(info.issues, cases), [info.issues, cases]);
-  // Until the first answer, keep whatever the page was showing (the dashboard decides with its own loading state).
-  const stale = info.loaded && info.projectKey !== projectKey;
-  const mode = !info.loaded || stale
+  // 'pending' only until the first answer; after that a reload (another project, a finished install) keeps
+  // showing the last answer until the new one arrives, so the dashboard never blinks.
+  const mode = !info.loaded
     ? 'pending'
     : guideMode({
         loaded: true,
-        projectKey,
+        projectKey: info.projectKey,
         sampleKey: info.sampleKey,
         sampleRun: info.sampleRun,
         currentRun: info.currentRun,
@@ -195,7 +195,7 @@ export function FirstRunGuide({ mode, info, derived, suggestions, projectName, s
   }
 
   const busy = auditState !== 'idle';
-  const where = sampleKey ? `${sampleName ? `${sampleName} (${sampleKey})` : sampleKey}` : 'a new project, GHST';
+  const where = sampleKey ? (sampleName ? `${sampleName} (${sampleKey})` : sampleKey) : null;
 
   return (
     <section className={`guide guide--${mode}`} aria-labelledby="guide-title">
@@ -235,13 +235,13 @@ export function FirstRunGuide({ mode, info, derived, suggestions, projectName, s
               <p className="guide-step__text">
                 {step.sample.done
                   ? `${derived.history} closed and ${derived.live} open work items with photos are in ${where}.`
-                  : `Creates ${where} with 24 facilities work items and real photos: 16 closed as Done, 8 still open.`}
+                  : 'Creates the project GHST with 24 facilities work items and real photos: 16 closed as Done, 8 still open. You can pick an existing project instead.'}
               </p>
             </div>
             <div className="guide-step__side">
               <span className="guide-step__state">{STEP_WORD[step.sample.state]}</span>
               <button type="button" className={`btn ${step.sample.done ? 'btn--subtle btn--sm' : 'btn--primary'}`} onClick={onOpenSample}>
-                {step.sample.done ? 'Open the loader' : 'Load sample data'}
+                {step.sample.done ? 'Load again' : 'Load sample data'}
               </button>
             </div>
           </li>
@@ -286,11 +286,12 @@ export function FirstRunGuide({ mode, info, derived, suggestions, projectName, s
       </div>
 
       <p className="guide__foot">
-        {mode === 'landing' && !sampleKey ? `Have your own photos? Hide the guide and run an audit of ${projectName || 'your project'}. ` : ''}
         <button type="button" className="btn btn--link" onClick={onHide}>
           Hide the guide
         </button>{' '}
-        <span className="muted">Getting started at the top of the page brings it back.</span>
+        {mode === 'landing' && !sampleKey
+          ? `to audit ${projectName || 'your own project'} with your own photos. Getting started, at the top of the page, brings it back.`
+          : 'Getting started, at the top of the page, brings it back.'}
       </p>
     </section>
   );

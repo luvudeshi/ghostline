@@ -7,11 +7,11 @@ import { getIssue, getIssueAsUser, getState } from '../pipeline/jira.js';
 import { getJob } from '../store/kvs.js';
 import { findRecurrenceCandidates } from '../pipeline/recurrence.js';
 import { recurrenceMaxDistance } from '../settings.js';
-import { startAudit, normalizeDays } from '../jobs/audit.js';
+import { normalizeDays } from '../jobs/audit.js';
 import { photosForIssue, queueVerify, jobInFlight, reviewerDecided, assertMayVerify, userHasPermissions } from '../resolvers/panel.js';
 import { redactInvisibleKeys } from '../security/access.js';
 import { OVERRIDE_STATUSES } from '../jobs/status.js';
-import { assertProjectAccess, buildAuditReport, fetchReviewQueue } from '../resolvers/audit.js';
+import { assertProjectAccess, buildAuditReport, fetchReviewQueue, startAuditAuthorized } from '../resolvers/audit.js';
 import { publishAuditReport } from './publishReport.js';
 import {
   resolveSiteBase,
@@ -214,8 +214,7 @@ async function getFixEvidence(payload, inv) {
 }
 
 async function runFixAudit(payload) {
-  const projectKey = await assertProjectAccess(projectKeyFrom(payload));
-  const run = await startAudit({ projectKey, days: normalizeDays(payload?.days ?? 180) });
+  const { projectKey, run } = await startAuditAuthorized(projectKeyFrom(payload), payload?.days ?? 180);
   return {
     runId: run.id,
     projectKey,

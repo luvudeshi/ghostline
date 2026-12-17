@@ -33,8 +33,9 @@ vi.mock('../src/pipeline/analyze.js', () => ({
 }));
 vi.mock('../src/pipeline/recurrence.js', () => ({
   findRecurrenceCandidates: vi.fn(async () => []),
-  confirmRecurrences: vi.fn(async (c) => c.filter((x) => x.distance <= 8)),
+  confirmRecurrences: vi.fn(async (c) => c.filter((x) => x.distance > 4 && x.distance <= 8)),
   modelSamePlaceConfirmer: vi.fn(() => undefined),
+  recycledBeforeMatches: vi.fn((c) => c.filter((x) => x.distance <= 4)),
 }));
 vi.mock('../src/store/kvs.js', () => ({
   indexPhoto: vi.fn(async () => {}),
@@ -184,19 +185,42 @@ describe('runBaseline', () => {
   it('records hash-level recurrences, comments and links them', async () => {
     getIssue.mockResolvedValue(mkIssue());
     findRecurrenceCandidates.mockResolvedValueOnce([
-      { issueKey: 'FAC-0', attachmentId: '5', distance: 3 },
+      { issueKey: 'FAC-0', attachmentId: '5', distance: 6 },
       { issueKey: 'FAC-9', attachmentId: '6', distance: 15 },
     ]);
     const r = await runBaseline({ issueKey: 'FAC-1' });
-    expect(r.recurrenceOf).toEqual([{ issueKey: 'FAC-0', distance: 3 }]);
-    expect(db.state.get('FAC-1').recurrenceOf).toEqual([{ issueKey: 'FAC-0', distance: 3 }]);
+    expect(r.recurrenceOf).toEqual([{ issueKey: 'FAC-0', distance: 6 }]);
+    expect(db.state.get('FAC-1').recurrenceOf).toEqual([{ issueKey: 'FAC-0', distance: 6 }]);
     expect(addComment).toHaveBeenCalledTimes(1);
+    expect(linkIssues).toHaveBeenCalledWith('FAC-1', 'FAC-0', 'Relates');
+    // The search is told when this work item was reported (no extra Jira lookup).
+    expect(findRecurrenceCandidates).toHaveBeenCalledWith(expect.objectContaining({ reportedAt: '2026-12-01T09:00:00.000Z' }));
+  });
+
+  it('a before photo that is the same picture as an earlier fix photo is a warning, never a recurrence link', async () => {
+    getIssue.mockResolvedValue(mkIssue());
+    findRecurrenceCandidates.mockResolvedValueOnce([{ issueKey: 'FAC-0', attachmentId: '5', distance: 2 }]);
+    const r = await runBaseline({ issueKey: 'FAC-1' });
+    expect(r.recurrenceOf).toEqual([]);
+    expect(linkIssues).not.toHaveBeenCalled();
+    expect(addComment).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(addComment.mock.calls[0][1])).toContain('before photo matches an earlier fix photo');
+  });
+
+  it('a forced re-baseline keeps earlier recurrences and does not announce them again', async () => {
+    getIssue.mockResolvedValue(mkIssue());
+    db.state.set('FAC-1', { status: 'baselined', baseline: { ...baselineResult }, recurrenceOf: [{ issueKey: 'FAC-7', distance: 12 }] });
+    findRecurrenceCandidates.mockResolvedValueOnce([{ issueKey: 'FAC-0', attachmentId: '5', distance: 6 }]);
+    const r = await runBaseline({ issueKey: 'FAC-1', force: true });
+    expect(r.recurrenceOf.map((x) => x.issueKey)).toEqual(['FAC-7', 'FAC-0']);
+    expect(addComment).toHaveBeenCalledTimes(1);
+    expect(linkIssues).toHaveBeenCalledTimes(1);
     expect(linkIssues).toHaveBeenCalledWith('FAC-1', 'FAC-0', 'Relates');
   });
 
   it('audit mode records recurrences silently', async () => {
     getIssue.mockResolvedValue(mkIssue());
-    findRecurrenceCandidates.mockResolvedValueOnce([{ issueKey: 'FAC-0', attachmentId: '5', distance: 3 }]);
+    findRecurrenceCandidates.mockResolvedValueOnce([{ issueKey: 'FAC-0', attachmentId: '5', distance: 6 }]);
     await runBaseline({ issueKey: 'FAC-1', mode: 'audit' });
     expect(addComment).not.toHaveBeenCalled();
   });

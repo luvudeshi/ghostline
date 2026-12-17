@@ -96,7 +96,8 @@ describe('indexClosedIssue (index on close, no AI)', () => {
 
 describe('sweepRecurrences (after an audit run)', () => {
   const H = '0000000000000000';
-  const near = '0000000000000003'; // distance 2 (hash-confirmed)
+  const near = '000000000000003f'; // distance 6 (hash-confirmed)
+  const same = '0000000000000003'; // distance 2: the same picture (a recycled photo, never linked)
   const loose = '0000000000000fff'; // distance 12 (needs the model)
   const open = (key, { links = [], created = '2026-12-01T09:00:00.000Z' } = {}) => ({
     key,
@@ -114,11 +115,11 @@ describe('sweepRecurrences (after an audit run)', () => {
     m.jira.getIssue.mockImplementation(async (k) => (k === 'FAC-20' ? open('FAC-20') : done()));
     m.jira.getState.mockResolvedValue(baselined());
     const r = await sweepRecurrences({ projectKey: 'FAC' });
-    expect(r).toEqual({ projectKey: 'FAC', checked: 1, linked: [{ issueKey: 'FAC-20', of: 'FAC-3', distance: 2, method: 'hash' }] });
-    expect(m.jira.setState).toHaveBeenCalledWith('FAC-20', { recurrenceOf: [{ issueKey: 'FAC-3', distance: 2 }] });
+    expect(r).toEqual({ projectKey: 'FAC', checked: 1, linked: [{ issueKey: 'FAC-20', of: 'FAC-3', distance: 6, method: 'hash' }] });
+    expect(m.jira.setState).toHaveBeenCalledWith('FAC-20', { recurrenceOf: [{ issueKey: 'FAC-3', distance: 6 }] });
     expect(m.jira.linkIssues).toHaveBeenCalledWith('FAC-20', 'FAC-3', 'Relates');
     expect(m.jira.addComment).toHaveBeenCalledTimes(1);
-    expect(m.kvs.recordRecurrenceLinks).toHaveBeenCalledWith('FAC', [{ issueKey: 'FAC-20', of: 'FAC-3', distance: 2, method: 'hash' }]);
+    expect(m.kvs.recordRecurrenceLinks).toHaveBeenCalledWith('FAC', [{ issueKey: 'FAC-20', of: 'FAC-3', distance: 6, method: 'hash' }]);
   });
 
   it('is idempotent: known recurrences are logged but not re-linked or re-announced; existing Jira links are kept', async () => {
@@ -128,10 +129,10 @@ describe('sweepRecurrences (after an audit run)', () => {
       { issueKey: 'FAC-5', attachmentId: '9', role: 'after', dhash: near, status: 'closed' },
     ];
     m.jira.getIssue.mockImplementation(async (k) => (k === 'FAC-20' ? open('FAC-20', { links: [{ outwardIssue: { key: 'FAC-5' } }] }) : done()));
-    m.jira.getState.mockResolvedValue(baselined([{ issueKey: 'FAC-3', distance: 2 }]));
+    m.jira.getState.mockResolvedValue(baselined([{ issueKey: 'FAC-3', distance: 6 }]));
     const r = await sweepRecurrences({ projectKey: 'FAC', announce: false });
-    expect(r.linked).toEqual([{ issueKey: 'FAC-20', of: 'FAC-5', distance: 2, method: 'hash' }]);
-    expect(m.jira.setState).toHaveBeenCalledWith('FAC-20', { recurrenceOf: [{ issueKey: 'FAC-3', distance: 2 }, { issueKey: 'FAC-5', distance: 2 }] });
+    expect(r.linked).toEqual([{ issueKey: 'FAC-20', of: 'FAC-5', distance: 6, method: 'hash' }]);
+    expect(m.jira.setState).toHaveBeenCalledWith('FAC-20', { recurrenceOf: [{ issueKey: 'FAC-3', distance: 6 }, { issueKey: 'FAC-5', distance: 6 }] });
     expect(m.jira.linkIssues).not.toHaveBeenCalled(); // FAC-5 was already linked in Jira
     expect(m.jira.addComment).not.toHaveBeenCalled();
     expect(m.kvs.recordRecurrenceLinks.mock.calls[0][1].map((l) => l.of)).toEqual(['FAC-3', 'FAC-5']);
@@ -171,6 +172,71 @@ describe('sweepRecurrences (after an audit run)', () => {
     const r = await sweepRecurrences({ projectKey: 'FAC' });
     expect(r.linked).toEqual([{ issueKey: 'FAC-20', of: 'FAC-6', distance: 12, method: 'model' }]);
     expect(m.claude.callClaude).toHaveBeenCalledTimes(1);
+  });
+
+  it('re-reads the state right before writing: a pair a live baseline added meanwhile is not re-added or re-announced', async () => {
+    m.kvs.index = [
+      { issueKey: 'FAC-20', attachmentId: '50', role: 'before', dhash: H, status: 'baselined' },
+      { issueKey: 'FAC-3', attachmentId: '7', role: 'after', dhash: near, status: 'closed' },
+    ];
+    m.jira.getIssue.mockImplementation(async (k) => (k === 'FAC-20' ? open('FAC-20') : done()));
+    m.jira.getState.mockResolvedValueOnce(baselined()).mockResolvedValueOnce(baselined([{ issueKey: 'FAC-3', distance: 6 }]));
+    const r = await sweepRecurrences({ projectKey: 'FAC' });
+    expect(r.linked).toEqual([]);
+    expect(m.jira.setState).not.toHaveBeenCalled();
+    expect(m.jira.addComment).not.toHaveBeenCalled();
+    expect(m.jira.linkIssues).not.toHaveBeenCalled();
+  });
+
+  it('never links a BEFORE photo that is the same picture as an earlier AFTER photo, and skips reopened sources', async () => {
+    m.kvs.index = [
+      { issueKey: 'FAC-20', attachmentId: '50', role: 'before', dhash: H, status: 'baselined' },
+      { issueKey: 'FAC-3', attachmentId: '7', role: 'after', dhash: same, status: 'pass' }, // recycled photo
+      { issueKey: 'FAC-4', attachmentId: '8', role: 'after', dhash: near, status: 'closed' }, // indexed closed, reopened since
+    ];
+    m.jira.getIssue.mockImplementation(async (k) => {
+      if (k === 'FAC-20') return open('FAC-20');
+      if (k === 'FAC-4') return { fields: { status: { statusCategory: { key: 'indeterminate' } }, resolutiondate: null } };
+      return done();
+    });
+    m.jira.getState.mockResolvedValue(baselined());
+    const r = await sweepRecurrences({ projectKey: 'FAC' });
+    expect(r).toEqual({ projectKey: 'FAC', checked: 1, linked: [] });
+    expect(m.jira.setState).not.toHaveBeenCalled();
+  });
+
+  it('checks work items whose BEFORE was indexed at close last, so they never crowd out open ones', async () => {
+    m.kvs.index = [
+      { issueKey: 'FAC-20', attachmentId: '50', role: 'before', dhash: H, status: 'baselined' },
+      { issueKey: 'FAC-3', attachmentId: '7', role: 'after', dhash: near, status: 'closed' },
+      ...Array.from({ length: 45 }, (_, i) => ({ issueKey: `FAC-${100 + i}`, attachmentId: `b${i}`, role: 'before', dhash: H, status: 'closed' })),
+    ];
+    m.jira.getIssue.mockImplementation(async (k) => (k === 'FAC-20' ? open('FAC-20') : k === 'FAC-3' ? done() : { ...open(k), fields: { ...open(k).fields, status: { statusCategory: { key: 'done' } } } }));
+    m.jira.getState.mockResolvedValue(baselined());
+    const r = await sweepRecurrences({ projectKey: 'FAC' });
+    expect(r.linked).toEqual([{ issueKey: 'FAC-20', of: 'FAC-3', distance: 6, method: 'hash' }]);
+    expect(m.jira.getIssue.mock.calls[0][0]).toBe('FAC-20');
+  });
+
+  it('a truncated sweep reports the work items it did not finish', async () => {
+    m.kvs.index = [
+      { issueKey: 'FAC-20', attachmentId: '50', role: 'before', dhash: H, status: 'baselined' },
+      { issueKey: 'FAC-21', attachmentId: '51', role: 'before', dhash: H, status: 'baselined' },
+      { issueKey: 'FAC-3', attachmentId: '7', role: 'after', dhash: near, status: 'closed' },
+    ];
+    const r = await sweepRecurrences({ projectKey: 'FAC', deadline: Date.now() });
+    expect(r).toMatchObject({ truncated: true, remaining: ['FAC-21', 'FAC-20'] });
+    // Out of time for a model check: the work item is left for the follow-up sweep.
+    m.claude.hasApiKey.mockReturnValue(true);
+    m.kvs.index = [
+      { issueKey: 'FAC-20', attachmentId: '50', role: 'before', dhash: H, status: 'baselined' },
+      { issueKey: 'FAC-6', attachmentId: '10', role: 'after', dhash: loose, status: 'closed' },
+    ];
+    m.jira.getIssue.mockImplementation(async (k) => (k === 'FAC-20' ? open('FAC-20') : done()));
+    m.jira.getState.mockResolvedValue(baselined());
+    const late = await sweepRecurrences({ projectKey: 'FAC', deadline: Date.now() + 50 * 1000 });
+    expect(late).toMatchObject({ checked: 1, linked: [], truncated: true, remaining: ['FAC-20'] });
+    expect(m.claude.callClaude).not.toHaveBeenCalled();
   });
 
   it('does nothing without closed AFTER photos, stops near its deadline and never throws', async () => {

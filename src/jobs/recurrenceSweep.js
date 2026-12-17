@@ -21,6 +21,7 @@ import { hasApiKey } from '../pipeline/claude.js';
 import {
   INDEX_STATUS_CLOSED,
   RECURRENCE_SOURCE_STATUSES,
+  DONE_LOOKUP_FIELDS,
   findRecurrenceCandidates,
   rankCandidates,
   confirmRecurrences,
@@ -124,12 +125,19 @@ async function announce(issueKey, keys) {
   );
 }
 
+/** A model same-place check is only started with at least this long left before the deadline. */
+export const SWEEP_MODEL_CALL_MS = 60 * 1000;
+
 /**
  * Re-check the project's OPEN work items that have a baseline against the photo index and link any
- * new recurrences. Idempotent: earlier work items already in recurrenceOf are not linked or
- * announced again, and Jira links that already exist are not re-created. Never throws.
+ * new recurrences. Idempotent: earlier work items already in recurrenceOf (re-read right before the
+ * write) are not linked or announced again, and Jira links that already exist are not re-created.
+ * The earlier work item must be Done in Jira and resolved before this one was reported (the shared
+ * rule of findRecurrenceCandidates). Never throws.
  * @param {{projectKey:string, deadline?:number, announce?:boolean, onlyIssueKeys?:string[]}} args
- * @returns {Promise<{projectKey:string, checked:number, linked:{issueKey:string, of:string, distance:number, method:string}[], truncated?:boolean, error?:string}>}
+ * @returns {Promise<{projectKey:string, checked:number, linked:{issueKey:string, of:string, distance:number, method:string}[],
+ *          truncated?:boolean, remaining?:string[], error?:string}>} `remaining`: work items a truncated
+ *          sweep did not finish (pass them back as onlyIssueKeys).
  */
 export async function sweepRecurrences({ projectKey, deadline = Infinity, announce: announceNew = true, onlyIssueKeys = null } = {}) {
   const result = { projectKey, checked: 0, linked: [] };
@@ -140,32 +148,31 @@ export async function sweepRecurrences({ projectKey, deadline = Infinity, announ
     const maxDistance = await recurrenceMaxDistance();
 
     // Work items with an indexed BEFORE photo that resembles some Done AFTER photo (in memory).
+    // Work items whose BEFORE was indexed at their Done transition (or with a passing verdict) are
+    // usually closed: they go last, so they never crowd the open ones out of SWEEP_MAX_ISSUES.
     const beforeOf = new Map();
-    for (const p of index) if (p.role === 'before' && p.dhash && !beforeOf.has(p.issueKey)) beforeOf.set(p.issueKey, p.dhash);
+    for (const p of index) if (p.role === 'before' && p.dhash && !beforeOf.has(p.issueKey)) beforeOf.set(p.issueKey, p);
     const only = onlyIssueKeys ? new Set(onlyIssueKeys) : null;
+    const likelyClosed = new Set([INDEX_STATUS_CLOSED, STATUS.PASS, STATUS.OVERRIDDEN_PASS]);
+    const closedLast = (k) => (likelyClosed.has(beforeOf.get(k)?.status) ? 1 : 0);
     const todo = [...beforeOf.entries()]
-      .filter(([k, h]) => (!only || only.has(k)) && rankCandidates(index, { beforeHash: h, excludeIssueKey: k, maxDistance }).length > 0)
+      .filter(([k, p]) => (!only || only.has(k)) && rankCandidates(index, { beforeHash: p.dhash, excludeIssueKey: k, maxDistance }).length > 0)
       .map(([k]) => k)
-      .sort(numericKeyDesc)
+      .sort((a, b) => closedLast(a) - closedLast(b) || numericKeyDesc(a, b))
       .slice(0, SWEEP_MAX_ISSUES);
 
-    const doneInfo = new Map(); // earlier issue key -> Promise<{done, resolved}>
+    const doneInfo = new Map(); // earlier issue key -> Promise<issue|null> (status + resolutiondate)
     const lookupDone = (k) => {
-      if (!doneInfo.has(k)) {
-        doneInfo.set(
-          k,
-          getIssue(k, ['status', 'resolutiondate'])
-            .then((i) => ({ done: i?.fields?.status?.statusCategory?.key === 'done', resolved: Date.parse(i?.fields?.resolutiondate ?? '') }))
-            .catch(() => ({ done: false, resolved: NaN })),
-        );
-      }
+      if (!doneInfo.has(k)) doneInfo.set(k, getIssue(k, DONE_LOOKUP_FIELDS).catch(() => null));
       return doneInfo.get(k);
     };
 
     const log = [];
-    for (const issueKey of todo) {
+    for (let i = 0; i < todo.length; i++) {
+      const issueKey = todo[i];
       if (Date.now() > deadline - SWEEP_MIN_MS_LEFT) {
         result.truncated = true;
+        result.remaining = todo.slice(i);
         break;
       }
       try {
@@ -175,20 +182,20 @@ export async function sweepRecurrences({ projectKey, deadline = Infinity, announ
         const beforeHash = state?.baseline?.before?.dhash;
         if (!beforeHash) continue;
         result.checked++;
-        const existing = (state.recurrenceOf || []).map((r) => (typeof r === 'string' ? { issueKey: r, distance: null } : r)).filter((r) => r?.issueKey);
+        const existing = normalizeRecurrences(state.recurrenceOf);
         const known = new Set(existing.map(keyOf));
         for (const r of existing) log.push({ issueKey, of: r.issueKey, distance: r.distance, method: r.method || 'baseline' });
 
-        const created = Date.parse(issue.fields?.created ?? '');
-        const fresh = [];
-        for (const c of await findRecurrenceCandidates({ projectKey, beforeHash, excludeIssueKey: issueKey, maxDistance, index, requireDone: false, reportedAt: issue.fields?.created ?? null })) {
-          if (known.has(c.issueKey)) continue;
-          const info = await lookupDone(c.issueKey);
-          // The earlier work item must be Done, and closed before this one was reported.
-          if (!info.done) continue;
-          if (Number.isFinite(created) && Number.isFinite(info.resolved) && info.resolved > created) continue;
-          fresh.push(c);
-        }
+        const candidates = await findRecurrenceCandidates({
+          projectKey,
+          beforeHash,
+          excludeIssueKey: issueKey,
+          maxDistance,
+          index,
+          reportedAt: issue.fields?.created ?? null,
+          lookup: lookupDone,
+        });
+        const fresh = candidates.filter((c) => !known.has(c.issueKey));
         if (!fresh.length) continue;
 
         let confirm;
@@ -198,26 +205,38 @@ export async function sweepRecurrences({ projectKey, deadline = Infinity, announ
             .catch(() => null);
           confirm = modelSamePlaceConfirmer({ issue, baseline: state.baseline, beforeImage, mode: 'audit' });
         }
-        const confirmed = await confirmRecurrences(fresh, confirm);
-        if (!confirmed.length) continue;
-
-        const added = confirmed.map(({ issueKey: k, distance }) => ({ issueKey: k, distance }));
-        await setState(issueKey, { recurrenceOf: [...existing, ...added] });
-        const linked = linkedKeys(issue);
-        for (const c of confirmed) {
-          if (!linked.has(c.issueKey)) {
-            await linkIssues(issueKey, c.issueKey, 'Relates').catch((e) => console.warn(`[ghostline] could not link ${issueKey} to ${c.issueKey}: ${errMsg(e)}`));
+        const confirmed = await confirmRecurrences(fresh, confirm, { deadline: deadline - SWEEP_MODEL_CALL_MS });
+        if (confirmed.incomplete) {
+          // Out of time for a model check: finish this work item in a follow-up sweep.
+          result.truncated = true;
+          result.remaining = todo.slice(i);
+        }
+        if (confirmed.length) {
+          // Re-read right before the write: a live baseline/verify may have changed recurrenceOf
+          // since the read above (several model calls ago). Pairs already there are not re-added.
+          const latest = normalizeRecurrences((await getState(issueKey))?.recurrenceOf);
+          const present = new Set(latest.map(keyOf));
+          const added = confirmed.filter((c) => !present.has(c.issueKey));
+          if (added.length) {
+            await setState(issueKey, { recurrenceOf: [...latest, ...added.map(({ issueKey: k, distance }) => ({ issueKey: k, distance }))] });
+            const linked = linkedKeys(issue);
+            for (const c of added) {
+              if (!linked.has(c.issueKey)) {
+                await linkIssues(issueKey, c.issueKey, 'Relates').catch((e) => console.warn(`[ghostline] could not link ${issueKey} to ${c.issueKey}: ${errMsg(e)}`));
+              }
+              const entry = { issueKey, of: c.issueKey, distance: c.distance, method: c.method };
+              result.linked.push(entry);
+              log.push(entry);
+            }
+            if (announceNew) {
+              await announce(
+                issueKey,
+                added.map((c) => c.issueKey),
+              ).catch((e) => console.warn(`[ghostline] could not announce recurrence on ${issueKey}: ${errMsg(e)}`));
+            }
           }
-          const entry = { issueKey, of: c.issueKey, distance: c.distance, method: c.method };
-          result.linked.push(entry);
-          log.push(entry);
         }
-        if (announceNew) {
-          await announce(
-            issueKey,
-            confirmed.map((c) => c.issueKey),
-          ).catch((e) => console.warn(`[ghostline] could not announce recurrence on ${issueKey}: ${errMsg(e)}`));
-        }
+        if (confirmed.incomplete) break;
       } catch (e) {
         console.warn(`[ghostline] recurrence sweep skipped ${issueKey}: ${errMsg(e)}`);
       }
@@ -228,4 +247,9 @@ export async function sweepRecurrences({ projectKey, deadline = Infinity, announ
     console.error(`[ghostline] recurrence sweep of ${projectKey} failed: ${errMsg(e)}`);
     return { ...result, error: errMsg(e) };
   }
+}
+
+/** recurrenceOf entries as {issueKey, distance, ...} (legacy string entries included). */
+function normalizeRecurrences(list) {
+  return (list || []).map((r) => (typeof r === 'string' ? { issueKey: r, distance: null } : r)).filter((r) => r?.issueKey);
 }

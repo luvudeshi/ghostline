@@ -346,7 +346,7 @@ describe('auditJob', () => {
     expect(res.run.state).toBe('running');
   });
 
-  it('only counts a photo-index recurrence resolved before the audited issue was created', async () => {
+  it('hash-only fallback: the shared Done/resolved-before rule runs in findRecurrenceCandidates; a same-picture match is not a recurrence', async () => {
     m.jira.getIssue.mockImplementation(async (key, fields) =>
       key === 'FAC-1'
         ? { ...doneIssue(1), key }
@@ -363,8 +363,9 @@ describe('auditJob', () => {
     m.sql.listAuditItems.mockImplementation(async () => rows);
     m.sql.getAuditRun.mockResolvedValue({ id: 'run-1', eligible: 1 });
     await auditJob({ body: { auditRunId: 'run-1', issueKeys: ['FAC-1'] } });
+    // FAC-50 (distance 3) is the same picture as this BEFORE photo: a recycled photo, skipped.
     expect(rows[0].recurrenceOf).toBe('FAC-OLD-1');
-    expect(m.recurrence.findRecurrenceCandidates).toHaveBeenCalledWith(expect.objectContaining({ maxDistance: 8 }));
+    expect(m.recurrence.findRecurrenceCandidates).toHaveBeenCalledWith(expect.objectContaining({ maxDistance: 8, reportedAt: doneIssue(1).fields.created }));
   });
 
   it('trusts verify\'s (model-confirmed) empty recurrence list instead of a loose hash lookup', async () => {

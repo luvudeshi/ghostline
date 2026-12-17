@@ -593,12 +593,12 @@ function wallScene(S, c) {
     const sx = (Math.max(openX0 + arch, cx - hw + 20) + Math.min(openX1 - arch, cx + hw - 20)) / 2 - signW / 2;
     const sy = Math.max(head + arch + 60, cy - 40);
     const sign = [sx, sy, sx + signW, sy + 92];
-    if (fixture === 'door-head' || fixture === 'cupboard' || rng() < 0.5) {
-      const blue = fixture === 'cupboard' ? rgb(230, 190, 30) : rgb(26, 82, 160);
+    if (fixture === 'door-head' || fixture === 'cupboard' || look.sign || rng() < 0.5) {
+      const blue = fixture === 'cupboard' ? rgb(230, 190, 30) : look.sign ? rgb(46, 48, 52) : rgb(26, 82, 160);
       const ink = fixture === 'cupboard' ? rgb(20, 20, 20) : rgb(250, 250, 250);
       castShadow(S, L, (x, y) => sdBox(x, y, ...sign, 6), sign, 2, 3, 0.35);
       raisedBox(S, ...sign, { r: 6, h: 1.2, bevel: 1, color: blue, gloss: 0.3 });
-      const [l1, l2] = fixture === 'cupboard' ? ['ELECTRICAL', 'CUPBOARD'] : ['FIRE DOOR', 'KEEP SHUT'];
+      const [l1, l2] = look.sign ? look.sign.split('|') : fixture === 'cupboard' ? ['ELECTRICAL', 'CUPBOARD'] : ['FIRE DOOR', 'KEEP SHUT'];
       drawText(S, l1, sx + (signW - textWidth(l1, 26)) / 2, sy + 14, 26, ink, { depth: 0 });
       drawText(S, l2, sx + (signW - textWidth(l2, 26)) / 2, sy + 52, 26, ink, { depth: 0 });
     }
@@ -695,8 +695,6 @@ function paintWallDefect(S, c, field, paths, paint, dr) {
       const inCrack = field.at(x, y) < 0.6;
       S.blend(i, inCrack ? mix(fresh, rgb(70, 64, 58), 0.55) : fresh, a * 0.88);
       S.gloss[i] = 0.12 * a + S.gloss[i] * (1 - a);
-      // brush marks
-      S.hgt[i] += a * 0.5 * Math.sin((x * 0.7 + y * 0.25) * 0.9);
     });
   }
   if (state === 'repaired' || state === 'repaired2') {
@@ -1443,8 +1441,9 @@ function lightFor(seed, scene, placeSeed = seed, turn = 0) {
     diffuse: r.range(0.55, 0.65),
     spec: r.range(0.35, 0.55),
     color: mix([0.95, 1.0, 1.07], [1.07, 1.0, 0.88], warm),
-    grad: { ang: place.range(0, Math.PI * 2) + turn + r.range(-0.4, 0.4), k: r.range(0.16, 0.3) },
-    pool: { x: FRAME.cx + r.range(-500, 500), y: FRAME.cy + r.range(-400, 400), r: r.range(500, 900), k: r.range(0.1, 0.25) },
+    // weak daylight gradient (turns with the time of day) + light pools from the place's own fittings
+    grad: { ang: place.range(0, Math.PI * 2) + turn + r.range(-0.4, 0.4), k: r.range(0.06, 0.13) },
+    pools: [0, 1].map(() => ({ x: FRAME.cx + place.range(-620, 620), y: FRAME.cy + place.range(-460, 460), r: place.range(260, 520), k: place.range(0.12, 0.3) * r.range(0.8, 1.2) })),
   };
 }
 
@@ -1458,7 +1457,7 @@ function shadeSurface(S, L, pools = []) {
   const hz = (lz + 1) / hn;
   const gc = Math.cos(L.grad.ang) / 1100;
   const gs = Math.sin(L.grad.ang) / 1100;
-  const allPools = [L.pool, ...pools];
+  const allPools = [...L.pools, ...pools];
   const { alb, hgt, gloss, metal, shad, emit } = S;
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
@@ -1617,9 +1616,10 @@ function develop(img, W, H, { gain = 1, target = 0.5, vignette = 0.3, noise: nAm
     }
   }
   const ev = (target / Math.max(0.05, sum / Math.max(1, cnt))) * gain;
-  const cxh = W / 2;
-  const cyh = H / 2;
-  const maxR2 = cxh * cxh + cyh * cyh;
+  const vr = rngFrom(seed ^ 0x51);
+  const cxh = W / 2 + vr.range(-0.12, 0.12) * W;
+  const cyh = H / 2 + vr.range(-0.12, 0.12) * H;
+  const maxR2 = (W * W + H * H) / 4;
   const lin = new Float32Array(img.length);
   for (let y = 0; y < H; y++) {
     for (let x = 0; x < W; x++) {
@@ -1783,7 +1783,7 @@ export async function renderPhoto({ scene, seed, matSeed, state, tag, look, defe
   const img = photograph(rad, S.w, S.h, W, H, quad, { motion: shot.motion ?? null });
   const target = { wall: 0.56, ceiling: 0.58, tile: 0.48, pipe: 0.46 }[scene];
   const vr = rngFrom((shot.grainSeed ?? 1) ^ 0x7e7);
-  return develop(img, W, H, { gain: shot.gain ?? 1, target, vignette: vr.range(0.22, 0.38), noise: vr.range(0.009, 0.014), seed: shot.grainSeed ?? 1, blur: shot.blur ?? 0 });
+  return develop(img, W, H, { gain: shot.gain ?? 1, target, vignette: vr.range(0.08, 0.16), noise: vr.range(0.009, 0.014), seed: shot.grainSeed ?? 1, blur: shot.blur ?? 0 });
 }
 
 /** Asset tag of the neighbouring asset (last number + 4): FLR-2-208 -> FLR-2-212, AHU-2-CND -> AHU-6-CND. */

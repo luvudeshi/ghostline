@@ -58,9 +58,11 @@ async function scanPrefix(prefix) {
     if (cursor) q = q.cursor(cursor);
     const { results = [], nextCursor } = await q.getMany();
     for (const r of results) out.push(r);
-    if (!nextCursor || results.length === 0) break;
+    if (!nextCursor || results.length === 0) return out;
     cursor = nextCursor;
   }
+  // Past the cap an arbitrary (lexicographic) tail of keys is missing from reuse/recurrence checks.
+  console.warn(`[ghostline] KVS scan of ${prefix} stopped at ${out.length} entries (cap ${MAX_PAGES * PAGE_SIZE}); later entries are not checked`);
   return out;
 }
 
@@ -125,12 +127,21 @@ export async function recordRecurrenceLinks(projectKey, links = []) {
   return out;
 }
 
-/** Claim a one-off marker (e.g. "this audit run's recurrence sweep ran"). False when already claimed. */
+/**
+ * Claim a one-off marker (e.g. "this audit run's recurrence sweep ran"). False when already claimed.
+ * Atomic on the platform (keyPolicy FAIL_IF_EXISTS): of two concurrent callers only one gets true.
+ */
 export async function claimOnce(name) {
   const key = `once:${name}`;
   if (await kvs.get(key)) return false;
-  await kvs.set(key, { at: new Date().toISOString() });
-  return true;
+  try {
+    await kvs.set(key, { at: new Date().toISOString() }, { keyPolicy: 'FAIL_IF_EXISTS' });
+    return true;
+  } catch (e) {
+    // Another caller claimed it between the read and the write.
+    if (await kvs.get(key).catch(() => null)) return false;
+    throw e;
+  }
 }
 
 /**

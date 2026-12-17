@@ -12,7 +12,7 @@ import {
   addAuditItem,
   listAuditItems,
 } from '../store/sql.js';
-import { enqueueAuditBatches, enqueueAuditScan, AUDIT_BATCH_SIZE } from './enqueue.js';
+import { enqueueAuditBatches, enqueueAuditScan, enqueueAuditSweep, AUDIT_BATCH_SIZE } from './enqueue.js';
 import { runVerify } from './verify.js';
 import { withDeadline } from '../pipeline/claude.js';
 import { findRecurrenceCandidates } from '../pipeline/recurrence.js';
@@ -442,8 +442,12 @@ async function eligibleOf(auditRunId) {
  * slow model never leaves work items without an audit_items row (and the run stuck 'running').
  * Keys already recorded for the run (a redelivered event) are not verified again.
  */
-export async function runAuditBatch({ auditRunId, issueKeys, scan } = {}) {
+export async function runAuditBatch({ auditRunId, issueKeys, scan, sweep } = {}) {
   if (auditRunId && scan && typeof scan === 'object') return runAuditScan({ auditRunId, ...scan });
+  if (auditRunId && sweep && typeof sweep === 'object') {
+    const recurrenceSweep = await continueSweep(auditRunId, Date.now() + AUDIT_EVENT_BUDGET_MS, sweep);
+    return { processed: 0, ...(recurrenceSweep ? { recurrenceSweep } : {}) };
+  }
   if (!auditRunId || !Array.isArray(issueKeys) || issueKeys.length === 0) {
     console.warn('[ghostline] audit batch ignored: missing auditRunId or issueKeys');
     return { processed: 0 };
@@ -489,11 +493,35 @@ export async function runAuditBatch({ auditRunId, issueKeys, scan } = {}) {
 async function sweepAfterRun(auditRunId, deadline) {
   try {
     if (!(await claimOnce(`recsweep:${auditRunId}`))) return null;
-    const run = await getAuditRun(auditRunId);
-    if (!run?.projectKey) return null;
-    return await sweepRecurrences({ projectKey: run.projectKey, deadline });
+    return await continueSweep(auditRunId, deadline, {});
   } catch (e) {
     console.warn(`[ghostline] recurrence sweep after audit ${auditRunId} failed:`, e?.message);
+    return null;
+  }
+}
+
+/** A sweep is continued at most this many times (each round makes progress on at least one work item). */
+export const MAX_SWEEP_ROUNDS = 20;
+
+/**
+ * Runs (a round of) a run's recurrence sweep; a truncated sweep pushes the work items it did not
+ * finish back onto the audit queue (`{ auditRunId, sweep: { onlyIssueKeys, round } }`). Never throws.
+ */
+async function continueSweep(auditRunId, deadline, { onlyIssueKeys = null, round = 0 } = {}) {
+  try {
+    const run = await getAuditRun(auditRunId);
+    if (!run?.projectKey) return null;
+    const keys = Array.isArray(onlyIssueKeys) ? onlyIssueKeys.filter((k) => typeof k === 'string' && k) : null;
+    const result = await sweepRecurrences({ projectKey: run.projectKey, deadline, ...(keys ? { onlyIssueKeys: keys } : {}) });
+    const next = Number(round) + 1;
+    if (result?.truncated && result.remaining?.length && next <= MAX_SWEEP_ROUNDS) {
+      await enqueueAuditSweep(auditRunId, result.remaining, next).catch((e) =>
+        console.error(`[ghostline] could not continue the recurrence sweep of ${auditRunId}:`, e?.message),
+      );
+    }
+    return result;
+  } catch (e) {
+    console.warn(`[ghostline] recurrence sweep of audit ${auditRunId} failed:`, e?.message);
     return null;
   }
 }

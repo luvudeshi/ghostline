@@ -173,7 +173,7 @@ export const SAMPLE_CASES = [
     assetTag: 'CLG-1-R02',
     location: 'Building A, level 1, reception',
   }),
-  l('live-02', 'wall', 'fail', { fixture: 'door-side', paint: 'sage' }, {
+  l('live-02', 'wall', 'fail', { fixture: 'door-side', paint: 'sage', sign: 'MEETING|ROOM 3.02' }, {
     summary: 'Crack in wall next to meeting room 3.02 door',
     description: 'Diagonal crack from the door frame corner, about 45 cm.',
     resolutionComment: 'Crack filled and painted.',

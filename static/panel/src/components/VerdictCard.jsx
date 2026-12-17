@@ -99,9 +99,13 @@ export function VerdictCard({ state, photos, onCloseVerified, closing, alreadyDo
   // Punch list.
   // Any hard flag decides the verdict before the visual check (combine() short-circuits on it).
   const stoppedEarly = hardFlags.length > 0;
-  // Stored crops exist only when the model compared close-ups (verdicts carry the crop region then);
-  // a verdict without analysis (the job's own failure verdict) compared nothing.
-  const cropsExpected = Boolean(verdict?.analysis?.afterCropRegion);
+  // Stored crops exist only when the model compared close-ups (verdicts carry the crop region then).
+  // The job's own failure verdict (model 'none') and an unreadable photo (analysis null) compared
+  // nothing; only verdicts from before `analysis` existed fall back to asking.
+  const cropsExpected =
+    verdict?.analysis && typeof verdict.analysis === 'object'
+      ? Boolean(verdict.analysis.afterCropRegion)
+      : Boolean(verdict) && verdict.model !== 'none' && verdict.analysis !== null && !stoppedEarly;
   const photoChecksState = hardFlags.length ? 'fail' : flags.length ? 'uncertain' : 'pass';
   const rows = [];
   if (verdict) {

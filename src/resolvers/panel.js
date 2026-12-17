@@ -8,11 +8,13 @@ import {
   listImageAttachments,
   classifyPhotos,
   uploadAttachment,
+  AFTER_PREFIX,
 } from '../pipeline/attachments.js';
 import { downloadAttachmentDecodable } from '../pipeline/photoSource.js';
 import { normalize, toDataUrl } from '../pipeline/image.js';
 import { getJob } from '../store/kvs.js';
 import { getCrops as readCrops } from '../store/crops.js';
+import { getUploadRecord, putUploadRecord, deleteUploadRecord, UPLOAD_ID_RE, UPLOAD_PENDING_MS } from '../store/uploads.js';
 import { enqueueBaseline, enqueueVerify } from '../jobs/enqueue.js';
 import { settledStatus, OVERRIDE_STATUSES } from '../jobs/status.js';
 import { canReview } from '../security/access.js';
@@ -282,9 +284,9 @@ export async function handleGetCrops(req) {
   if (sameVerdict && verdict?.analysis && typeof verdict.analysis === 'object' && !verdict.analysis.afterCropRegion) {
     return { crops: null };
   }
-  // The job's own failure verdict (model 'none', no analysis, often no `after` yet) compared nothing:
-  // stored crops for the photo it was asked about are from an earlier run, not this verdict.
-  const failedRun = verdict && (verdict.model === 'none' || !verdict.analysis || typeof verdict.analysis !== 'object');
+  // The job's own failure verdict (model 'none', often no `after` yet) or an unreadable photo
+  // (analysis null) compared nothing: stored crops for that photo are from an earlier run.
+  const failedRun = verdict && (verdict.model === 'none' || verdict.analysis === null);
   if (failedRun && (sameVerdict || !verdict.after?.attachmentId)) return { crops: null };
   // "What is still wrong" only on a settled fail; a reviewer approval or an uncertain verdict never
   // shows a red fail mark.
@@ -317,27 +319,16 @@ export async function handleRequestBaseline(req) {
   return { queued: true };
 }
 
-export async function handleUploadAfterPhoto(req) {
-  const issueKey = issueKeyFromContext(req);
-  const { base64, mimeType, alignmentScore, source } = req.payload ?? {};
-  const buffer = decodeUpload(base64, mimeType);
-  if (!(await userHasPermissions({ issueKey }, ['CREATE_ATTACHMENTS']))) {
-    throw new UserError('You do not have permission to add attachments to this work item.');
-  }
-  const filename = `ghostline-after-${Date.now()}.${extensionFor(mimeType)}`;
-  const meta = await uploadAttachment(issueKey, filename, buffer, mimeType.toLowerCase());
-  if (!meta?.id) throw new UserError('Jira did not accept the photo upload.');
-  const score = alignmentScore == null || alignmentScore === '' ? NaN : Number(alignmentScore);
-  const clamped = Number.isFinite(score) ? Math.max(0, Math.min(1, score)) : null;
-  const captureSource = source === 'camera' || source === 'file' ? source : null;
+/** Queues verify for a freshly attached after photo. A queue failure is reported, never thrown. */
+async function queueAfterPhotoVerify(issueKey, attachmentId, { alignmentScore, captureSource }) {
   // The capture record lets a later re-run (or an audit) still apply the LOW_ALIGNMENT check.
-  const capture = { attachmentId: String(meta.id), alignmentScore: clamped, source: captureSource, at: new Date().toISOString() };
+  const capture = { attachmentId, alignmentScore, source: captureSource, at: new Date().toISOString() };
   try {
     await queueVerify(
       issueKey,
       {
-        afterAttachmentId: String(meta.id),
-        ...(clamped != null ? { alignmentScore: clamped } : {}),
+        afterAttachmentId: attachmentId,
+        ...(alignmentScore != null ? { alignmentScore } : {}),
         ...(captureSource ? { captureSource } : {}),
       },
       { capture },
@@ -345,14 +336,118 @@ export async function handleUploadAfterPhoto(req) {
   } catch (err) {
     // The photo is already attached: report it (not `{ error }`, which the panel would answer by
     // uploading the same bytes again) and let the panel ask for the verification separately.
-    console.error(`[ghostline] after photo ${meta.id} on ${issueKey} uploaded but not queued:`, err);
+    console.error(`[ghostline] after photo ${attachmentId} on ${issueKey} uploaded but not queued:`, err);
     return {
-      attachmentId: String(meta.id),
+      attachmentId,
       queued: false,
       queueError: err?.message ? String(err.message) : 'The verification could not be queued.',
     };
   }
-  return { attachmentId: String(meta.id), queued: true };
+  return { attachmentId, queued: true };
+}
+
+/** Idempotency bookkeeping must never fail the upload itself: KVS trouble only loses the dedupe. */
+async function uploadBookkeeping(what, fn) {
+  try {
+    return await fn();
+  } catch (err) {
+    console.error(`[ghostline] uploadAfterPhoto ${what} failed (continuing without dedupe):`, err);
+    return null;
+  }
+}
+
+/**
+ * An earlier call with this uploadId attached the photo (its filename embeds the id) but left no
+ * finished record, e.g. it ran out of time. Queue verify for it unless that call already did.
+ */
+async function finishLandedUpload(issueKey, attachmentId, capture) {
+  const [state, job] = await Promise.all([readState(issueKey).catch(() => null), getJob(issueKey).catch(() => null)]);
+  const captured = state?.capture?.attachmentId != null && String(state.capture.attachmentId) === attachmentId;
+  const capturedAt = Date.parse(state?.capture?.at ?? '');
+  const jobAt = Date.parse(job?.at ?? '');
+  const queuedAlready =
+    captured &&
+    job?.kind === 'verify' &&
+    job.state !== 'error' &&
+    Number.isFinite(jobAt) &&
+    (!Number.isFinite(capturedAt) || jobAt >= capturedAt - 1000);
+  if (queuedAlready) return { attachmentId, queued: true };
+  return queueAfterPhotoVerify(issueKey, attachmentId, capture);
+}
+
+/**
+ * Attaches the panel's after photo and queues verify. Idempotent per `uploadId` (one per captured
+ * photo, reused by the panel's "Try again"): a repeat returns the stored result, a repeat while the
+ * first call is still running returns `{ pending: true }` (the panel then polls getState), and a
+ * photo whose filename already embeds the id is never attached again.
+ */
+export async function handleUploadAfterPhoto(req) {
+  const issueKey = issueKeyFromContext(req);
+  const { base64, mimeType, alignmentScore, source, uploadId: rawUploadId } = req.payload ?? {};
+  const uploadId = rawUploadId == null || rawUploadId === '' ? null : String(rawUploadId).toLowerCase();
+  if (uploadId != null && !UPLOAD_ID_RE.test(uploadId)) throw new UserError('Invalid uploadId.');
+  const buffer = decodeUpload(base64, mimeType);
+  if (!(await userHasPermissions({ issueKey }, ['CREATE_ATTACHMENTS']))) {
+    throw new UserError('You do not have permission to add attachments to this work item.');
+  }
+  const score = alignmentScore == null || alignmentScore === '' ? NaN : Number(alignmentScore);
+  const clamped = Number.isFinite(score) ? Math.max(0, Math.min(1, score)) : null;
+  const captureSource = source === 'camera' || source === 'file' ? source : null;
+  const capture = { alignmentScore: clamped, captureSource };
+
+  let token = null;
+  if (uploadId) {
+    const prior = await uploadBookkeeping('read', () => getUploadRecord(issueKey, uploadId));
+    if (prior?.state === 'done' && prior.attachmentId) {
+      return {
+        attachmentId: String(prior.attachmentId),
+        queued: prior.queued !== false,
+        ...(prior.queued === false && prior.queueError ? { queueError: prior.queueError } : {}),
+        uploadId,
+        duplicate: true,
+      };
+    }
+    if (prior?.state === 'pending') return { pending: true, uploadId, retryAfterMs: UPLOAD_PENDING_MS };
+    // No (live) record: the photo may still have landed, e.g. the first call ran out of time.
+    const issue = await getIssue(issueKey, ['attachment']);
+    const landed = (issue?.fields?.attachment ?? []).find((a) =>
+      String(a?.filename ?? '').toLowerCase().startsWith(AFTER_PREFIX) && String(a.filename).toLowerCase().includes(uploadId),
+    );
+    if (landed?.id != null) {
+      const result = await finishLandedUpload(issueKey, String(landed.id), capture);
+      await uploadBookkeeping('record', () => putUploadRecord(issueKey, uploadId, { state: 'done', ...result }));
+      return { ...result, uploadId, duplicate: true };
+    }
+    token = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+    await uploadBookkeeping('claim', () => putUploadRecord(issueKey, uploadId, { state: 'pending', token }));
+    // Two calls that both found no record: the last writer owns the upload, the other one waits.
+    const owner = await uploadBookkeeping('claim check', () => getUploadRecord(issueKey, uploadId));
+    if (owner?.state === 'done' && owner.attachmentId) {
+      return { attachmentId: String(owner.attachmentId), queued: owner.queued !== false, uploadId, duplicate: true };
+    }
+    if (owner?.state === 'pending' && owner.token && owner.token !== token) {
+      return { pending: true, uploadId, retryAfterMs: UPLOAD_PENDING_MS };
+    }
+  }
+
+  // The uploadId in the filename lets a retry find this photo even if no record survives.
+  const filename = `ghostline-after-${Date.now()}${uploadId ? `-${uploadId}` : ''}.${extensionFor(mimeType)}`;
+  let meta;
+  try {
+    meta = await uploadAttachment(issueKey, filename, buffer, mimeType.toLowerCase());
+    if (!meta?.id) throw new UserError('Jira did not accept the photo upload.');
+  } catch (err) {
+    // Let the panel's "Try again" start at once (the filename check still catches a photo that landed).
+    if (uploadId) await uploadBookkeeping('release', () => deleteUploadRecord(issueKey, uploadId));
+    throw err;
+  }
+  const result = await queueAfterPhotoVerify(issueKey, String(meta.id), capture);
+  if (uploadId) {
+    // Recorded BEFORE replying: if this reply is lost, the retry gets exactly this result.
+    await uploadBookkeeping('record', () => putUploadRecord(issueKey, uploadId, { state: 'done', ...result }));
+    return { ...result, uploadId };
+  }
+  return result;
 }
 
 export async function handleRequestVerify(req) {

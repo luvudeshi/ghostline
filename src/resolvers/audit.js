@@ -15,12 +15,14 @@ import {
 } from '../store/sql.js';
 import { updateIssuePhotoStatus, getJob, listRecurrenceLinks } from '../store/kvs.js';
 import { isStaleVerifying, settledStatus, OVERRIDE_STATUSES } from '../jobs/status.js';
-import { createAccessCache, userPermissions, isJiraAdmin, canBrowseIssue, visibleIssueKeys, redactInvisibleKeys, REVIEWER_PERMISSION } from '../security/access.js';
+import { createAccessCache, userPermissions, isJiraAdmin, canBrowseIssue, canReview, visibleIssueKeys, redactInvisibleKeys, REVIEWER_PERMISSION } from '../security/access.js';
 import { publishEvidence } from '../graph/publish.js';
 import { certaintyText } from '../pipeline/verdict.js';
 import { handleGetGraphStatus, handlePublishEvidenceToGraph } from '../graph/backfill.js';
 import {
   startAudit,
+  RUN_REUSE_MS,
+  QUEUED_REUSE_MS,
   assertProjectKey,
   normalizeDays,
   dedupeItems,
@@ -398,10 +400,38 @@ export async function handleListProjects() {
   return projects;
 }
 
+/** Audit windows the UI offers; any other request is snapped up to the next one (security review). */
+export const AUDIT_WINDOWS = [30, 90, 180, 365];
+export const snapAuditDays = (days) => AUDIT_WINDOWS.find((w) => w >= normalizeDays(days)) ?? AUDIT_WINDOWS.at(-1);
+
+/** True while a run is still queued or scanning/verifying (same freshness rule as jobs/audit.js reusableRun). */
+export function activeRun(run, now = Date.now()) {
+  if (!run) return false;
+  const age = now - Date.parse(run.startedAt ?? '');
+  if (!Number.isFinite(age)) return false;
+  return (run.state === 'running' && age < RUN_REUSE_MS) || (run.state === 'queued' && age < QUEUED_REUSE_MS);
+}
+
+/**
+ * Starts an audit for the calling user (security review): each run spends model calls on every Done
+ * item and replaces the report everyone sees, so it needs reviewer authority (project admin or Jira
+ * admin), `days` is snapped to the UI's windows, and a project has at most one active run (an active
+ * run is returned instead of starting a parallel one).
+ */
+export async function startAuditAuthorized(projectKey, days) {
+  const key = await assertProjectAccess(projectKey);
+  if (!(await canReview({ projectKey: key }))) {
+    throw new UserError(`Starting an audit needs the Administer Projects permission on ${key}. Ask a project admin to run it; you can still read the latest report.`);
+  }
+  await ensureSchema();
+  const latest = await getLatestAuditRun(key).catch(() => null);
+  if (activeRun(latest)) return { projectKey: key, run: latest };
+  return { projectKey: key, run: await startAudit({ projectKey: key, days: snapAuditDays(days) }) };
+}
+
 export async function handleStartAudit(req) {
   const { projectKey, days = 180 } = req.payload ?? {};
-  const key = await assertProjectAccess(projectKey);
-  const run = await startAudit({ projectKey: key, days: normalizeDays(days) });
+  const { run } = await startAuditAuthorized(projectKey, days);
   return { run };
 }
 

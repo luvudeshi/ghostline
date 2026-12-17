@@ -4,8 +4,10 @@ import { api } from './lib/api.js';
 import { AuditTab } from './components/AuditTab.jsx';
 import { ReviewTab } from './components/ReviewTab.jsx';
 import { CalibrationTab } from './components/CalibrationTab.jsx';
-import { ErrorBanner, GhostMark, Spinner, Toasts } from './components/ui.jsx';
-import { SampleDataCta, SampleDataInstaller } from './components/SampleDataInstaller.jsx';
+import { ErrorBanner, GhostMark, LoadingBlock, Spinner, Toasts } from './components/ui.jsx';
+import { SampleDataInstaller } from './components/SampleDataInstaller.jsx';
+import { FirstRunGuide, useFirstRun } from './components/FirstRunGuide.jsx';
+import { guideRequest } from './lib/firstRun.js';
 import { TeamworkGraphStatus } from './components/TeamworkGraphStatus.jsx';
 import { TrayIcon } from './components/Icons.jsx';
 import { buildSearch, parseRoute } from './lib/route.js';
@@ -52,6 +54,8 @@ export default function App() {
   const [toasts, setToasts] = useState([]);
   const [sampleOpen, setSampleOpen] = useState(false);
   const [auditNonce, setAuditNonce] = useState(0);
+  // Getting started guide (first run): shown by itself on a site with nothing audited, or when asked for.
+  const [guideForced, setGuideForced] = useState(false);
   const toastId = useRef(0);
 
   // Prefer native Jira flags (they sit in Jira's viewport, not inside our auto-sized iframe).
@@ -110,6 +114,10 @@ export default function App() {
       if (!alive) return;
       historyRef.current = history;
       applyRoute(parseRoute(history.initialSearch), { initial: true });
+      // The issue panel's "Load sample data" link lands here with ?guide=sample.
+      const ask = guideRequest(history.initialSearch);
+      if (ask) setGuideForced(true);
+      if (ask === 'sample') setSampleOpen(true);
       await loadProjects();
       if (!alive) return;
       off = history.listen((search) => {
@@ -150,6 +158,14 @@ export default function App() {
   };
 
   const project = projects?.find((p) => p.key === projectKey);
+  const guide = useFirstRun({ projectKey, projects, reloadToken: `${auditNonce}:${sampleOpen}`, forced: guideForced });
+  const guideShown = !sampleOpen && guide.mode !== 'hidden' && guide.mode !== 'pending';
+  // The guide replaces the empty dashboard until there is an audit to show; wait for it before drawing either.
+  const showAudit = guide.mode !== 'landing' && guide.mode !== 'pending';
+  const hideGuide = () => {
+    setGuideForced(false);
+    guide.hide();
+  };
 
   return (
     <div className="app">
@@ -172,6 +188,19 @@ export default function App() {
                 </option>
               ))}
             </select>
+          )}
+          {guide.mode === 'hidden' && (
+            <button
+              type="button"
+              className="btn btn--subtle"
+              onClick={() => {
+                guide.unhide();
+                setGuideForced(true);
+                selectTab('audit');
+              }}
+            >
+              Getting started
+            </button>
           )}
           <button type="button" className="btn btn--subtle" onClick={() => setSampleOpen(true)}>
             <TrayIcon />
@@ -242,19 +271,40 @@ export default function App() {
           />
         )}
         <section id="panel-audit" role="tabpanel" aria-labelledby="tab-audit" hidden={tab !== 'audit'}>
-          {!sampleOpen && <SampleDataCta key={`${projectKey}:${auditNonce}`} projectKey={projectKey} projects={projects} onOpen={() => setSampleOpen(true)} />}
-          <AuditTab
-            key={auditNonce}
-            projectKey={projectKey}
-            projectName={project?.name}
-            toast={toast}
-            onOpenReview={() => selectTab('review')}
-            filter={verdictFilter}
-            onFilterChange={setVerdictFilter}
-            assignee={assignee}
-            onAssigneeChange={setAssignee}
-            revealList={revealList}
-          />
+          {guideShown && (
+            <FirstRunGuide
+              mode={guide.mode}
+              info={guide.info}
+              derived={guide.derived}
+              suggestions={guide.suggestions}
+              projectName={project?.name}
+              sampleName={projects?.find((p) => p.key === guide.info.sampleKey)?.name}
+              toast={toast}
+              onOpenSample={() => setSampleOpen(true)}
+              onAuditStarted={(key) => {
+                chooseProject(key);
+                selectTab('audit');
+                setAuditNonce((n) => n + 1);
+              }}
+              onHide={hideGuide}
+              onShowAll={() => setGuideForced(true)}
+            />
+          )}
+          {guide.mode === 'pending' && !sampleOpen && <LoadingBlock label="Loading the audit" />}
+          {showAudit && (
+            <AuditTab
+              key={auditNonce}
+              projectKey={projectKey}
+              projectName={project?.name}
+              toast={toast}
+              onOpenReview={() => selectTab('review')}
+              filter={verdictFilter}
+              onFilterChange={setVerdictFilter}
+              assignee={assignee}
+              onAssigneeChange={setAssignee}
+              revealList={revealList}
+            />
+          )}
         </section>
         <section id="panel-review" role="tabpanel" aria-labelledby="tab-review" hidden={tab !== 'review'}>
           <ReviewTab projectKey={projectKey} projects={projects || []} ready={projects !== null} toast={toast} onCountChange={setReviewCount} />

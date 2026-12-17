@@ -8,6 +8,10 @@
  *   running an audit of FAC is in progress and finishes while you watch
  *   done    (default) a finished 180-day audit of FAC, 4 items waiting for review, 14 calibration decisions
  *   review  same data as done, opened on the Review queue tab
+ *   fresh          a brand-new Jira site (one empty project, no audits, no sample data): the getting-started guide;
+ *                  "Load sample data" really runs the installer against the mock (creates GHST)
+ *   fresh-loaded   the sample data is in GHST, no audit yet (guide on step 2)
+ *   fresh-audited  the sample data is in GHST and audited (guide as one line, pointing at the live work items)
  *
  * Route (the dashboard gadget's deep link, read through view.createHistory below; scenario/twg stay in the URL):
  *   ?scenario=done&project=FAC&assignee=Northside%20HVAC%20Ltd&status=broken   (status: broken | review | verified |
@@ -17,7 +21,11 @@
 
 const MOCK_TAG = 'ghostline-audit-mock';
 const params = new URLSearchParams(window.location.search);
-const scenario = ['empty', 'running', 'done', 'review'].includes(params.get('scenario')) ? params.get('scenario') : 'done';
+const scenario = ['empty', 'running', 'done', 'review', 'fresh', 'fresh-loaded', 'fresh-audited'].includes(params.get('scenario'))
+  ? params.get('scenario')
+  : 'done';
+/** A brand-new site: only an empty project, until "Load sample data" adds GHST. */
+const FRESH = scenario.startsWith('fresh');
 const DAY = 86400000;
 const NOW = Date.now();
 const iso = (msAgo) => new Date(NOW - msAgo).toISOString();
@@ -432,7 +440,7 @@ if (scenario === 'running') {
   // ~25% through a 20 s run so the progress state is visible for a while
   newRun('FAC', 180, { startMs: NOW - 6000, durationMs: 20000, queuedMs: 1000 });
 }
-if (scenario !== 'empty') {
+if (scenario !== 'empty' && !FRESH) {
   for (const k of REVIEW_QUEUE_KEYS) reviewQueue.set(k, datasets.get('FAC').find((i) => i.issueKey === k));
   seedDecisions();
 }
@@ -488,7 +496,122 @@ const twg = {
 
 /* ------------------------------------------------------------------ resolvers ------------------------------------------------------------------ */
 
+/* ---------------------------------------------- "Load sample data" (src/resolvers/sampleData.js) ---------------------------------------------- */
+
+/** projectKey -> Map(caseId -> {issueKey, caseId, summary, kind, attachments[], comments, done}) */
+const sampleProjects = new Map();
+let sampleSeq = 0;
+
+function sampleSummary(it) {
+  const lower = it.attachments.map((n) => n.toLowerCase());
+  return {
+    issueKey: it.issueKey,
+    caseId: it.caseId,
+    summary: it.summary,
+    status: it.done ? 'Done' : 'To Do',
+    done: it.done,
+    exempt: false,
+    attachments: [...it.attachments],
+    hasBefore: lower.some((n) => n.startsWith('before')),
+    hasAfter: lower.some((n) => n.startsWith('after')),
+    commentCount: it.comments,
+  };
+}
+const sampleIssue = (issueKey) => {
+  for (const m of sampleProjects.values()) for (const it of m.values()) if (it.issueKey === issueKey) return it;
+  return null;
+};
+function addSampleProject(key, name) {
+  if (!PROJECTS.some((p) => p.key === key)) PROJECTS.push({ key, name });
+  if (!datasets.has(key)) datasets.set(key, buildItems(key));
+  if (!sampleProjects.has(key)) sampleProjects.set(key, new Map());
+  return sampleProjects.get(key);
+}
+/** The whole sample set, as the installer leaves it (16 closed with both photos, 8 open with a before photo). */
+function seedSample(key) {
+  const m = addSampleProject(key, 'Ghostline Demo — Facilities');
+  const live = [
+    ['live-01', 'Water stain on ceiling above reception sofa'],
+    ['live-02', 'Crack in wall next to meeting room 3.02 door'],
+    ['live-03', 'Leak on condensate pipe above AHU-2'],
+    ['live-04', 'Broken tile at goods-in doorway'],
+    ['live-05', 'Crack in plaster by electrical cupboard E2'],
+    ['live-06', 'Chilled water pipe leaking again, plant room'],
+    ['live-07', 'Cracked tile outside lift 2, ground floor'],
+    ['live-08', 'Stained ceiling tile in print room'],
+  ];
+  for (let i = 1; i <= 16; i++) {
+    const caseId = `history-${String(i).padStart(2, '0')}`;
+    m.set(caseId, { issueKey: `${key}-${i}`, caseId, summary: `Sample repair ${i}`, kind: 'history', attachments: [`before-${caseId}.jpg`, `after-${caseId}.jpg`], comments: 1, done: true });
+  }
+  live.forEach(([caseId, summary], i) => {
+    m.set(caseId, { issueKey: `${key}-${17 + i}`, caseId, summary, kind: 'live', attachments: [`before-${caseId}.jpg`], comments: 0, done: false });
+  });
+  sampleSeq = 24;
+}
+if (FRESH) {
+  PROJECTS.splice(0, PROJECTS.length, { key: 'KAN', name: 'My Kanban Project' });
+  datasets.set('KAN', []);
+  if (scenario !== 'fresh') seedSample('GHST');
+  if (scenario === 'fresh-audited') newRun('GHST', 30, { startMs: NOW - 4 * 60000, durationMs: 60000 });
+  try {
+    // A fresh visit starts on the sample project once it exists, like after a real install.
+    if (scenario !== 'fresh') window.localStorage.setItem('ghostline.audit.project', 'GHST');
+    else window.localStorage.removeItem('ghostline.audit.project');
+    window.localStorage.removeItem('ghostline.audit.guide.hidden');
+  } catch {
+    /* preview only */
+  }
+}
+
+const sampleHandlers = {
+  async sampleStatus({ projectKey, indexOnly }) {
+    const key = String(projectKey || '').toUpperCase();
+    if (!PROJECTS.some((p) => p.key === key)) return { projectKey: key, exists: false, project: null, issues: [] };
+    const m = sampleProjects.get(key);
+    void indexOnly;
+    return { projectKey: key, exists: true, project: { key }, issues: m ? [...m.values()].map(sampleSummary) : [] };
+  },
+  async sampleCreateProject({ projectKey = 'GHST', name = 'Ghostline Demo — Facilities' }) {
+    await delay(900);
+    const key = String(projectKey).toUpperCase();
+    const created = !PROJECTS.some((p) => p.key === key);
+    addSampleProject(key, name);
+    return { project: { key, name, id: '10042', style: 'company-managed' }, created };
+  },
+  async sampleCreateIssue({ projectKey, caseId, kind, meta }) {
+    await delay(120);
+    const m = addSampleProject(projectKey, projectKey);
+    const hit = m.get(caseId);
+    if (hit) return { issueKey: hit.issueKey, created: false, status: sampleSummary(hit) };
+    const issueKey = `${projectKey}-${++sampleSeq}`;
+    m.set(caseId, { issueKey, caseId, summary: meta?.summary || caseId, kind, attachments: [], comments: 0, done: false });
+    return { issueKey, created: true, issueType: 'Task' };
+  },
+  async sampleAttach({ issueKey, filename }) {
+    await delay(150);
+    const it = sampleIssue(issueKey);
+    if (!it) return { error: `${issueKey} is not a Ghostline sample work item.` };
+    if (!it.attachments.includes(filename)) it.attachments.push(filename);
+    return { attachment: { id: String(50000 + it.attachments.length), filename }, uploaded: true };
+  },
+  async sampleComment({ issueKey }) {
+    const it = sampleIssue(issueKey);
+    if (!it) return { error: `${issueKey} is not a Ghostline sample work item.` };
+    it.comments += 1;
+    return { commentId: 'c1', added: true, as: 'user' };
+  },
+  async sampleClose({ issueKey }) {
+    await delay(120);
+    const it = sampleIssue(issueKey);
+    if (!it) return { error: `${issueKey} is not a Ghostline sample work item.` };
+    it.done = true;
+    return { ok: true };
+  },
+};
+
 const handlers = {
+  ...sampleHandlers,
   async getGraphStatus() {
     return { ...twg };
   },
