@@ -1,10 +1,13 @@
 /*
- * Ghostline settings (jira:adminPage). Design: docs/design/DESIGN_SYSTEM.md, section 10d.
- * Tokens come from ./styles/ghostline-tokens.css (generated from static/shared). No raw hex values here.
+ * Ghostline settings (jira:adminPage). Design: docs/design/BLUELINE_V2.md 4d (v2 wins), then
+ * docs/design/DESIGN_SYSTEM.md 10d. Tokens come from ./styles/ghostline-tokens.css (generated from
+ * static/shared). No raw hex values here.
  *
- * The page reads as an inspection specification sheet: a ruled title block states the regime in force,
- * then ruled sections (no cards). The one bold element is the threshold ruler, where example fixes
- * flip between "passes on its own" and "waits for a reviewer" as the index moves.
+ * The page reads as an inspection specification sheet. The signature is the title block: one drafted
+ * object (2px ink outer rule, 1px inner rules, no radius) whose sign-off cell carries the same review
+ * stamp as the issue panel, and which draws a revision cloud around any value you changed but haven't
+ * saved. Everything else is ruled and Jira-native. Nothing moves unasked: the threshold index follows
+ * the drag and the consequence line updates in place.
  */
 
 html,
@@ -67,46 +70,79 @@ strong {
   max-width: 640px;
 }
 
+/* Header grammar (v2 3.1): identity left, context right, then a 1px rule. */
 .masthead {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: var(--gl-space-3) var(--gl-space-5);
-  margin-bottom: var(--gl-space-5);
-}
-.masthead__titles {
   display: grid;
-  gap: var(--gl-space-1);
-  max-width: 60ch;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--gl-space-1) var(--gl-space-5);
+  padding-bottom: var(--gl-space-4);
+  margin-bottom: var(--gl-space-5);
+  border-bottom: 1px solid var(--gl-border);
 }
-.masthead h1 {
+.masthead__title {
   font: var(--gl-font-verdict);
-  letter-spacing: -0.01em;
+  letter-spacing: var(--gl-tracking-display);
   color: var(--gl-text);
+  text-wrap: balance;
 }
 .masthead__lede {
+  max-width: 60ch;
   color: var(--gl-text-subtle);
+  text-wrap: pretty;
 }
 .masthead__saved {
   font: var(--gl-font-caption);
-  font-weight: var(--gl-weight-regular);
-  color: var(--gl-text-subtlest);
+  color: var(--gl-text-subtle);
+  font-variant-numeric: tabular-nums;
+}
+@container app (min-width: 720px) {
+  .masthead {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .masthead__title {
+    grid-column: 1;
+    grid-row: 1;
+    align-self: baseline;
+  }
+  .masthead__lede {
+    grid-column: 1;
+    grid-row: 2;
+  }
+  .masthead__saved {
+    grid-column: 2;
+    grid-row: 1;
+    align-self: baseline;
+    text-align: right;
+  }
+  .masthead .savebar {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    align-self: center;
+    justify-content: flex-end;
+  }
 }
 
-/* Unsaved changes: ochre means "needs your attention" */
+/* Unsaved changes: an ochre glyph and a sentence beside the save buttons. No banner box. */
 .savebar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--gl-space-2) var(--gl-space-4);
-  padding: var(--gl-space-2) var(--gl-space-2) var(--gl-space-2) var(--gl-space-3);
-  border-left: 3px solid var(--gl-uncertain-border);
-  background: var(--gl-uncertain-bg);
+  gap: var(--gl-space-2) var(--gl-space-3);
   max-width: 100%;
+  margin-top: var(--gl-space-2);
+}
+.savebar > .glyph {
+  margin-right: calc(var(--gl-space-1) * -1);
 }
 .savebar__msg {
+  flex: 0 1 auto;
+  max-width: 44ch;
   color: var(--gl-text);
+}
+@container app (min-width: 720px) {
+  .masthead .savebar {
+    margin-top: 0;
+  }
 }
 .savebar__err {
   color: var(--gl-fail);
@@ -118,48 +154,70 @@ strong {
   align-items: center;
 }
 
+/* Notices are note rows (v2 3.7): a 16px state glyph, the sentence, an optional action. No box. */
 .notice {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: flex-start;
   gap: var(--gl-space-2) var(--gl-space-3);
-  margin-bottom: var(--gl-space-4);
-  padding: var(--gl-space-2) var(--gl-space-3);
-  border-left: 3px solid var(--gl-border-bold);
-  background: var(--gl-neutral-fill);
+  margin-bottom: var(--gl-space-5);
+  padding-bottom: var(--gl-space-4);
+  border-bottom: 1px solid var(--gl-border);
+  color: var(--gl-text);
+}
+.notice > .glyph {
+  margin-top: 2px;
 }
 .notice__text {
   flex: 1 1 32ch;
+  max-width: var(--gl-measure);
 }
-.notice--fail {
-  border-color: var(--gl-fail-border);
-  background: var(--gl-fail-bg);
-}
-.notice--review {
-  border-color: var(--gl-uncertain-border);
-  background: var(--gl-uncertain-bg);
+.notice .btn {
+  margin-top: -6px;
 }
 
-/* ---------- title block: the regime in force, as a ruled drawing title block ---------- */
+/* ---------- title block: the signature. One drafted object, like the box in a drawing's corner ---------- */
 .title-block {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: 'scope' 'unsure' 'bar' 'model' 'saved' 'signoff';
   gap: 1px;
-  margin-bottom: var(--gl-space-6);
-  border: 1px solid var(--gl-border-bold);
-  background: var(--gl-rule);
+  margin-bottom: var(--gl-space-7);
+  border: 2px solid var(--gl-ink-fill);
+  border-radius: 0;
+  background: var(--gl-border-bold); /* shows through the 1px gaps as the inner rules */
 }
 .title-block__cell {
+  position: relative;
   display: grid;
   align-content: start;
   gap: 2px;
-  padding: var(--gl-space-2) var(--gl-space-3) var(--gl-space-3);
-  background: var(--gl-surface);
   min-width: 0;
-  transition: background-color var(--gl-dur-quick) var(--gl-ease-out);
+  padding: var(--gl-space-3) var(--gl-space-4);
+  background: var(--gl-surface);
 }
-.title-block__cell.is-changed {
-  background: var(--gl-uncertain-bg);
+.title-block__cell--scope {
+  grid-area: scope;
+}
+.title-block__cell--unsure {
+  grid-area: unsure;
+}
+.title-block__cell--bar {
+  grid-area: bar;
+}
+.title-block__cell--model {
+  grid-area: model;
+}
+.title-block__cell--saved {
+  grid-area: saved;
+}
+.title-block__cell--signoff {
+  grid-area: signoff;
+  align-content: stretch;
+  padding: var(--gl-space-3);
+}
+.title-block__cell--signoff > dd {
+  display: grid;
 }
 .title-block__label {
   display: flex;
@@ -167,15 +225,15 @@ strong {
   justify-content: space-between;
   gap: 0 var(--gl-space-2);
   font: var(--gl-font-caption);
-  font-weight: var(--gl-weight-regular);
-  color: var(--gl-text-subtlest);
+  color: var(--gl-text-subtle);
 }
 .title-block__changed {
   font-weight: var(--gl-weight-semibold);
   color: var(--gl-uncertain);
 }
 .title-block__value {
-  font: var(--gl-font-h3);
+  font: var(--gl-font-figure);
+  letter-spacing: var(--gl-tracking-display);
   color: var(--gl-text);
   overflow-wrap: anywhere;
 }
@@ -184,13 +242,185 @@ strong {
   align-items: flex-start;
   gap: 6px;
   font: var(--gl-font-caption);
-  font-weight: var(--gl-weight-regular);
   color: var(--gl-text-subtle);
 }
 .title-block__sub .glyph {
-  width: 14px;
-  height: 14px;
-  margin-top: 1px;
+  width: 12px;
+  height: 12px;
+  margin-top: 2px;
+}
+
+/* An unsaved value gets a revision cloud, the way a drafter marks a change on a drawing before it is
+   issued. Scallops are drawn with four repeating arc rows; `round` fits a whole number of arcs per edge.
+   It answers the edit (140ms fade), and is gone again once the change is saved or discarded. */
+.title-block__cell.is-changed::after {
+  content: '';
+  position: absolute;
+  inset: 3px;
+  pointer-events: none;
+  --cloud: var(--gl-uncertain);
+  /* each arc is a third-height slice of a circle whose centre sits beyond the edge, so neighbours meet
+     in a cusp, as a drafter's cloud does, instead of flowing into a wave */
+  --arc: transparent 9.05px, var(--cloud) 9.35px 10.35px, transparent 10.65px;
+  background:
+    radial-gradient(circle at 50% 10.75px, var(--arc)) 0 0 / 18px 7px round no-repeat,
+    radial-gradient(circle at 50% -3.75px, var(--arc)) 0 100% / 18px 7px round no-repeat,
+    radial-gradient(circle at 10.75px 50%, var(--arc)) 0 0 / 7px 18px no-repeat round,
+    radial-gradient(circle at -3.75px 50%, var(--arc)) 100% 0 / 7px 18px no-repeat round;
+  animation: gl-cloud-in var(--gl-dur-quick) var(--gl-ease-out) both;
+}
+.title-block__cell.is-changed {
+  padding: calc(var(--gl-space-3) + 2px) calc(var(--gl-space-4) + 2px);
+}
+@keyframes gl-cloud-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/* Two columns from a typical phone width; one column only on the narrowest screens. */
+@container app (min-width: 340px) {
+  .title-block {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-areas: 'scope scope' 'unsure bar' 'model saved' 'signoff signoff';
+  }
+}
+@container app (min-width: 720px) {
+  .title-block {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-areas: 'scope scope unsure' 'bar model saved' 'signoff signoff signoff';
+  }
+}
+@container app (min-width: 920px) {
+  .title-block {
+    grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(288px, 340px);
+    grid-template-areas: 'scope scope unsure signoff' 'bar model saved signoff';
+  }
+}
+
+/* ---------- the review stamp (v2 2.3); same markup and classes as the panel's verdict stamp ---------- */
+.stamp {
+  --stamp-ink: var(--gl-pending);
+  --stamp-wash: var(--gl-pending-wash);
+  --stamp-rule: var(--gl-pending-border);
+  --stamp-inset: calc(var(--gl-stamp-rule-gap) + var(--gl-stamp-rule-inner));
+  display: flex;
+  flex-direction: column;
+  gap: var(--gl-space-1);
+  min-width: min(var(--gl-stamp-min), 100%);
+  max-width: var(--gl-stamp-max);
+  padding: calc(var(--gl-stamp-pad-block) + var(--stamp-inset)) calc(var(--gl-stamp-pad-inline) + var(--stamp-inset));
+  border: var(--gl-stamp-rule-outer) solid var(--stamp-ink);
+  border-radius: 0;
+  background: var(--stamp-wash);
+  /* the double rule: a 3px wash gap, then the 1px inner line. Flat lines, not elevation. */
+  box-shadow:
+    inset 0 0 0 var(--gl-stamp-rule-gap) var(--stamp-wash),
+    inset 0 0 0 var(--stamp-inset) var(--stamp-ink);
+  color: var(--gl-text);
+}
+.stamp--pass {
+  --stamp-ink: var(--gl-pass);
+  --stamp-wash: var(--gl-pass-wash);
+  --stamp-rule: var(--gl-pass-border);
+}
+.stamp--fail {
+  --stamp-ink: var(--gl-fail);
+  --stamp-wash: var(--gl-fail-wash);
+  --stamp-rule: var(--gl-fail-border);
+}
+.stamp--review {
+  --stamp-ink: var(--gl-uncertain);
+  --stamp-wash: var(--gl-uncertain-wash);
+  --stamp-rule: var(--gl-uncertain-border);
+}
+/* Waiting to be filled in: one dashed rule, nothing chosen. */
+.stamp--waiting {
+  padding: calc(var(--gl-stamp-pad-block) + 1px) calc(var(--gl-stamp-pad-inline) + 1px);
+  border: 1px dashed var(--stamp-ink);
+  box-shadow: none;
+}
+.stamp--idle {
+  --stamp-ink: var(--gl-border-bold);
+  --stamp-wash: var(--gl-surface-sunken);
+  --stamp-rule: var(--gl-border);
+}
+.stamp__head {
+  display: flex;
+  align-items: center;
+  gap: var(--gl-space-2);
+}
+.stamp__glyph {
+  width: var(--gl-stamp-glyph);
+  height: var(--gl-stamp-glyph);
+}
+.stamp--waiting .stamp__glyph {
+  color: var(--stamp-ink);
+}
+.stamp--pass .stamp__glyph,
+.stamp--fail .stamp__glyph,
+.stamp--review .stamp__glyph {
+  --tint: var(--stamp-wash);
+}
+.stamp__word {
+  font: var(--gl-font-verdict);
+  letter-spacing: var(--gl-tracking-display);
+  color: var(--gl-text);
+}
+.stamp__reason {
+  max-width: 44ch;
+  color: var(--gl-text);
+  text-wrap: pretty;
+}
+.stamp__items {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gl-space-1) var(--gl-space-3);
+  margin-top: var(--gl-space-2);
+  padding-top: var(--gl-space-2);
+  border-top: 1px solid var(--stamp-rule);
+}
+.stamp__item {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--gl-space-1);
+  font: var(--gl-font-caption);
+  color: var(--gl-text-subtlest);
+  white-space: nowrap;
+}
+.stamp__item .glyph {
+  width: 12px;
+  height: 12px;
+}
+.stamp__item.is-on {
+  font-weight: var(--gl-weight-semibold);
+  color: var(--gl-text);
+}
+.stamp__item .glyph--hollow {
+  color: var(--gl-text-subtlest);
+  --tint: transparent;
+}
+.stamp .glyph--solid .glyph__mark {
+  stroke: var(--stamp-wash);
+}
+.stamp .glyph--solid .glyph__dot {
+  fill: var(--stamp-wash);
+}
+.stamp__foot {
+  margin-top: auto;
+  padding-top: var(--gl-space-1);
+  font: var(--gl-font-caption);
+  color: var(--gl-text-subtle);
+}
+.title-block .stamp {
+  max-width: none;
+  height: 100%;
+}
+@container app (min-width: 720px) and (max-width: 919px) {
+  .title-block .stamp {
+    max-width: var(--gl-stamp-max);
+  }
 }
 
 /* ---------- layout: nav + one column of ruled sections ---------- */
@@ -238,11 +468,13 @@ strong {
 }
 .sidenav__link.is-on {
   color: var(--gl-text);
+  font-weight: var(--gl-weight-semibold);
   border-bottom-color: var(--gl-ink-fill);
 }
 .sidenav__count {
   font: var(--gl-font-caption);
-  color: var(--gl-text-subtlest);
+  color: var(--gl-text-subtle);
+  font-variant-numeric: tabular-nums;
 }
 .sidenav__count.is-done {
   color: var(--gl-pass);
@@ -302,13 +534,18 @@ strong {
 
 /* ---------- ruled sections ---------- */
 .sheet {
-  padding: var(--gl-space-6) 0;
-  border-top: 1px solid var(--gl-rule);
+  margin-top: var(--gl-space-5);
+  padding-top: var(--gl-space-5);
+  border-top: 1px solid var(--gl-border);
   scroll-margin-top: var(--gl-space-4);
 }
 .sheet:first-child {
-  padding-top: var(--gl-space-2);
+  margin-top: 0;
+  padding-top: 0;
   border-top: 0;
+}
+.sheet + .sheet {
+  margin-top: var(--gl-space-7);
 }
 .sheet__head {
   display: flex;
@@ -326,10 +563,12 @@ strong {
 }
 .sheet h2 {
   font: var(--gl-font-h2);
+  letter-spacing: var(--gl-tracking-display);
   color: var(--gl-text);
 }
 .sheet__desc {
   color: var(--gl-text-subtle);
+  text-wrap: pretty;
 }
 .sheet__aside {
   display: flex;
@@ -345,6 +584,7 @@ h3 {
 /* ---------- fields ---------- */
 .field {
   display: grid;
+  align-content: start;
   gap: 6px;
   margin-top: var(--gl-space-5);
 }
@@ -467,7 +707,8 @@ input[type='radio'] {
   opacity: 0.6;
 }
 .btn--primary {
-  min-height: 36px;
+  min-height: 40px;
+  padding: 0 var(--gl-space-4);
   background: var(--gl-ink-fill);
   color: var(--gl-on-ink);
 }
@@ -507,11 +748,12 @@ input[type='radio'] {
   background: transparent;
   color: var(--gl-link);
   padding: 0 var(--gl-space-1);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
 }
 .btn--link:hover:not(:disabled) {
   background: var(--gl-hover);
-  text-decoration: underline;
-  text-underline-offset: 3px;
 }
 
 /* ---------- icons and shape-coded glyphs ---------- */
@@ -568,6 +810,19 @@ input[type='radio'] {
 .glyph--pending {
   color: var(--gl-pending);
 }
+/* Inked (chosen) and hollow (not chosen) glyphs, as in the review stamp's outcome row. */
+.glyph--solid .glyph__shape {
+  fill: currentColor;
+}
+.glyph--solid .glyph__mark {
+  stroke: var(--gl-surface);
+}
+.glyph--solid .glyph__dot {
+  fill: var(--gl-surface);
+}
+.glyph--hollow {
+  --tint: transparent;
+}
 .glyph__trace {
   fill: none;
   stroke: currentColor;
@@ -619,30 +874,21 @@ input[type='radio'] {
   color: var(--gl-text-subtle);
 }
 
-.ghost-mark {
+.ghost-glyph {
   flex: none;
   display: block;
 }
-.ghost-mark__before {
-  fill: none;
+.ghost-glyph__before {
   stroke: var(--gl-blueline-ink);
-  stroke-width: 2;
-  stroke-dasharray: 3 2.5;
 }
-.ghost-mark__after {
-  fill: var(--gl-ink-fill);
-}
-.ghost-mark__tick {
-  fill: none;
-  stroke: var(--gl-on-ink);
-  stroke-width: 2.6;
-  stroke-linecap: square;
+.ghost-glyph__after {
+  stroke: currentColor;
 }
 
 .key {
   display: inline-block;
-  padding: 0 var(--gl-space-1);
-  border-radius: var(--gl-radius-lozenge);
+  padding: 0 6px;
+  border-radius: 3px;
   background: var(--gl-neutral-fill);
   color: var(--gl-text-subtle);
   font: var(--gl-font-caption);
@@ -651,15 +897,24 @@ input[type='radio'] {
   white-space: nowrap;
 }
 
+/* Status lozenge (v2 3.3): 20px, 12px glyph plus word, state tint with a 1px inset state border. */
 .lozenge {
-  display: inline-block;
-  padding: 0 var(--gl-space-1);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--gl-space-1);
+  height: 20px;
+  padding: 0 6px 0 4px;
   border-radius: var(--gl-radius-lozenge);
   font: var(--gl-font-caption);
   font-weight: var(--gl-weight-semibold);
-  line-height: 20px;
+  white-space: nowrap;
   background: var(--gl-neutral-fill);
   color: var(--gl-text-subtle);
+  box-shadow: inset 0 0 0 1px var(--gl-border);
+}
+.lozenge .glyph {
+  width: 12px;
+  height: 12px;
 }
 
 /* ---------- setup checklist: a ruled punch list ---------- */
@@ -706,7 +961,8 @@ input[type='radio'] {
 }
 .punch__state {
   font: var(--gl-font-caption);
-  color: var(--gl-text-subtlest);
+  font-weight: var(--gl-weight-semibold);
+  color: var(--gl-text-subtle);
 }
 .punch__state--pass {
   color: var(--gl-pass);
@@ -734,27 +990,28 @@ input[type='radio'] {
 
 .punch__row.is-next {
   margin-left: calc(var(--gl-space-3) * -1);
-  padding-left: calc(var(--gl-space-3) - 3px);
-  border-left: 3px solid var(--gl-ink-fill);
+  padding-left: calc(var(--gl-space-3) - 2px);
+  border-left: 2px solid var(--gl-ink-fill);
 }
 .punch__state.is-next,
 .punch__row.is-next .punch__state {
   color: var(--gl-text);
   font-weight: var(--gl-weight-semibold);
 }
+/* Signed off: a note row under the punch list (the title block carries the stamp). */
 .punch__signoff {
   display: grid;
   grid-template-columns: 16px minmax(0, 1fr);
   gap: var(--gl-space-3);
   align-items: start;
-  padding: var(--gl-space-3) var(--gl-space-3) var(--gl-space-3) calc(var(--gl-space-3) - 3px);
-  margin-left: calc(var(--gl-space-3) * -1);
-  border-left: 3px solid var(--gl-pass);
-  background: var(--gl-pass-bg);
+  padding: var(--gl-space-3) 0 0;
   color: var(--gl-text);
 }
 .punch__signoff .glyph {
   margin-top: 2px;
+}
+.punch__signoff p {
+  max-width: var(--gl-measure);
 }
 .steps {
   display: grid;
@@ -772,11 +1029,6 @@ input[type='radio'] {
   display: grid;
   gap: var(--gl-space-2);
   margin-top: var(--gl-space-2);
-  padding-left: var(--gl-space-3);
-  border-left: 2px solid var(--gl-pass-border);
-}
-.conn--fail {
-  border-left-color: var(--gl-fail-border);
 }
 .conn__head {
   display: flex;
@@ -852,9 +1104,10 @@ input[type='radio'] {
   display: inline-flex;
   flex-wrap: wrap;
   max-width: 100%;
+  min-height: 32px;
   padding: 2px;
   gap: 2px;
-  border-radius: var(--gl-radius-control);
+  border-radius: 4px;
   background: var(--gl-neutral-fill);
 }
 .seg__opt {
@@ -862,6 +1115,7 @@ input[type='radio'] {
   flex: 1 1 auto;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   min-height: 28px;
   padding: 0 var(--gl-space-3);
   border-radius: 3px;
@@ -887,6 +1141,7 @@ input[type='radio'] {
 .seg__opt.is-on {
   background: var(--gl-surface);
   color: var(--gl-text);
+  font-weight: var(--gl-weight-semibold);
   box-shadow: inset 0 0 0 1px var(--gl-border-bold);
 }
 .seg__opt:has(input:focus-visible) {
@@ -960,11 +1215,10 @@ label.scope__row:hover {
   align-items: center;
   gap: 6px;
   font: var(--gl-font-caption);
-  color: var(--gl-text-subtlest);
+  color: var(--gl-text-subtle);
 }
 .gate--blocked {
   color: var(--gl-text);
-  font-weight: var(--gl-weight-medium);
 }
 .gate .icon {
   width: 14px;
@@ -975,23 +1229,24 @@ label.scope__row:hover {
   display: grid;
   border-top: 1px solid var(--gl-rule);
 }
+/* Choice rows (v2 4d.7): the chosen row is sunken with a 1px bold inset, not a heavy left bar. */
 .policy__opt {
   display: grid;
   grid-template-columns: 16px minmax(0, 1fr);
   gap: var(--gl-space-2) var(--gl-space-3);
-  padding: var(--gl-space-3) var(--gl-space-3) var(--gl-space-3) calc(var(--gl-space-3) - 3px);
+  padding: var(--gl-space-3);
   border-bottom: 1px solid var(--gl-rule);
-  border-left: 3px solid transparent;
   cursor: pointer;
   transition:
     background-color var(--gl-dur-quick) var(--gl-ease-out),
-    border-color var(--gl-dur-quick) var(--gl-ease-out);
+    box-shadow var(--gl-dur-quick) var(--gl-ease-out);
 }
 .policy__opt:hover {
   background: var(--gl-hover);
 }
 .policy__opt.is-on {
-  border-left-color: var(--gl-ink-fill);
+  background: var(--gl-surface-sunken);
+  box-shadow: inset 0 0 0 1px var(--gl-border-bold);
 }
 .policy__opt input {
   margin-top: 2px;
@@ -1011,7 +1266,7 @@ label.scope__row:hover {
 }
 .policy__tag {
   font: var(--gl-font-caption);
-  color: var(--gl-text-subtlest);
+  color: var(--gl-text-subtle);
 }
 .policy__body {
   color: var(--gl-text-subtle);
@@ -1023,21 +1278,24 @@ label.scope__row:hover {
   align-items: center;
   gap: var(--gl-space-1) var(--gl-space-3);
 }
+/* The shared status lozenge, Needs review */
 .policy__verdict {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--gl-space-1);
+  height: 20px;
   padding: 0 6px 0 4px;
   border-radius: var(--gl-radius-lozenge);
   background: var(--gl-uncertain-bg);
+  box-shadow: inset 0 0 0 1px var(--gl-uncertain-border);
   color: var(--gl-uncertain);
   font: var(--gl-font-caption);
   font-weight: var(--gl-weight-semibold);
-  line-height: 20px;
+  white-space: nowrap;
 }
 .policy__verdict .glyph {
-  width: 14px;
-  height: 14px;
+  width: 12px;
+  height: 12px;
 }
 @container app (min-width: 640px) {
   .policy__opt {
@@ -1074,7 +1332,7 @@ label.scope__row:hover {
   min-height: calc(var(--gl-leading-16) * 2);
 }
 .thr__stage {
-  padding: var(--gl-space-3) var(--gl-space-4) var(--gl-space-1);
+  padding: var(--gl-space-3) var(--gl-space-4) var(--gl-space-2);
   border-radius: var(--gl-radius-container);
   background: var(--gl-mat);
 }
@@ -1082,7 +1340,7 @@ label.scope__row:hover {
   display: flex;
   justify-content: space-between;
   gap: var(--gl-space-3);
-  margin-bottom: var(--gl-space-2);
+  margin-bottom: var(--gl-space-4);
   font: var(--gl-font-caption);
   color: var(--gl-text-subtle);
 }
@@ -1092,19 +1350,21 @@ label.scope__row:hover {
   gap: 6px;
 }
 .thr__region .glyph {
-  width: 14px;
-  height: 14px;
+  width: 12px;
+  height: 12px;
 }
 .thr__plot {
   position: relative;
   touch-action: none;
 }
+/* Pass zone: everything right of the index. Wash body with a 1px viridian edge at the threshold. */
 .thr__zone {
   position: absolute;
   top: 0;
   right: 0;
   height: 56px;
   background: var(--gl-pass-bg);
+  box-shadow: inset 1px 0 0 var(--gl-pass-border);
 }
 .thr__lane {
   position: relative;
@@ -1118,8 +1378,8 @@ label.scope__row:hover {
   transform: translateX(-50%);
 }
 .thr__glyph {
-  width: 20px;
-  height: 20px;
+  width: 16px;
+  height: 16px;
   animation: gl-flip var(--gl-dur-quick) var(--gl-ease-snap) both;
   transform-box: fill-box;
   transform-origin: center;
@@ -1131,32 +1391,39 @@ label.scope__row:hover {
 }
 .thr__leader {
   width: 1px;
-  height: 24px;
+  height: 28px;
   background: currentColor;
-  opacity: 0.6;
 }
 .thr__mark.is-pass {
   color: var(--gl-pass);
+}
+/* Passing examples are inked (filled), the ones that wait are still in pencil (tinted outline). */
+.thr__mark.is-pass .glyph__shape {
+  fill: currentColor;
+}
+.thr__mark.is-pass .glyph__mark {
+  stroke: var(--gl-pass-bg);
 }
 .thr__mark.is-review {
   color: var(--gl-uncertain);
 }
 
+/* One ruler (v2 3.4): a 1px baseline, 4px minor and 8px major ticks, 12/500 labels. */
 .axis {
   position: relative;
-  height: 10px;
-  border-top: 1px solid var(--gl-text-subtle);
+  height: var(--gl-ruler-tick-major);
+  border-top: 1px solid var(--gl-border-bold);
 }
 .axis__tick {
   position: absolute;
   top: 0;
   width: 1px;
-  height: 4px;
+  height: var(--gl-ruler-tick-minor);
   margin-left: -0.5px;
-  background: var(--gl-text-subtlest);
+  background: var(--gl-border-bold);
 }
 .axis__tick--major {
-  height: 8px;
+  height: var(--gl-ruler-tick-major);
   background: var(--gl-text-subtle);
 }
 .axis-labels {
@@ -1164,32 +1431,33 @@ label.scope__row:hover {
   height: 20px;
   margin-top: var(--gl-space-1);
 }
+/* The index tag: the value under the index, ink on the drafting surface. */
 .axis-labels__value {
   position: absolute;
   top: 0;
   transform: translateX(-50%);
   padding: 0 var(--gl-space-1);
-  border-radius: var(--gl-radius-lozenge);
+  border-radius: 2px;
   background: var(--gl-ink-fill);
   color: var(--gl-on-ink);
   font: var(--gl-font-caption);
   font-weight: var(--gl-weight-semibold);
-  line-height: 18px;
+  line-height: 20px;
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 .axis-labels__label {
   position: absolute;
-  top: 0;
+  top: 2px;
   transform: translateX(-50%);
   font: var(--gl-font-caption);
-  font-weight: var(--gl-weight-regular);
-  color: var(--gl-text-subtle);
+  color: var(--gl-viz-label);
 }
 
 .thr__was {
   position: absolute;
   top: 0;
-  height: 66px;
+  height: 64px;
   border-left: 1px dashed var(--gl-text-subtle);
   pointer-events: none;
 }
@@ -1203,29 +1471,34 @@ label.scope__row:hover {
 .thr__needle {
   position: absolute;
   top: -4px;
-  bottom: 0;
+  bottom: -8px;
   left: -1px;
   width: 2px;
-  background: var(--gl-text);
+  background: var(--gl-ink-fill);
 }
+/* The index: an 8px downward triangle in ink, seated on top of the needle. */
 .thr__pointer {
   position: absolute;
-  left: -8px;
-  bottom: -8px;
-  width: 16px;
-  height: 16px;
-  border-radius: var(--gl-radius-round);
-  background: var(--gl-ink-fill);
-  box-shadow: 0 0 0 2px var(--gl-mat);
+  left: -6px;
+  top: -12px;
+  width: 0;
+  height: 0;
+  border-left: 6px solid transparent;
+  border-right: 6px solid transparent;
+  border-top: var(--gl-ruler-index) solid var(--gl-ink-fill);
+  transform-origin: 50% 0;
   transition: transform var(--gl-dur-quick) var(--gl-ease-out);
 }
 .thr__index.is-invalid .thr__needle {
   background: var(--gl-fail);
 }
+.thr__index.is-invalid .thr__pointer {
+  border-top-color: var(--gl-fail);
+}
 .thr__input {
   position: absolute;
   z-index: 1;
-  top: -8px;
+  top: -14px;
   bottom: -12px;
   left: -8px;
   width: calc(100% + 16px);
@@ -1240,20 +1513,20 @@ label.scope__row:hover {
 .thr__input::-webkit-slider-thumb {
   -webkit-appearance: none;
   width: 16px;
-  height: 60px;
+  height: 72px;
 }
 .thr__input::-moz-range-thumb {
   width: 16px;
-  height: 60px;
+  height: 72px;
   border: 0;
 }
-.thr__input:focus-visible ~ .thr__index .thr__pointer {
+.thr__stage:has(.thr__input:focus-visible) .axis-labels__value {
   outline: var(--gl-focus-ring);
   outline-offset: 2px;
 }
 .thr__input:hover ~ .thr__index .thr__pointer,
 .thr__input:active ~ .thr__index .thr__pointer {
-  transform: scale(1.15);
+  transform: scale(1.25);
 }
 
 .examples {
@@ -1443,8 +1716,8 @@ label.scope__row:hover {
   flex: 1 1 auto;
   max-width: 160px;
   min-width: 120px;
-  height: 18px;
-  margin-top: 6px;
+  height: 14px;
+  margin-top: 12px;
 }
 .mini-ruler .axis {
   height: 8px;
@@ -1473,14 +1746,14 @@ label.scope__row:hover {
   height: 15px;
   width: 2px;
   margin-left: -1px;
-  background: var(--gl-text);
+  background: var(--gl-ink-fill);
 }
 .mini-ruler__needle .thr__pointer {
-  left: -4px;
-  bottom: -6px;
-  width: 10px;
-  height: 10px;
-  box-shadow: 0 0 0 2px var(--gl-surface);
+  left: -3px;
+  top: -6px;
+  border-left-width: 4px;
+  border-right-width: 4px;
+  border-top-width: 6px;
 }
 
 .confirm-inline {
@@ -1520,19 +1793,22 @@ label.scope__row:hover {
   grid-template-columns: 16px minmax(0, 1fr);
   gap: 2px var(--gl-space-3);
   align-items: center;
-  padding: var(--gl-space-2) var(--gl-space-3) var(--gl-space-2) calc(var(--gl-space-3) - 3px);
+  padding: var(--gl-space-2) var(--gl-space-3);
   border-bottom: 1px solid var(--gl-rule);
-  border-left: 3px solid transparent;
   cursor: pointer;
   transition:
     background-color var(--gl-dur-quick) var(--gl-ease-out),
-    border-color var(--gl-dur-quick) var(--gl-ease-out);
+    box-shadow var(--gl-dur-quick) var(--gl-ease-out);
 }
 .models__opt:hover {
   background: var(--gl-hover);
 }
 .models__opt.is-on {
-  border-left-color: var(--gl-ink-fill);
+  background: var(--gl-surface-sunken);
+  box-shadow: inset 0 0 0 1px var(--gl-border-bold);
+}
+.models__opt.is-on .models__name {
+  font-weight: var(--gl-weight-semibold);
 }
 .models__name {
   font: var(--gl-font-body-strong);
@@ -1629,12 +1905,27 @@ label.scope__row:hover {
   color: var(--gl-text-subtle);
 }
 
+/* Footer line: the wordmark, then one note. */
 .foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gl-space-1) var(--gl-space-4);
+  margin-top: var(--gl-space-7);
   padding-top: var(--gl-space-4);
-  border-top: 1px solid var(--gl-rule);
+  border-top: 1px solid var(--gl-border);
   font: var(--gl-font-caption);
-  font-weight: var(--gl-weight-regular);
-  color: var(--gl-text-subtlest);
+  color: var(--gl-text-subtle);
+}
+.foot__mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font: var(--gl-weight-semibold) var(--gl-size-16) / var(--gl-leading-16) var(--gl-family-display);
+  color: var(--gl-text);
+}
+.foot > span:last-child {
+  flex: 1 1 40ch;
 }
 
 /* ---------- forbidden / empty ---------- */
@@ -1646,7 +1937,8 @@ label.scope__row:hover {
 }
 .empty__title {
   font: var(--gl-font-verdict);
-  letter-spacing: -0.01em;
+  letter-spacing: var(--gl-tracking-display);
+  text-wrap: balance;
 }
 .empty__body {
   max-width: 56ch;
@@ -1668,7 +1960,6 @@ label.scope__row:hover {
   align-items: flex-start;
   gap: var(--gl-space-2);
   padding: var(--gl-space-3) var(--gl-space-2) var(--gl-space-3) var(--gl-space-3);
-  border-left: 3px solid var(--gl-border-bold);
   border-radius: var(--gl-radius-control);
   background: var(--gl-surface-overlay);
   box-shadow: var(--gl-elev-overlay);
@@ -1676,12 +1967,6 @@ label.scope__row:hover {
 }
 .toast .glyph {
   margin-top: 2px;
-}
-.toast--pass {
-  border-left-color: var(--gl-pass);
-}
-.toast--fail {
-  border-left-color: var(--gl-fail);
 }
 .toast__text {
   flex: 1;

@@ -78,6 +78,7 @@ export function TitleBlock({ draft, saved, data, setup, setupError = null, conn 
   const stamp = setup
     ? {
         tone: ready ? 'pass' : 'pending',
+        glyph: ready ? 'pass' : 'idle',
         word: ready ? 'Signed off' : 'Not signed off',
         reason: ready
           ? `${done} of ${checks.length} checks pass. Ready to check fixes.`
@@ -115,7 +116,7 @@ export function TitleBlock({ draft, saved, data, setup, setupError = null, conn 
       <div className="title-block__cell title-block__cell--signoff">
         <dt className="gl-visually-hidden">Setup</dt>
         <dd>
-          <Stamp tone={stamp.tone} word={stamp.word} reason={stamp.reason} items={stampItems} foot={stamp.foot} />
+          <Stamp tone={stamp.tone} glyph={stamp.glyph} word={stamp.word} reason={stamp.reason} items={stampItems} foot={stamp.foot} />
         </dd>
       </div>
     </dl>

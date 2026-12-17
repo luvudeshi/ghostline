@@ -7,16 +7,17 @@ import { Glyph } from './Icons.jsx';
  * ink (2px outer, 3px gap, 1px inner) on the state wash. A stamp still waiting to be filled in
  * ("pending" or "idle") has one dashed rule. Same markup and class names as the panel's verdict stamp.
  *
- * Purely presentational. `items` is the row under the rule: the chosen or finished ones are inked
+ * `glyph` overrides the head glyph (a finished check that is not yet signed off shows a still circle,
+ * not the traced "checking" one). Purely presentational. `items` is the row under the rule: the chosen or finished ones are inked
  * with a filled glyph, the rest are hollow. The row repeats information that is already on the page,
  * so it is hidden from assistive tech.
  */
-export function Stamp({ tone = 'pending', word, reason, items, foot, className = '' }) {
+export function Stamp({ tone = 'pending', glyph = tone, word, reason, items, foot, className = '' }) {
   const waiting = tone === 'pending' || tone === 'idle';
   return (
     <div className={`stamp stamp--${tone} ${waiting ? 'stamp--waiting' : ''} ${className}`}>
       <p className="stamp__head">
-        <Glyph tone={tone} className="stamp__glyph" />
+        <Glyph tone={glyph} className={`stamp__glyph ${waiting ? '' : 'glyph--solid'}`} />
         <span className="stamp__word">{word}</span>
       </p>
       {reason && <p className="stamp__reason">{reason}</p>}
