@@ -188,8 +188,11 @@ ul {
   color: var(--gl-text-subtle);
 }
 
+.fr__body:not(:has(> .fr__side)) .fr__lead {
+  max-width: 560px;
+}
 @container gadget (min-width: 600px) {
-  .fr__body {
+  .fr__body:has(> .fr__side) {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     gap: var(--gl-space-6);
   }
@@ -227,6 +230,11 @@ ul {
 }
 .pair__value--verified {
   color: var(--gl-text);
+}
+.pair__value--none {
+  align-self: end;
+  font: var(--gl-font-body);
+  color: var(--gl-text-subtlest);
 }
 .pair__track {
   grid-column: 1 / -1;

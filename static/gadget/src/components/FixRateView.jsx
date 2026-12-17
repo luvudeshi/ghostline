@@ -127,9 +127,15 @@ function PairedBars({ reported, verified, gapPts, hasEvidence }) {
             <span className="bar bar--unchecked" />
           </span>
         )}
-        <span className="pair__value pair__value--verified" data-gl-numeric aria-hidden="true">
-          {hasEvidence ? pct(verified.rate) : 'None'}
-        </span>
+        {hasEvidence ? (
+          <span className="pair__value pair__value--verified" data-gl-numeric aria-hidden="true">
+            {pct(verified.rate)}
+          </span>
+        ) : (
+          <span className="pair__value pair__value--none" aria-hidden="true">
+            Not checked
+          </span>
+        )}
       </div>
       <Ruler />
     </div>
