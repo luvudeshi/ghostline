@@ -1,7 +1,7 @@
 // Audit page resolver (global page): retroactive audit, human review queue and calibration.
 import ResolverModule from '@forge/resolver';
 import api, { route } from '@forge/api';
-import { STATUS, VERDICT } from '../contracts.js';
+import { STATUS, VERDICT, THRESHOLDS } from '../contracts.js';
 import { searchJql, getIssue, getState, setState, addComment, addLabels, removeLabels, adfText } from '../pipeline/jira.js';
 import {
   ensureSchema,
@@ -35,7 +35,7 @@ import {
   recurrenceKeys,
 } from '../jobs/audit.js';
 import { safe, UserError, userHasPermissions, loadImageDataUrl } from './panel.js';
-import { effectiveCalibration } from '../settingsCalibration.js';
+import { effectiveCalibration, decisionsSince } from '../settingsCalibration.js';
 import { SAMPLE_RESOLVERS } from './sampleData.js';
 import { registerConfluence } from './confluence.js';
 
@@ -581,14 +581,22 @@ export async function handleGetCalibration(req) {
   await ensureSchema();
   // Same threshold the verify job uses (admin PASS minimum + calibration resets); plain SQL as fallback.
   const [cal, recent] = await Promise.all([effectiveCalibration(key).catch(() => calibration(key)), recentReviews(key, 6)]);
+  if (cal?.unavailable) throw new Error(cal.error);
+  const resetAt = cal?.resetAt ?? null;
   return {
-    threshold: cal?.threshold ?? 70,
+    threshold: cal?.threshold ?? THRESHOLDS.PASS_MIN_CONFIDENCE,
     agreementRate: cal?.agreementRate ?? null,
     total: cal?.total ?? 0,
     decided: cal?.decided ?? 0,
     uncertainReviewed: cal?.uncertainReviewed ?? 0,
     uncertainApproved: cal?.uncertainApproved ?? 0,
-    recent: recent ?? [],
+    // The admin "PASS minimum" the threshold starts from (calibration shifts it), whether reviewer
+    // decisions move it yet, and when an admin last reset calibration.
+    passMinConfidence: cal?.passMinConfidence ?? THRESHOLDS.PASS_MIN_CONFIDENCE,
+    calibrated: Boolean(cal?.calibrated),
+    resetAt,
+    // Only decisions that still count (made after a reset).
+    recent: decisionsSince(recent ?? [], resetAt),
   };
 }
 

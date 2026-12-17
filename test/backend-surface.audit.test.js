@@ -511,7 +511,8 @@ describe('audit resolver', () => {
     expect(m.kvs.listRecurrenceLinks).toHaveBeenCalledWith('FAC');
     expect(res.summary.recurrences).toEqual([
       { issueKey: 'FAC-5', of: 'FAC-1' },
-      { issueKey: 'FAC-9', of: 'FAC-1', distance: 3, source: 'sweep' },
+      // FAC-9 is not an audit item (an open work item): a stub lets the page draw and open it.
+      { issueKey: 'FAC-9', of: 'FAC-1', distance: 3, source: 'sweep', issue: expect.objectContaining({ issueKey: 'FAC-9', summary: 'Issue 9', open: true }) },
     ]);
     // An unreadable link log never breaks the report.
     m.kvs.listRecurrenceLinks.mockRejectedValueOnce(new Error('kvs down'));
@@ -625,6 +626,9 @@ describe('audit resolver', () => {
       decided: 0,
       uncertainReviewed: 0,
       uncertainApproved: 0,
+      passMinConfidence: 70,
+      calibrated: false,
+      resetAt: null,
       recent: [{ issueKey: 'FAC-1', decision: 'approve' }],
     });
     expect(m.sql.recentReviews).toHaveBeenCalledWith('FAC', 6);
