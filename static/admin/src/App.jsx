@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { showFlag } from '@forge/bridge';
 import { api } from './api.js';
-import { ErrorBanner, GhostMark, LoadingBlock, Spinner, Toasts, fmtWhen, listKeys } from './components/ui.jsx';
+import { ErrorBanner, GhostMark, LoadingBlock, Spinner, Toasts, fmtWhen } from './components/ui.jsx';
+import { TitleBlock } from './components/TitleBlock.jsx';
 import { EnforcementSection, ForensicsSection, ModelsSection, SetupSection, ThresholdsSection, UsageSection } from './components/sections.jsx';
 
 const NAV = [
@@ -292,22 +293,36 @@ export default function App() {
   const jump = (id, e) => {
     e.preventDefault();
     setActive(id);
-    document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    document.getElementById(id)?.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
   };
 
-  const setupDone = setup ? Object.values(setup.items || {}).filter((i) => i?.ok === true).length : null;
-  const setupTotal = setup ? Object.keys(setup.items || {}).length : null;
+  // Test connection (lives on the API key row of the setup checklist; the title block reports it too).
+  const testConnection = async () => {
+    setConn((c) => ({ ...c, testing: true }));
+    try {
+      const r = await api.testConnection();
+      setConn({ result: r, testing: false });
+      toast(r.ok ? 'success' : 'error', r.ok ? 'Connected to Claude' : r.message || 'Claude is not reachable');
+    } catch (e) {
+      setConn({ result: { ok: false, keyConfigured: data?.apiKeyConfigured, checks: [], message: e.message, checkedAt: new Date().toISOString() }, testing: false });
+    }
+  };
+
+  // Checks Ghostline can confirm by itself (the Rovo / MCP switch is always checked by hand).
+  const autoChecks = setup ? ['apiKey', 'validator', 'sampleData'].map((k) => setup.items?.[k]?.ok) : null;
+  const setupDone = autoChecks ? autoChecks.filter((x) => x === true).length : null;
+  const setupTotal = autoChecks ? autoChecks.length : null;
 
   if (forbidden) {
     return (
       <div className="app app--narrow">
         <div className="empty">
-          <div className="empty__art">
-            <GhostMark size={44} />
-          </div>
+          <GhostMark size={40} />
           <h1 className="empty__title">Ghostline settings are for Jira admins</h1>
           <p className="empty__body">
-            <span>Ask a Jira administrator to change how Ghostline enforces proof-of-fix. You can still use the Ghostline panel on work items and the Ghostline Audit page.</span>
+            Ask a Jira administrator to change where Ghostline blocks Done. You can still verify fixes in the Ghostline panel on work items and see results on the Ghostline
+            Audit page.
           </p>
         </div>
       </div>
@@ -317,35 +332,36 @@ export default function App() {
   return (
     <div className="app">
       <header className="masthead">
-        <div className="brand">
-          <GhostMark />
-          <div>
-            <h1>Ghostline settings</h1>
-            <p className="brand__tag">Configure proof-of-fix enforcement, AI models and thresholds for this site.</p>
-          </div>
+        <div className="masthead__titles">
+          <h1>Ghostline settings</h1>
+          <p className="masthead__lede">
+            Set where Ghostline blocks Done, how sure it must be before it passes a fix on its own, and which Claude model checks the photos.
+          </p>
         </div>
         {dirty ? (
           <div className="savebar" role="region" aria-label="Unsaved changes" aria-live="polite">
-            <span className="savebar__msg">
+            <p className="savebar__msg">
               <strong>Unsaved changes</strong>
-              {dirtyLabels && ` in ${dirtyLabels}`}
-              {showErrors && errorCount > 0 && <span className="savebar__err"> · {errorCount === 1 ? '1 field needs' : `${errorCount} fields need`} attention</span>}
-              {serverErrors._form && !conflict && <span className="savebar__err"> · {serverErrors._form}</span>}
-            </span>
+              {dirtyLabels && <span> in {dirtyLabels}.</span>}
+              {showErrors && errorCount > 0 && (
+                <span className="savebar__err"> {errorCount === 1 ? '1 field needs' : `${errorCount} fields need`} a fix.</span>
+              )}
+              {serverErrors._form && !conflict && <span className="savebar__err"> {serverErrors._form}</span>}
+            </p>
             <SaveControls saving={saving} onSave={save} onDiscard={discard} />
           </div>
         ) : (
-          data?.settings?.updatedAt && <span className="muted small">Last saved {fmtWhen(data.settings.updatedAt)}</span>
+          data?.settings?.updatedAt && <p className="masthead__saved">Saved {fmtWhen(data.settings.updatedAt)}</p>
         )}
       </header>
 
       {conflict && (
-        <div className="savebar savebar--conflict" role="alert">
-          <span className="savebar__msg">
+        <div className="notice notice--review" role="alert">
+          <p className="notice__text">
             <strong>Settings changed elsewhere.</strong> {conflict}
-          </span>
-          <button type="button" className="btn" onClick={load}>
-            Load latest (discard my edits)
+          </p>
+          <button type="button" className="btn btn--sm" onClick={load}>
+            Load latest and drop my edits
           </button>
         </div>
       )}
@@ -353,46 +369,63 @@ export default function App() {
       <ErrorBanner error={loadError} onRetry={load} />
 
       {!data || !draft ? (
-        !loadError && <LoadingBlock label="Loading settings…" />
+        !loadError && <LoadingBlock label="Loading settings" />
       ) : (
-        <div className="layout">
-          <nav className="sidenav" aria-label="Settings sections">
-            <ul>
-              {NAV.map((n) => (
-                <li key={n.id}>
-                  <a href={`#${n.id}`} className={`sidenav__link ${active === n.id ? 'is-on' : ''}`} onClick={(e) => jump(n.id, e)} aria-current={active === n.id ? 'true' : undefined}>
-                    {n.label}
-                    {n.id === 'setup' && setupTotal != null && (
-                      <span className={`sidenav__badge ${setupDone === setupTotal ? 'is-done' : ''}`}>
-                        {setupDone}/{setupTotal}
-                      </span>
-                    )}
-                  </a>
-                </li>
-              ))}
-            </ul>
-          </nav>
-          <main className="content">
-            <StatusSection data={data} toast={toast} />
-            <EnforcementSection draft={draft} setDraft={editDraft} data={data} projects={projects} projectsError={projectsError} errors={errors} aside={sectionSave('enforcement')} />
-            <ThresholdsSection
-              draft={draft}
-              setDraft={editDraft}
-              data={data}
-              projects={projects}
-              savedPassMin={data.settings.thresholds.passMinConfidence}
-              errors={errors}
-              toast={toast}
-              aside={sectionSave('thresholds')}
-            />
-            <ModelsSection draft={draft} setDraft={editDraft} data={data} aside={sectionSave('models')} />
-            <UsageSection usage={usage} usageError={usageError} onReload={loadUsage} modelOptions={data.modelOptions} />
-            <SetupSection setup={setup} setupError={setupError} onReload={loadSetup} />
-            <footer className="foot muted small">
-              Settings apply to new verifications and workflow checks within about a minute. Verdicts already recorded on work items are not changed.
-            </footer>
-          </main>
-        </div>
+        <>
+          <TitleBlock draft={draft} data={data} setup={setup} conn={conn} dirtySections={dirtySections} />
+          <div className="layout">
+            <nav className="sidenav" aria-label="Settings sections">
+              <ul>
+                {NAV.map((n) => (
+                  <li key={n.id}>
+                    <a
+                      href={`#${n.id}`}
+                      className={`sidenav__link ${active === n.id ? 'is-on' : ''}`}
+                      onClick={(e) => jump(n.id, e)}
+                      aria-current={active === n.id ? 'true' : undefined}
+                    >
+                      <span>{n.label}</span>
+                      {n.id === 'setup' && setupTotal != null && (
+                        <span className={`sidenav__count ${setupDone === setupTotal ? 'is-done' : ''}`} data-gl-numeric>
+                          {setupDone} of {setupTotal}
+                        </span>
+                      )}
+                      {dirtySections[n.id] && <span className="sidenav__dirty">Not saved</span>}
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </nav>
+            <main className="content">
+              <SetupSection setup={setup} setupError={setupError} checking={setupChecking} onReload={loadSetup} data={data} conn={conn} onTest={testConnection} />
+              <EnforcementSection
+                draft={draft}
+                setDraft={editDraft}
+                data={data}
+                projects={projects}
+                projectsError={projectsError}
+                errors={errors}
+                aside={sectionSave('enforcement')}
+              />
+              <ThresholdsSection
+                draft={draft}
+                setDraft={editDraft}
+                data={data}
+                projects={projects}
+                savedPassMin={data.settings.thresholds.passMinConfidence}
+                errors={errors}
+                toast={toast}
+                aside={sectionSave('thresholds')}
+              />
+              <ForensicsSection draft={draft} setDraft={editDraft} data={data} errors={errors} aside={sectionSave('forensics')} />
+              <ModelsSection draft={draft} setDraft={editDraft} data={data} aside={sectionSave('models')} />
+              <UsageSection usage={usage} usageError={usageError} onReload={loadUsage} modelOptions={data.modelOptions} />
+              <p className="foot">
+                Settings apply to new verifications and workflow checks within about a minute. Verdicts already on work items don’t change.
+              </p>
+            </main>
+          </div>
+        </>
       )}
 
       <Toasts toasts={toasts} onDismiss={dismiss} />

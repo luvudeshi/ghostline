@@ -46,10 +46,11 @@ const PROJECTS = [
   // ?many=1: a large site (more projects than the calibration table loads at once).
   ...(params.get('many') ? Array.from({ length: 45 }, (_, i) => ({ key: `SITE${i + 1}`, name: `Regional site ${i + 1}` })) : []),
 ];
+// decided = reviewer decisions on Ghostline's own pass/fail calls; uncertain* = reviews of "needs review" verdicts.
 const CAL = {
-  FAC: { total: 14, agreementRate: 0.714, raw: 74 },
-  FLEET: { total: 6, agreementRate: 0.833, raw: 68 },
-  BLD: { total: 2, agreementRate: 0.5, raw: 70 },
+  FAC: { total: 14, decided: 11, agreementRate: 0.727, uncertainReviewed: 3, uncertainApproved: 1, raw: 74 },
+  FLEET: { total: 6, decided: 6, agreementRate: 0.833, uncertainReviewed: 0, uncertainApproved: 0, raw: 68 },
+  BLD: { total: 2, decided: 2, agreementRate: 0.5, uncertainReviewed: 0, uncertainApproved: 0, raw: 70 },
 };
 
 const CONTRACT_MODELS = { live: 'claude-opus-5-5', audit: 'claude-sonnet-5-5', fallback: 'claude-sonnet-5-5' };
@@ -70,12 +71,14 @@ function calibrationFor(key) {
   const resetAt = settings.calibrationResets[key] || null;
   const passMin = settings.thresholds.passMinConfidence;
   if (!c || resetAt) return { projectKey: key, threshold: passMin, agreementRate: null, total: 0, calibrated: false, resetAt, passMinConfidence: passMin };
-  if (c.total < 3) return { projectKey: key, threshold: passMin, agreementRate: c.agreementRate, total: c.total, calibrated: false, resetAt, passMinConfidence: passMin };
+  const counts = { decided: c.decided, uncertainReviewed: c.uncertainReviewed, uncertainApproved: c.uncertainApproved };
+  if (c.total < 3) return { projectKey: key, threshold: passMin, agreementRate: c.agreementRate, total: c.total, ...counts, calibrated: false, resetAt, passMinConfidence: passMin };
   return {
     projectKey: key,
     threshold: Math.min(99, Math.max(50, c.raw + passMin - 70)),
     agreementRate: c.agreementRate,
     total: c.total,
+    ...counts,
     calibrated: true,
     resetAt,
     passMinConfidence: passMin,

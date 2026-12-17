@@ -1,7 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import { Jimp, JimpMime } from 'jimp';
 import { sideBySide } from '../src/pipeline/image.js';
-import { renderEvidenceCard, cardLayout, loadCardFonts, formatWhen, modelName, VERDICT_STYLE, CARD_COLORS } from '../src/pipeline/card.js';
+import { renderEvidenceCard, cardLayout, loadCardFonts, formatWhen, modelName, VERDICT_STYLE, CARD_COLORS, FLAG_TEXT, planReasons, insetToPhoto } from '../src/pipeline/card.js';
+import { FLAGS } from '../src/contracts.js';
+import * as forensics from '../src/pipeline/forensics.js';
 
 const rgba = (img, x, y) => {
   const c = img.getPixelColor(x, y);
@@ -129,5 +131,68 @@ describe('evidence card', { timeout: 30000 }, () => {
     expect(modelName('claude-opus-5-5')).toBe('Claude Opus 5.5');
     expect(modelName('claude-sonnet-5-5-20261201')).toBe('Claude Sonnet 5.5');
     expect(modelName('gpt-x')).toBe('gpt-x');
+  });
+
+  it('says camera time, not UTC, for EXIF times without an offset tag', () => {
+    expect(formatWhen('2026-12-17T09:30:00Z', { zoned: false })).toBe('17 Dec 2026, 09:30 (camera time)');
+    expect(formatWhen('2026-12-17T09:30:00Z', { zoned: true })).toBe('17 Dec 2026, 09:30 UTC');
+  });
+
+  it('has a plain sentence for every forensic flag code', () => {
+    const codes = [...Object.values(FLAGS), ...Object.values(forensics).filter((v) => v && typeof v === 'object' && typeof v.code === 'string')].map((f) => f.code);
+    expect(codes).toContain('after_similar_to_other_issue');
+    for (const c of codes) expect(FLAG_TEXT[c], c).toBeTruthy();
+  });
+
+  it('never drops a reason silently: overflow is counted for an "and N more" note', () => {
+    // 1 "px" per character, 10-character lines.
+    const wrap = (t, w, n) => {
+      const out = [];
+      for (let i = 0; i < t.length && out.length < n; i += w) out.push(t.slice(i, i + w));
+      return out;
+    };
+    const opts = { width: 10, avail: 5 * 30 + 6, lineH: 30, gap: 8, wrap };
+    expect(planReasons(['a'.repeat(30), 'b'.repeat(5)], opts)).toEqual({ drawn: [['A' + 'a'.repeat(9), 'a'.repeat(10), 'a'.repeat(10)], ['B' + 'b'.repeat(4)]], more: 0 });
+    const r = planReasons(['a'.repeat(30), 'b'.repeat(10), 'c'.repeat(10), 'd'.repeat(10)], opts);
+    expect(r.more).toBeGreaterThan(0);
+    expect(r.drawn.length + r.more).toBe(4);
+    const used = r.drawn.reduce((h, l, i) => h + l.length * 30 + (i ? 8 : 0), 0);
+    expect(used + 30).toBeLessThanOrEqual(opts.avail); // the note keeps its line
+  });
+
+  it('insets marks so their stroke stays inside the photo', () => {
+    const photo = { x1: 100, y1: 200, x2: 500, y2: 500 };
+    expect(insetToPhoto({ x1: 100, y1: 200, x2: 500, y2: 500 }, photo, 4)).toEqual({ x1: 104, y1: 204, x2: 496, y2: 496 });
+    expect(insetToPhoto({ x1: 150, y1: 250, x2: 300, y2: 400 }, photo, 4)).toEqual({ x1: 150, y1: 250, x2: 300, y2: 400 });
+    const tiny = insetToPhoto({ x1: 100, y1: 200, x2: 102, y2: 202 }, photo, 14);
+    expect(tiny.x2 - tiny.x1).toBeGreaterThanOrEqual(8);
+    expect(tiny.x1).toBeGreaterThanOrEqual(photo.x1);
+  });
+
+  it('keeps the clean-pass forensic line inside the card margin', async () => {
+    const beforeImg = new Jimp({ width: 400, height: 300, color: 0xffffffff });
+    const afterImg = new Jimp({ width: 400, height: 300, color: 0xffffffff });
+    const f = full('pass');
+    const png = await renderEvidenceCard({ beforeImg, afterImg, kind: 'pass', ...f, beforeBoxes: [], afterBoxes: [] });
+    const img = await Jimp.fromBuffer(png);
+    const L = cardLayout();
+    let right = 0;
+    for (let y = L.infoTop + 40; y < L.infoTop + 176; y++) {
+      for (let x = L.width - 80; x < L.width - 2; x++) if (!near(rgba(img, x, y), [255, 255, 255], 8)) right = Math.max(right, x);
+    }
+    expect(right).toBeLessThan(L.width - L.margin);
+  });
+
+  it('a fail verdict with only the region box draws the fail mark, not the unsure cloud', async () => {
+    const { evidenceBoxes } = await import('../src/jobs/effects.js');
+    const v = { verdict: 'fail', afterRegionBox: { x1: 300, y1: 300, x2: 700, y2: 650 }, remainingDefectBox: null };
+    const { afterBoxes } = evidenceBoxes(v, {});
+    const beforeImg = new Jimp({ width: 1000, height: 750, color: 0x777777ff });
+    const afterImg = new Jimp({ width: 1000, height: 750, color: 0x777777ff });
+    const png = await renderEvidenceCard({ beforeImg, afterImg, kind: 'fail', verdict: v, afterBoxes });
+    const img = await Jimp.fromBuffer(png);
+    const L = cardLayout();
+    expect(countNear(img, L.slots[1], hexRgb(VERDICT_STYLE.fail.mark), 30)).toBeGreaterThan(150);
+    expect(countNear(img, L.slots[1], hexRgb(VERDICT_STYLE.uncertain.mark), 30)).toBe(0);
   });
 });

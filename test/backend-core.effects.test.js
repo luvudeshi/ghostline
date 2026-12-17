@@ -139,6 +139,17 @@ describe('applyVerdictEffects', () => {
     expect(sideBySide).toHaveBeenCalledWith(expect.objectContaining({ summary: 'oil leak under pump 3' }));
   });
 
+  it('marks EXIF times without an offset tag as camera time, not UTC', async () => {
+    const s = mkState({ after: { attachmentId: '200', capturedAt: '2026-12-17T09:30:00.000Z', capturedAtZoned: false } });
+    s.baseline = { ...baseline, before: { ...baseline.before, capturedAt: '2026-12-03T09:14:00+01:00', capturedAtZoned: true } };
+    await applyVerdictEffects('FAC-1', s);
+    expect(sideBySide).toHaveBeenCalledWith(expect.objectContaining({ beforeZoned: true, afterZoned: false }));
+    vi.clearAllMocks();
+    // Falling back to Jira's created timestamp is zoned.
+    await applyVerdictEffects('FAC-1', mkState({ after: { attachmentId: '200', created: '2026-12-17T10:00:00.000+0000' } }));
+    expect(sideBySide).toHaveBeenCalledWith(expect.objectContaining({ afterZoned: true }));
+  });
+
   it('FAIL labels ghostline-fail and still comments if the image step fails', async () => {
     sideBySide.mockRejectedValueOnce(new Error('HEIC photos cannot be decoded'));
     const r = await applyVerdictEffects('FAC-1', mkState({ verdict: 'fail' }));

@@ -17,6 +17,9 @@ import {
   linksFor,
   issueSummary,
   rankAssignees,
+  worstContractor,
+  claimApplies,
+  defectNotAssessed,
   worstOffenders,
   reusedPhotoClusters,
   recurrenceView,
@@ -98,6 +101,10 @@ export function compactState(issueKey, state) {
     samePlace: v?.samePlace ?? null,
     defectResolved: v?.defectResolved ?? null,
     claimSupported: v?.claimSupported ?? null,
+    // False when there was no resolution comment: claimSupported is then a placeholder, not an answer.
+    claimApplicable: v ? claimApplies(v) : false,
+    // False when the AFTER photo was judged a different place, so the defect crops were never compared.
+    defectAssessed: v ? !defectNotAssessed(v) : false,
     reasons: (v?.reasons ?? []).slice(0, 6),
     flags: (v?.flags ?? []).map((f) => ({ code: f.code, hard: Boolean(f.hard), detail: f.detail ?? '' })),
     defect: state.baseline
@@ -250,7 +257,7 @@ async function getAuditReport(payload) {
     byAssignee: summary.byAssignee.slice(0, 5).map(({ name, total, fail }) => ({ name, total, fail })),
     worst: summary.worst.slice(0, 5),
     // Ranked views for "who is worst" questions (real fix rate = verified fixed / audited).
-    worstContractor: ranked.find((r) => !r.lowSample) ?? null,
+    worstContractor: worstContractor(ranked),
     assigneeRanking: ranked.slice(0, 8),
     worstOffenders: worstItems,
     reusedPhotoClusters: clusters,

@@ -1,6 +1,6 @@
 // Human-facing formatting for Rovo actions / MCP tools: one-line verdicts, 2-5 line summaries,
 // Jira browse links, ranked audit views and the plain-language explanation of a verdict.
-// Pure except resolveSiteBase (one cached GET /serverInfo as the user).
+// Pure except resolveSiteBase (GET /serverInfo as the user, cached per cloudId).
 import api, { route } from '@forge/api';
 import { STATUS, GATE_ALLOWED_STATUSES, THRESHOLDS } from '../contracts.js';
 import { assigneeRows } from '../confluence/report.js';
@@ -13,11 +13,14 @@ export const MAX_LINKS = 15;
 // Site URL and links
 // ---------------------------------------------------------------------------------------------
 
-let cachedSiteBase = null;
+/** cloudId -> { base, at }. Keyed per site so a warm container never mixes up installations. */
+const siteBaseCache = new Map();
+/** A failed /serverInfo lookup is remembered this long, so calls without context do not retry each time. */
+const SITE_BASE_FAILURE_TTL_MS = 60 * 1000;
 
 /** Test hook. */
 export function _resetSiteBaseCache() {
-  cachedSiteBase = null;
+  siteBaseCache.clear();
 }
 
 /** "https://x.atlassian.net/anything" -> "https://x.atlassian.net"; null for gateway or non-https URLs. */
@@ -43,7 +46,8 @@ export function siteFromSelf(self) {
 
 /**
  * Browsable Jira site base URL, in order: the invocation context (Rovo passes the page URL), the
- * issue's `self` link, then /rest/api/3/serverInfo `baseUrl` (cached per function instance).
+ * issue's `self` link, then /rest/api/3/serverInfo `baseUrl` (cached per site cloudId; never cached
+ * without one, and failures are remembered for a minute).
  * Returns null when none is known; links are then omitted rather than guessed.
  */
 export async function resolveSiteBase(payload, issue) {
@@ -52,14 +56,18 @@ export async function resolveSiteBase(payload, issue) {
   if (fromContext) return fromContext;
   const fromSelf = siteFromSelf(issue?.self);
   if (fromSelf) return fromSelf;
-  if (cachedSiteBase) return cachedSiteBase;
+  const cloudId = typeof ctx.cloudId === 'string' && ctx.cloudId ? ctx.cloudId : null;
+  const hit = cloudId ? siteBaseCache.get(cloudId) : null;
+  if (hit && (hit.base || Date.now() - hit.at < SITE_BASE_FAILURE_TTL_MS)) return hit.base;
+  let base = null;
   try {
     const res = await api.asUser().requestJira(route`/rest/api/3/serverInfo`, { headers: { Accept: 'application/json' } });
-    if (res?.ok) cachedSiteBase = siteOrigin((await res.json())?.baseUrl);
+    if (res?.ok) base = siteOrigin((await res.json())?.baseUrl);
   } catch {
     // No site URL: links are left out.
   }
-  return cachedSiteBase;
+  if (cloudId) siteBaseCache.set(cloudId, { base, at: Date.now() });
+  return base;
 }
 
 export function browseUrl(base, issueKey) {
@@ -85,6 +93,7 @@ export function linksFor(base, keys, max = MAX_LINKS) {
 export const FLAG_TEXT = {
   after_identical_to_before: 'the AFTER photo is the same image as the BEFORE photo (nothing was re-photographed)',
   after_reused_from_other_issue: 'the AFTER photo matches a photo already attached to another work item',
+  after_similar_to_other_issue: 'the AFTER photo closely resembles a photo on another work item',
   after_captured_before_ticket: 'the AFTER photo was taken before the work item was even created',
   after_captured_before_before: 'the AFTER photo was taken before the BEFORE photo',
   gps_mismatch: 'the two photos were taken far apart (GPS)',
@@ -92,12 +101,21 @@ export const FLAG_TEXT = {
   low_alignment: 'the AFTER capture did not line up with the ghost overlay of the BEFORE photo',
 };
 
+/**
+ * Plain words for a forensic flag, without trailing punctuation (callers add their own). The pipeline's
+ * details are full sentences ("The after photo matches a photo already attached to FAC-7 (...)."), so
+ * those are used on their own; a short detail ("FAC-7") is appended to the canned text in parentheses.
+ */
 export function flagText(flag) {
   const code = typeof flag === 'string' ? flag : flag?.code;
-  const base = FLAG_TEXT[code] ?? String(code ?? 'unknown check');
-  const detail = typeof flag === 'object' && flag?.detail ? String(flag.detail).trim() : '';
-  return detail ? `${base} (${detail})` : base;
+  const base = FLAG_TEXT[code] ?? String(code ?? 'unknown check').replace(/_/g, ' ');
+  const detail = typeof flag === 'object' && flag?.detail ? String(flag.detail).trim().replace(/[\s.;:]+$/, '') : '';
+  if (!detail) return base;
+  return /^[A-Z][^\s]*\s+\S+\s+\S+/.test(detail) ? detail : `${base} (${detail})`;
 }
+
+/** True when the flag is the soft "after photo resembles a photo on another work item" partner of the reuse flag. */
+const isSimilarFlag = (f) => f?.code === 'after_similar_to_other_issue';
 
 const STATUS_WORD = {
   [STATUS.PASS]: 'PASS (verified fixed)',
@@ -127,6 +145,19 @@ export function verdictLine(c) {
   return parts.join(' ');
 }
 
+/**
+ * Whether the resolution-comment question applies. With no resolution comment the pipeline leaves
+ * claimSupported at 'uncertain' as a placeholder; that is "not applicable", not an answer.
+ * Accepts a compact state (claimApplicable / resolutionComment) or a stored verdict (analysis.claimReason).
+ */
+export function claimApplies(c) {
+  if (!c) return false;
+  if (typeof c.claimApplicable === 'boolean') return c.claimApplicable;
+  if (c.analysis?.claimReason === NO_RESOLUTION_COMMENT || NOT_ASSESSED.test(c.analysis?.claimReason ?? '')) return false;
+  if ('resolutionComment' in c) return Boolean(c.resolutionComment);
+  return true;
+}
+
 /** One recommended next step for a compact state. */
 export function nextStep(c) {
   const flags = c?.flags ?? [];
@@ -144,9 +175,11 @@ export function nextStep(c) {
       if (c.samePlace === 'no') return 'Next: re-capture the AFTER photo at the same spot using the ghost overlay in the Ghostline panel.';
       return 'Next: reopen or reassign the work item, then capture a new AFTER photo once it is really fixed.';
     case STATUS.UNCERTAIN:
+      if (flags.some(isSimilarFlag))
+        return 'Next: a reviewer should open the work item named in the photo-similarity flag, compare its photo with this AFTER photo, then decide in Ghostline Audit > Review queue.';
       if (c.samePlace && c.samePlace !== 'yes')
         return 'Next: re-capture from the same angle with the ghost overlay, or let a reviewer decide in Ghostline Audit > Review queue.';
-      if (c.claimSupported === 'no' || c.claimSupported === 'uncertain')
+      if (claimApplies(c) && (c.claimSupported === 'no' || c.claimSupported === 'uncertain'))
         return 'Next: ask the technician to clarify the resolution comment, or let a reviewer decide in Ghostline Audit > Review queue.';
       return 'Next: a reviewer should approve or reject it in Ghostline Audit > Review queue (use explain-verdict for what to check).';
     case STATUS.VERIFYING:
@@ -159,22 +192,36 @@ export function nextStep(c) {
 }
 
 const ANSWER_WORD = { yes: 'yes', no: 'NO', uncertain: 'unclear' };
+/** analyze.js's claimReason when there was no resolution comment to check (kept literal: no pipeline import here). */
+const NO_RESOLUTION_COMMENT = 'no resolution comment';
+/** analyze.js marks the crop comparison and claim "Not assessed: ..." when the AFTER photo clearly shows another place. */
+const NOT_ASSESSED = /^Not assessed\b/i;
+
+/**
+ * True when the AI stopped after "same place? no" (decisive), so the defect crops and the claim were
+ * never compared. Accepts a stored verdict (analysis.observation) or a compact state (defectAssessed).
+ */
+export function defectNotAssessed(v) {
+  if (!v || v.samePlace !== 'no') return false;
+  if (typeof v.defectAssessed === 'boolean') return !v.defectAssessed;
+  return NOT_ASSESSED.test(v.analysis?.observation ?? '') || NOT_ASSESSED.test(v.analysis?.claimReason ?? '');
+}
 
 /** 2-5 line human summary of one work item's Ghostline state (verdict, key evidence, next step). */
 export function issueSummary(c, { title } = {}) {
   const lines = [verdictLine(c)];
-  if (title) lines[0] = lines[0].replace(`${c.issueKey}:`, `${c.issueKey} (${title}):`);
+  if (title) lines[0] = lines[0].replace(`${c.issueKey}:`, () => `${c.issueKey} (${title}):`);
   if (c?.verdict) {
     const qs = [
       ['same place', c.samePlace],
-      ['defect gone', c.defectResolved],
-      ['matches resolution comment', c.claimSupported],
+      ['defect gone', defectNotAssessed(c) ? null : c.defectResolved],
+      ['matches resolution comment', claimApplies(c) ? c.claimSupported : null],
     ]
       .filter(([, v]) => v)
       .map(([q, v]) => `${q}: ${ANSWER_WORD[v] ?? v}`);
     if (qs.length) lines.push(`Checks: ${qs.join('; ')}.`);
-    const hard = (c.flags ?? []).filter((f) => f.hard);
-    const evidence = hard.length ? `Forensics: ${flagText(hard[0])}.` : c.reasons?.[0] ? `Evidence: ${c.reasons[0]}` : null;
+    const lead = (c.flags ?? []).find((f) => f.hard) ?? (c.flags ?? []).find(isSimilarFlag);
+    const evidence = lead ? `Forensics: ${flagText(lead)}.` : c.reasons?.[0] ? `Evidence: ${c.reasons[0]}` : null;
     if (evidence) lines.push(evidence.replace(/\.?$/, '.'));
   } else if (c?.message) {
     lines.push(c.message);
@@ -191,11 +238,24 @@ export function issueSummary(c, { title } = {}) {
 // ---------------------------------------------------------------------------------------------
 
 const pct1 = (x) => Math.round((Number(x) || 0) * 1000) / 10;
+const UNASSIGNED = 'Unassigned';
+
+/** Rankable as a contractor: a named assignee with enough audited items. */
+const isRankable = (r) => r && !r.lowSample && !r.unassigned;
+
+/**
+ * The contractor with the worst real fix rate, by the same rule as the headline: a named assignee
+ * with enough audited items and a real fix rate below 100%. Null when nobody qualifies.
+ */
+export function worstContractor(ranked = []) {
+  return ranked.find((r) => isRankable(r) && r.realFixRatePercent < 100) ?? null;
+}
 
 /**
  * Per-assignee ranking, worst real fix rate first. Real fix rate = verified fixed / audited
  * (uncertain counts as not verified). Assignees with fewer than MIN_ASSIGNEE_SAMPLE audited items
- * are flagged lowSample and ranked after the others.
+ * are flagged lowSample and ranked after the others; work items with no assignee ("Unassigned") are
+ * flagged `unassigned` and ranked last, since they are not a contractor.
  */
 export function rankAssignees(byAssignee = [], { minSample = MIN_ASSIGNEE_SAMPLE } = {}) {
   const rows = assigneeRows(byAssignee).map((r) => ({
@@ -207,8 +267,10 @@ export function rankAssignees(byAssignee = [], { minSample = MIN_ASSIGNEE_SAMPLE
     realFixRatePercent: pct1(r.realFixRate),
     stillBrokenPercent: pct1(r.stillBrokenRate),
     lowSample: r.total < minSample,
+    unassigned: r.name === UNASSIGNED,
   }));
-  const ranked = [...rows.filter((r) => !r.lowSample), ...rows.filter((r) => r.lowSample)];
+  const named = rows.filter((r) => !r.unassigned);
+  const ranked = [...named.filter((r) => !r.lowSample), ...named.filter((r) => r.lowSample), ...rows.filter((r) => r.unassigned)];
   return ranked.map((r, i) => ({ rank: i + 1, ...r }));
 }
 
@@ -300,17 +362,19 @@ const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 /** One-line headline. Keeps the "<rate>% of <n> audited Done work items still show the problem" lead. */
 export function auditHeadline(projectKey, run, summary, ranked = []) {
   if (!summary?.judged) {
+    if (run?.state === 'error') return `The audit stopped with an error before any work item was judged (${run.processed ?? 0} of ${run.eligible ?? 0} processed).`;
     return run && run.state !== 'done'
-      ? `${projectKey}: audit ${run.state}, no work items judged yet (${run.processed ?? 0} of ${run.eligible ?? 0} processed).`
+      ? `Audit ${run.state}, no work items judged yet (${run.processed ?? 0} of ${run.eligible ?? 0} processed).`
       : 'No audited work items yet.';
   }
   const counts = summary.counts ?? {};
   let line = `${pct1(summary.stillBrokenRate)}% of ${summary.judged} audited Done work items still show the problem`;
   if (counts.uncertain) line += ` (up to ${pct1(summary.stillBrokenUpperBound)}% including ${counts.uncertain} needing review)`;
-  const worst = ranked.find((r) => !r.lowSample && r.realFixRatePercent < 100);
+  const worst = worstContractor(ranked);
   if (worst) line += `; worst real fix rate: ${worst.name} ${worst.realFixRatePercent}% (${worst.verifiedFixed} of ${worst.audited})`;
   line += '.';
-  if (run && run.state !== 'done') line += ` Partial: ${run.processed ?? 0} of ${run.eligible ?? 0} processed so far.`;
+  if (run?.state === 'error') line += ` Partial: the audit stopped with an error after ${run.processed ?? 0} of ${run.eligible ?? 0}; run it again for the full picture.`;
+  else if (run && run.state !== 'done') line += ` Partial: ${run.processed ?? 0} of ${run.eligible ?? 0} processed so far.`;
   return line;
 }
 
@@ -318,10 +382,10 @@ export function auditHeadline(projectKey, run, summary, ranked = []) {
 export function auditSummaryText({ projectKey, run, summary, ranked, worst, clusters, chains }) {
   const lines = [`${projectKey}${run?.days ? `, last ${run.days} days` : ''}: ${auditHeadline(projectKey, run, summary, ranked)}`];
   if (!summary?.judged) {
-    lines.push('Next: ask for the report again in a few minutes.');
+    lines.push(run?.state === 'error' ? 'Next: start a fresh audit with run-fix-audit.' : 'Next: ask for the report again in a few minutes.');
     return lines.join('\n');
   }
-  const top = ranked.filter((r) => !r.lowSample).slice(0, 3);
+  const top = ranked.filter(isRankable).slice(0, 3);
   if (top.length) lines.push(`Worst real fix rates: ${top.map((r) => `${r.name} ${r.realFixRatePercent}% (${r.verifiedFixed}/${r.audited})`).join(', ')}.`);
   if (worst.length) lines.push(`Still broken: ${worst.slice(0, 3).map((w) => `${w.issueKey} (${w.assignee}${w.reason ? `: ${truncate(w.reason, 70)}` : ''})`).join('; ')}.`);
   const extra = [];
@@ -405,7 +469,10 @@ const QUESTION_TEXT = {
   claimSupported: "Does the photo evidence support the technician's resolution comment?",
 };
 
-/** Deterministic checks that ran, in plain words, each with passed / flagged / not checkable. */
+/**
+ * Deterministic checks that ran, in plain words, each with passed / flagged / flagged (soft) /
+ * not checkable. `capture` (the panel capture record) only counts when it is for this AFTER photo.
+ */
 export function forensicChecks(verdict, capture) {
   const flags = verdict?.flags ?? [];
   const has = (code) => flags.find((f) => f?.code === code);
@@ -420,10 +487,11 @@ export function forensicChecks(verdict, capture) {
     detail: identical ? flagText(identical) : dist != null ? `hash distance ${dist} of 64 (identical is ${THRESHOLDS.DHASH_IDENTICAL} or less)` : 'the AFTER photo is a different image',
   });
   const reused = has('after_reused_from_other_issue');
+  const similar = has('after_similar_to_other_issue');
   checks.push({
     check: 'Reused from another work item (perceptual hash vs the project photo index)',
-    result: reused ? 'flagged' : 'passed',
-    detail: reused ? flagText(reused) : 'no matching photo on any other work item',
+    result: reused ? 'flagged' : similar ? 'flagged (soft)' : 'passed',
+    detail: reused ? flagText(reused) : similar ? flagText(similar) : 'no matching photo on any other work item',
   });
   const ticket = has('after_captured_before_ticket');
   const order = has('after_captured_before_before');
@@ -441,7 +509,9 @@ export function forensicChecks(verdict, capture) {
     detail: gps ? flagText(gps) : m != null ? `${m} m apart` : 'one or both photos have no GPS position',
   });
   const align = has('low_alignment');
-  const score = capture?.alignmentScore;
+  // Same rule as verify.js captureInfoFor: a capture recorded for a different AFTER photo says nothing about this one.
+  const sameCapture = capture && after?.attachmentId != null && String(capture.attachmentId) === String(after.attachmentId);
+  const score = sameCapture ? capture.alignmentScore : null;
   checks.push({
     check: 'Ghost-overlay alignment of the panel capture',
     result: align ? 'flagged' : Number.isFinite(Number(score)) && score != null ? 'passed' : 'not checkable',
@@ -489,6 +559,10 @@ export function reviewerChecklist(state) {
   else out.push('Open the BEFORE and AFTER photos side by side in the Ghostline panel.');
   for (const f of v.flags ?? []) {
     if (f.code === 'after_reused_from_other_issue') out.push(`Open the other work item named in the flag (${f.detail || 'see detail'}) and compare its photo with this AFTER photo.`);
+    else if (f.code === 'after_similar_to_other_issue') {
+      const other = String(f.detail ?? '').match(/\b[A-Z][A-Z0-9_]+-\d+\b/)?.[0];
+      out.push(`Open ${other ?? 'the other work item named in the flag'} and compare its photo with this AFTER photo: the same asset photographed again for another ticket, or a recycled photo?`);
+    }
     else if (f.code === 'after_identical_to_before') out.push('Confirm the AFTER photo is just the BEFORE photo again: nothing new was photographed.');
     else if (f.code === 'after_captured_before_ticket' || f.code === 'after_captured_before_before') out.push("Check the AFTER photo's capture time against the ticket and BEFORE photo; ask the technician where the photo came from.");
     else if (f.code === 'gps_mismatch') out.push('Check whether the GPS difference is plausible (indoor drift) or a different site.');
@@ -496,8 +570,8 @@ export function reviewerChecklist(state) {
     else if (f.code === 'low_alignment') out.push('The capture did not line up with the ghost overlay: confirm the angle shows the same spot.');
   }
   if (v.samePlace && v.samePlace !== 'yes') out.push('Look for fixed landmarks (labels, fixtures, wall marks) to confirm both photos show the same asset.');
-  if (v.defectResolved && v.defectResolved !== 'yes') out.push(`Zoom into the boxed region: is the ${label} still visible?`);
-  if (v.claimSupported && v.claimSupported !== 'yes' && v.resolutionComment) out.push('Read the resolution comment and check each claim against the AFTER photo.');
+  if (v.defectResolved && v.defectResolved !== 'yes' && !defectNotAssessed(v)) out.push(`Zoom into the boxed region: is the ${label} still visible?`);
+  if (v.claimSupported && v.claimSupported !== 'yes' && v.resolutionComment && claimApplies(v)) out.push('Read the resolution comment and check each claim against the AFTER photo.');
   if ((v.verdict === 'pass' || state?.status === STATUS.OVERRIDDEN_PASS) && out.length === 1) out.push('Nothing stands out: a spot-check of the evidence image is enough.');
   return uniq(out).slice(0, 6);
 }
@@ -522,18 +596,25 @@ export function explainVerdict(issueKey, state, { title } = {}) {
   const a = v.analysis ?? {};
   const forensics = forensicChecks({ ...v, before: baseline?.before ?? null }, state?.capture);
   const hardFired = (v.flags ?? []).some((f) => f.hard);
-  const noComment = !v.resolutionComment || a.claimReason === 'no resolution comment';
+  const noComment = !v.resolutionComment || a.claimReason === NO_RESOLUTION_COMMENT;
+  // "Same place? no" at decisive confidence: analyze.js skipped the crop comparison and the claim check.
+  const elsewhere = !hardFired && defectNotAssessed(v);
+  const skipped = { answer: 'not assessed', confidence: null, reason: 'Not assessed: the AFTER photo shows a different place.', asked: false };
   const questions = [
     { key: 'samePlace', answer: v.samePlace ?? null, confidence: a.samePlaceConfidence ?? null, reason: a.samePlaceReason || null },
-    { key: 'defectResolved', answer: v.defectResolved ?? null, confidence: a.resolvedConfidence ?? null, reason: a.observation || null },
-    {
-      key: 'claimSupported',
-      answer: noComment ? 'not applicable' : (v.claimSupported ?? null),
-      confidence: noComment ? null : (a.claimConfidence ?? null),
-      reason: noComment ? 'There is no resolution comment to check.' : a.claimReason || null,
-      claims: (a.claims ?? []).slice(0, 5).map((c) => ({ claim: c.claim, assessment: c.assessment })),
-    },
-  ].map((q) => ({ question: QUESTION_TEXT[q.key], ...q, asked: !hardFired }));
+    elsewhere
+      ? { key: 'defectResolved', ...skipped }
+      : { key: 'defectResolved', answer: v.defectResolved ?? null, confidence: a.resolvedConfidence ?? null, reason: a.observation || null },
+    elsewhere
+      ? { key: 'claimSupported', ...skipped, claims: [] }
+      : {
+          key: 'claimSupported',
+          answer: noComment ? 'not applicable' : (v.claimSupported ?? null),
+          confidence: noComment ? null : (a.claimConfidence ?? null),
+          reason: noComment ? 'There is no resolution comment to check.' : a.claimReason || null,
+          claims: (a.claims ?? []).slice(0, 5).map((c) => ({ claim: c.claim, assessment: c.assessment })),
+        },
+  ].map((q) => ({ question: QUESTION_TEXT[q.key], ...q, asked: hardFired ? false : (q.asked ?? true) }));
   const compared = {
     before: baseline?.before ? { attachmentId: baseline.before.attachmentId ?? null, filename: baseline.before.filename ?? null, capturedAt: baseline.before.capturedAt ?? null } : null,
     after: v.after ? { attachmentId: v.after.attachmentId ?? null, filename: v.after.filename ?? null, capturedAt: v.after.capturedAt ?? null } : null,
@@ -545,14 +626,19 @@ export function explainVerdict(issueKey, state, { title } = {}) {
   };
 
   const narrative = [];
-  const flagged = forensics.filter((f) => f.result === 'flagged');
+  const flagged = forensics.filter((f) => f.result.startsWith('flagged'));
   const unchecked = forensics.filter((f) => f.result === 'not checkable');
+  const flagDetail = (f) => (f.result === 'flagged' ? f.detail : `${f.detail} (soft flag: lowers confidence, a reviewer should check it)`);
   narrative.push(
-    `1. Forensics first (deterministic, no AI): ${flagged.length ? `${plural(flagged.length, 'check')} flagged: ${flagged.map((f) => f.detail).join('; ')}.` : 'no check flagged anything.'}` +
+    `1. Forensics first (deterministic, no AI): ${flagged.length ? `${plural(flagged.length, 'check')} flagged: ${flagged.map(flagDetail).join('; ')}.` : 'no check flagged anything.'}` +
       (unchecked.length ? ` Not checkable: ${unchecked.map((f) => f.check.split(' (')[0].toLowerCase()).join(', ')}.` : ''),
   );
   if (hardFired) {
     narrative.push('2. Because a hard forensic flag fired, the AI comparison was skipped: the photo evidence cannot prove this fix.');
+  } else if (elsewhere) {
+    narrative.push('2. Claude compared the full photos and judged that the AFTER photo shows a different place, so the defect crops and the resolution comment were not assessed.');
+    const sp = questions[0];
+    narrative.push(`3. Answers: same place: ${sp.answer ?? 'n/a'}${sp.confidence != null ? ` (${Math.round(sp.confidence)}%)` : ''}; defect gone: not assessed; claim supported: not assessed.`);
   } else {
     const def = compared.defect?.label ? `the ${compared.defect.label}` : 'the defect';
     narrative.push(

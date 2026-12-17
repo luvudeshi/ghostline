@@ -45,7 +45,7 @@ const IDLE_STYLE = { text: '#5e6c75', bg: '#f1f4f6' };
 const ANSWER_KIND = { yes: 'pass', no: 'fail', uncertain: 'uncertain' };
 const ANSWER_WORD = { yes: 'Yes', no: 'No', uncertain: 'Unsure' };
 
-const FLAG_TEXT = {
+export const FLAG_TEXT = {
   after_identical_to_before: 'Same image as the before photo',
   after_reused_from_other_issue: 'Already used on another work item',
   after_captured_before_ticket: 'Taken before the problem was reported',
@@ -53,6 +53,7 @@ const FLAG_TEXT = {
   gps_mismatch: 'Taken in a different place',
   no_exif: 'No camera time or location',
   low_alignment: 'Not lined up with the before photo',
+  after_similar_to_other_issue: 'Looks like a photo on another work item',
 };
 
 // ---------------------------------------------------------------------------
@@ -338,20 +339,62 @@ function drawMark(img, T, b, kind, label, clip) {
   T.draw(tagText, textX, ty + 5, 'tag', CARD_COLORS.markLabelText);
 }
 
+/** Shrinks a mark box so `pad` px of stroke/halo stays inside `photo`; keeps at least 8 px. */
+export function insetToPhoto(b, photo, pad) {
+  const axis = (lo, hi, min, max) => {
+    let a = Math.max(lo, min + pad);
+    let z = Math.min(hi, max - pad);
+    if (z - a < 8) {
+      const mid = Math.min(Math.max((lo + hi) / 2, min + 4), max - 4);
+      a = Math.max(min, mid - 4);
+      z = Math.min(max, mid + 4);
+    }
+    return [a, z];
+  };
+  const [x1, x2] = axis(b.x1, b.x2, photo.x1, photo.x2);
+  const [y1, y2] = axis(b.y1, b.y2, photo.y1, photo.y2);
+  return { x1, y1, x2, y2 };
+}
+
+/**
+ * Fits reasons into the "Why" column: each reason wrapped to 3 lines (2 when there are three or
+ * more), `gap` px between reasons. When they do not all fit, the last line is kept for an
+ * "and N more" note and the last reason that fits is shortened to the lines left (pure).
+ * @returns {{drawn:string[][], more:number}}
+ */
+export function planReasons(why, { width, avail, lineH, gap, wrap }) {
+  const cap = why.length >= 3 ? 2 : 3;
+  const wrapped = why.map((r) => wrap(sentence(r), width, cap));
+  const cost = (ls) => ls.reduce((h, l, i) => h + l.length * lineH + (i ? gap : 0), 0);
+  if (cost(wrapped) <= avail) return { drawn: wrapped, more: 0 };
+  const room = avail - lineH; // the note's line
+  const drawn = [];
+  for (let i = 0; i < wrapped.length; i++) {
+    const left = Math.floor((room - cost(drawn) - (drawn.length ? gap : 0)) / lineH);
+    if (left < 1) break;
+    drawn.push(wrapped[i].length <= left ? wrapped[i] : wrap(sentence(why[i]), width, left));
+  }
+  return { drawn, more: why.length - drawn.length };
+}
+
 // ---------------------------------------------------------------------------
 // Formatting
 // ---------------------------------------------------------------------------
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
-/** "17 Dec 2026, 10:42 UTC" (null for missing / invalid input). */
-export function formatWhen(value) {
+/**
+ * "17 Dec 2026, 10:42 UTC" (null for missing / invalid input). With `zoned: false` the value is an
+ * EXIF wall-clock time with no offset tag (exif.js stores it as if it were UTC), so it is shown as
+ * "17 Dec 2026, 09:30 (camera time)" rather than claiming a time zone it does not have.
+ */
+export function formatWhen(value, { zoned = true } = {}) {
   if (value == null || value === '') return null;
   const d = new Date(value);
   if (Number.isNaN(d.getTime())) return null;
   const hh = String(d.getUTCHours()).padStart(2, '0');
   const mm = String(d.getUTCMinutes()).padStart(2, '0');
-  return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}, ${hh}:${mm} UTC`;
+  return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}, ${hh}:${mm} ${zoned === false ? '(camera time)' : 'UTC'}`;
 }
 
 /** "claude-opus-5-5" -> "Claude Opus 5.5" (anything else is shown as given). */
@@ -389,7 +432,12 @@ function flagLine(f) {
  * @param {Array} o.afterBoxes
  * @param {object} o.verdict     Verdict (contracts.js); answers / reasons / flags / createdAt default to it
  * @param {'pass'|'fail'|'uncertain'} o.kind
+ * @param {boolean} [o.beforeZoned=true] false when `beforeAt` is an EXIF time with no offset tag
+ * @param {boolean} [o.afterZoned=true]  same for `afterAt`
  * @param {boolean} [o.vectorText=true]  false forces the pixel-font fallback (tests)
+ *
+ * Note: effects.js only attaches cards for PASS and FAIL (planEffects: evidence:false for
+ * UNCERTAIN), so the 'uncertain' card is produced by tools and tests, not posted to Jira.
  */
 export async function renderEvidenceCard({
   beforeImg,
@@ -408,6 +456,8 @@ export async function renderEvidenceCard({
   createdAt = null,
   beforeAt = null,
   afterAt = null,
+  beforeZoned = true,
+  afterZoned = true,
   slotW = 744,
   slotH = 440,
   vectorText = true,
@@ -475,8 +525,8 @@ export async function renderEvidenceCard({
 
   // ---- Photos ----------------------------------------------------------------------------------
   const sides = [
-    { side: 'before', img: beforeImg, boxes: beforeBoxes, space: beforeSize, rule: C.bluelineInk, label: 'Before', when: formatWhen(beforeAt) },
-    { side: 'after', img: afterImg, boxes: afterBoxes, space: afterSize, rule: V.fill, label: 'After', when: formatWhen(afterAt) },
+    { side: 'before', img: beforeImg, boxes: beforeBoxes, space: beforeSize, rule: C.bluelineInk, label: 'Before', when: formatWhen(beforeAt, { zoned: beforeZoned }) },
+    { side: 'after', img: afterImg, boxes: afterBoxes, space: afterSize, rule: V.fill, label: 'After', when: formatWhen(afterAt, { zoned: afterZoned }) },
   ];
   const legends = [];
   sides.forEach(({ side, img, boxes, space, rule, label, when }, i) => {
@@ -501,8 +551,10 @@ export async function renderEvidenceCard({
       if (!item) continue;
       const local = clampBox(scaleBox(item.box ?? item, from, shown), pw, ph);
       if (!local) continue;
-      const b = { x1: local.x1 + ox, y1: local.y1 + oy, x2: local.x2 + ox, y2: local.y2 + oy };
       const k = markKind(item, side);
+      // Keep the stroke, its halo and (for the cloud) the outward scallops inside the photo, so a
+      // box touching the image edge does not spill over the top rule, the mat or the caption.
+      const b = insetToPhoto({ x1: local.x1 + ox, y1: local.y1 + oy, x2: local.x2 + ox, y2: local.y2 + oy }, { x1: ox, y1: Math.max(oy, s.y + 4), x2: ox + pw, y2: oy + ph }, k === 'uncertain' ? 14 : 4); // below the top rule
       kinds.add(k);
       drawMark(card, T, b, k, item.label, clip);
     }
@@ -565,21 +617,19 @@ export async function renderEvidenceCard({
     if (i < rows.length - 1) card.drawRect({ x: col1.x, y: ry + 37, w: col1.w, h: 1, fill: C.rule });
   });
 
-  // Why (top reasons, wrapped).
+  // Why (top reasons, wrapped). Reasons that do not fit are counted, never silently dropped.
   const why = (reasons ?? verdict?.reasons ?? []).filter(Boolean).map(String);
   T.draw('Why', col2.x, top, 'heading', C.graphite);
   let wy = top + 44;
   const LH = STYLES.body.line;
-  const bottom = top + 44 + 5 * LH + 6; // room for five lines of reasons
   if (!why.length) T.draw('No reasons were recorded.', col2.x, wy, 'body', C.textSubtlest);
-  for (const r of why) {
-    const linesLeft = Math.floor((bottom - wy) / LH);
-    if (linesLeft < 1) break;
-    const lines = T.wrap(sentence(r), col2.w - 22, 'body', Math.min(3, linesLeft));
+  const whyPlan = planReasons(why, { width: col2.w - 22, avail: 5 * LH + 6, lineH: LH, gap: 8, wrap: (t, w, n) => T.wrap(t, w, 'body', n) });
+  for (const lines of whyPlan.drawn) {
     card.drawRect({ x: col2.x + 2, y: wy + 12, w: 7, h: 7, fill: V.text });
     lines.forEach((ln, j) => T.draw(ln, col2.x + 22, wy + j * LH, 'body', C.graphite));
     wy += lines.length * LH + 8;
   }
+  if (whyPlan.more) T.draw(`and ${whyPlan.more} more in the comment`, col2.x + 22, wy, 'small', C.textSubtlest);
 
   // Forensic checks.
   const rawFlags = flags ?? verdict?.flags;
@@ -591,7 +641,7 @@ export async function renderEvidenceCard({
   } else if (!fl.length) {
     glyph(card, T, 'pass', col3.x + 12, top + 59, 24, { stroke: VERDICT_STYLE.pass.text, fill: VERDICT_STYLE.pass.bg, strokeWidth: 2.25 });
     T.draw('No problems with the photos', col3.x + 38, top + 45, 'body', C.graphite);
-    T.draw('Times, places and image fingerprints are consistent', col3.x + 38, top + 74, 'small', C.textSubtlest);
+    T.wrap('Times, places and image fingerprints all match', col3.w - 38, 'small', 2).forEach((ln, j) => T.draw(ln, col3.x + 38, top + 74 + j * 25, 'small', C.textSubtlest));
   } else {
     let fy = top + 44;
     const shown = fl.slice(0, 3);
