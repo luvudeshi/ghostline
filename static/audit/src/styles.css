@@ -2494,3 +2494,21 @@ kbd {
     border: 1px solid CanvasText;
   }
 }
+
+/* Review: answers to the three questions */
+.answer {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--gl-space-1);
+  min-width: 5.5rem;
+  font: var(--gl-font-body-strong);
+}
+.answer--pass {
+  color: var(--gl-pass);
+}
+.answer--fail {
+  color: var(--gl-fail);
+}
+.answer--uncertain {
+  color: var(--gl-uncertain);
+}
