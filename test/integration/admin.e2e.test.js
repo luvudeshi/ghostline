@@ -152,8 +152,9 @@ describe('Admin settings e2e', () => {
     expect(await gate(custom.key)).toEqual({ result: true });
     expect(await gate(builtin.key)).toEqual({ result: true }); // the documented default keeps working
     expect((await gate(other.key)).result).toBe(false);
-    // Added later in the UI: the next transition goes through.
-    world.jira.setLabelsAs(TECH, other.key, ['no-photo-needed']);
+    // Added later in the UI by a reviewer: the next transition goes through. (The assignee adding it
+    // themselves is refused, see test/integration/security.e2e.test.js SEC-3.)
+    world.jira.setLabelsAs(REVIEWER, other.key, ['no-photo-needed']);
     expect((await world.jira.transitionAs(TECH, other.key, 'done')).status).toBe(204);
     await drain();
   });

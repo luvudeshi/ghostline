@@ -30,7 +30,7 @@ Built for **Codegeist 2026**:
 | **Demo site** | https://one-atlas-l1q1g.atlassian.net |
 | **Ghostline Audit page** | [Open in Jira](https://one-atlas-l1q1g.atlassian.net/jira/apps/48cba205-2753-4edb-90e6-8dad3a7321b4/7123f02c-1128-4e97-9654-baecd40b2acf) |
 | **Demo project** | `FAC`. Open any work item and find the **Ghostline** panel. The Done gate is on the company-managed workflow. |
-| **Deployed** | Ghostline 3.0.0 (development), from `main` at `f9be87f` |
+| **Deployed** | Ghostline `3.1.0` (development), from [`70d1017`](https://github.com/luvudeshi/ghostline/commit/70d1017fde5fc07ac917ddb74c1dbd3cb0d474e3) |
 | **Sample data** | Audit page, then **Sample data**. One click creates a `GHST` project with 24 work items covering every scenario. |
 
 The site is a private Atlassian site: ask in [#28](https://github.com/luvudeshi/ghostline/issues/28) for an invite. Judges get their own install link; see [docs/JUDGES.md](docs/JUDGES.md).
