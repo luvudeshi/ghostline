@@ -74,7 +74,7 @@ export function SetupSection({ setup, setupError, checking, onReload, data, conn
   const rows = [
     {
       id: 'apiKey',
-      ok: setup ? keyOk : null,
+      ok: typeof keyOk === 'boolean' ? keyOk : null, // known from getSettings even when the setup check fails
       title: 'Claude API key',
       body: keyOk ? (
         <p>Stored as an encrypted Forge variable. Photo checks run even without it.</p>
