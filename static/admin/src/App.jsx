@@ -257,7 +257,7 @@ export default function App() {
           </nav>
           <main className="content">
             <StatusSection data={data} toast={toast} />
-            <EnforcementSection draft={draft} setDraft={editDraft} projects={projects} projectsError={projectsError} errors={errors} />
+            <EnforcementSection draft={draft} setDraft={editDraft} data={data} projects={projects} projectsError={projectsError} errors={errors} />
             <ThresholdsSection
               draft={draft}
               setDraft={editDraft}

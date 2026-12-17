@@ -125,7 +125,7 @@ export function StatusSection({ data, toast }) {
 /* 2. Enforcement                                                                                 */
 /* ============================================================================================= */
 
-export function EnforcementSection({ draft, setDraft, projects, projectsError, errors }) {
+export function EnforcementSection({ draft, setDraft, data, projects, projectsError, errors }) {
   const e = draft.enforcement;
   const [q, setQ] = useState('');
   const set = (patch) => setDraft((d) => ({ ...d, enforcement: { ...d.enforcement, ...patch } }));
@@ -227,7 +227,12 @@ export function EnforcementSection({ draft, setDraft, projects, projectsError, e
         hint={
           <>
             Work items with this label skip the check (emergencies, work that can’t be photographed). Find them with{' '}
-            <code>labels = {e.exemptLabel || '…'}</code>.
+            <code>labels = {e.exemptLabel || '…'}</code>.{' '}
+            {e.exemptLabel !== data.defaults.enforcement.exemptLabel && (
+              <>
+                The built-in <code>{data.defaults.enforcement.exemptLabel}</code> label keeps working too.
+              </>
+            )}
           </>
         }
       >
