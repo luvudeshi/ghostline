@@ -15,6 +15,7 @@
 import { panelResolver as panelResolverImpl } from './resolvers/panel.js';
 import { auditResolver as auditResolverImpl } from './resolvers/audit.js';
 import { gadgetResolver as gadgetResolverImpl } from './resolvers/gadget.js';
+import { adminResolver as adminResolverImpl } from './resolvers/admin.js';
 import { rovoActions as rovoActionsImpl } from './rovo/actions.js';
 import { auditJob as auditJobImpl } from './jobs/audit.js';
 import { doneGate as doneGateImpl, statusLozenge as statusLozengeImpl } from './validator/doneGate.js';
@@ -27,6 +28,8 @@ import { onConnectionChange as twgConnectionChangeImpl } from './graph/connector
 export const panelResolver = panelResolverImpl;
 export const auditResolver = auditResolverImpl;
 export const gadgetResolver = gadgetResolverImpl;
+// jira:adminPage "Ghostline settings" Custom UI resolver                (src/resolvers/admin.js)
+export const adminResolver = adminResolverImpl;
 export const statusLozenge = statusLozengeImpl;
 export const doneGate = doneGateImpl;
 export const onIssueCreated = onIssueCreatedImpl;

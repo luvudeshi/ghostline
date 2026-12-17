@@ -37,6 +37,21 @@ modules:
         function: audit-resolver
       title: Ghostline Audit
       icon: resource:audit;icon.svg
+  # Admin settings: one sidebar entry under Jira settings > Apps, plus the "Configure" button in Manage apps
+  # (an entry with useAsConfig is hidden from the sidebar, so both share the same resource and resolver).
+  jira:adminPage:
+    - key: ghostline-admin
+      resource: admin
+      resolver:
+        function: admin-resolver
+      title: Ghostline settings
+      icon: resource:admin;icon.svg
+    - key: ghostline-admin-config
+      resource: admin
+      resolver:
+        function: admin-resolver
+      title: Ghostline settings
+      useAsConfig: true
   jira:dashboardGadget:
     - key: ghostline-fix-rate-gadget
       title: Ghostline — Real fix rate
@@ -185,9 +200,8 @@ modules:
       function: rovo-actions
       actionVerb: CREATE
       description: >
-        Publish the latest Ghostline audit of a project as a Confluence "Fix Quality Report" page: headline still-broken
-        rate, real fix rate by assignee or contractor, still-broken work items, reused photos, recurrences and methodology.
-        Re-publishing on the same day updates the page. Returns the page URL.
+        Publish a project's latest Ghostline audit as a Confluence "Fix Quality Report" page (still-broken rate,
+        real fix rate by assignee, still-broken items, reused photos, recurrences). Same-day re-publish updates it.
       inputs:
         projectKey:
           title: Project key
@@ -277,6 +291,8 @@ modules:
       handler: index.auditResolver
     - key: gadget-resolver
       handler: index.gadgetResolver
+    - key: admin-resolver
+      handler: index.adminResolver
     - key: status-lozenge
       handler: index.statusLozenge
     - key: done-gate
@@ -306,6 +322,8 @@ resources:
     path: static/audit/build
   - key: gadget
     path: static/gadget/build
+  - key: admin
+    path: static/admin/build
   - key: prompts
     path: prompts
 
