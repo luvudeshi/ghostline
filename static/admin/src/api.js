@@ -28,7 +28,9 @@ async function call(name, payload = {}) {
 
 export const api = {
   getSettings: () => call('getSettings'),
-  saveSettings: (settings) => call('saveSettings', { settings }),
+  // expectedUpdatedAt: the updatedAt this page loaded; the resolver rejects the save with code
+  // 'conflict' when another admin saved in between.
+  saveSettings: (settings, expectedUpdatedAt = null) => call('saveSettings', { settings, expectedUpdatedAt }),
   testConnection: () => call('testConnection'),
   getUsage: () => call('getUsage'),
   listProjects: async () => {

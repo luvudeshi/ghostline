@@ -1,4 +1,6 @@
-// Rovo actions / MCP tools. One function serves all six `action` modules; dispatch on the module key.
+// Rovo actions / MCP tools. One function serves every `action` module; dispatch on the module key.
+// Every successful result also carries `summary` (2-5 lines for humans: verdict, key evidence, next step)
+// and `links` (work item key -> Jira browse URL), added in decorate() / the handlers (src/rovo/format.js).
 // Actions have a 55s budget: they authorize as the user, enqueue work and return compact JSON (no images).
 import { STATUS, GATE_ALLOWED_STATUSES } from '../contracts.js';
 import { getIssue, getIssueAsUser, getState } from '../pipeline/jira.js';
@@ -10,6 +12,21 @@ import { photosForIssue, queueVerify, jobInFlight, reviewerDecided } from '../re
 import { OVERRIDE_STATUSES } from '../jobs/status.js';
 import { assertProjectAccess, buildAuditReport, fetchReviewQueue } from '../resolvers/audit.js';
 import { publishAuditReport } from './publishReport.js';
+import {
+  resolveSiteBase,
+  linksFor,
+  issueSummary,
+  rankAssignees,
+  worstOffenders,
+  reusedPhotoClusters,
+  recurrenceView,
+  auditHeadline,
+  auditSummaryText,
+  reviewEase,
+  reviewQueueSummary,
+  recurrenceSummary,
+  explainVerdict as explainVerdictView,
+} from './format.js';
 
 export const ACTION_KEYS = [
   'verify-fix',
@@ -19,6 +36,7 @@ export const ACTION_KEYS = [
   'list-review-queue',
   'find-recurrences',
   'publish-audit-report',
+  'explain-verdict',
 ];
 export const POLL_INTERVAL_MS = 3000;
 export const POLL_TIMEOUT_MS = 40000;
@@ -58,9 +76,10 @@ function projectKeyFrom(payload, { required = true } = {}) {
 }
 
 /** The user must be able to see the issue; otherwise we answer as if it does not exist. */
-async function authorizeIssue(issueKey) {
+async function authorizeIssue(issueKey, inv) {
   const issue = await getIssueAsUser(issueKey);
   if (!issue) throw new ActionError(`Work item ${issueKey} was not found or you do not have permission to see it.`);
+  if (inv) inv.issue = issue;
   return issue;
 }
 
@@ -122,9 +141,9 @@ export async function pollForVerdict(issueKey, sinceMs, { intervalMs = POLL_INTE
 // Actions
 // ---------------------------------------------------------------------------------------------
 
-async function verifyFix(payload) {
+async function verifyFix(payload, inv) {
   const issueKey = issueKeyFrom(payload);
-  await authorizeIssue(issueKey);
+  await authorizeIssue(issueKey, inv);
   const [issue, current, job] = await Promise.all([getIssue(issueKey, PHOTO_FIELDS), getState(issueKey), getJob(issueKey)]);
   if (!issue) throw new ActionError(`Work item ${issueKey} was not found.`);
   const { before, after } = photosForIssue(issue);
@@ -168,9 +187,9 @@ async function verifyFix(payload) {
   return { ...compactState(issueKey, state), pending: false };
 }
 
-async function getFixEvidence(payload) {
+async function getFixEvidence(payload, inv) {
   const issueKey = issueKeyFrom(payload);
-  await authorizeIssue(issueKey);
+  await authorizeIssue(issueKey, inv);
   const [state, job] = await Promise.all([getState(issueKey), getJob(issueKey)]);
   return { ...compactState(issueKey, state), job: job ? { kind: job.kind, state: job.state, at: job.at } : null };
 }
@@ -196,9 +215,18 @@ async function runFixAudit(payload) {
 
 async function getAuditReport(payload) {
   const projectKey = await assertProjectAccess(projectKeyFrom(payload));
-  const { run, summary } = await buildAuditReport(projectKey);
-  if (!run) return { projectKey, run: null, message: `No audit has been run for ${projectKey} yet. Start one with run-fix-audit.` };
+  const { run, items, summary } = await buildAuditReport(projectKey);
+  if (!run) {
+    const message = `No audit has been run for ${projectKey} yet. Start one with run-fix-audit.`;
+    return { projectKey, run: null, message, summary: `${message}\nNext: run-fix-audit with projectKey ${projectKey} (days 180 = 6 months).`, links: {} };
+  }
   const pct = (x) => Math.round(x * 1000) / 10;
+  const ranked = rankAssignees(summary.byAssignee);
+  const worstItems = worstOffenders(summary, items, 5);
+  const clusters = reusedPhotoClusters(summary, items, 5);
+  const chains = recurrenceView(summary, items, 5);
+  const base = await resolveSiteBase(payload);
+  const keys = [...worstItems.map((w) => w.issueKey), ...clusters.flatMap((c) => c.issueKeys), ...chains.flatMap((c) => c.chain)];
   return {
     projectKey,
     run: {
@@ -211,11 +239,8 @@ async function getAuditReport(payload) {
       startedAt: run.startedAt,
       finishedAt: run.finishedAt ?? null,
     },
-    headline:
-      summary.judged > 0
-        ? `${pct(summary.stillBrokenRate)}% of ${summary.judged} audited Done work items still show the problem` +
-          (summary.counts.uncertain ? ` (up to ${pct(summary.stillBrokenUpperBound)}% including uncertain).` : '.')
-        : 'No audited work items yet.',
+    headline: auditHeadline(projectKey, run, summary, ranked),
+    summary: auditSummaryText({ projectKey, run, summary, ranked, worst: worstItems, clusters, chains }),
     stillBrokenPercent: pct(summary.stillBrokenRate),
     stillBrokenUpperBoundPercent: pct(summary.stillBrokenUpperBound),
     counts: summary.counts,
@@ -224,12 +249,20 @@ async function getAuditReport(payload) {
     recurrences: summary.recurrences.slice(0, 10),
     byAssignee: summary.byAssignee.slice(0, 5).map(({ name, total, fail }) => ({ name, total, fail })),
     worst: summary.worst.slice(0, 5),
+    // Ranked views for "who is worst" questions (real fix rate = verified fixed / audited).
+    worstContractor: ranked.find((r) => !r.lowSample) ?? null,
+    assigneeRanking: ranked.slice(0, 8),
+    worstOffenders: worstItems,
+    reusedPhotoClusters: clusters,
+    recurrenceChains: chains,
+    links: linksFor(base, keys),
   };
 }
 
 async function listReviewQueue(payload) {
   const projectKey = projectKeyFrom(payload, { required: false });
-  const queue = await fetchReviewQueue(projectKey);
+  // Quickest decisions first (one clear soft flag or a claim mismatch), then by recency (stable sort).
+  const queue = [...(await fetchReviewQueue(projectKey))].sort((a, b) => reviewEase(a) - reviewEase(b));
   return {
     projectKey: projectKey ?? null,
     count: queue.length,
@@ -244,9 +277,9 @@ async function listReviewQueue(payload) {
   };
 }
 
-async function findRecurrences(payload) {
+async function findRecurrences(payload, inv) {
   const issueKey = issueKeyFrom(payload);
-  const issue = await authorizeIssue(issueKey);
+  const issue = await authorizeIssue(issueKey, inv);
   const projectKey = issue.fields?.project?.key ?? issueKey.split('-')[0];
   const state = await getState(issueKey);
   const beforeHash = state?.baseline?.before?.dhash;
@@ -279,6 +312,61 @@ async function findRecurrences(payload) {
   };
 }
 
+async function explainVerdict(payload, inv) {
+  const issueKey = issueKeyFrom(payload);
+  const issue = await authorizeIssue(issueKey, inv);
+  const state = await getState(issueKey);
+  return explainVerdictView(issueKey, state, { title: issue.fields?.summary ?? null });
+}
+
+/** Issue keys an issue-level result refers to (the item itself, recurrences, photo-reuse sources). */
+function referencedKeys(result) {
+  const keys = [result.issueKey, ...(result.recurrenceOf ?? []), ...(result.recurrences ?? []).map((r) => r.issueKey)];
+  for (const f of [...(result.flags ?? []), ...(result.forensics ?? [])]) {
+    const text = `${f?.detail ?? ''}`;
+    for (const k of text.match(/\b[A-Z][A-Z0-9_]+-\d+\b/g) ?? []) keys.push(k);
+  }
+  return keys;
+}
+
+/** Adds the human `summary` and Jira `links` to a handler result. Never throws. */
+async function decorate(key, result, payload, inv) {
+  if (!result || typeof result !== 'object' || result.error) return result;
+  try {
+    const title = inv.issue?.fields?.summary ?? null;
+    switch (key) {
+      case 'verify-fix':
+      case 'get-fix-evidence': {
+        const base = await resolveSiteBase(payload, inv.issue);
+        return { ...result, title, summary: issueSummary(result, { title }), links: linksFor(base, referencedKeys(result)) };
+      }
+      case 'explain-verdict': {
+        const base = await resolveSiteBase(payload, inv.issue);
+        const lines = [...result.narrative];
+        if (result.reviewerChecklist?.length) lines.push(`Reviewer should check: ${result.reviewerChecklist[0]}`);
+        return { ...result, summary: lines.slice(0, 5).join('\n'), links: linksFor(base, referencedKeys(result)) };
+      }
+      case 'find-recurrences': {
+        const base = await resolveSiteBase(payload, inv.issue);
+        return { ...result, title, summary: recurrenceSummary(result.issueKey, result.recurrences ?? []), links: linksFor(base, referencedKeys(result)) };
+      }
+      case 'list-review-queue': {
+        const base = await resolveSiteBase(payload);
+        return { ...result, summary: reviewQueueSummary(result.projectKey, result.items ?? []), links: linksFor(base, (result.items ?? []).map((i) => i.issueKey)) };
+      }
+      case 'run-fix-audit':
+        return { ...result, summary: `${result.projectKey}: ${result.message}\nNext: call get-audit-report for ${result.projectKey}; it shows partial results while the run is in progress.`, links: {} };
+      case 'publish-audit-report':
+        return { ...result, summary: result.message, links: result.url ? { 'Confluence report': result.url } : {} };
+      default:
+        return result;
+    }
+  } catch (err) {
+    console.warn(`[ghostline] action ${key}: could not add summary/links:`, err);
+    return result;
+  }
+}
+
 const HANDLERS = {
   'verify-fix': verifyFix,
   'get-fix-evidence': getFixEvidence,
@@ -287,13 +375,16 @@ const HANDLERS = {
   'list-review-queue': listReviewQueue,
   'find-recurrences': findRecurrences,
   'publish-audit-report': publishAuditReport,
+  'explain-verdict': explainVerdict,
 };
 
 export const rovoActions = async (payload, context) => {
   const key = resolveActionKey(payload, context);
   if (!key) return { error: `Unknown Ghostline action. Supported: ${ACTION_KEYS.join(', ')}.` };
   try {
-    return await HANDLERS[key](payload ?? {});
+    const inv = {};
+    const result = await HANDLERS[key](payload ?? {}, inv);
+    return await decorate(key, result, payload ?? {}, inv);
   } catch (err) {
     console.error(`[ghostline] action ${key} failed:`, err);
     return { error: err?.message ? String(err.message) : `${key} failed` };

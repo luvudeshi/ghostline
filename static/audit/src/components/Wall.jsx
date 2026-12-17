@@ -58,7 +58,7 @@ function Tile({ item, open, onOpen, draw, index }) {
           <span className="tile__state">{after.loading ? <VerdictGlyph verdict="pending" /> : 'No after photo'}</span>
         )}
         {before.data && <BluelinePrint src={before.data.dataUrl} fit="cover" className="tile__ghost" />}
-        {after.data && <Marks kind={tone === 'fail' ? 'brackets' : 'cloud'} tone={tone} inset={TILE_INSET} draw={draw} delay={index * 45} tag={findingTag(item)} />}
+        {after.data && <Marks kind={tone === 'fail' ? 'brackets' : 'cloud'} tone={tone} inset={TILE_INSET} draw={draw} index={index} tag={findingTag(item)} />}
         <span className="tile__hint" aria-hidden="true">
           Before
         </span>

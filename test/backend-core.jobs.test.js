@@ -216,6 +216,19 @@ describe('runBaseline', () => {
     expect(analyzeBaseline).not.toHaveBeenCalled();
   });
 
+  it('re-analyses a baseline stored while the model was unavailable once a key is set', async () => {
+    process.env.ANTHROPIC_API_KEY = 'k';
+    try {
+      getIssue.mockResolvedValue(mkIssue());
+      db.state.set('FAC-1', { status: 'baselined', baseline: { ...baselineResult, model: 'none', analysisError: 'AI unavailable' } });
+      const r = await runBaseline({ issueKey: 'FAC-1' });
+      expect(r.skipped).toBeUndefined();
+      expect(analyzeBaseline).toHaveBeenCalledTimes(1);
+    } finally {
+      delete process.env.ANTHROPIC_API_KEY;
+    }
+  });
+
   it('no photos -> status none, no analysis', async () => {
     getIssue.mockResolvedValue(mkIssue({ attachments: [] }));
     expect((await runBaseline({ issueKey: 'FAC-1' })).skipped).toBe('no-before-photo');

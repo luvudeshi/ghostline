@@ -25,8 +25,31 @@ export const NO_RESOLUTION_COMMENT = 'no resolution comment';
 
 /** Output budgets (adaptive thinking shares max_tokens; callClaude doubles once on truncation). */
 const TOKENS = { baseline: 8000, pair: 8000, compare: 8000, claim: 6000 };
+/**
+ * Reasoning effort per model step: the one place to trade latency for depth. Only the zoomed
+ * "fixed?" comparison (the decisive, hardest judgement) and the one-off baseline keep 'high';
+ * same-place (landmark matching on full photos) and the claim check run at 'medium'.
+ */
+export const EFFORT = Object.freeze({ baseline: 'high', pair: 'medium', compare: 'high', claim: 'medium' });
+/** Long edge of the full photos sent to the same-place step: landmarks need no more detail. */
+export const PAIR_EDGE = 1024;
 const CROP_SIZE = 768;
 const CROP_PAD = 0.25;
+
+/** Verify stages reported through `onProgress` (the job writes them to the KVS job record). */
+export const VERIFY_STAGES = Object.freeze(['forensics', 'baseline', 'same-place', 'fixed', 'claim', 'deciding']);
+const SNIPPET_CHARS = 160;
+const snippet = (s) => (typeof s === 'string' && s.trim() ? s.trim().slice(0, SNIPPET_CHARS) : undefined);
+
+/** Shrinks a normalised image to `maxEdge` for a model call; returns it unchanged when already small. */
+async function downsizeFor(image, maxEdge) {
+  if (Math.max(image.width, image.height) <= maxEdge) return image;
+  try {
+    return await normalize(image.buffer, { maxEdge });
+  } catch {
+    return image; // the full-size image is still a valid input
+  }
+}
 
 // ---------------------------------------------------------------------------------------------
 // Small pure helpers (exported for tests and reuse by jobs)
@@ -180,7 +203,7 @@ async function baselineFromImage({ issue, ref, image, model }) {
       summary,
       description,
     });
-    const out = await callClaude({ model, ...p, effort: 'high', maxTokens: TOKENS.baseline });
+    const out = await callClaude({ model, ...p, effort: EFFORT.baseline, maxTokens: TOKENS.baseline });
     const visible = [ANSWER.YES, ANSWER.NO, ANSWER.UNCERTAIN].includes(out.defectVisible) ? out.defectVisible : ANSWER.UNCERTAIN;
     return {
       ...base,
@@ -247,6 +270,11 @@ function unreadableVerdict({ afterRef, which, err, resolutionComment, model }) {
  * @param {object} [args.afterRef]   optional precomputed PhotoRef (+ afterImage)
  * @param {number|null} [args.alignmentScore]  panel ghost-overlay match (0..1) for this after photo
  * @param {'camera'|'file'|null} [args.captureSource]  how the panel captured it
+ * @param {(stage:string, partial:object)=>void} [args.onProgress]  live progress: called with the stage
+ *        now running (VERIFY_STAGES) and the answers known so far ({samePlace, defectResolved, ...}).
+ *        Fire-and-forget: it must not throw or block (errors are swallowed).
+ * @param {(crops:{before:object, after:object})=>void} [args.onCrops]  called once with the two crops
+ *        the model compares ({buffer,width,height,region} each, region in analysed-image pixels).
  * @returns {Promise<import('../contracts.js').Verdict>}
  */
 export async function verifyFix({
@@ -265,8 +293,20 @@ export async function verifyFix({
   alignmentScore = null,
   captureSource = null,
   thresholds = null, // admin forensic thresholds (src/settings.js forensicThresholds); null = contract defaults
+  onProgress = null,
+  onCrops = null,
 } = {}) {
   const modelName = model || resolveModel('live');
+  const partial = {};
+  const progress = (stage, patch = {}) => {
+    for (const [k, v] of Object.entries(patch)) if (v !== undefined) partial[k] = v;
+    if (typeof onProgress !== 'function') return;
+    try {
+      onProgress(stage, { ...partial });
+    } catch {
+      /* progress is cosmetic */
+    }
+  };
   const threshold = Number.isFinite(Number(calibration?.threshold)) ? Number(calibration.threshold) : THRESHOLDS.PASS_MIN_CONFIDENCE;
   const exemplars = Array.isArray(calibration?.exemplars) ? calibration.exemplars : [];
   const comment = adfToText(resolutionComment).trim();
@@ -287,6 +327,7 @@ export async function verifyFix({
   }
 
   // 2. Deterministic forensics first: they cannot hallucinate.
+  progress('forensics');
   let flags = [];
   try {
     flags =
@@ -342,7 +383,11 @@ export async function verifyFix({
     analysis,
   });
 
-  if (flags.some((f) => f && f.hard)) {
+  const hardFlag = flags.some((f) => f && f.hard);
+  progress(hardFlag || !hasApiKey() ? 'deciding' : 'same-place', {
+    forensics: { flags: flags.length, hard: hardFlag, codes: flags.map((f) => f?.code).filter(Boolean).slice(0, 6) },
+  });
+  if (hardFlag) {
     return finish(combine({ flags }));
   }
   if (!hasApiKey()) {
@@ -359,8 +404,10 @@ export async function verifyFix({
     // 3. Baseline: reuse the stored one, re-derive it if it is missing.
     let bl = baseline;
     if (!bl || !bl.defectLabel) {
+      progress('baseline');
       bl = await baselineFromImage({ issue, ref: before.ref, image: before.image, model: modelName });
       if (bl.model && !analysis.models.includes(bl.model)) analysis.models.push(bl.model);
+      progress('same-place');
     }
     const beforeSize = { width: before.image.width, height: before.image.height };
     const afterSize = { width: after.image.width, height: after.image.height };
@@ -368,19 +415,22 @@ export async function verifyFix({
     const beforeBox = bl.defectBox ? clampBox(scaleBox(bl.defectBox, storedSize, beforeSize), beforeSize.width, beforeSize.height) : null;
     analysis.beforeBox = beforeBox;
 
-    // 4. Same place? Full normalised pair.
+    // 4. Same place? Full pair, downsized to PAIR_EDGE (boxes are mapped back to the analysed size).
+    const [pairBefore, pairAfter] = await Promise.all([downsizeFor(before.image, PAIR_EDGE), downsizeFor(after.image, PAIR_EDGE)]);
+    const pairBeforeSize = { width: pairBefore.width, height: pairBefore.height };
+    const pairAfterSize = { width: pairAfter.width, height: pairAfter.height };
     const pair = useModel(
       await callClaude({
         model: modelName,
         ...pairPrompt({
-          beforeB64: toBase64(before.image.buffer),
-          afterB64: toBase64(after.image.buffer),
-          beforeSize,
-          afterSize,
-          baseline: { ...bl, defectBox: beforeBox },
+          beforeB64: toBase64(pairBefore.buffer),
+          afterB64: toBase64(pairAfter.buffer),
+          beforeSize: pairBeforeSize,
+          afterSize: pairAfterSize,
+          baseline: { ...bl, defectBox: beforeBox ? clampBox(scaleBox(beforeBox, beforeSize, pairBeforeSize), pairBeforeSize.width, pairBeforeSize.height) : null },
           summary,
         }),
-        effort: 'high',
+        effort: EFFORT.pair,
         maxTokens: TOKENS.pair,
       }),
     );
@@ -389,17 +439,23 @@ export async function verifyFix({
     analysis.samePlaceConfidence = pair.samePlaceConfidence;
     analysis.samePlaceReason = pair.samePlaceReason || '';
     analysis.viewpointChange = pair.viewpointChange || null;
-    afterRegionBox = pair.samePlace === ANSWER.NO ? null : clampBox(pair.afterRegionBox, afterSize.width, afterSize.height);
+    const pairRegion = pair.samePlace === ANSWER.NO ? null : clampBox(pair.afterRegionBox, pairAfterSize.width, pairAfterSize.height);
+    afterRegionBox = pairRegion ? clampBox(scaleBox(pairRegion, pairAfterSize, afterSize), afterSize.width, afterSize.height) : null;
     if (analysis.samePlaceReason) notes.push(`Same place: ${analysis.samePlaceReason}`);
 
     const clearlyElsewhere = pair.samePlace === ANSWER.NO && Number(pair.samePlaceConfidence) >= DECISIVE_NO_CONFIDENCE;
+    progress(clearlyElsewhere ? 'deciding' : 'fixed', {
+      samePlace: pair.samePlace,
+      samePlaceConfidence: pair.samePlaceConfidence,
+      samePlaceReason: snippet(analysis.samePlaceReason),
+    });
     if (clearlyElsewhere) {
       // No point zooming into a different place; the verdict is already decided.
       claimApplicable = false;
       analysis.observation = 'Not assessed: the after photo shows a different place.';
       analysis.claimReason = 'Not assessed: the after photo shows a different place.';
     } else {
-      // 5. Localize -> crop -> compare.
+      // 5. Localize -> crop -> compare, with the claim check running concurrently on the same crops.
       const beforeCropBox = beforeBox || centerBox(beforeSize.width, beforeSize.height);
       const afterCropBox = afterRegionBox || clampBox(scaleBox(beforeCropBox, beforeSize, afterSize), afterSize.width, afterSize.height);
       const [bc, ac] = await Promise.all([
@@ -411,20 +467,68 @@ export async function verifyFix({
       const bcB64 = toBase64(bc.buffer);
       const acB64 = toBase64(ac.buffer);
 
-      const cmp = useModel(
-        await callClaude({
-          model: modelName,
-          ...cropComparePrompt({
-            beforeCropB64: bcB64,
-            afterCropB64: acB64,
-            cropSize: { before: { width: bc.width, height: bc.height }, after: { width: ac.width, height: ac.height } },
-            defectLabel: bl.defectLabel,
-            exemplars,
-          }),
-          effort: 'high',
-          maxTokens: TOKENS.compare,
+      let compareDone = false;
+      let claimDone = !claimApplicable;
+      const comparePromise = callClaude({
+        model: modelName,
+        ...cropComparePrompt({
+          beforeCropB64: bcB64,
+          afterCropB64: acB64,
+          cropSize: { before: { width: bc.width, height: bc.height }, after: { width: ac.width, height: ac.height } },
+          defectLabel: bl.defectLabel,
+          exemplars,
         }),
-      );
+        effort: EFFORT.compare,
+        maxTokens: TOKENS.compare,
+      }).then((cmp) => {
+        compareDone = true;
+        progress(claimDone ? 'deciding' : 'claim', {
+          defectResolved: cmp?.defectResolved,
+          resolvedConfidence: cmp?.resolvedConfidence,
+          observation: snippet(cmp?.observation),
+        });
+        return cmp;
+      });
+      // 6. Matches the claim? It needs only the comment, the baseline, the same-place finding and the
+      //    crops, so it does not wait for the comparison's observation: it reads the crops itself.
+      const claimPromise = claimApplicable
+        ? callClaude({
+            model: modelName,
+            ...claimPrompt({
+              resolutionComment: comment,
+              defectLabel: bl.defectLabel,
+              observation: null,
+              samePlaceReason: analysis.samePlaceReason,
+              images: [
+                { label: `BEFORE crop of the defect area, ${bc.width}×${bc.height} px`, b64: bcB64 },
+                { label: `AFTER crop of the same area, ${ac.width}×${ac.height} px`, b64: acB64 },
+              ],
+            }),
+            effort: EFFORT.claim,
+            maxTokens: TOKENS.claim,
+          }).then((claim) => {
+            claimDone = true;
+            progress(compareDone ? 'deciding' : 'fixed', { claimSupported: claim?.claimSupported, claimReason: snippet(claim?.claimReason) });
+            return claim;
+          })
+        : null;
+      if (!claimApplicable) progress('fixed', { claimSupported: 'skipped' });
+      if (typeof onCrops === 'function') {
+        try {
+          onCrops({
+            before: { buffer: bc.buffer, width: bc.width, height: bc.height, region: analysis.beforeCropRegion },
+            after: { buffer: ac.buffer, width: ac.width, height: ac.height, region: analysis.afterCropRegion },
+          });
+        } catch {
+          /* persisting the crops is best effort */
+        }
+      }
+      // Wait for both (allSettled, so a failure of one never leaves the other mutating the result later).
+      const [cmpSettled, claimSettled] = await Promise.allSettled([comparePromise, claimPromise]);
+      if (cmpSettled.status === 'rejected') throw cmpSettled.reason;
+      if (claimSettled.status === 'rejected') throw claimSettled.reason;
+
+      const cmp = useModel(cmpSettled.value);
       result.defectResolved = cmp.defectResolved;
       result.resolvedConfidence = cmp.resolvedConfidence;
       analysis.resolvedConfidence = cmp.resolvedConfidence;
@@ -434,25 +538,8 @@ export async function verifyFix({
         remainingDefectBox = mapCropBoxToImage(cmp.remainingDefectBox, ac, afterSize);
       }
 
-      // 6. Matches the claim?
       if (claimApplicable) {
-        const claim = useModel(
-          await callClaude({
-            model: modelName,
-            ...claimPrompt({
-              resolutionComment: comment,
-              defectLabel: bl.defectLabel,
-              observation: analysis.observation,
-              samePlaceReason: analysis.samePlaceReason,
-              images: [
-                { label: `BEFORE crop of the defect area, ${bc.width}×${bc.height} px`, b64: bcB64 },
-                { label: `AFTER crop of the same area, ${ac.width}×${ac.height} px`, b64: acB64 },
-              ],
-            }),
-            effort: 'medium',
-            maxTokens: TOKENS.claim,
-          }),
-        );
+        const claim = useModel(claimSettled.value);
         result.claimSupported = claim.claimSupported;
         result.claimConfidence = claim.claimConfidence;
         analysis.claimConfidence = claim.claimConfidence;
@@ -464,6 +551,7 @@ export async function verifyFix({
         notes.push('No resolution comment to check against the photo.');
       }
     }
+    progress('deciding');
   } catch (err) {
     if (!(err instanceof ClaudeUnavailableError)) console.error('[ghostline] verify analysis failed', err);
     notes.length = 0;

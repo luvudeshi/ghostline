@@ -405,7 +405,8 @@ export function cropComparePrompt({ beforeCropB64, afterCropB64, cropSize, defec
 /**
  * Matches the claim? Check the technician's resolution comment against the visual findings.
  * `images` is optional: [{ label, b64, mediaType? }]; when given (e.g. the two crops) the model
- * checks claims such as "replaced the fixture" directly against the pixels.
+ * checks claims such as "replaced the fixture" directly against the pixels. `observation: null`
+ * with images means the crop comparison runs concurrently: the model reads the crops itself.
  */
 export function claimPrompt({ resolutionComment, defectLabel, observation, samePlaceReason, images = [] }) {
   const content = [];
@@ -423,7 +424,9 @@ export function claimPrompt({ resolutionComment, defectLabel, observation, sameP
         '',
         'Findings of the visual inspection so far:',
         `<observation>Same place: ${sanitizeUserText(samePlaceReason, 600) || '(not assessed)'}\nDefect area: ${
-          sanitizeUserText(observation, 1000) || '(not assessed)'
+          observation == null && content.length
+            ? '(not described yet: judge the defect area yourself from the two crops above)'
+            : sanitizeUserText(observation, 1000) || '(not assessed)'
         }</observation>`,
         '',
         'Task: decide whether the photo evidence supports what the technician says was done.',

@@ -74,7 +74,7 @@ export function FilePicker({ ghost, mode, opacity, defectBox, defectSpace, reaso
             ) : null
           }
         >
-          {reason} Allow camera access for this site, or upload a photo instead.
+          {reason}
         </Banner>
       ) : null}
       <div className={`gl-drop${dragging ? ' is-drag' : ''}`} {...dropProps}>
@@ -110,7 +110,7 @@ export function FilePicker({ ghost, mode, opacity, defectBox, defectSpace, reaso
             disabled={busy}
           />
           {busy ? <SpinnerIcon size={16} /> : <UploadIcon />}
-          <span>{busy ? 'Uploading photo' : 'Upload a photo'}</span>
+          <span>{busy ? 'Reading the photo' : 'Upload a photo'}</span>
         </label>
         {onRetryCamera && !reason ? (
           <Button appearance="link" className="gl-btn-touch" onClick={onRetryCamera}>

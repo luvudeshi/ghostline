@@ -1,49 +1,89 @@
-import { Lozenge, ConfidenceBar } from './ui.jsx';
-import { GhostIcon } from './Icons.jsx';
+import { Lozenge, PunchList, PunchRow, certaintyWord, toneState } from './ui.jsx';
+import { Photo } from './Photo.jsx';
 import { QUESTIONS, answerMeta, statusMeta, screenFor } from '../lib/status.js';
+import { sentenceCase } from './format.js';
 
-/** Compact view for the `jira:issueContext` module (right-hand context panel). */
+/** Compact view for the `jira:issueContext` module (right-hand context panel, about 300px wide). */
 export function ContextView({ data }) {
   const state = data?.state;
   const status = state?.status || 'none';
   const meta = statusMeta(status);
   const verdict = state?.verdict;
+  const baseline = state?.baseline;
   const screen = screenFor(data);
+  const confidence = state?.confidence ?? verdict?.confidence;
+  const vstate = toneState(meta.tone);
   const next =
     screen === 'empty'
-      ? 'Attach a before photo of the problem.'
+      ? 'Attach a photo of the problem to this work item.'
       : screen === 'baselined'
         ? 'Open the Ghostline panel to capture the after photo.'
-        : screen === 'verifying' || screen === 'baselining'
-          ? 'Analysis in progress…'
-          : screen === 'needs-baseline'
-            ? 'Open the Ghostline panel to analyse the before photo.'
-            : null;
+        : screen === 'verifying'
+          ? 'Comparing the after photo with the before photo.'
+          : screen === 'baselining'
+            ? 'Finding the reported problem in the before photo.'
+            : screen === 'needs-baseline'
+              ? 'Open the Ghostline panel to read the before photo.'
+              : null;
+  const afterId = verdict?.after?.attachmentId;
+  const beforeId = baseline?.before?.attachmentId;
+  const kind = vstate === 'pass' ? 'pass' : vstate === 'fail' ? 'fail' : 'uncertain';
+  const afterBox = (kind === 'fail' && verdict?.remainingDefectBox) || verdict?.afterRegionBox || verdict?.remainingDefectBox;
 
   return (
     <section className="gl-context">
-      <div className="gl-context-row">
-        <GhostIcon size={16} />
-        <Lozenge tone={meta.tone} bold={['success', 'danger'].includes(meta.tone)}>
+      <div className="gl-context-head">
+        <Lozenge tone={meta.tone} bold={['success', 'danger', 'warning'].includes(meta.tone)}>
           {meta.label}
         </Lozenge>
-        {state?.baseline?.defectLabel ? <span className="gl-context-defect">{state.baseline.defectLabel}</span> : null}
+        {baseline?.defectLabel ? <span className="gl-context-defect">{sentenceCase(baseline.defectLabel)}</span> : null}
       </div>
-      {verdict || state?.confidence != null ? <ConfidenceBar value={state?.confidence ?? verdict?.confidence} tone={meta.tone} /> : null}
+      {afterId || beforeId ? (
+        <div className="gl-context-thumbs">
+          {beforeId ? (
+            <Photo
+              attachmentId={beforeId}
+              role="before"
+              space={baseline?.before?.analysedSize}
+              marks={baseline?.defectBox ? [{ box: baseline.defectBox, kind: 'reported' }] : []}
+              maxHeight={120}
+              maxEdge={512}
+              caption="Before"
+            />
+          ) : null}
+          {afterId ? (
+            <Photo
+              attachmentId={afterId}
+              role="after"
+              rule={vstate}
+              space={verdict?.after?.analysedSize}
+              marks={afterBox ? [{ box: afterBox, kind }] : []}
+              maxHeight={120}
+              maxEdge={512}
+              caption="After"
+            />
+          ) : null}
+        </div>
+      ) : null}
       {verdict ? (
-        <div className="gl-context-answers">
+        <PunchList label="Answers">
           {QUESTIONS.map((q) => {
             const m = answerMeta(verdict[q.key]);
             return (
-              <span key={q.key} className={`gl-mini gl-tone-${m.tone}`} title={`${q.label} ${m.text}`}>
-                {q.label.replace('?', '')}: {m.text}
-              </span>
+              <PunchRow key={q.key} state={toneState(m.tone)} label={q.label}>
+                {m.text}
+              </PunchRow>
             );
           })}
-        </div>
+        </PunchList>
       ) : null}
-      {verdict?.reasons?.[0] ? <p className="gl-small gl-muted">{verdict.reasons[0]}</p> : null}
-      {next ? <p className="gl-small gl-muted">{next}</p> : null}
+      {verdict?.reasons?.[0] ? <p className="gl-context-reason">{verdict.reasons[0]}</p> : null}
+      {certaintyWord(confidence) && verdict ? (
+        <p className="gl-subtle" data-gl-numeric>
+          Certainty: {certaintyWord(confidence).toLowerCase()} ({Math.round(Number(confidence))}%)
+        </p>
+      ) : null}
+      {next ? <p className="gl-subtle">{next}</p> : null}
     </section>
   );
 }

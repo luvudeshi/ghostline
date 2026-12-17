@@ -15,7 +15,6 @@ import { FilePicker } from './FilePicker.jsx';
 import { ConfirmStep } from './ConfirmStep.jsx';
 import { GhostControls } from './GhostStage.jsx';
 import { Banner, Button, Skeleton } from '../ui.jsx';
-import { GhostIcon } from '../Icons.jsx';
 
 const DEFAULT_OPACITY = 0.45;
 
@@ -56,13 +55,13 @@ function useGhost(image) {
  * Screen 3: capture an after photo with the ghost overlay.
  * Steps: camera (or file fallback) -> confirm -> compress + upload -> onUploaded.
  */
-export function CaptureFlow({ state, photos, onCancel, onUploaded }) {
+export function CaptureFlow({ state, photos, onCancel, onUploaded, initialStep = 'camera' }) {
   const baseline = state?.baseline;
   const beforeId = baseline?.before?.attachmentId || photos?.before?.id;
   const { image, error: imageError, retry } = useImage(beforeId, 1024);
   const { ghost, error: ghostError } = useGhost(image);
 
-  const [step, setStep] = useState(cameraSupported() ? 'camera' : 'file');
+  const [step, setStep] = useState(cameraSupported() && initialStep !== 'file' ? 'camera' : 'file');
   const [cameraReason, setCameraReason] = useState(
     cameraSupported() ? null : 'This browser does not allow live camera access here.',
   );
@@ -99,9 +98,9 @@ export function CaptureFlow({ state, photos, onCancel, onUploaded }) {
     setBusy(true);
     setUploadError(null);
     try {
-      setProgress('Compressing…');
+      setProgress('Preparing photo');
       const encoded = await encodeForUpload(shot.canvas, { capturedAt: shot.capturedAt, gps: shot.gps || null });
-      setProgress(`Uploading ${formatKb(encoded.bytes)}…`);
+      setProgress(`Uploading photo, ${formatKb(encoded.bytes)}`);
       const res = await api.uploadAfterPhoto({
         base64: encoded.base64,
         mimeType: encoded.mimeType,
@@ -133,10 +132,10 @@ export function CaptureFlow({ state, photos, onCancel, onUploaded }) {
     body = (
       <Banner
         tone="danger"
-        title="The before photo could not be loaded"
+        title="Ghostline couldn’t load the before photo"
         action={
-          <Button appearance="subtle" onClick={retry}>
-            Retry
+          <Button appearance="link" onClick={retry}>
+            Try again
           </Button>
         }
       >
@@ -144,7 +143,7 @@ export function CaptureFlow({ state, photos, onCancel, onUploaded }) {
       </Banner>
     );
   } else if (!ghost) {
-    body = <Skeleton aspect={image ? image.width / image.height : 4 / 3} label="Preparing the ghost overlay" />;
+    body = <Skeleton aspect={image ? image.width / image.height : 4 / 3} label="Preparing the ghost" />;
   } else if (step === 'camera') {
     body = (
       <CameraStage
@@ -201,26 +200,30 @@ export function CaptureFlow({ state, photos, onCancel, onUploaded }) {
     );
   }
 
+  const label = baseline?.defectLabel ? `${baseline.defectLabel.charAt(0).toUpperCase()}${baseline.defectLabel.slice(1)}` : null;
+
   return (
-    <section className="gl-capture">
+    <section className="gl-capture" aria-labelledby="gl-capture-title">
       <div className="gl-capture-head">
         <div>
-          <h2>
-            <GhostIcon size={16} /> {step === 'confirm' ? 'Check your after photo' : 'Line up with the ghost'}
+          <h2 className="gl-h2" id="gl-capture-title">
+            {step === 'confirm' ? 'Check the after photo' : 'Line up with the before photo'}
           </h2>
-          <p className="gl-muted gl-small">
+          <p className="gl-subtle">
             {step === 'confirm'
-              ? 'Slide the ghost opacity to compare before and after.'
-              : `Frame the same spot as the before photo${baseline?.defectLabel ? ` (${baseline.defectLabel})` : ''}. Aim for a green meter.`}
+              ? 'Slide the ghost to compare it with the before photo.'
+              : label
+                ? `Frame the marked spot (${label}) so the ghost sits on it.`
+                : 'Frame the same spot so the ghost sits on it.'}
           </p>
         </div>
-        <Button appearance="subtle" onClick={onCancel} disabled={busy}>
-          Cancel
+        <Button appearance="default" onClick={onCancel} disabled={busy}>
+          Close
         </Button>
       </div>
       {body}
       {uploadError ? (
-        <Banner tone="danger" title="Upload failed">
+        <Banner tone="danger" title="The photo didn’t upload">
           {uploadError}
         </Banner>
       ) : null}

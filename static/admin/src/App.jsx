@@ -13,13 +13,33 @@ const NAV = [
   { id: 'setup', label: 'Setup checklist' },
 ];
 
-/** The editable slice of the settings (what Save sends). */
+/** The editable slice of the settings (what Save sends). models.live/audit: null = Forge variable / default. */
 function editable(s) {
   return {
     enforcement: { ...s.enforcement, projects: [...(s.enforcement.projects || [])] },
     thresholds: { ...s.thresholds },
-    models: { ...s.models },
+    models: { live: s.models?.live ?? null, audit: s.models?.audit ?? null },
   };
+}
+
+/** Sections with editable fields, and the draft slice each one owns (for per-section Save buttons). */
+const EDITABLE_SECTIONS = { enforcement: 'enforcement', thresholds: 'thresholds', models: 'models' };
+
+/** Inline Save / Discard controls (normal document flow: the admin-page iframe is sized to its content). */
+function SaveControls({ saving, onSave, onDiscard, compact = false }) {
+  return (
+    <span className={`save-controls ${compact ? 'save-controls--compact' : ''}`}>
+      {!compact && (
+        <button type="button" className="btn btn--subtle" onClick={onDiscard} disabled={saving}>
+          Discard
+        </button>
+      )}
+      <button type="button" className={`btn btn--primary ${compact ? 'btn--sm' : ''}`} onClick={onSave} disabled={saving}>
+        {saving && <Spinner label="Saving" />}
+        {saving ? 'Saving…' : compact ? 'Save' : 'Save changes'}
+      </button>
+    </span>
+  );
 }
 
 function normalizeDraft(d) {
@@ -70,6 +90,7 @@ export default function App() {
   const [setup, setSetup] = useState(null);
   const [setupError, setSetupError] = useState(null);
   const [active, setActive] = useState('status');
+  const [conflict, setConflict] = useState(null);
   const [toasts, setToasts] = useState([]);
   const toastId = useRef(0);
 
@@ -90,6 +111,7 @@ export default function App() {
       const r = await api.getSettings();
       setData(r);
       setDraft(editable(r.settings));
+      setConflict(null);
     } catch (e) {
       setLoadError(e);
     }
@@ -158,6 +180,12 @@ export default function App() {
 
   const saved = data ? editable(data.settings) : null;
   const dirty = useMemo(() => Boolean(draft && saved && JSON.stringify(normalizeDraft(draft)) !== JSON.stringify(normalizeDraft(saved))), [draft, saved]);
+  const dirtySections = useMemo(() => {
+    if (!dirty) return {};
+    const a = normalizeDraft(draft);
+    const b = normalizeDraft(saved);
+    return Object.fromEntries(Object.entries(EDITABLE_SECTIONS).map(([id, slice]) => [id, JSON.stringify(a[slice]) !== JSON.stringify(b[slice])]));
+  }, [dirty, draft, saved]);
   const clientErrors = useMemo(() => (draft && data ? validateDraft(draft, data.limits) : {}), [draft, data]);
   const errors = showErrors ? { ...clientErrors, ...serverErrors } : serverErrors;
   const errorCount = Object.keys(clientErrors).length;
@@ -175,13 +203,15 @@ export default function App() {
     }
     setSaving(true);
     try {
-      const r = await api.saveSettings(normalizeDraft(draft));
+      const r = await api.saveSettings(normalizeDraft(draft), data.settings.updatedAt ?? null);
       setData((d) => ({ ...d, settings: r.settings, effectiveModels: r.effectiveModels || d.effectiveModels }));
       setDraft(editable(r.settings));
       setServerErrors({});
       setShowErrors(false);
+      setConflict(null);
       toast('success', 'Ghostline settings saved');
     } catch (e) {
+      if (e.code === 'conflict') setConflict(e.message);
       if (e.errors) setServerErrors(serverErrorsToFields(e.errors));
       toast('error', e.message);
     } finally {
@@ -194,6 +224,59 @@ export default function App() {
     setServerErrors({});
     setShowErrors(false);
   };
+
+  // Inside Jira the page is not scrolled by its own window, so a bottom-fixed bar can sit far below
+  // the viewport. Besides the inline controls, raise one host flag (always on screen) while there
+  // are unsaved changes, with Save / Discard actions; close it when the page is clean again.
+  const saveRef = useRef(save);
+  const discardRef = useRef(discard);
+  saveRef.current = save;
+  discardRef.current = discard;
+  const flagRef = useRef(null);
+  useEffect(() => {
+    if (dirty && !flagRef.current) {
+      try {
+        flagRef.current = showFlag({
+          id: 'ghostline-admin-unsaved',
+          title: 'Unsaved Ghostline settings',
+          description: 'Your changes are not saved yet.',
+          type: 'warning',
+          isAutoDismiss: false,
+          actions: [
+            { text: 'Save', onClick: () => saveRef.current() },
+            { text: 'Discard', onClick: () => discardRef.current() },
+          ],
+        });
+      } catch {
+        flagRef.current = null; // local preview without the bridge: the inline bar is enough
+      }
+    } else if (!dirty && flagRef.current) {
+      flagRef.current.close?.().catch?.(() => {});
+      flagRef.current = null;
+    }
+  }, [dirty]);
+  useEffect(
+    () => () => {
+      flagRef.current?.close?.().catch?.(() => {});
+    },
+    [],
+  );
+  useEffect(() => {
+    if (!dirty) return undefined;
+    const warn = (e) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [dirty]);
+
+  const dirtyLabels = Object.entries(dirtySections)
+    .filter(([, on]) => on)
+    .map(([id]) => NAV.find((n) => n.id === id)?.label)
+    .filter(Boolean)
+    .join(', ');
+  const sectionSave = (id) => (dirtySections[id] ? <SaveControls compact saving={saving} onSave={save} onDiscard={discard} /> : null);
 
   const jump = (id, e) => {
     e.preventDefault();
@@ -230,8 +313,31 @@ export default function App() {
             <p className="brand__tag">Configure proof-of-fix enforcement, AI models and thresholds for this site.</p>
           </div>
         </div>
-        {data?.settings?.updatedAt && <span className="muted small">Last saved {fmtWhen(data.settings.updatedAt)}</span>}
+        {dirty ? (
+          <div className="savebar" role="region" aria-label="Unsaved changes" aria-live="polite">
+            <span className="savebar__msg">
+              <strong>Unsaved changes</strong>
+              {dirtyLabels && ` in ${dirtyLabels}`}
+              {showErrors && errorCount > 0 && <span className="savebar__err"> · {errorCount === 1 ? '1 field needs' : `${errorCount} fields need`} attention</span>}
+              {serverErrors._form && !conflict && <span className="savebar__err"> · {serverErrors._form}</span>}
+            </span>
+            <SaveControls saving={saving} onSave={save} onDiscard={discard} />
+          </div>
+        ) : (
+          data?.settings?.updatedAt && <span className="muted small">Last saved {fmtWhen(data.settings.updatedAt)}</span>
+        )}
       </header>
+
+      {conflict && (
+        <div className="savebar savebar--conflict" role="alert">
+          <span className="savebar__msg">
+            <strong>Settings changed elsewhere.</strong> {conflict}
+          </span>
+          <button type="button" className="btn" onClick={load}>
+            Load latest (discard my edits)
+          </button>
+        </div>
+      )}
 
       <ErrorBanner error={loadError} onRetry={load} />
 
@@ -257,7 +363,7 @@ export default function App() {
           </nav>
           <main className="content">
             <StatusSection data={data} toast={toast} />
-            <EnforcementSection draft={draft} setDraft={editDraft} data={data} projects={projects} projectsError={projectsError} errors={errors} />
+            <EnforcementSection draft={draft} setDraft={editDraft} data={data} projects={projects} projectsError={projectsError} errors={errors} aside={sectionSave('enforcement')} />
             <ThresholdsSection
               draft={draft}
               setDraft={editDraft}
@@ -266,8 +372,9 @@ export default function App() {
               savedPassMin={data.settings.thresholds.passMinConfidence}
               errors={errors}
               toast={toast}
+              aside={sectionSave('thresholds')}
             />
-            <ModelsSection draft={draft} setDraft={editDraft} data={data} />
+            <ModelsSection draft={draft} setDraft={editDraft} data={data} aside={sectionSave('models')} />
             <UsageSection usage={usage} usageError={usageError} onReload={loadUsage} modelOptions={data.modelOptions} />
             <SetupSection setup={setup} setupError={setupError} onReload={loadSetup} />
             <footer className="foot muted small">
@@ -277,24 +384,6 @@ export default function App() {
         </div>
       )}
 
-      {dirty && (
-        <div className="savebar" role="region" aria-label="Unsaved changes">
-          <div className="savebar__inner">
-            <span className="savebar__msg">
-              <strong>Unsaved changes</strong>
-              {showErrors && errorCount > 0 && <span className="savebar__err"> · {errorCount === 1 ? '1 field needs' : `${errorCount} fields need`} attention</span>}
-              {serverErrors._form && <span className="savebar__err"> · {serverErrors._form}</span>}
-            </span>
-            <button type="button" className="btn btn--subtle" onClick={discard} disabled={saving}>
-              Discard
-            </button>
-            <button type="button" className="btn btn--primary" onClick={save} disabled={saving}>
-              {saving && <Spinner label="Saving" />}
-              {saving ? 'Saving…' : 'Save changes'}
-            </button>
-          </div>
-        </div>
-      )}
       <Toasts toasts={toasts} onDismiss={dismiss} />
     </div>
   );

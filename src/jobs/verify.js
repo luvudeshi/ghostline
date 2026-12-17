@@ -10,16 +10,18 @@ import { getIssue, getState, setState } from '../pipeline/jira.js';
 import { listImageAttachments, classifyPhotos } from '../pipeline/attachments.js';
 import { verifyFix } from '../pipeline/analyze.js';
 import { indexPhoto, listPhotoIndex, setJob, projectOf } from '../store/kvs.js';
+import { saveCrops } from '../store/crops.js';
 import { calibration, recentReviews } from '../store/sql.js';
-import { runBaseline, buildPhotoRef, mergePhotoRef, payloadOf } from './baseline.js';
+import { runBaseline, buildPhotoRef, mergePhotoRef, payloadOf, baselineNeedsAnalysis } from './baseline.js';
 import { applyVerdictEffects, statusForVerdict } from './effects.js';
 import { settledStatus, OVERRIDE_STATUSES } from './status.js';
-import { withDeadline, hasApiKey } from '../pipeline/claude.js';
+import { withDeadline } from '../pipeline/claude.js';
 import { getSettings, modelForMode, forensicThresholds, incrementUsage, withUsageScope } from '../settings.js';
 import { effectiveCalibration } from '../settingsCalibration.js';
 
 const FIX_WORDS = /\b(fix(ed|es)?|repair(ed|s)?|replac(ed|e)|resolv(ed|e)|done|complete(d)?|clean(ed)?|sealed|patched|install(ed)?|tighten(ed)?|swapp?ed|restored|working)\b/i;
 const errMsg = (e) => (e && e.message ? e.message : String(e));
+const pickDefined = (obj) => Object.fromEntries(Object.entries(obj || {}).filter(([, v]) => v !== undefined && v !== null && v !== ''));
 
 /** Model for a mode, honouring Forge variable overrides. */
 export function modelFor(mode) {
@@ -159,11 +161,7 @@ export function reusableVerdict(state, afterId) {
   return v;
 }
 
-/** The baseline was stored while the model was unavailable and can be re-derived now. */
-export function baselineNeedsAnalysis(baseline) {
-  if (!baseline?.before?.attachmentId || !hasApiKey()) return false;
-  return Boolean(baseline.analysisError) || baseline.model === 'none';
-}
+export { baselineNeedsAnalysis };
 
 /**
  * Verify the AFTER photo of an issue.
@@ -191,7 +189,18 @@ async function verifyWithinBudget({ issueKey, afterAttachmentId, mode = 'live', 
   const live = mode === 'live';
   const startedAt = Date.now(); // usage counter: time to verdict
   // Audit runs never touch the work item's live job record (the panel and the Done gate read it).
-  const job = (state, error) => (live ? setJob(issueKey, { kind: 'verify', state, ...(error ? { error } : {}) }).catch(() => {}) : Promise.resolve());
+  // Writes are chained so a late stage update can never overwrite the final 'done'/'error'.
+  const startedIso = new Date(startedAt).toISOString();
+  let jobChain = Promise.resolve();
+  const job = (state, error, extra = {}) => {
+    if (!live) return Promise.resolve();
+    jobChain = jobChain
+      .then(() => setJob(issueKey, { kind: 'verify', state, startedAt: startedIso, ...extra, ...(error ? { error } : {}) }))
+      .catch(() => {});
+    return jobChain;
+  };
+  // Live progress for the panel: the stage now running and the answers known so far.
+  const onProgress = live ? (stage, partial) => void job('running', null, { stage, partial }) : null;
   await job('running');
 
   let afterRef = null;
@@ -206,12 +215,21 @@ async function verifyWithinBudget({ issueKey, afterAttachmentId, mode = 'live', 
     const prior = settledStatus(state);
 
     // 1. Baseline (inline when the trigger/panel path never produced one, or when it was stored
-    //    while the vision model was unavailable).
+    //    while the vision model was unavailable). The AFTER photo is downloaded meanwhile.
+    let afterPrefetch = null;
+    let beforePhoto = null;
     if (!state?.baseline?.before?.attachmentId || baselineNeedsAnalysis(state.baseline)) {
+      const candidate = classifyAfter(issue, afterAttachmentId).after;
+      if (candidate) {
+        afterPrefetch = { id: String(candidate.id), promise: buildPhotoRef(candidate) };
+        afterPrefetch.promise.catch(() => {}); // awaited (and its error surfaced) below, if used
+      }
+      await job('running', null, { stage: 'baseline', partial: {} });
       const b = await runBaseline({ issueKey, issue, mode, force: Boolean(state?.baseline?.before?.attachmentId) });
       if (!b.ok) throw new Error(`Baseline failed: ${b.error}`);
       state = b.state || (await getState(issueKey));
-      await job('running');
+      beforePhoto = b.beforePhoto || null;
+      await job('running', null, { stage: 'forensics', partial: {} });
     }
     const baseline = state?.baseline;
     if (!baseline?.before?.attachmentId) {
@@ -256,8 +274,6 @@ async function verifyWithinBudget({ issueKey, afterAttachmentId, mode = 'live', 
     const capture = afterAttachmentId != null && String(after.id) !== String(afterAttachmentId)
       ? { alignmentScore: null, captureSource: null }
       : captureInfoFor(after.id, { alignmentScore, captureSource }, state);
-    const builtAfter = await buildPhotoRef(after);
-    afterRef = builtAfter.ref;
     const beforeMeta = {
       id: baseline.before.attachmentId,
       filename: baseline.before.filename,
@@ -265,15 +281,32 @@ async function verifyWithinBudget({ issueKey, afterAttachmentId, mode = 'live', 
       created: baseline.before.created,
       authorAccountId: baseline.before.authorAccountId,
     };
-    const [index, cal] = await Promise.all([
+    // Everything independent runs at once: both photos, the project's photo index, calibration, settings.
+    const reuseBefore = beforePhoto?.image && String(beforePhoto.ref?.attachmentId) === String(baseline.before.attachmentId);
+    const [builtAfter, builtBefore, index, cal, settings] = await Promise.all([
+      afterPrefetch && afterPrefetch.id === String(after.id) ? afterPrefetch.promise : buildPhotoRef(after),
+      // A failed BEFORE download is not fatal here: verifyFix retries it and reports an unreadable photo.
+      reuseBefore ? beforePhoto : buildPhotoRef(beforeMeta).catch(() => null),
       listPhotoIndex(projectKey).catch((e) => {
         console.warn(`[ghostline] photo index unavailable: ${errMsg(e)}`);
         return [];
       }),
       // Admin settings (PASS minimum, calibration resets) first; plain SQL calibration as fallback.
       effectiveCalibration(projectKey).catch(() => loadCalibration(projectKey)),
+      getSettings().catch(() => null),
     ]);
-    const settings = await getSettings().catch(() => null);
+    afterRef = builtAfter.ref;
+    // The stored BEFORE ref keeps its fields; size and hash come from the pixels actually analysed.
+    const beforeRef = builtBefore?.image
+      ? { ...builtBefore.ref, ...pickDefined(baseline.before), analysedSize: builtBefore.ref.analysedSize, dhash: builtBefore.ref.dhash }
+      : baseline.before;
+    // "What the AI saw": the compared crops are stored (small) while the model calls run.
+    let cropsSaved = null;
+    const onCrops = live
+      ? (crops) => {
+          cropsSaved = saveCrops(issueKey, after.id, crops).catch((e) => console.warn(`[ghostline] could not store the compared crops of ${issueKey}: ${errMsg(e)}`));
+        }
+      : null;
     // Earlier work items this one is a confirmed recurrence of photograph the same asset from the same
     // viewpoint on purpose: their photos are not evidence of a reused AFTER photo.
     const recurrenceKeys = new Set((state?.recurrenceOf || []).map((r) => (typeof r === 'string' ? r : r?.issueKey)).filter(Boolean));
@@ -292,12 +325,16 @@ async function verifyWithinBudget({ issueKey, afterAttachmentId, mode = 'live', 
       calibration: cal,
       model: await modelForMode(mode, modelFor), // admin setting > Forge variable > default
       ...(settings ? { thresholds: forensicThresholds(settings) } : {}),
-      beforeRef: baseline.before,
+      beforeRef,
+      ...(builtBefore?.image ? { beforeImage: builtBefore.image } : {}),
       afterRef,
       afterImage: builtAfter.image,
       alignmentScore: capture.alignmentScore,
       captureSource: capture.captureSource,
+      ...(onProgress ? { onProgress } : {}),
+      ...(onCrops ? { onCrops } : {}),
     });
+    if (cropsSaved) await cropsSaved; // never rejects; usually long done (it ran during the model calls)
     if (!verdict || typeof verdict !== 'object' || !verdict.verdict) throw new Error('Verification returned no verdict');
     verdict = {
       ...verdict,

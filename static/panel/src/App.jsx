@@ -39,6 +39,7 @@ export default function App() {
   const [refreshing, setRefreshing] = useState(false);
   const [banner, setBanner] = useState(null);
   const [mode, setMode] = useState('view'); // 'view' | 'capture'
+  const [captureStart, setCaptureStart] = useState('camera'); // 'camera' | 'file'
   const [wait, setWait] = useState(null); // verification we are waiting for
   const [timedOut, setTimedOut] = useState(false);
   const [busy, setBusy] = useState({});
@@ -62,8 +63,8 @@ export default function App() {
       setLoadError(null);
       return next;
     } catch (err) {
-      if (!dataRef.current) setLoadError(err?.message || 'Ghostline could not load this work item.');
-      else if (!silent) setBanner({ tone: 'danger', title: 'Could not refresh', text: err?.message });
+      if (!dataRef.current) setLoadError(err?.message || 'Ghostline couldn’t load this work item.');
+      else if (!silent) setBanner({ tone: 'danger', title: 'Ghostline couldn’t refresh', text: err?.message });
       return null;
     } finally {
       if (!silent) setRefreshing(false);
@@ -115,8 +116,8 @@ export default function App() {
           : {
               key: `job-${job.at}`,
               tone: 'danger',
-              title: job.kind === 'baseline' ? 'Before-photo analysis failed' : 'Verification failed',
-              text: job.error || 'The background job did not finish. Try again.',
+              title: job.kind === 'baseline' ? 'Ghostline couldn’t read the before photo' : 'Verification didn’t finish',
+              text: job.error || 'The check stopped before it finished. Try again.',
             },
       );
     }
@@ -130,7 +131,7 @@ export default function App() {
     api
       .requestBaseline()
       .then(() => load({ silent: true }))
-      .catch((err) => setBanner({ tone: 'danger', title: 'Could not analyse the before photo', text: err?.message }));
+      .catch((err) => setBanner({ tone: 'danger', title: 'Ghostline couldn’t read the before photo', text: err?.message }));
   }, [screen, data, load]);
 
   // Poll while something is running in the background.
@@ -164,8 +165,8 @@ export default function App() {
         setBaselineTimedOut(true);
         setBanner({
           tone: 'warning',
-          title: 'Still analysing the before photo',
-          text: 'This is taking longer than usual. Use refresh in a minute to check again.',
+          title: 'Still reading the before photo',
+          text: 'This is taking longer than usual. Refresh in a minute to check again.',
         });
       }
     }, POLL_INTERVAL_MS);
@@ -189,7 +190,7 @@ export default function App() {
     try {
       await fn();
     } catch (err) {
-      setBanner({ tone: 'danger', title: 'Something went wrong', text: err?.message || 'Please try again.' });
+      setBanner({ tone: 'danger', title: 'That didn’t work', text: err?.message || 'Try again.' });
     } finally {
       setBusy((b) => ({ ...b, [key]: false }));
     }
@@ -214,7 +215,7 @@ export default function App() {
       await api.closeAsVerified();
       setClosedLocally(true);
       flag({ id: `ghostline-closed-${Date.now()}`, title: 'Closed as verified', type: 'success' });
-      setBanner({ tone: 'success', title: 'Closed as verified', text: 'The work item moved to Done with proof of fix.' });
+      setBanner({ tone: 'success', title: 'Closed as verified', text: 'The work item moved to Done, with the evidence comment attached.' });
       await load({ silent: true });
     });
 
@@ -237,7 +238,7 @@ export default function App() {
   if (moduleKey === CONTEXT_MODULE_KEY) {
     return (
       <main className="gl-app gl-app-context">
-        {loadError ? <p className="gl-small gl-muted">{loadError}</p> : data ? <ContextView data={data} /> : <Skeleton aspect={6} />}
+        {loadError ? <p className="gl-subtle">{loadError}</p> : data ? <ContextView data={data} /> : <Skeleton aspect={6} label="Loading" />}
       </main>
     );
   }
@@ -254,10 +255,10 @@ export default function App() {
     body = (
       <Banner
         tone="danger"
-        title="Ghostline could not load"
+        title="Ghostline couldn’t load"
         action={
           <Button appearance="default" onClick={() => load()}>
-            Retry
+            Try again
           </Button>
         }
       >
@@ -265,9 +266,9 @@ export default function App() {
       </Banner>
     );
   } else if (!data) {
-    body = <Skeleton aspect={16 / 9} label="Loading proof of fix" />;
+    body = <Skeleton aspect={16 / 9} label="Loading the photos" />;
   } else if (mode === 'capture') {
-    body = <CaptureFlow state={data.state} photos={data.photos} onCancel={() => setMode('view')} onUploaded={onUploaded} />;
+    body = <CaptureFlow state={data.state} photos={data.photos} initialStep={captureStart} onCancel={() => setMode('view')} onUploaded={onUploaded} />;
   } else if (wait) {
     body = (
       <VerifyingView
@@ -278,6 +279,7 @@ export default function App() {
         timedOut={timedOut}
         onCheckAgain={onCheckAgain}
         hasApiKey={data.hasApiKey !== false}
+        baseline={data.state?.baseline}
       />
     );
   } else if (screen === 'empty') {
@@ -297,7 +299,10 @@ export default function App() {
       <BaselineView
         state={data.state}
         photos={data.photos}
-        onCapture={() => setMode('capture')}
+        onCapture={(how) => {
+          setCaptureStart(how === 'file' ? 'file' : 'camera');
+          setMode('capture');
+        }}
         onVerifyAttached={onVerify}
         verifyBusy={busy.verify}
       />
@@ -310,7 +315,10 @@ export default function App() {
         onCloseVerified={onCloseVerified}
         closing={busy.close}
         alreadyDone={closedLocally || data.issueStatusCategory === 'done'}
-        onRecapture={() => setMode('capture')}
+        onRecapture={() => {
+          setCaptureStart('camera');
+          setMode('capture');
+        }}
         onRerun={onVerify}
         rerunning={busy.verify}
       />
@@ -329,8 +337,8 @@ export default function App() {
         }
       />
       {data && data.hasApiKey === false && !hideKeyNotice && mode !== 'capture' ? (
-        <Banner tone="info" title="AI analysis is not configured" onDismiss={() => setHideKeyNotice(true)}>
-          Forensic checks still run, but verdicts will be marked Uncertain until an admin sets the Anthropic API key.
+        <Banner tone="info" title="The visual check is off on this site" onDismiss={() => setHideKeyNotice(true)}>
+          Photo checks still run, but every result needs review until a Jira admin adds the Anthropic API key in Ghostline settings.
         </Banner>
       ) : null}
       {banner ? (

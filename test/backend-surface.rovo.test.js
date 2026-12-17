@@ -259,11 +259,14 @@ describe('audit, review queue and recurrence actions', () => {
       verdict: { verdict: 'uncertain', confidence: 50, reasons: ['angle changed'], flags: [{ code: 'gps_mismatch' }] },
     });
     const res = await rovoActions({}, { moduleKey: 'list-review-queue' });
-    expect(res).toEqual({
+    const { summary, links, ...rest } = res;
+    expect(rest).toEqual({
       projectKey: null,
       count: 1,
       items: [{ issueKey: 'FAC-4', summary: 'Light', confidence: 50, defect: 'broken light', topReason: 'angle changed', flags: ['gps_mismatch'] }],
     });
+    expect(summary).toMatch(/^1 verification waiting for a human reviewer\.\nQuickest first: FAC-4 \(50%\): angle changed\./);
+    expect(links).toEqual({});
   });
 
   it('find-recurrences merges known + candidate issues the user can see', async () => {

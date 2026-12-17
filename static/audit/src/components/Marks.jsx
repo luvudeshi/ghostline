@@ -9,9 +9,10 @@ import React, { useLayoutEffect, useRef, useState } from 'react';
  * tone:  'fail' | 'pass' | 'uncertain' | 'ghost'
  * inset: region as fractions of the frame {t, r, b, l}. The audit has no region boxes in its payload, so callers
  *        frame the photo itself: the mark says "this photo", not "this exact spot".
- * draw:  play the draw-in (stroke-dashoffset) with `delay` ms. Durations come from tokens, so reduced motion is instant.
+ * draw:  play the draw-in (stroke-dashoffset): brackets extend from their corners, then the tag fades in. `index`
+ *        staggers it by --gl-stagger. Durations come from tokens, so reduced motion makes it instant.
  */
-export function Marks({ kind = 'brackets', tone = 'fail', inset = { t: 0.12, r: 0.12, b: 0.12, l: 0.12 }, dashed = false, draw = false, delay = 0, tag, tagGlyph }) {
+export function Marks({ kind = 'brackets', tone = 'fail', inset = { t: 0.12, r: 0.12, b: 0.12, l: 0.12 }, dashed = false, draw = false, index = 0, tag, tagGlyph }) {
   const ref = useRef(null);
   const [size, setSize] = useState(null);
 
@@ -40,7 +41,7 @@ export function Marks({ kind = 'brackets', tone = 'fail', inset = { t: 0.12, r: 
     paths = kind === 'cloud' ? [cloudPath(x1, y1, x2, y2)] : bracketPaths(x1, y1, x2, y2);
   }
 
-  const style = draw ? { '--mark-delay': `${delay}ms` } : undefined;
+  const style = draw ? { '--mark-i': index } : undefined;
   const tagTop = region ? region.y2 + 10 : 0;
   const tagFits = size && region && tagTop + 22 <= size.h;
 
@@ -78,11 +79,16 @@ export function Marks({ kind = 'brackets', tone = 'fail', inset = { t: 0.12, r: 
 function bracketPaths(x1, y1, x2, y2) {
   const short = Math.min(x2 - x1, y2 - y1);
   const arm = Math.max(10, Math.min(28, short * 0.18));
+  // Each arm starts at its corner, so the draw-in extends the brackets outward from the corners.
   return [
-    `M${x1} ${y1 + arm}V${y1}H${x1 + arm}`,
-    `M${x2 - arm} ${y1}H${x2}V${y1 + arm}`,
-    `M${x2} ${y2 - arm}V${y2}H${x2 - arm}`,
-    `M${x1 + arm} ${y2}H${x1}V${y2 - arm}`,
+    `M${x1} ${y1}V${y1 + arm}`,
+    `M${x1} ${y1}H${x1 + arm}`,
+    `M${x2} ${y1}H${x2 - arm}`,
+    `M${x2} ${y1}V${y1 + arm}`,
+    `M${x2} ${y2}V${y2 - arm}`,
+    `M${x2} ${y2}H${x2 - arm}`,
+    `M${x1} ${y2}H${x1 + arm}`,
+    `M${x1} ${y2}V${y2 - arm}`,
   ];
 }
 

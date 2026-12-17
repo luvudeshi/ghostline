@@ -34,7 +34,7 @@ export function RecurrenceChains({ chains, itemsByKey, onOpen }) {
                     <figure className={`chain__item ${i === 0 ? 'chain__item--after' : 'chain__item--before'}`}>
                       {it ? (
                         <button type="button" className="chain__photo" onClick={() => onOpen(it)} aria-label={`Show evidence for ${key}`}>
-                          <Thumb attachmentId={photoId} alt="" />
+                          <Thumb attachmentId={photoId} alt="" className={i === 0 ? `thumb--${it.verdict}` : 'thumb--before'} />
                         </button>
                       ) : (
                         <span className="chain__photo chain__photo--none" />

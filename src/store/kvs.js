@@ -2,7 +2,7 @@
 //
 // Keys
 //   hash:<projectKey>:<issueKey>:<attachmentId>  -> { projectKey, issueKey, attachmentId, role, dhash, status, at }
-//   job:<issueKey>                               -> { kind, state, error?, at }
+//   job:<issueKey>                               -> { kind, state, error?, at, stage?, partial?, startedAt? }
 import { kvs, WhereConditions } from '@forge/kvs';
 
 const PAGE_SIZE = 100;
@@ -81,10 +81,18 @@ export async function updateIssuePhotoStatus(issueKey, status, { role } = {}) {
   return n;
 }
 
-/** Record job progress for an issue. */
-export async function setJob(issueKey, { kind, state, error, at } = {}) {
+/**
+ * Record job progress for an issue. Verify jobs also report the running `stage`
+ * ('forensics'|'baseline'|'same-place'|'fixed'|'claim'|'deciding'), the answers known so far
+ * (`partial`, e.g. { samePlace: 'yes', defectResolved: 'no', claimSupported: 'skipped' }) and
+ * `startedAt` (when the job began, for the panel's timer).
+ */
+export async function setJob(issueKey, { kind, state, error, at, stage, partial, startedAt } = {}) {
   const value = { kind, state, at: at || new Date().toISOString() };
   if (error) value.error = String(error).slice(0, 500);
+  if (typeof stage === 'string' && stage) value.stage = stage;
+  if (partial && typeof partial === 'object') value.partial = partial;
+  if (startedAt) value.startedAt = String(startedAt);
   await kvs.set(jobKey(issueKey), value);
   return value;
 }

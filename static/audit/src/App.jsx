@@ -7,6 +7,7 @@ import { CalibrationTab } from './components/CalibrationTab.jsx';
 import { ErrorBanner, GhostMark, Spinner, Toasts } from './components/ui.jsx';
 import { SampleDataCta, SampleDataInstaller } from './components/SampleDataInstaller.jsx';
 import { TeamworkGraphStatus } from './components/TeamworkGraphStatus.jsx';
+import { TrayIcon } from './components/Icons.jsx';
 
 const TABS = [
   { id: 'audit', label: 'Audit' },
@@ -87,13 +88,11 @@ export default function App() {
   return (
     <div className="app">
       <header className="masthead">
-        <div className="brand">
+        <h1 className="wordmark">
           <GhostMark />
-          <div>
-            <h1>Ghostline Audit</h1>
-            <p className="brand__tag">Is “Done” really fixed? Proof-of-fix from before and after photos.</p>
-          </div>
-        </div>
+          Ghostline
+          <span className="gl-visually-hidden"> audit</span>
+        </h1>
         <div className="project-picker">
           <label htmlFor="project">Project</label>
           {projects === null ? (
@@ -108,8 +107,9 @@ export default function App() {
               ))}
             </select>
           )}
-          <button type="button" className="btn btn--subtle btn--sm" onClick={() => setSampleOpen(true)} title="Load sample tickets with before/after photos">
-            Sample data
+          <button type="button" className="btn btn--subtle" onClick={() => setSampleOpen(true)}>
+            <TrayIcon />
+            Load sample data
           </button>
         </div>
       </header>
@@ -127,7 +127,11 @@ export default function App() {
             onClick={() => selectTab(t.id)}
           >
             {t.label}
-            {t.id === 'review' && reviewCount > 0 && <span className="tab__badge">{reviewCount}</span>}
+            {t.id === 'review' && reviewCount > 0 && (
+              <span className="tab__count" data-gl-numeric>
+                {reviewCount}
+              </span>
+            )}
           </button>
         ))}
       </nav>
@@ -166,9 +170,8 @@ export default function App() {
 
       <TeamworkGraphStatus projectKey={projectKey} toast={toast} />
 
-      <footer className="foot muted small">
-        Ghostline never edits closed work items during an audit. Verdicts combine deterministic photo forensics with Claude vision; uncertain calls go
-        to a human.
+      <footer className="foot">
+        An audit never changes a closed work item. Checked by Ghostline with photo checks and Claude vision. When it is unsure, a person decides.
       </footer>
       <Toasts toasts={toasts} onDismiss={dismiss} />
     </div>

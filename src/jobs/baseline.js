@@ -8,7 +8,7 @@ import { normalize } from '../pipeline/image.js';
 import { dhash } from '../pipeline/hash.js';
 import { readExif } from '../pipeline/exif.js';
 import { analyzeBaseline } from '../pipeline/analyze.js';
-import { resolveModel } from '../pipeline/claude.js';
+import { resolveModel, hasApiKey } from '../pipeline/claude.js';
 import { modelForMode, recurrenceMaxDistance, withUsageScope } from '../settings.js';
 import { findRecurrenceCandidates, confirmRecurrences, modelSamePlaceConfirmer } from '../pipeline/recurrence.js';
 import { indexPhoto, setJob, projectOf } from '../store/kvs.js';
@@ -56,6 +56,12 @@ export function mergePhotoRef(ours, theirs) {
     if (v !== undefined && v !== null && !(k === 'dhash' && ours.dhash)) merged[k] = v;
   }
   return merged;
+}
+
+/** The baseline was stored while the vision model was unavailable and can be re-derived now. */
+export function baselineNeedsAnalysis(baseline) {
+  if (!baseline?.before?.attachmentId || !hasApiKey()) return false;
+  return Boolean(baseline.analysisError) || baseline.model === 'none';
 }
 
 /** Baseline used when the vision model is unavailable: forensics still work, defect unlocalized. */
@@ -131,7 +137,8 @@ export async function runBaseline({ issueKey, issue: givenIssue, force = false, 
       await setJob(issueKey, { kind: 'baseline', state: 'done' });
       return { ok: true, issueKey, skipped: 'no-before-photo' };
     }
-    if (!force && current?.baseline?.before?.attachmentId === String(before.id)) {
+    // A baseline stored while the model was unavailable is re-derived once an API key is set.
+    if (!force && current?.baseline?.before?.attachmentId === String(before.id) && !baselineNeedsAnalysis(current.baseline)) {
       await setJob(issueKey, { kind: 'baseline', state: 'done' });
       return { ok: true, issueKey, skipped: 'already-baselined', state: current, baseline: current.baseline, recurrenceOf: current.recurrenceOf || [] };
     }
@@ -169,7 +176,8 @@ export async function runBaseline({ issueKey, issue: givenIssue, force = false, 
     }
 
     await setJob(issueKey, { kind: 'baseline', state: 'done' });
-    return { ok: true, issueKey, state, baseline, recurrenceOf };
+    // beforePhoto lets an inline caller (the verify job) reuse the downloaded, normalised photo.
+    return { ok: true, issueKey, state, baseline, recurrenceOf, beforePhoto: { ref: beforeRef, image: beforeImage } };
   } catch (e) {
     const error = errMsg(e);
     console.error(`[ghostline] baseline failed for ${issueKey}: ${error}`);

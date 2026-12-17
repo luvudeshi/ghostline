@@ -12,6 +12,7 @@ import {
 } from '../pipeline/attachments.js';
 import { normalize, toDataUrl } from '../pipeline/image.js';
 import { getJob } from '../store/kvs.js';
+import { getCrops as readCrops } from '../store/crops.js';
 import { enqueueBaseline, enqueueVerify } from '../jobs/enqueue.js';
 import { settledStatus, OVERRIDE_STATUSES } from '../jobs/status.js';
 
@@ -188,6 +189,47 @@ export async function handleGetImage(req) {
   return loadImageDataUrl(attachmentId, maxEdge);
 }
 
+/** A box in analysed-image pixels as fractions (0..1) of `region`, the crop's source rectangle. */
+export function boxInRegion(box, region) {
+  if (!box || !region) return null;
+  const w = region.x2 - region.x1;
+  const h = region.y2 - region.y1;
+  if (!(w > 0 && h > 0)) return null;
+  const f = (v, o, d) => Math.max(0, Math.min(1, (v - o) / d));
+  const out = { x1: f(box.x1, region.x1, w), y1: f(box.y1, region.y1, h), x2: f(box.x2, region.x1, w), y2: f(box.y2, region.y1, h) };
+  return out.x2 - out.x1 > 0.005 && out.y2 - out.y1 > 0.005 ? out : null;
+}
+
+/**
+ * "What Ghostline compared": the two crops the model judged for an AFTER photo (default: the one the
+ * current verdict is about), as small JPEG data URLs. On a fail, `remainingDefectBox` is the
+ * remaining defect in fractions (0..1) of the AFTER crop. `{ crops: null }` when none are stored.
+ */
+export async function handleGetCrops(req) {
+  const issueKey = issueKeyFromContext(req);
+  const { afterAttachmentId } = req.payload ?? {};
+  if (afterAttachmentId != null && !ATTACHMENT_ID_RE.test(String(afterAttachmentId))) {
+    throw new UserError('Invalid afterAttachmentId.');
+  }
+  const state = await readState(issueKey);
+  const verdict = state?.verdict || null;
+  const afterId = afterAttachmentId != null ? String(afterAttachmentId) : verdict?.after?.attachmentId ? String(verdict.after.attachmentId) : null;
+  if (!afterId) return { crops: null };
+  const c = await readCrops(issueKey, afterId);
+  if (!c) return { crops: null };
+  const sameVerdict = String(verdict?.after?.attachmentId ?? '') === afterId;
+  const image = (x) => ({ dataUrl: `data:image/jpeg;base64,${x.b64}`, width: x.width, height: x.height });
+  return {
+    crops: {
+      afterAttachmentId: afterId,
+      before: image(c.before),
+      after: image(c.after),
+      remainingDefectBox: sameVerdict ? boxInRegion(verdict.remainingDefectBox, c.after.region) : null,
+      createdAt: c.createdAt || null,
+    },
+  };
+}
+
 export async function handleRequestBaseline(req) {
   const issueKey = issueKeyFromContext(req);
   const [issue, job] = await Promise.all([getIssue(issueKey, PHOTO_FIELDS), getJob(issueKey)]);
@@ -267,6 +309,7 @@ const Resolver = ResolverModule.default ?? ResolverModule;
 const resolver = new Resolver();
 resolver.define('getState', safe('getState', handleGetState));
 resolver.define('getImage', safe('getImage', handleGetImage));
+resolver.define('getCrops', safe('getCrops', handleGetCrops));
 resolver.define('requestBaseline', safe('requestBaseline', handleRequestBaseline));
 resolver.define('uploadAfterPhoto', safe('uploadAfterPhoto', handleUploadAfterPhoto));
 resolver.define('requestVerify', safe('requestVerify', handleRequestVerify));
