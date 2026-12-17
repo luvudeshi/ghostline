@@ -248,7 +248,7 @@ export async function handleRequestBaseline(req) {
   const [issue, job] = await Promise.all([getIssue(issueKey, PHOTO_FIELDS), getJob(issueKey)]);
   if (!issue) throw new UserError(`Work item ${issueKey} was not found.`);
   const { before } = photosForIssue(issue);
-  if (!before) throw new UserError('Attach a BEFORE photo of the problem first.');
+  if (!before) throw new UserError('Attach a before photo of the problem first.');
   if (jobInFlight(job)) return { queued: true, alreadyQueued: true };
   await enqueueBaseline(issueKey);
   return { queued: true };
@@ -290,15 +290,15 @@ export async function handleRequestVerify(req) {
   const [issue, job] = await Promise.all([getIssue(issueKey, PHOTO_FIELDS), getJob(issueKey)]);
   if (!issue) throw new UserError(`Work item ${issueKey} was not found.`);
   const { before, after } = photosForIssue(issue, afterAttachmentId ? String(afterAttachmentId) : undefined);
-  if (!before) throw new UserError('No BEFORE photo found on this work item.');
-  if (!after) throw new UserError('No AFTER photo found. Capture one with the ghost overlay first.');
+  if (!before) throw new UserError('This work item has no before photo yet. Attach a photo of the problem first.');
+  if (!after) throw new UserError('There is no after photo yet. Select Capture after photo first.');
   if (afterAttachmentId && String(after.id) !== String(afterAttachmentId)) {
     throw new UserError('That attachment is not an image on this work item.');
   }
   if (jobInFlight(job) && job.kind === 'verify') return { queued: true, alreadyQueued: true };
   const state = await readState(issueKey);
   if (reviewerDecided(state, after.id)) {
-    throw new UserError('A reviewer already decided on this AFTER photo. Capture a new AFTER photo to verify the fix again.');
+    throw new UserError('A reviewer already decided on this after photo. Capture a new after photo to verify the fix again.');
   }
   await queueVerify(issueKey, { afterAttachmentId: String(after.id) });
   return { queued: true };

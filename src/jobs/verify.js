@@ -240,8 +240,8 @@ async function verifyWithinBudget({ issueKey, afterAttachmentId, mode = 'live', 
     }
     const baseline = state?.baseline;
     if (!baseline?.before?.attachmentId) {
-      const verdict = uncertainVerdict({ reason: 'No BEFORE photo was found on this work item, so there is nothing to compare the fix against.', resolutionComment });
-      if (!live) return { ok: false, issueKey, mode, auditRunId, verdict, skipped: 'no-before-photo', error: 'No BEFORE photo found on this work item' };
+      const verdict = uncertainVerdict({ reason: 'This work item has no before photo, so there is nothing to compare the fix against.', resolutionComment });
+      if (!live) return { ok: false, issueKey, mode, auditRunId, verdict, skipped: 'no-before-photo', error: 'This work item has no before photo' };
       const next = await setState(issueKey, { status: STATUS.UNCERTAIN, confidence: 0, verdict });
       const effects = await applyVerdictEffects(issueKey, next);
       await job('done');
@@ -253,8 +253,8 @@ async function verifyWithinBudget({ issueKey, afterAttachmentId, mode = 'live', 
     const requestedMissing = afterAttachmentId != null && after && String(after.id) !== String(afterAttachmentId);
     if (!after || requestedMissing || String(after.id) === String(baseline.before.attachmentId)) {
       const error = requestedMissing
-        ? 'The requested AFTER photo is no longer attached to this work item'
-        : 'No AFTER photo found on this work item';
+        ? 'The chosen after photo is no longer attached to this work item'
+        : 'This work item has no after photo yet';
       // queueVerify already moved the status to 'verifying': put the settled status back.
       if (live && state?.status === STATUS.VERIFYING) state = await setState(issueKey, { status: prior, priorStatus: null });
       await job('error', error);

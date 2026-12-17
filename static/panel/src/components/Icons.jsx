@@ -281,3 +281,13 @@ export function VerdictGlyph({ state = 'idle', size = 16, className = '', title 
     </svg>
   );
 }
+
+/** Torch (the phone's camera light): a flashlight head with its beam. */
+export function TorchIcon(props) {
+  return (
+    <svg {...base} {...sized(props)}>
+      <path d="M5.25 6.25h5.5l-1.25 3v4.5h-3v-4.5z" {...ink} />
+      <path d="M8 1.75v1.5M3.5 3.25l1 1M12.5 3.25l-1 1" {...ink} />
+    </svg>
+  );
+}

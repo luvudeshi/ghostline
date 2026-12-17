@@ -244,7 +244,7 @@ function unreadableVerdict({ afterRef, which, err, resolutionComment, model }) {
     samePlace: ANSWER.UNCERTAIN,
     defectResolved: ANSWER.UNCERTAIN,
     claimSupported: ANSWER.UNCERTAIN,
-    reasons: [`Could not read the ${which} photo (${errMessage(err)}). Upload a JPEG or PNG and verify again.`],
+    reasons: [`Ghostline couldn't read the ${which} photo (${errMessage(err)}). Upload a JPEG or PNG photo and verify the fix again.`],
     flags: [],
     afterRegionBox: null,
     remainingDefectBox: null,
@@ -444,7 +444,7 @@ export async function verifyFix({
     analysis.viewpointChange = pair.viewpointChange || null;
     const pairRegion = pair.samePlace === ANSWER.NO ? null : clampBox(pair.afterRegionBox, pairAfterSize.width, pairAfterSize.height);
     afterRegionBox = pairRegion ? clampBox(scaleBox(pairRegion, pairAfterSize, afterSize), afterSize.width, afterSize.height) : null;
-    if (analysis.samePlaceReason) notes.push(`Same place: ${analysis.samePlaceReason}`);
+    if (analysis.samePlaceReason) notes.push(`Same place? ${analysis.samePlaceReason}`);
 
     const clearlyElsewhere = pair.samePlace === ANSWER.NO && Number(pair.samePlaceConfidence) >= DECISIVE_NO_CONFIDENCE;
     progress(clearlyElsewhere ? 'deciding' : 'fixed', {
@@ -529,7 +529,7 @@ export async function verifyFix({
       result.resolvedConfidence = cmp.resolvedConfidence;
       analysis.resolvedConfidence = cmp.resolvedConfidence;
       analysis.observation = cmp.observation || '';
-      if (analysis.observation) notes.push(`Defect area: ${analysis.observation}`);
+      if (analysis.observation) notes.push(`Fixed? ${analysis.observation}`);
       if (cmp.defectResolved === ANSWER.NO) {
         remainingDefectBox = mapCropBoxToImage(cmp.remainingDefectBox, ac, afterSize);
       }
@@ -553,7 +553,7 @@ export async function verifyFix({
         analysis.claimConfidence = claim.claimConfidence;
         analysis.claimReason = claim.claimReason || '';
         analysis.claims = Array.isArray(claim.claims) ? claim.claims.slice(0, 10) : [];
-        if (analysis.claimReason) notes.push(`Resolution comment: ${analysis.claimReason}`);
+        if (analysis.claimReason) notes.push(`Matches the comment? ${analysis.claimReason}`);
       } else {
         analysis.claimReason = NO_RESOLUTION_COMMENT;
         notes.push('No resolution comment to check against the photo.');

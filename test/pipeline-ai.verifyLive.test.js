@@ -91,10 +91,10 @@ describe('verifyFix concurrency and effort', () => {
     const v = await run;
     expect(v).toMatchObject({ verdict: 'pass', samePlace: 'yes', defectResolved: 'yes', claimSupported: 'yes' });
     // Reasons stay in question order whatever finished first.
-    expect(v.reasons.filter((r) => /^(Same place|Defect area|Resolution comment):/.test(r)).map((r) => r.split(':')[0])).toEqual([
+    expect(v.reasons.filter((r) => /^(Same place|Fixed|Matches the comment)\? /.test(r)).map((r) => r.split('?')[0])).toEqual([
       'Same place',
-      'Defect area',
-      'Resolution comment',
+      'Fixed',
+      'Matches the comment',
     ]);
   });
 

@@ -184,7 +184,7 @@ describe('panel resolver', () => {
 
   it('requestVerify errors without an after photo or with a foreign attachment id', async () => {
     m.jira.getIssue.mockResolvedValue(issueWith([att('1', 'leak.jpg', '2026-12-01T10:01:00Z')]));
-    expect((await call('requestVerify', {})).error).toMatch(/No AFTER photo/);
+    expect((await call('requestVerify', {})).error).toBe('There is no after photo yet. Select Capture after photo first.');
     m.jira.getIssue.mockResolvedValue(
       issueWith([att('1', 'leak.jpg', '2026-12-01T10:01:00Z'), att('2', 'fixed.jpg', '2026-12-04T10:00:00Z', 'tech')]),
     );

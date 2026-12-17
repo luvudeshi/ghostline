@@ -16,12 +16,16 @@ import { getIssue, getState } from '../pipeline/jira.js';
 import { getJob } from '../store/kvs.js';
 import { isStaleVerifying, jobIsInFlight, JOB_STALE_MS } from '../jobs/status.js';
 import { getSettings, applyGatePolicy } from '../settings.js';
+import { readStateSeal, sealMatches } from '../security/stateSeal.js';
 
 export const EXEMPT_LABEL = 'ghostline-exempt';
 const GATE_FIELDS = ['labels', 'attachment'];
 const MAX_MESSAGE = 300;
 const STALE_VERIFY_MESSAGE =
   "Ghostline: Done is blocked because the last verification didn't finish. Open the Ghostline panel and select Verify fix to try again.";
+
+const UNSEALED_MESSAGE =
+  "Ghostline: Done is blocked because this work item's verification record was changed outside Ghostline. Open the Ghostline panel and verify the fix again.";
 
 /** Job freshness and stuck-'verifying' detection are shared with the panel and the review queue. */
 const jobInFlight = (job, now) => jobIsInFlight(job, now, JOB_STALE_MS);
@@ -47,8 +51,10 @@ export function decideGate({ state, labels = [], attachmentIds = [], job = null,
   const ids = new Set(attachmentIds.map(String));
 
   if (GATE_ALLOWED_STATUSES.includes(status)) {
-    if (status === STATUS.OVERRIDDEN_PASS) return { result: true };
     const afterId = verdict?.after?.attachmentId;
+    // A reviewer override with no recorded AFTER photo stands on its own; otherwise the photo the
+    // decision was about (model or reviewer) must still be attached.
+    if (status === STATUS.OVERRIDDEN_PASS && !afterId) return { result: true };
     if (afterId && ids.has(String(afterId))) return { result: true };
     return {
       result: false,
@@ -132,7 +138,12 @@ export async function doneGate(payload) {
     }
     const labels = issue.fields?.labels || [];
     const attachmentIds = (issue.fields?.attachment || []).map((a) => String(a.id));
-    const decision = decideGate({ state, labels, attachmentIds, job });
+    let decision = decideGate({ state, labels, attachmentIds, job });
+    if (decision.result && !labels.includes(EXEMPT_LABEL) && GATE_ALLOWED_STATUSES.includes(state?.status)) {
+      // The issue property is user-writable: only trust a passing status the app itself wrote.
+      const seal = await readStateSeal(issue.key || ref);
+      if (!sealMatches(state, seal)) decision = { result: false, errorMessage: UNSEALED_MESSAGE };
+    }
     return applyGatePolicy(decision, { settings, issueKey: issue.key || ref, labels, state });
   } catch (e) {
     console.error(`[ghostline] done gate error for ${ref}: ${e?.message || e}`);

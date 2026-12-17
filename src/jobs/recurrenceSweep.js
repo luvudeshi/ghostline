@@ -118,7 +118,7 @@ async function announce(issueKey, keys) {
     issueKey,
     adfText([
       [{ text: 'Ghostline: possible recurrence ↺', bold: true }],
-      `The BEFORE photo on this work item matches the AFTER photo of ${keys.join(', ')}, which was closed as Done. The same problem may have come back.`,
+      `The before photo on this work item matches the after photo of ${keys.join(', ')}, which was closed as Done. The same problem may have come back.`,
       'The earlier work items have been linked so the history stays together.',
     ]),
   );

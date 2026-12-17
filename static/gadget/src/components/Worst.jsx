@@ -100,7 +100,7 @@ function Tile({ item, thumb }) {
  */
 function Brackets({ box, width, height, tone }) {
   // Keep the strokes inside the photo when the region touches its edge.
-  const e = 2;
+  const e = 4;
   const x1 = Math.max(e, box.x1 * width);
   const y1 = Math.max(e, box.y1 * height);
   const x2 = Math.min(width - e, box.x2 * width);

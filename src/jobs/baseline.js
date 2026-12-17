@@ -73,7 +73,7 @@ export function fallbackBaseline(issue, beforeRef, reason) {
   return {
     before: beforeRef,
     defectLabel: String(summary).slice(0, 80),
-    defectDescription: `AI analysis unavailable (${reason}); using the ticket summary as the defect description.`,
+    defectDescription: `The visual check couldn't read the before photo (${reason}), so Ghostline uses the work item summary to describe the problem.`,
     defectBox: null,
     sceneDescription: '',
     model: 'none',
@@ -110,7 +110,7 @@ async function announceRecurrences(issueKey, recurrences) {
     issueKey,
     adfText([
       [{ text: 'Ghostline: possible recurrence ↺', bold: true }],
-      `The BEFORE photo on this work item matches the verified AFTER photo of ${keys.join(', ')}, which was closed as fixed. The same problem may have come back.`,
+      `The before photo on this work item matches the verified after photo of ${keys.join(', ')}, which was closed as fixed. The same problem may have come back.`,
       'The earlier work items have been linked so the history stays together.',
     ]),
   );

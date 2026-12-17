@@ -17,6 +17,7 @@ import { updateIssuePhotoStatus, getJob, listRecurrenceLinks } from '../store/kv
 import { isStaleVerifying, settledStatus, OVERRIDE_STATUSES } from '../jobs/status.js';
 import { createAccessCache, userPermissions, isJiraAdmin, REVIEWER_PERMISSION } from '../security/access.js';
 import { publishEvidence } from '../graph/publish.js';
+import { certaintyText } from '../pipeline/verdict.js';
 import { handleGetGraphStatus, handlePublishEvidenceToGraph } from '../graph/backfill.js';
 import {
   startAudit,
@@ -285,7 +286,7 @@ export async function applyReview({ issueKey, decision, note, reviewerAccountId 
   const current = settledStatus(state);
   if (OVERRIDE_STATUSES.has(current)) {
     // One decision per AFTER photo: only a Jira admin may overturn an existing reviewer decision.
-    if (!jiraAdmin) throw new UserError('A reviewer already decided on this AFTER photo. Only a Jira admin can change that decision.');
+    if (!jiraAdmin) throw new UserError('A reviewer already decided on this after photo. Only a Jira admin can change that decision.');
   } else if (![STATUS.UNCERTAIN, STATUS.FAIL, STATUS.PASS].includes(current)) {
     throw new UserError('This work item has no current Ghostline verdict to review.');
   }
@@ -294,7 +295,7 @@ export async function applyReview({ issueKey, decision, note, reviewerAccountId 
   const uploader = afterId ? (issue?.fields?.attachment ?? []).find((a) => String(a?.id) === afterId)?.author?.accountId : null;
   const assignee = issue?.fields?.assignee?.accountId ?? null;
   if (reviewerAccountId && !jiraAdmin && (reviewerAccountId === assignee || reviewerAccountId === uploader)) {
-    throw new UserError('You cannot review your own fix: ask another reviewer (the assignee and the AFTER photo author cannot approve it).');
+    throw new UserError("You can't review your own fix. Ask another reviewer: the assignee and whoever took the after photo can't approve it.");
   }
 
   const at = new Date().toISOString();
@@ -320,10 +321,12 @@ export async function applyReview({ issueKey, decision, note, reviewerAccountId 
   await setState(issueKey, { status, review, priorStatus: null });
 
   // Side effects are best-effort: the decision itself is already stored.
-  const outcome = decision === 'approve' ? 'approved: the fix is accepted' : 'rejected: the fix is NOT accepted';
+  const outcome = decision === 'approve' ? 'Fix approved. Done is allowed.' : 'Fix rejected. Done stays blocked until a new after photo shows the fix.';
+  const verdictWord = { [VERDICT.PASS]: 'Verified', [VERDICT.FAIL]: 'Not fixed', [VERDICT.UNCERTAIN]: 'Needs review' }[model.verdict] || 'Needs review';
+  const pct = Number(model.confidence);
   const paragraphs = [
-    [{ text: 'Ghostline review: ', bold: true }, `a reviewer ${outcome}.`],
-    `Model verdict was ${model.verdict}${model.confidence != null ? ` (${model.confidence}% confidence)` : ''}.`,
+    [{ text: 'Ghostline review: ', bold: true }, outcome],
+    `Before the review, Ghostline's verdict was ${verdictWord}${model.confidence != null && Number.isFinite(pct) ? ` (${certaintyText(Math.round(pct))})` : ''}.`,
     cleanNote ? `Reviewer note: ${cleanNote}` : null,
   ];
   const effects = [
