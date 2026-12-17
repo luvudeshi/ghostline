@@ -4,7 +4,7 @@ import { pct } from '../api.js';
 const W = 320;
 const H = 96;
 const PAD_L = 4;
-const PAD_R = 34; // room for end labels
+const PAD_R = 38; // room for end labels
 const TOP = 8;
 const PLOT_H = 52; // rate lines
 const VOL_TOP = TOP + PLOT_H + 8;
@@ -34,7 +34,15 @@ export function Trend({ trend, reportedRate }) {
   });
   if (cur.length) segments.push(cur);
   const lastIdx = trend.map((t) => t.verifiedRate != null).lastIndexOf(true);
-  const barW = Math.max(6, Math.min(22, (W - PAD_L - PAD_R) / n / 2.5));
+  // End labels: keep the two values legible when the lines are close.
+  let yRep = reportedRate != null ? y(reportedRate) + 3 : null;
+  let yVer = lastIdx >= 0 ? y(trend[lastIdx].verifiedRate) + 3 : null;
+  if (yRep != null && yVer != null && Math.abs(yVer - yRep) < 11) {
+    const mid = (yRep + yVer) / 2;
+    yRep = mid - 5.5;
+    yVer = mid + 5.5;
+  }
+  const barW = Math.max(4, Math.min(12, (W - PAD_L - PAD_R) / n / 4));
 
   return (
     <section className="trend" aria-label="Monthly trend">
@@ -49,12 +57,12 @@ export function Trend({ trend, reportedRate }) {
         {/* Done volume */}
         {trend.map((t, i) => {
           const h = (t.done / maxDone) * VOL_H;
-          return <rect key={`v${t.month}`} className="trend__vol" x={xs[i] - barW / 2 + (i === 0 ? barW / 2 : 0)} y={VOL_TOP + VOL_H - h} width={barW} height={h} rx="2"><title>{`${t.label}: ${t.done} Done`}</title></rect>;
+          return <rect key={`v${t.month}`} className="trend__vol" x={i === 0 ? xs[i] : i === n - 1 ? xs[i] - barW : xs[i] - barW / 2} y={VOL_TOP + VOL_H - h} width={barW} height={h} rx="2"><title>{`${t.label}: ${t.done} Done`}</title></rect>;
         })}
         {reportedRate != null && (
           <>
             <line className="trend__reported" x1={PAD_L} x2={W - PAD_R} y1={y(reportedRate)} y2={y(reportedRate)} />
-            <text className="trend__end trend__end--reported" x={W - PAD_R + 4} y={y(reportedRate) + 3}>{pct(reportedRate)}</text>
+            <text className="trend__end trend__end--reported" x={W - PAD_R + 8} y={yRep}>{pct(reportedRate)}</text>
           </>
         )}
         {segments.map((seg, i) => (
@@ -76,7 +84,7 @@ export function Trend({ trend, reportedRate }) {
           ) : null,
         )}
         {lastIdx >= 0 && (
-          <text className="trend__end trend__end--verified" x={W - PAD_R + 4} y={y(trend[lastIdx].verifiedRate) + 3}>
+          <text className="trend__end trend__end--verified" x={W - PAD_R + 8} y={yVer}>
             {pct(trend[lastIdx].verifiedRate)}
           </text>
         )}

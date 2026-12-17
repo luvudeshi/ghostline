@@ -35,13 +35,13 @@ function demoFixRate(projectKey, days) {
   const months = monthsBack(days <= 30 ? 2 : days <= 90 ? 4 : 7);
   // verified, broken, review, unverified per month (oldest first), cycled for longer windows
   const shape = [
-    [20, 6, 2, 14],
-    [22, 5, 2, 15],
-    [24, 4, 2, 14],
-    [26, 3, 1, 12],
-    [18, 3, 1, 10],
-    [21, 2, 2, 11],
-    [19, 2, 1, 9],
+    [17, 4, 2, 9],
+    [18, 4, 1, 10],
+    [20, 3, 2, 8],
+    [19, 5, 2, 11],
+    [21, 4, 2, 10],
+    [23, 2, 1, 12],
+    [24, 2, 1, 9],
   ].slice(-months.length);
   const reportedRate = 0.95;
   const trend = months.map((m, i) => {
