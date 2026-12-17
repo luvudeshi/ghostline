@@ -90,8 +90,8 @@ describe('issue summaries', () => {
   });
 
   it('never calls an unverified item fixed', () => {
-    expect(f.issueSummary({ issueKey: 'FAC-3', status: 'none', message: 'Ghostline has not analysed this work item yet.' })).toBe(
-      'FAC-3: Not checked yet (no before photo read).\nGhostline has not analysed this work item yet.\nNext: attach a before photo (reporter) and an after photo (technician), then run verify-fix.',
+    expect(f.issueSummary({ issueKey: 'FAC-3', status: 'none', message: 'Ghostline has not read any photos on this work item yet.' })).toBe(
+      'FAC-3: Not checked yet (no before photo read).\nGhostline has not read any photos on this work item yet.\nNext: attach a before photo (reporter) and an after photo (technician), then run verify-fix.',
     );
     expect(f.issueSummary({ issueKey: 'FAC-3', status: 'verifying', pending: true })).toMatch(/Verifying fix\.\nNext: the check is still running/);
     expect(f.verdictLine({ issueKey: 'FAC-4', status: 'override_pass', confidence: 60 })).toBe('FAC-4: Approved by a reviewer (fairly sure, 60%).');

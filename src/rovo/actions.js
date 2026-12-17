@@ -90,7 +90,7 @@ async function authorizeIssue(issueKey, inv) {
 /** Compact, model-friendly view of the Ghostline state of one issue. */
 export function compactState(issueKey, state) {
   if (!state || !state.status || state.status === STATUS.NONE) {
-    return { issueKey, status: STATUS.NONE, message: 'Ghostline has not analysed this work item yet.' };
+    return { issueKey, status: STATUS.NONE, message: 'Ghostline has not read any photos on this work item yet.' };
   }
   const v = state.verdict ?? null;
   return {
@@ -156,13 +156,13 @@ async function verifyFix(payload, inv) {
   if (!issue) throw new ActionError(`Work item ${issueKey} was not found.`);
   const { before, after } = photosForIssue(issue);
   if (!before) {
-    return { issueKey, status: current?.status ?? STATUS.NONE, message: 'No BEFORE photo is attached, so there is nothing to verify against.' };
+    return { issueKey, status: current?.status ?? STATUS.NONE, message: 'No before photo is attached, so there is nothing to compare the after photo with.' };
   }
   if (!after) {
     return {
       issueKey,
       status: current?.status ?? STATUS.NONE,
-      message: 'No AFTER photo yet. The technician should capture one from the Ghostline panel on the work item.',
+      message: 'No after photo yet. The technician should capture one from the Ghostline panel on the work item.',
     };
   }
   // Already judged on this exact AFTER photo: answer from the stored result. Re-running would cost a
@@ -175,8 +175,8 @@ async function verifyFix(payload, inv) {
       ...compactState(issueKey, current),
       pending: false,
       message: OVERRIDE_STATUSES.has(current?.status)
-        ? 'A reviewer already decided on this AFTER photo; their decision stands. A new AFTER photo is needed to verify again.'
-        : 'This AFTER photo was already verified; this is the stored result. Ask again with force=true to re-run the check.',
+        ? 'A reviewer already decided on this after photo; their decision stands. A new after photo is needed to verify the fix again.'
+        : 'This after photo was already checked; this is the stored result. Ask again with force=true to verify the fix again.',
     };
   }
   // Security review: running a verification changes the work item (status, labels, comment) and costs a
@@ -200,7 +200,7 @@ async function verifyFix(payload, inv) {
       issueKey,
       status: STATUS.VERIFYING,
       pending: true,
-      message: 'Verification is still running. Ask for the fix evidence again in a minute.',
+      message: 'Verifying fix. The check is still running; ask for the result again in a minute.',
     };
   }
   return { ...compactState(issueKey, state), pending: false };
@@ -224,10 +224,10 @@ async function runFixAudit(payload) {
     eligible: run.eligible,
     message:
       run.state === 'done'
-        ? `Found ${run.total} Done work items; ${run.eligible} had a before/after photo pair to audit.`
+        ? `Found ${run.total} Done work items; ${run.eligible} had a before and an after photo to audit.`
         : run.state === 'queued'
-          ? `Audit started: Ghostline is finding the Done work items in ${projectKey} that have before/after photos. Ask for the audit report in a few minutes.`
-          : `Auditing ${run.eligible} of ${run.total} Done work items with before/after photos. Ask for the audit report in a few minutes.`,
+          ? `Audit started: Ghostline is finding the Done work items in ${projectKey} that have a before and an after photo. Ask for the audit report in a few minutes.`
+          : `Auditing ${run.eligible} of ${run.total} Done work items with a before and an after photo. Ask for the audit report in a few minutes.`,
   };
 }
 
@@ -306,7 +306,7 @@ async function findRecurrences(payload, inv) {
     return {
       issueKey,
       recurrences: known,
-      message: 'This work item has no analysed BEFORE photo yet, so photo similarity cannot be checked.',
+      message: 'Ghostline has not read the before photo on this work item yet, so it cannot look for earlier work items with a matching photo.',
     };
   }
   const maxDistance = await recurrenceMaxDistance(); // admin "Recurrence candidate" setting; never throws
@@ -325,7 +325,7 @@ async function findRecurrences(payload, inv) {
     issueKey,
     recurrences: visible,
     message: visible.length
-      ? `Found ${visible.length} earlier Done work item(s) whose fixed photo resembles this problem's photo.`
+      ? `Found ${visible.length} earlier Done work item(s) whose after photo resembles this work item's before photo: the problem may have come back.`
       : 'No earlier Done work items with a similar photo were found.',
   };
 }

@@ -195,7 +195,7 @@ describe('verify-fix', () => {
     m.jira.getState.mockResolvedValue(stored);
     const res = await rovoActions({ issueKey: 'FAC-12' }, { moduleKey: 'verify-fix' });
     expect(res).toMatchObject({ verdict: 'fail', pending: false });
-    expect(res.message).toMatch(/already verified/);
+    expect(res.message).toBe('This after photo was already checked; this is the stored result. Ask again with force=true to verify the fix again.');
     expect(m.enqueue.enqueueVerify).not.toHaveBeenCalled();
     expect(m.jira.setState).not.toHaveBeenCalled();
   });
@@ -215,7 +215,7 @@ describe('verify-fix', () => {
     m.jira.getIssue.mockResolvedValue(photoIssue(false));
     m.jira.getState.mockResolvedValue(null);
     const res = await rovoActions({ issueKey: 'FAC-12' }, { moduleKey: 'verify-fix' });
-    expect(res.message).toMatch(/No AFTER photo/);
+    expect(res.message).toBe('No after photo yet. The technician should capture one from the Ghostline panel on the work item.');
     expect(m.enqueue.enqueueVerify).not.toHaveBeenCalled();
   });
 });
