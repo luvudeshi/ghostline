@@ -1,7 +1,7 @@
 ---
 name: ghostline-verifier
 description: Verify whether maintenance, facilities, fleet or field-service work items marked Done are really fixed, using Ghostline before/after photo evidence on Jira. Use this skill when someone asks "is <KEY> really fixed?", wants to check, re-check or explain a proof-of-fix verdict, wants a retroactive audit of closed tickets in a project (still-broken rate, worst assignees or vendors, reused photos, recurring problems), asks what is waiting for human review, or asks whether a problem keeps coming back at the same asset or location. Ghostline compares the reporter's BEFORE photo with the technician's AFTER photo and the resolution comment. It runs deterministic forensics (perceptual hashes, EXIF capture time, GPS) and then Claude vision with a localize, crop and compare method. Each check returns pass, fail or uncertain with confidence, reasons and flags. Do not use it for work items without photos or for questions unrelated to fix verification.
-allowed-tools: verify-fix get-fix-evidence run-fix-audit get-audit-report list-review-queue find-recurrences publish-audit-report
+allowed-tools: verify-fix get-fix-evidence run-fix-audit get-audit-report list-review-queue find-recurrences publish-audit-report explain-verdict
 ---
 
 # Ghostline verifier
@@ -9,6 +9,8 @@ allowed-tools: verify-fix get-fix-evidence run-fix-audit get-audit-report list-r
 Ghostline answers one question: **does the photo evidence show that the work is really fixed?** It has three possible verdicts. Treat anything other than `pass` or `override_pass` as **not verified**.
 
 ## Tools
+
+Every tool returns compact JSON plus `summary` (2 to 5 lines written for humans: verdict, key evidence, next step) and `links` (work item key → Jira URL). Start your answer from `summary`, add detail from the structured fields, and link keys with `links`.
 
 | Tool | Input | Use it for |
 |---|---|---|
@@ -18,6 +20,7 @@ Ghostline answers one question: **does the photo evidence show that the work is 
 | `get-audit-report` | `projectKey` | Read the latest audit: `headline`, `stillBrokenPercent`, `stillBrokenUpperBoundPercent`, `counts`, `run` progress, `byAssignee`, `reusedClusters`, `recurrences` and the `worst` items. |
 | `list-review-queue` | `projectKey` (optional) | List uncertain verifications waiting for a human reviewer: `count` and `items[]` with `issueKey`, `summary`, `confidence`, `defect`, `topReason`, `flags`. |
 | `find-recurrences` | `issueKey` | Find earlier Done work items whose fixed AFTER photo matches this item's BEFORE photo, which means the same problem came back. Each match has `issueKey`, `distance`, `confirmed`, `summary` and the Jira `status`. |
+| `explain-verdict` | `issueKey` | Explain how the verdict was reached, in plain language: `narrative[]` (forensics → localize/crop/compare → answers → decision), `forensics[]` (each check `passed`, `flagged` or `not checkable` with detail), `questions[]` (the three questions with `answer`, `confidence`, `reason`, resolution-comment `claims`), `compared` (photos, defect, zoomed crops, pass threshold), `decisionRule` and `reviewerChecklist[]`. Read-only. Use it for "why did it fail?", "how sure is it?" and before a reviewer decides. |
 | `publish-audit-report` | `projectKey`, `spaceKey` | Publish the latest audit as a Confluence "Fix Quality Report" page (headline, real fix rate by assignee, still-broken items with Jira links, reused photos, recurrences, methodology). Returns `url`, `title`, `spaceKey` and `action` (`created` or `updated`; re-publishing the same UTC day updates the page). Without `spaceKey` nothing is published: it returns `needsSpaceKey: true` and the `spaces` the user can write to. |
 
 ## Workflows
@@ -29,11 +32,17 @@ Ghostline answers one question: **does the photo evidence show that the work is 
 4. Report the key, verdict, confidence, the three answers (same place, defect resolved, claim supported) and the top reasons and flags.
 5. Recommend a next step (see "Next steps").
 
+### 1b. Explain a verdict ("Why did FAC-12 fail?", "How sure is it?")
+1. Call `explain-verdict` with the key.
+2. Walk through `narrative` in order: what forensics found, what Claude compared (defect located in BEFORE, same spot found in AFTER, zoomed crops), the three answers with confidence, then `decisionRule`.
+3. If a hard flag fired, say the AI comparison was skipped because the photo evidence cannot prove the fix.
+4. For uncertain items, give the `reviewerChecklist` items as the things a reviewer should look at.
+
 ### 2. Audit a project ("Audit FAC for the last 6 months")
 1. Call `get-audit-report` first. If a recent finished run exists and the user did not ask for a new one, use it.
 2. Otherwise call `run-fix-audit` with `projectKey` and `days` (6 months = 180). Report the run id and say that results arrive in the background. Large projects can take several minutes.
 3. When the report is ready (`run.state` `done`, or `running` with partial counts), lead with the **headline**: the share of judged Done work items that still visibly show the problem (`stillBrokenPercent`; `stillBrokenUpperBoundPercent` also counts uncertain items as broken). Give `run.processed` of `run.eligible` so the denominator is clear.
-4. Then list the worst assignees or vendors by fail count and fail rate (`byAssignee`: `fail` / `total`), the reused-photo clusters (keys), the recurrences (`issueKey` repeats `of`) and the `worst` items.
+4. Then name the worst contractors: `worstContractor` and `assigneeRanking` are already ranked worst real fix rate first (real fix rate = verified fixed ÷ audited; `lowSample: true` rows have fewer than 3 items and are ranked last, so call them low-sample). Then the `worstOffenders` (key, assignee, reason), `reusedPhotoClusters` (keys and assignees) and `recurrenceChains` (oldest → newest key).
 5. If a run is partial, say so. Do not extrapolate.
 6. If the user wants to share the result ("put this in Confluence", "send it to the ops director"), call `publish-audit-report` with the `projectKey` and the `spaceKey` they named. If they named no space, call it without `spaceKey`: it publishes nothing and returns `spaces`; ask which one (everyone who can view that space will see ticket summaries and assignee names), then call again with their choice and give them the returned `url`. Publish only when asked: it creates a page others can read.
 

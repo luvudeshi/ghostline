@@ -8,6 +8,7 @@
  */
 import { Jimp, JimpMime } from 'jimp';
 import { THRESHOLDS } from '../contracts.js';
+import { renderEvidenceCard } from './card.js';
 
 // ---------------------------------------------------------------------------
 // Colours
@@ -321,9 +322,13 @@ function verdictInfo(verdict) {
 }
 
 /**
- * Evidence card PNG: verdict-coloured header bar, BEFORE | AFTER panels with boxes, and up to
- * three reasons. Boxes are in each image's decoded pixel space unless `beforeSize`/`afterSize`
- * (the space the boxes were produced in, e.g. the normalised analysed size) are given.
+ * Evidence card PNG (src/pipeline/card.js): verdict header with a stamp, work item key and
+ * summary, BEFORE | AFTER photos with drafted marks, the three answers, top reasons, forensic
+ * checks and a footer. Boxes are in each image's decoded pixel space unless `beforeSize` /
+ * `afterSize` (the space the boxes were produced in, e.g. the normalised analysed size) are given.
+ *
+ * Everything after `afterSize` is optional; answers, reasons, flags and createdAt default to the
+ * fields of `verdict` when it is an object. `panelHeight` / `maxPanelWidth` set the photo slot size.
  */
 export async function sideBySide({
   before,
@@ -333,75 +338,40 @@ export async function sideBySide({
   verdict,
   beforeSize = null,
   afterSize = null,
-  panelHeight = 480,
-  maxPanelWidth = 720,
+  panelHeight = null,
+  maxPanelWidth = null,
+  issueKey = null,
+  summary = null,
+  answers = null,
+  reasons = null,
+  flags = null,
+  createdAt = null,
+  beforeAt = null,
+  afterAt = null,
 } = {}) {
-  const [bImg, aImg] = await Promise.all([decode(before), decode(after)]);
-  const prepared = [
-    [bImg, beforeBoxes, beforeSize],
-    [aImg, afterBoxes, afterSize],
-  ].map(([img, boxes, space]) => {
-    const orig = { width: img.bitmap.width, height: img.bitmap.height };
-    resizeToFit(img, maxPanelWidth, panelHeight, { allowUpscale: true });
-    const shown = { width: img.bitmap.width, height: img.bitmap.height };
-    const from = space?.width && space?.height ? space : orig;
-    const scaled = (boxes ?? []).filter(Boolean).map((it) => ({ ...it, box: scaleBox(it.box ?? it, from, shown) }));
-    drawBoxes(img.bitmap, scaled, {
-      thickness: Math.max(3, Math.round(panelHeight / 120)),
-      labelScale: 2,
-    });
-    return img;
-  });
-
+  const [beforeImg, afterImg] = await Promise.all([decode(before), decode(after)]);
   const info = verdictInfo(verdict);
-  const M = 24; // outer margin
-  const GAP = 24;
-  const HEADER = 72;
-  const CAPTION = 40;
-  const LINE = 26;
-  const panelW = Math.max(...prepared.map((i) => i.bitmap.width));
-  const panelH = Math.max(...prepared.map((i) => i.bitmap.height));
-  const width = M * 2 + panelW * 2 + GAP;
-  const reasonLines = info.reasons.slice(0, 3);
-  if (!reasonLines.length && info.flags.length) reasonLines.push(`Flags: ${info.flags.join(', ')}`);
-  const footer = reasonLines.length ? 16 + reasonLines.length * LINE + 8 : 0;
-  const height = HEADER + M + CAPTION + panelH + footer + M;
-
-  const card = new Jimp({ width, height, color: 0xf4f5f7ff });
-  const bm = card.bitmap;
-
-  // Header bar: verdict title left, confidence right, brand under it.
-  fillRect(bm, 0, 0, width, HEADER, info.color);
-  drawText(bm, info.title, M, 18, { scale: 4, color: 'white' });
-  if (info.conf) {
-    const label = `CONFIDENCE ${info.conf}`;
-    drawText(bm, label, width - M - measureText(label, 3), 23, { scale: 3, color: 'white' });
-  }
-  drawText(bm, 'GHOSTLINE PROOF-OF-FIX', M, HEADER - 14, { scale: 1, color: [255, 255, 255, 220] });
-
-  // Panels.
-  const captions = ['BEFORE', 'AFTER'];
-  prepared.forEach((img, i) => {
-    const px = M + i * (panelW + GAP);
-    const py = HEADER + M + CAPTION;
-    drawText(bm, captions[i], px, HEADER + M + 8, { scale: 3, color: 'ink' });
-    // Frame, then centre the photo inside the panel slot.
-    fillRect(bm, px - 2, py - 2, panelW + 4, panelH + 4, 'frame');
-    fillRect(bm, px, py, panelW, panelH, 'white');
-    const ox = px + Math.floor((panelW - img.bitmap.width) / 2);
-    const oy = py + Math.floor((panelH - img.bitmap.height) / 2);
-    card.composite(img, ox, oy);
+  const v = verdict && typeof verdict === 'object' ? verdict : { verdict: info.kind };
+  return renderEvidenceCard({
+    beforeImg,
+    afterImg,
+    beforeBoxes,
+    afterBoxes,
+    beforeSize,
+    afterSize,
+    verdict: v,
+    kind: info.kind,
+    issueKey,
+    summary,
+    answers,
+    reasons,
+    flags,
+    createdAt,
+    beforeAt,
+    afterAt,
+    ...(Number(maxPanelWidth) > 0 ? { slotW: Math.round(Number(maxPanelWidth)) } : {}),
+    ...(Number(panelHeight) > 0 ? { slotH: Math.round(Number(panelHeight)) } : {}),
   });
-
-  // Footer reasons.
-  let fy = HEADER + M + CAPTION + panelH + 16;
-  for (const reason of reasonLines) {
-    fillRect(bm, M, fy + 4, 6, 6 * 2, info.color);
-    drawText(bm, fitText(reason.toUpperCase(), width - 2 * M - 18, 2), M + 16, fy + 2, { scale: 2, color: 'ink' });
-    fy += LINE;
-  }
-
-  return toPng(card);
 }
 
 export function toBase64(buffer) {

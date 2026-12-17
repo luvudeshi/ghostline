@@ -5,6 +5,8 @@ import {
   POLL_INTERVAL_MS,
   POLL_TIMEOUT_MS,
   STATUS,
+  isStalledVerifying,
+  jobInFlight,
   screenFor,
   statusMeta,
   verificationProgress,
@@ -21,10 +23,15 @@ import { ContextView } from './components/ContextView.jsx';
 const CONTEXT_MODULE_KEY = 'ghostline-status';
 
 function jobActive(job) {
-  return Boolean(job && (job.state === 'queued' || job.state === 'running'));
+  return jobInFlight(job);
 }
 
+/** Set once view.getContext() answered: the issue context (lozenge) view must not run panel side effects. */
+const contextRef = { isContext: false };
+
 function flag(options) {
+  // Both the panel and the issue-context view can be open on one work item: only the panel flags.
+  if (contextRef.isContext) return;
   try {
     showFlag({ isAutoDismiss: true, ...options });
   } catch {
@@ -34,6 +41,7 @@ function flag(options) {
 
 export default function App() {
   const [moduleKey, setModuleKey] = useState(null);
+  const [contextReady, setContextReady] = useState(false);
   const [data, setData] = useState(null);
   const [loadError, setLoadError] = useState(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -75,8 +83,12 @@ export default function App() {
   useEffect(() => {
     view
       .getContext()
-      .then((ctx) => setModuleKey(ctx?.moduleKey || null))
-      .catch(() => setModuleKey(null));
+      .then((ctx) => {
+        contextRef.isContext = ctx?.moduleKey === CONTEXT_MODULE_KEY;
+        setModuleKey(ctx?.moduleKey || null);
+      })
+      .catch(() => setModuleKey(null))
+      .finally(() => setContextReady(true));
     load();
     let timer = null;
     const sub = events
@@ -92,9 +104,13 @@ export default function App() {
   }, [load]);
 
   const screen = data ? screenFor(data) : null;
+  const isContextView = moduleKey === CONTEXT_MODULE_KEY;
+  // Side effects (auto-baseline, waiting + flags) belong to the panel only, once we know which view this is.
+  const panelEffects = contextReady && !isContextView;
 
   // Opening the panel while a verification is already running: attach to it.
   useEffect(() => {
+    if (!panelEffects) return;
     if (screen === 'verifying' && !wait && mode === 'view') {
       setTimedOut(false);
       setWait({
@@ -104,11 +120,25 @@ export default function App() {
         afterAttachmentId: null,
       });
     }
-  }, [screen, wait, mode, data]);
+  }, [screen, wait, mode, data, panelEffects]);
 
   // Surface job failures that the poller did not see (e.g. after a reload).
   useEffect(() => {
     const job = data?.job;
+    if (!wait && isStalledVerifying(data?.state, job) && !dismissedRef.current.has(`stalled-${data?.state?.updatedAt}`)) {
+      const key = `stalled-${data?.state?.updatedAt}`;
+      setBanner((b) =>
+        b?.key === key
+          ? b
+          : {
+              key,
+              tone: 'warning',
+              title: 'Verification didn’t finish',
+              text: 'The last check stopped without a result. Run the verification again, or take a new after photo.',
+            },
+      );
+      return;
+    }
     if (job?.state === 'error' && !wait && !dismissedRef.current.has(`job-${job.at}`)) {
       setBanner((b) =>
         b?.key === `job-${job.at}`
@@ -125,14 +155,14 @@ export default function App() {
 
   // Auto-baseline: the panel is the primary path (events can lag minutes), so analyse a fresh before photo.
   useEffect(() => {
-    if (screen !== 'needs-baseline' || autoBaselineRef.current) return;
+    if (!panelEffects || screen !== 'needs-baseline' || autoBaselineRef.current) return;
     if (data?.job?.state === 'error') return;
     autoBaselineRef.current = true;
     api
       .requestBaseline()
       .then(() => load({ silent: true }))
       .catch((err) => setBanner({ tone: 'danger', title: 'Ghostline couldn’t read the before photo', text: err?.message }));
-  }, [screen, data, load]);
+  }, [screen, data, load, panelEffects]);
 
   // Poll while something is running in the background.
   const polling = (Boolean(wait) && !timedOut) || (screen === 'baselining' && !baselineTimedOut);
@@ -198,6 +228,7 @@ export default function App() {
 
   const onAnalyse = () =>
     withBusy('baseline', async () => {
+      setBaselineTimedOut(false);
       await api.requestBaseline();
       await load({ silent: true });
     });
@@ -243,7 +274,16 @@ export default function App() {
     );
   }
 
-  const status = data?.state?.status;
+  // A stalled 'verifying' status (its job died) is shown as the status it replaced, not as 'Verifying'.
+  const rawStatus = data?.state?.status;
+  const status =
+    rawStatus === STATUS.VERIFYING && screen !== 'verifying'
+      ? data?.state?.priorStatus && data.state.priorStatus !== STATUS.VERIFYING
+        ? data.state.priorStatus
+        : screen === 'verdict'
+          ? data?.state?.verdict?.verdict || STATUS.UNCERTAIN
+          : STATUS.BASELINED
+      : rawStatus;
   const headerStatus = wait
     ? STATUS.VERIFYING
     : screen === 'needs-baseline' || screen === 'baselining'
@@ -278,6 +318,16 @@ export default function App() {
         beforeId={data.state?.baseline?.before?.attachmentId || data.photos?.before?.id}
         timedOut={timedOut}
         onCheckAgain={onCheckAgain}
+        onRerun={() => {
+          setWait(null);
+          onVerify(wait.afterId || data.state?.verdict?.after?.attachmentId || data.photos?.after?.id);
+        }}
+        rerunning={busy.verify}
+        onRecapture={() => {
+          setWait(null);
+          setCaptureStart('camera');
+          setMode('capture');
+        }}
         hasApiKey={data.hasApiKey !== false}
         baseline={data.state?.baseline}
       />
@@ -288,8 +338,10 @@ export default function App() {
     body = (
       <PendingBaseline
         beforeId={data.photos?.before?.id}
-        running={screen === 'baselining' || busy.baseline}
+        running={(screen === 'baselining' && !baselineTimedOut) || busy.baseline}
         failed={data.job?.kind === 'baseline' && data.job?.state === 'error'}
+        error={data.job?.kind === 'baseline' && data.job?.state === 'error' ? data.job.error : null}
+        timedOut={screen === 'baselining' && baselineTimedOut}
         onAnalyse={onAnalyse}
         busy={busy.baseline}
       />
@@ -327,15 +379,17 @@ export default function App() {
 
   return (
     <main className="gl-app">
-      <Header status={headerStatus} refreshing={refreshing} onRefresh={
-          mode === 'capture'
-            ? null
-            : () => {
-                setBaselineTimedOut(false);
-                load();
-              }
-        }
-      />
+      {mode === 'capture' ? null : (
+        <Header
+          status={headerStatus}
+          refreshing={refreshing}
+          checkedAt={wait ? null : data?.state?.review?.at || data?.state?.verdict?.createdAt}
+          onRefresh={() => {
+            setBaselineTimedOut(false);
+            load();
+          }}
+        />
+      )}
       {data && data.hasApiKey === false && !hideKeyNotice && mode !== 'capture' ? (
         <Banner tone="info" title="The visual check is off on this site" onDismiss={() => setHideKeyNotice(true)}>
           Photo checks still run, but every result needs review until a Jira admin adds the Anthropic API key in Ghostline settings.

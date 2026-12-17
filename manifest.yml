@@ -126,8 +126,8 @@ modules:
       function: rovo-actions
       actionVerb: TRIGGER
       description: >
-        Run Ghostline proof-of-fix verification on a Jira work item: compares the reporter's BEFORE photo
-        with the latest AFTER photo and the resolution comment. Returns the verdict (pass, fail, uncertain) once ready.
+        Run or re-run the photo check on ONE work item (waits ~40s): returns verdict, confidence, reasons, summary,
+        links. Use only if get-fix-evidence has no verdict, a new AFTER photo was added, or the user asks to re-check.
       inputs:
         issueKey:
           title: Work item key
@@ -144,8 +144,8 @@ modules:
       function: rovo-actions
       actionVerb: GET
       description: >
-        Get Ghostline's latest verification result for a Jira work item: verdict, confidence, answers to
-        "same place?", "defect gone?", "matches the resolution claim?", forensic flags and reasons.
+        Read the stored verdict for ONE work item, no re-run: verdict, confidence, same place / defect gone / claim
+        answers, forensic flags, summary, links. First choice for "is FAC-12 really fixed?".
       inputs:
         issueKey:
           title: Work item key
@@ -157,8 +157,9 @@ modules:
       function: rovo-actions
       actionVerb: TRIGGER
       description: >
-        Start a retroactive Ghostline audit over closed (Done) work items in a project that have before/after photos,
-        to measure how many "Done" tickets still visibly show the problem.
+        Start a NEW background audit of a project's Done work items with photos (default 180 days). Returns a run id,
+        not results. Use only if get-audit-report has no run or an older/narrower one, or the user asks for a fresh
+        audit.
       inputs:
         projectKey:
           title: Project key
@@ -175,8 +176,9 @@ modules:
       function: rovo-actions
       actionVerb: GET
       description: >
-        Get the latest Ghostline audit report for a project: headline still-broken rate, counts by verdict,
-        reused photos, recurrences and the worst offending work items.
+        Read a PROJECT's latest audit: headline still-broken rate, contractors ranked by real fix rate, worst work
+        items with reasons, reused-photo clusters, recurrence chains, summary, links. Use for "which contractor is
+        worst".
       inputs:
         projectKey:
           title: Project key
@@ -188,7 +190,8 @@ modules:
       function: rovo-actions
       actionVerb: GET
       description: >
-        List Ghostline verifications that were uncertain and are waiting for a human reviewer.
+        List uncertain verifications waiting for a human reviewer ("what's waiting for review?"), quickest decisions
+        first, with confidence, main reason, flags, summary and links. Optional project filter.
       inputs:
         projectKey:
           title: Project key
@@ -200,8 +203,8 @@ modules:
       function: rovo-actions
       actionVerb: GET
       description: >
-        Find earlier work items that were closed as Done for the same asset or location as this work item
-        (the problem came back), based on photo similarity.
+        For ONE work item, find earlier Done work items at the same asset or spot (the problem came back), by photo
+        similarity. Use for "keeps coming back" or "was this fixed before?".
       inputs:
         issueKey:
           title: Work item key
@@ -226,6 +229,20 @@ modules:
           type: string
           required: false
           description: Confluence space to publish into, e.g. OPS. Ask the user. If omitted, nothing is published and the spaces they can write to are returned.
+    - key: explain-verdict
+      name: Explain a verdict
+      function: rovo-actions
+      actionVerb: GET
+      description: >
+        Explain HOW the verdict on ONE work item was reached: each forensic check, the three questions with
+        confidence, what was compared, the decision rule and what a reviewer should check. Use for "why did FAC-12
+        fail?".
+      inputs:
+        issueKey:
+          title: Work item key
+          type: string
+          required: true
+          description: The Jira work item key, e.g. FAC-123
 
   rovo:skill:
     - key: ghostline-verifier
@@ -240,6 +257,7 @@ modules:
           - list-review-queue
           - find-recurrences
           - publish-audit-report
+          - explain-verdict
 
   rovo:agent:
     - key: fix-auditor
@@ -250,6 +268,7 @@ modules:
         - Is FAC-12 really fixed?
         - Audit the last 6 months of closed tickets in FAC
         - What's waiting in the Ghostline review queue?
+        - Which contractor has the worst real fix rate in FAC over the last 6 months?
       actions:
         - verify-fix
         - get-fix-evidence
@@ -258,6 +277,7 @@ modules:
         - list-review-queue
         - find-recurrences
         - publish-audit-report
+        - explain-verdict
       skills:
         - ghostline-verifier
 
@@ -272,6 +292,7 @@ modules:
         - list-review-queue
         - find-recurrences
         - publish-audit-report
+        - explain-verdict
 
   sql:
     - key: main

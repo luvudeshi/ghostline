@@ -270,3 +270,25 @@ describe('explain-verdict narrative', () => {
     expect(e.forensics[3]).toMatchObject({ result: 'passed', detail: '11 m apart' });
   });
 });
+
+describe('manifest wiring for explain-verdict', () => {
+  it('declares a GET action exposed to the agent, skill and MCP server, with descriptions within Forge limits', async () => {
+    const { readFileSync } = await import('node:fs');
+    const yaml = (await import('js-yaml')).default;
+    const mf = yaml.load(readFileSync(new URL('../manifest.yml', import.meta.url), 'utf8'));
+    const action = mf.modules.action.find((a) => a.key === 'explain-verdict');
+    expect(action).toMatchObject({ function: 'rovo-actions', actionVerb: 'GET' });
+    expect(action.inputs.issueKey.required).toBe(true);
+    expect(mf.modules['rovo:agent'][0].actions).toContain('explain-verdict');
+    expect(mf.modules['rovo:mcp'][0].tools).toContain('explain-verdict');
+    expect(mf.modules['rovo:skill'][0].dependencies.tools).toContain('explain-verdict');
+    for (const a of mf.modules.action) expect(a.description.length, a.key).toBeLessThanOrEqual(255);
+    const src = readFileSync(new URL('../src/rovo/actions.js', import.meta.url), 'utf8');
+    const keys = [...src.match(/ACTION_KEYS = \[([^\]]+)\]/)[1].matchAll(/'([a-z-]+)'/g)].map((x) => x[1]);
+    expect(keys.sort()).toEqual(mf.modules.action.map((a) => a.key).sort());
+    expect(src).toMatch(/'explain-verdict': explainVerdict/);
+    const skill = readFileSync(new URL('../skills/ghostline-verifier/SKILL.md', import.meta.url), 'utf8');
+    expect(skill).toMatch(/allowed-tools:.*explain-verdict/);
+    expect(readFileSync(new URL('../mcp/SKILL.md', import.meta.url), 'utf8')).toMatch(/`explain-verdict`/);
+  });
+});

@@ -29,10 +29,13 @@ The app exposes its tools through Atlassian's remote MCP gateway. Every call run
 | `get-fix-evidence` | `issueKey` (string, required, e.g. `FAC-12`) | Stored state: `status`, `verdict`, `confidence`, `samePlace` / `defectResolved` / `claimSupported`, `reasons[]`, `flags[{code,hard,detail}]`, `defect{label,description}`, `gateOpen`, `review` (if any), `recurrenceOf[]`, `verifiedAt` and the current `job`. Read-only and fast. |
 | `verify-fix` | `issueKey` (string, required) | Queues verification and waits up to ~40s, then returns the same shape as above with `pending: false`. If the job is still running it returns `{status: "verifying", pending: true}`; call `get-fix-evidence` again later. |
 | `run-fix-audit` | `projectKey` (string, required), `days` (integer, optional, default 180) | Starts a background audit of resolved work items with photos. Returns `runId`, `state`, `total`, `eligible` and a `message` at once. |
-| `get-audit-report` | `projectKey` (string, required) | `run` (`id`, `state`, `days`, `total`, `eligible`, `processed`), a ready-made `headline`, `stillBrokenPercent`, `stillBrokenUpperBoundPercent` (uncertain counted as broken), `counts{pass,fail,uncertain,skipped}`, `reusedPhotos`, `byAssignee[{name,total,fail}]`, `reusedClusters[[keys]]`, `recurrences[{issueKey, of}]` and `worst[]`. |
+| `get-audit-report` | `projectKey` (string, required) | `run` (`id`, `state`, `days`, `total`, `eligible`, `processed`), a one-line `headline` (rate, denominator, uncertain upper bound, worst contractor), `stillBrokenPercent`, `stillBrokenUpperBoundPercent` (uncertain counted as broken), `counts{pass,fail,uncertain,skipped}`, `worstContractor`, `assigneeRanking[{rank, name, audited, verifiedFixed, stillBroken, needsReview, realFixRatePercent, lowSample}]` (worst first; fewer than 3 items = `lowSample`, ranked last), `worstOffenders[{issueKey, title, assignee, confidence, reason, flags}]`, `reusedPhotoClusters[{issueKeys, assignees}]`, `recurrenceChains[{chain (oldest → newest), times, assignees}]`, plus the raw `byAssignee`, `reusedClusters`, `recurrences`, `worst`. |
 | `list-review-queue` | `projectKey` (string, optional) | Uncertain verifications: `count` and `items[{issueKey, summary, confidence, defect, topReason, flags[codes]}]`. |
 | `find-recurrences` | `issueKey` (string, required) | Earlier Done work items whose verified AFTER photo resembles this item's BEFORE photo: `recurrences[{issueKey, distance, confirmed, summary, status}]` and a `message`. Lower distance means more similar; only items the caller can see are returned. |
+| `explain-verdict` | `issueKey` (string, required) | How the verdict was reached, in plain language: `narrative[]` (forensics → localize/crop/compare → answers → decision), `forensics[{check, result: passed/flagged/not checkable, detail}]`, `questions[{key, question, answer, confidence, reason, claims?}]`, `compared` (photos, defect, zoomed crops, models, pass threshold), `decisionRule`, `reviewerChecklist[]`. Read-only. |
 | `publish-audit-report` | `projectKey` (string, required), `spaceKey` (string, optional) | Publishes the latest audit as a Confluence "Fix Quality Report" page as the signed-in user: `url`, `pageId`, `title`, `spaceKey`, `action` (`created`/`updated`), `version`, `message`. Without `spaceKey` it uses the first space the user can create pages in. Re-publishing on the same day updates the same page. Needs Ghostline connected to Confluence on the site. |
+
+Every successful result also has **`summary`**, 2 to 5 lines written for a human (verdict or headline, key evidence, one next step), and **`links`**, a map of work item key → Jira browse URL (`publish-audit-report` links the Confluence page). Lead with `summary`; use `links` to make keys clickable.
 
 Errors come back as `{ "error": "..." }`, for example when there is no access, the work item is not found or has no photos, or no audit has run yet. Report the error. Do not retry in a loop.
 
@@ -40,8 +43,11 @@ Errors come back as `{ "error": "..." }`, for example when there is no access, t
 
 **"Which vendor has the worst real fix rate in FAC over 6 months?"**
 1. `get-audit-report {projectKey: "FAC"}`. If there is no run, or the run is older than the user's window, call `run-fix-audit {projectKey: "FAC", days: 180}`, then poll `get-audit-report` every 30 to 60s until `run.state` is `done`.
-2. From `byAssignee`, compute each assignee's real fix rate as `1 - fail/total`. Rank them. Ignore entries with fewer than 3 items, or flag them as low-sample.
-3. Answer: "Northwind HVAC: 6 of 14 verified Done tickets still show the defect (57% real fix rate, worst in FAC). Examples: FAC-31, FAC-44." Add the project `headline` and any recurrences.
+2. Use `worstContractor` / `assigneeRanking`: already ranked by real fix rate (verified fixed ÷ audited), worst first, with low-sample rows (< 3 items) last.
+3. Answer: "Northside Plumbing: only 3 of 9 audited Done tickets are verified fixed (33% real fix rate, worst in FAC). Examples: FAC-31 (crack still visible), FAC-44." Add the project `headline`, the `worstOffenders` for that contractor and any `recurrenceChains`.
+
+**"Why did FAC-12 fail?"**
+`explain-verdict {issueKey: "FAC-12"}`. Walk through `narrative`, then quote `decisionRule` and the first `reviewerChecklist` items.
 
 **"Is FAC-12 really fixed?"**
 1. `get-fix-evidence {issueKey: "FAC-12"}`. If `status` is `none`, `baselined` or missing a verdict, call `verify-fix`.

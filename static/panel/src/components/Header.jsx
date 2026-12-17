@@ -1,6 +1,6 @@
 import { RefreshIcon, SpinnerIcon } from './Icons.jsx';
 import { Lozenge } from './ui.jsx';
-import { statusMeta } from '../lib/status.js';
+import { TERMINAL_STATUSES, statusMeta, timeAgo } from '../lib/status.js';
 
 /** One sentence that says what happens next. Terminal states leave it to the verdict banner. */
 const NEXT = {
@@ -13,9 +13,10 @@ const NEXT = {
 /**
  * Status line. No panel title: Jira already shows the app name above the panel.
  */
-export function Header({ status, refreshing, onRefresh, subtitle }) {
+export function Header({ status, refreshing, onRefresh, subtitle, checkedAt }) {
   const meta = status ? statusMeta(status) : null;
-  const sentence = subtitle ?? NEXT[status] ?? null;
+  const checked = checkedAt && TERMINAL_STATUSES.includes(status) ? timeAgo(checkedAt) : '';
+  const sentence = subtitle ?? NEXT[status] ?? (checked ? `Checked ${checked}` : null);
   return (
     <header className="gl-status">
       {meta ? (

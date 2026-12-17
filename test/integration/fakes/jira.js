@@ -19,6 +19,16 @@
  *   GET  /rest/api/3/mypermissions
  *   GET  /rest/api/3/project/search
  *   GET  /rest/api/3/serverInfo, /rest/api/3/myself
+ *   GET  /rest/api/3/project/{key|id}                      (permission-aware, 404 when unknown)
+ *   POST /rest/api/3/project                               (global ADMINISTER, template availability)
+ *   GET  /rest/api/3/issue/createmeta/{project}/issuetypes
+ *   POST /rest/api/3/issue                                 (CREATE_ISSUES, labels-on-screen check)
+ *   GET  /rest/api/3/workflow/rule/config?types=validator  (validators configured by the test)
+ *
+ * Transitions: GET ?expand=transitions.fields adds the Done screen's `resolution` field (allowed
+ * values) on projects created with a screen; POST accepts `fields.resolution`. A project created
+ * with `resolutionOnDone: false` (team-managed style) leaves resolutiondate empty unless the
+ * transition sends a resolution.
  *
  * Supported JQL (the shapes src/ builds): project = X, statusCategory = Done, resolved >= -Nd,
  * created >= -Nd, labels = x / labels in (..), ghostlineStatus = x / in (..) (entity property
@@ -45,6 +55,10 @@ const STATUSES = {
   inprogress: { id: '3', name: 'In Progress', statusCategory: { id: 4, key: 'indeterminate', name: 'In Progress' } },
   done: { id: '10001', name: 'Done', statusCategory: { id: 3, key: 'done', name: 'Done' } },
 };
+const RESOLUTIONS = [
+  { id: '10000', name: 'Done' },
+  { id: '10001', name: "Won't Do" },
+];
 const TRANSITIONS = [
   { id: '11', name: 'To Do', to: 'todo' },
   { id: '21', name: 'In Progress', to: 'inprogress' },
@@ -85,6 +99,10 @@ export class FakeJira {
     this.nextAttachmentId = 50000;
     this.nextCommentId = 70000;
     this.nextLinkId = 90000;
+    /** Project templates this site offers to POST /project (all by default). null = all. */
+    this.availableTemplates = null;
+    /** Workflow transition rule configs returned by GET /workflow/rule/config (test-seeded). */
+    this.workflowRules = [];
     this.addUser({ accountId: APP_ACCOUNT_ID, displayName: 'Ghostline', accountType: 'app' });
   }
 
@@ -102,9 +120,31 @@ export class FakeJira {
     return { accountId: u.accountId, displayName: u.displayName, accountType: u.accountType, active: true };
   }
 
-  addProject(key, name = `${key} project`) {
-    if (!this.projects.has(key)) this.projects.set(key, { id: String(20000 + this.projects.size), key, name });
+  addProject(key, name = `${key} project`, extra = {}) {
+    if (!this.projects.has(key)) this.projects.set(key, { id: String(20000 + this.projects.size), key, name, ...extra });
     return this.projects.get(key);
+  }
+
+  /** Project settings that are not part of the public project JSON (screens, workflow). */
+  projectConfig(key) {
+    const p = this.projects.get(key);
+    return {
+      labelsOnCreateScreen: p?.labelsOnCreateScreen !== false,
+      resolutionOnDone: p?.resolutionOnDone !== false,
+      resolutionScreen: p?.resolutionScreen === true,
+    };
+  }
+
+  publicProject(p) {
+    return {
+      self: `${BASE}/rest/api/3/project/${p.id}`,
+      id: p.id,
+      key: p.key,
+      name: p.name,
+      projectTypeKey: p.projectTypeKey || 'software',
+      style: p.style || 'classic',
+      ...(p.lead ? { lead: this.userRef(p.lead) } : {}),
+    };
   }
 
   /** Deny a permission for a user, optionally scoped to one project. */
@@ -139,9 +179,11 @@ export class FakeJira {
       properties: {},
       fields: {
         summary: spec.summary,
-        description: spec.description
-          ? { type: 'doc', version: 1, content: [{ type: 'paragraph', content: [{ type: 'text', text: spec.description }] }] }
-          : null,
+        description: spec.descriptionAdf
+          ? clone(spec.descriptionAdf)
+          : spec.description
+            ? { type: 'doc', version: 1, content: [{ type: 'paragraph', content: [{ type: 'text', text: spec.description }] }] }
+            : null,
         reporter: this.userRef(spec.reporter),
         assignee: spec.assignee ? this.userRef(spec.assignee) : null,
         created,
@@ -153,7 +195,7 @@ export class FakeJira {
         attachment: [],
         comment: { comments: [], maxResults: 0, total: 0, startAt: 0 },
         issuelinks: [],
-        issuetype: { id: '10001', name: 'Task', subtask: false },
+        issuetype: clone(spec.issuetype) || { id: '10001', name: 'Task', subtask: false },
         security: null, // no issue security level (Jira returns null when requested)
         resolution: status === 'done' ? { id: '10000', name: 'Done' } : null,
       },
@@ -208,7 +250,10 @@ export class FakeJira {
   /** A user moves the issue through the workflow (runs validators, emits updated:issue). */
   async transitionAs(accountId, issueKey, to) {
     const t = TRANSITIONS.find((x) => x.to === to);
-    const res = await this.doTransition(accountId, this.mustIssue(issueKey), t.id);
+    const issue = this.mustIssue(issueKey);
+    // The UI fills the transition screen's Resolution field with its default.
+    const fields = to === 'done' && this.projectConfig(issue.fields.project.key).resolutionScreen ? { resolution: { id: RESOLUTIONS[0].id } } : null;
+    const res = await this.doTransition(accountId, issue, t.id, fields);
     return { status: res.status, body: res.status === 204 ? null : await res.json() };
   }
 
@@ -311,9 +356,26 @@ export class FakeJira {
     if (!this.unhandled.includes(what)) this.unhandled.push(what);
   }
 
-  async doTransition(accountId, issue, transitionId) {
+  async doTransition(accountId, issue, transitionId, fields = null) {
     const t = TRANSITIONS.find((x) => x.id === String(transitionId));
     if (!t) return jiraError(400, `Transition id '${transitionId}' is not valid for this issue.`);
+    const cfg = this.projectConfig(issue.fields.project.key);
+    let resolution = null;
+    for (const f of Object.keys(fields || {})) {
+      if (f !== 'resolution') {
+        this.unhandledNote(`transition with unsupported field: ${f}`);
+        return json(400, { errorMessages: [], errors: { [f]: `Field '${f}' cannot be set. It is not on the appropriate screen, or unknown.` } });
+      }
+    }
+    if (fields?.resolution) {
+      if (t.to !== 'done' || !cfg.resolutionScreen) {
+        return json(400, { errorMessages: [], errors: { resolution: "Field 'resolution' cannot be set. It is not on the appropriate screen, or unknown." } });
+      }
+      resolution = RESOLUTIONS.find((r) => r.id === String(fields.resolution.id ?? '') || r.name === fields.resolution.name);
+      if (!resolution) return json(400, { errorMessages: [], errors: { resolution: 'The resolution specified is invalid.' } });
+    } else if (t.to === 'done' && cfg.resolutionScreen) {
+      return json(400, { errorMessages: [], errors: { resolution: 'Resolution is required.' } });
+    }
     if (!this.hasPermission(accountId, 'TRANSITION_ISSUES', issue.fields.project.key)) {
       return jiraError(403, 'You do not have permission to transition this issue.');
     }
@@ -328,8 +390,10 @@ export class FakeJira {
     }
     const from = issue.fields.status;
     issue.fields.status = clone(STATUSES[t.to]);
-    issue.fields.resolutiondate = t.to === 'done' ? new Date().toISOString() : null;
-    issue.fields.resolution = t.to === 'done' ? { id: '10000', name: 'Done' } : null;
+    // Company-managed workflows set a resolution on Done; others only when the transition sends one.
+    const resolved = t.to === 'done' && (resolution || cfg.resolutionOnDone);
+    issue.fields.resolutiondate = resolved ? new Date().toISOString() : null;
+    issue.fields.resolution = resolved ? clone(resolution || RESOLUTIONS[0]) : null;
     this.touch(issue);
     this.emit('avi:jira:updated:issue', accountId, {
       issue: this.eventIssue(issue),
@@ -424,21 +488,31 @@ export class FakeJira {
       const issue = this.issue(decodeURIComponent(m[1]));
       if (!issue) return jiraError(404, 'Issue does not exist.');
       if (method === 'GET') {
+        const withFields = String(q.get('expand') || '').split(',').includes('transitions.fields');
+        const screen = this.projectConfig(issue.fields.project.key).resolutionScreen;
         const transitions = TRANSITIONS.filter((t) => STATUSES[t.to].name !== issue.fields.status.name).map((t) => ({
           id: t.id,
           name: t.name,
           to: clone(STATUSES[t.to]),
-          hasScreen: false,
+          hasScreen: screen && t.to === 'done',
           isGlobal: true,
           isInitial: false,
           isAvailable: true,
           isConditional: false,
+          ...(withFields
+            ? {
+                fields:
+                  screen && t.to === 'done'
+                    ? { resolution: { required: true, schema: { type: 'resolution', system: 'resolution' }, name: 'Resolution', key: 'resolution', operations: ['set'], allowedValues: clone(RESOLUTIONS) } }
+                    : {},
+              }
+            : {}),
         }));
         return json(200, { expand: 'transitions', transitions });
       }
       if (method === 'POST') {
         const b = body();
-        return this.doTransition(actor, issue, b?.transition?.id);
+        return this.doTransition(actor, issue, b?.transition?.id, b?.fields || null);
       }
     }
 

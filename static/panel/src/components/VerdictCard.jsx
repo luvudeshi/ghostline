@@ -106,7 +106,7 @@ export function VerdictCard({ state, photos, onCloseVerified, closing, alreadyDo
             return (
               <li key={`${t.label}-${i}`}>
                 <strong>{t.label}.</strong> {t.help}
-                {t.detail ? <span className="gl-subtle"> ({t.detail})</span> : null}
+                {t.detail && /\d/.test(t.detail) ? <span className="gl-subtle"> ({t.detail})</span> : null}
               </li>
             );
           })}
@@ -137,6 +137,11 @@ export function VerdictCard({ state, photos, onCloseVerified, closing, alreadyDo
         <div className="gl-verdict-text">
           <h2 className="gl-verdict-word">{meta.label}</h2>
           {sentence ? <p>{sentence}</p> : null}
+          {certainty && !stoppedEarly ? (
+            <p className="gl-verdict-meta" data-gl-numeric>
+              Certainty: {certainty.toLowerCase()} ({Math.round(Number(confidence))}%)
+            </p>
+          ) : null}
         </div>
       </div>
 
@@ -149,6 +154,7 @@ export function VerdictCard({ state, photos, onCloseVerified, closing, alreadyDo
             afterMarks={afterMarks}
             animate={animate}
             rule={afterPhoto.image ? vstate : 'before'}
+            maxHeight={400}
           />
         ) : (
           <Photo attachmentId={afterId || beforeId} role="after" rule={vstate} />
@@ -206,13 +212,6 @@ export function VerdictCard({ state, photos, onCloseVerified, closing, alreadyDo
           ))}
           {stoppedEarly ? (
             <li className="gl-punch-note">Stopped before the visual check: a photo check failed.</li>
-          ) : null}
-          {certainty && !stoppedEarly ? (
-            <PunchRow state="idle" label="Certainty" index={rows.length} animate={animate}>
-              <span data-gl-numeric>
-                {certainty} ({Math.round(Number(confidence))}%)
-              </span>
-            </PunchRow>
           ) : null}
         </PunchList>
       ) : null}
@@ -293,7 +292,7 @@ export function VerdictCard({ state, photos, onCloseVerified, closing, alreadyDo
 
       {verdict?.createdAt ? (
         <p className="gl-footnote">
-          Checked {timeAgo(verdict.createdAt)} with photo checks and Claude vision.
+          Checked by Ghostline with photo checks and Claude vision.
         </p>
       ) : null}
     </section>

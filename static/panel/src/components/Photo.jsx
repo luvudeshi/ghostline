@@ -98,12 +98,12 @@ function bracketPaths({ x, y, w, h }) {
 /** Revision cloud: walk the box clockwise in arcs bulging outward (the drafting symbol for "in question"). */
 function cloudPath({ x, y, w, h }) {
   const seg = (len) => {
-    const n = Math.max(2, Math.round(len / 16));
+    const n = Math.max(2, Math.round(len / 18));
     return { n, step: len / n };
   };
   const top = seg(w);
   const side = seg(h);
-  const r = (s) => (s / 2) * 1.15;
+  const r = (s) => s * 0.52;
   let d = `M${x} ${y}`;
   for (let i = 1; i <= top.n; i += 1) d += `A${r(top.step)} ${r(top.step)} 0 0 1 ${x + top.step * i} ${y}`;
   for (let i = 1; i <= side.n; i += 1) d += `A${r(side.step)} ${r(side.step)} 0 0 1 ${x + w} ${y + side.step * i}`;

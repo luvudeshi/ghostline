@@ -27,7 +27,7 @@ export function EmptyState() {
 }
 
 /** Before photo exists but has not been read yet (or reading is running / failed). */
-export function PendingBaseline({ beforeId, running, failed, onAnalyse, busy }) {
+export function PendingBaseline({ beforeId, running, failed, error = null, timedOut = false, onAnalyse, busy }) {
   return (
     <section className="gl-stack">
       <Photo
@@ -42,14 +42,16 @@ export function PendingBaseline({ beforeId, running, failed, onAnalyse, busy }) 
           {running
             ? 'Finding the reported problem in the photo'
             : failed
-              ? 'Ghostline couldn’t find the reported problem in this photo.'
-              : 'Not read yet'}
+              ? error || 'Ghostline couldn’t read this photo.'
+              : timedOut
+                ? 'Reading the photo is taking much longer than usual.'
+                : 'Not read yet'}
         </PunchRow>
       </PunchList>
       {!running ? (
         <div className="gl-actions">
           <Button appearance="primary" loading={busy} onClick={onAnalyse}>
-            {failed ? 'Try again' : 'Read before photo'}
+            {failed || timedOut ? 'Try again' : 'Read before photo'}
           </Button>
         </div>
       ) : (

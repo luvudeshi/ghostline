@@ -27,7 +27,7 @@ function clock(s) {
 }
 
 /** Screen 4: verification in progress (polling happens in App). */
-export function VerifyingView({ since, previewUrl, afterId, beforeId, timedOut, onCheckAgain, hasApiKey, baseline }) {
+export function VerifyingView({ since, previewUrl, afterId, beforeId, timedOut, onCheckAgain, onRerun, rerunning, onRecapture, hasApiKey, baseline }) {
   const elapsed = useElapsed(since);
   const box = baseline?.defectBox || null;
   const space = baseline?.before?.analysedSize || null;
@@ -69,8 +69,22 @@ export function VerifyingView({ since, previewUrl, afterId, beforeId, timedOut, 
           }
         >
           Your after photo is saved. The queue may be busy: Ghostline comments on the work item when it finishes, so you
-          can leave this page.
+          can leave this page. If nothing changes, start the check again or take a new after photo.
         </Banner>
+      ) : null}
+      {timedOut ? (
+        <div className="gl-actions">
+          {onRerun && afterId ? (
+            <Button appearance="primary" loading={rerunning} onClick={onRerun}>
+              Run verification again
+            </Button>
+          ) : null}
+          {onRecapture ? (
+            <Button appearance="default" onClick={onRecapture}>
+              Take a new after photo
+            </Button>
+          ) : null}
+        </div>
       ) : (
         <p className="gl-subtle gl-timer">
           Usually under a minute. You can leave this page.{' '}

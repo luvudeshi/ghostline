@@ -46,16 +46,11 @@ export function Chip({ tone = 'neutral', icon, children, title }) {
  * Buttons. `primary` is the graphite ink fill (never blue: blue means "before photo" here), `default` is a
  * Jira-like neutral, `subtle` and `link` are text buttons. `success` is kept as an alias of primary.
  */
-export function Button({ appearance = 'default', loading = false, icon, children, className = '', ...rest }) {
+export function Button({ appearance = 'default', loading = false, icon, children, className = '', disabled = false, ...rest }) {
   const app = appearance === 'success' ? 'primary' : appearance;
+  // `disabled` is taken out of `rest` so a caller's disabled={false} can never re-enable a loading button.
   return (
-    <button
-      type="button"
-      className={`gl-btn gl-btn-${app} ${className}`}
-      disabled={loading || rest.disabled}
-      aria-busy={loading || undefined}
-      {...rest}
-    >
+    <button type="button" className={`gl-btn gl-btn-${app} ${className}`} aria-busy={loading || undefined} {...rest} disabled={loading || disabled}>
       {loading ? <SpinnerIcon size={16} /> : icon}
       {children ? <span>{children}</span> : null}
     </button>
