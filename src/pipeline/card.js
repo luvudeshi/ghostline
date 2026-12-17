@@ -500,8 +500,8 @@ export async function renderEvidenceCard({
   let confX = L.width - M;
   if (hasConf) {
     const confText = `${Math.round(Math.max(0, Math.min(100, confValue)))}%`;
-    confX -= Math.max(T.width(confText, 'confidence'), T.width('Confidence', 'small'));
-    T.draw('Confidence', L.width - M - T.width('Confidence', 'small'), 26, 'small', V.onFill);
+    confX -= Math.max(T.width(confText, 'confidence'), T.width('Certainty', 'small'));
+    T.draw('Certainty', L.width - M - T.width('Certainty', 'small'), 26, 'small', V.onFill);
     T.draw(confText, L.width - M - T.width(confText, 'confidence'), 46, 'confidence', V.onFill);
   }
 
@@ -600,9 +600,9 @@ export async function renderEvidenceCard({
   // Answers (punch list).
   const a = answers ?? {};
   const rows = [
-    ['Same place', a.samePlace ?? verdict?.samePlace],
-    ['Fixed', a.defectResolved ?? a.fixed ?? verdict?.defectResolved],
-    ['Matches claim', a.claimSupported ?? a.matchesClaim ?? verdict?.claimSupported],
+    ['Same place?', a.samePlace ?? verdict?.samePlace],
+    ['Fixed?', a.defectResolved ?? a.fixed ?? verdict?.defectResolved],
+    ['Matches the comment?', a.claimSupported ?? a.matchesClaim ?? verdict?.claimSupported],
   ];
   T.draw('Checks', col1.x, top, 'heading', C.graphite);
   rows.forEach(([q, raw], i) => {
@@ -612,7 +612,7 @@ export async function renderEvidenceCard({
     const ry = top + 44 + i * 44;
     glyph(card, T, k, col1.x + 12, ry + 15, 24, { stroke: st.text, fill: st.bg, strokeWidth: 2.25 });
     T.draw(q, col1.x + 38, ry + 1, 'body', C.graphite);
-    const w = ans ? ANSWER_WORD[ans] : 'Not recorded';
+    const w = ans ? ANSWER_WORD[ans] : 'No answer';
     T.draw(w, col1.x + col1.w - T.width(w, 'strong'), ry + 1, 'strong', st.text);
     if (i < rows.length - 1) card.drawRect({ x: col1.x, y: ry + 37, w: col1.w, h: 1, fill: C.rule });
   });
@@ -634,7 +634,7 @@ export async function renderEvidenceCard({
   // Forensic checks.
   const rawFlags = flags ?? verdict?.flags;
   const fl = (Array.isArray(rawFlags) ? rawFlags : []).filter((f) => f && f.code).map(flagLine).sort((x, y) => Number(y.hard) - Number(x.hard));
-  T.draw('Forensic checks', col3.x, top, 'heading', C.graphite);
+  T.draw('Photo checks', col3.x, top, 'heading', C.graphite);
   if (!Array.isArray(rawFlags)) {
     glyph(card, T, 'idle', col3.x + 12, top + 59, 24, { stroke: IDLE_STYLE.text, fill: IDLE_STYLE.bg, strokeWidth: 2.25 });
     T.draw('Not recorded for this check', col3.x + 38, top + 45, 'body', C.textSubtle);

@@ -292,6 +292,32 @@ describe('sampleCreateIssue', () => {
 
 describe('sampleAttach / sampleComment / sampleClose', () => {
   const small = Buffer.from('jpeg-bytes').toString('base64');
+  // The installer created GHST-1 for history-01 (KVS mapping written by sampleCreateIssue).
+  beforeEach(() => m.kv.set('sample:GHST:history-01', { issueKey: 'GHST-1', id: '1', at: 1 }));
+
+  it('security F3: a relabelled real work item (not in the installer mapping) is never touched', async () => {
+    m.kv.clear();
+    m.jira.getIssue.mockResolvedValue({ key: 'FAC-40', fields: { labels: ['ghostline-sample', 'ghostline-sample-history-01'], project: { key: 'FAC' }, status: { statusCategory: { key: 'indeterminate' } } } });
+    for (const fn of ['sampleClose', 'sampleComment', 'sampleAttach']) {
+      const r = await sd.SAMPLE_RESOLVERS[fn]({ payload: { issueKey: 'FAC-40', text: 'x', filename: 'after-x.jpg', base64: small, mimeType: 'image/jpeg' } });
+      expect(r.error, fn).toMatch(/not a Ghostline sample/);
+    }
+    expect(m.jira.addLabels).not.toHaveBeenCalled();
+    expect(m.app).not.toHaveBeenCalled();
+  });
+
+  it('security F3: closing a sample needs Administer Projects and refuses an item Ghostline already judged', async () => {
+    m.jira.getIssue.mockResolvedValue(sampleIssue());
+    m.perm.mockImplementation(async (_scope, perms) => !perms.includes('ADMINISTER_PROJECTS'));
+    let r = await sd.SAMPLE_RESOLVERS.sampleClose({ payload: { issueKey: 'GHST-1' } });
+    expect(r.error).toMatch(/Administer Projects/);
+    m.perm.mockResolvedValue(true);
+    m.jira.getState = vi.fn(async () => ({ status: 'fail', verdict: { verdict: 'fail' } }));
+    r = await sd.SAMPLE_RESOLVERS.sampleClose({ payload: { issueKey: 'GHST-1' } });
+    expect(r.error).toMatch(/already has a Ghostline verdict/);
+    delete m.jira.getState;
+    expect(m.jira.addLabels).not.toHaveBeenCalled();
+  });
 
   it('only touches ghostline-sample work items', async () => {
     m.jira.getIssue.mockResolvedValueOnce({ key: 'FAC-1', fields: { labels: [] } });
@@ -370,7 +396,7 @@ describe('sampleAttach / sampleComment / sampleClose', () => {
   });
 
   it('still removes the exempt label when the transition fails', async () => {
-    m.jira.getIssue.mockResolvedValueOnce(sampleIssue({ labels: ['ghostline-sample', 'ghostline-exempt'] }));
+    m.jira.getIssue.mockResolvedValueOnce(sampleIssue({ labels: ['ghostline-sample', 'ghostline-sample-history-01', 'ghostline-exempt'] }));
     m.app.mockResolvedValueOnce(doneTransitions()).mockResolvedValueOnce(res(400, { errorMessages: ['Resolution is required'] }));
     m.user.mockResolvedValueOnce(res(200, { transitions: [] }));
     const r = await sd.SAMPLE_RESOLVERS.sampleClose({ payload: { issueKey: 'GHST-1' } });

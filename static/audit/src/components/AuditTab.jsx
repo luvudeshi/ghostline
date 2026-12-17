@@ -511,7 +511,7 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview, filter 
                             }
                           }}
                           tabIndex={0}
-                          aria-expanded={isOpen}
+                          // No aria-expanded: a table row only supports it inside a treegrid. The label carries the Show/Hide state.
                           aria-label={`${it.issueKey}, ${it.summary}. ${VERDICT_A11Y[it.verdict]}. ${isOpen ? 'Hide' : 'Show'} evidence`}
                         >
                           <td className="col-photo">

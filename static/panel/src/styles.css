@@ -1585,3 +1585,185 @@ body {
   animation: none;
   opacity: 0;
 }
+
+/* ------------------------------------------------------------------ capture on phones (#12)
+ * The camera stage is sized from the stream and the screen (lib/mobileCapture.js), the ghost is letterboxed
+ * into `.gl-stage-frame` (exactly the pixels scored and snapped) and the feed outside it is dimmed.
+ * Portrait phone: stage edge to edge, meter, then a 56px shutter at the bottom within thumb reach.
+ * Landscape phone: stage on the left, meter and shutter in a column on the right (under the right thumb).
+ */
+
+.gl-capture {
+  touch-action: manipulation; /* no double-tap zoom on the shutter */
+}
+
+.gl-capture-grid {
+  display: grid;
+  gap: var(--gl-space-3);
+  min-width: 0;
+}
+
+.gl-capture-grid > .gl-banner {
+  grid-column: 1 / -1;
+}
+
+.gl-capture-main,
+.gl-capture-side {
+  display: grid;
+  gap: var(--gl-space-3);
+  align-content: start;
+  min-width: 0;
+}
+
+.gl-stage {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.gl-stage.is-camera {
+  max-width: none;
+}
+
+.gl-stage-frame {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+/* The letterboxed ghost frame: the feed outside it is context, dimmed on a flat scrim (no blur, no texture). */
+.gl-stage-frame.is-boxed {
+  inset: auto;
+  box-shadow: 0 0 0 100vmax color-mix(in srgb, var(--gl-scrim) 72%, transparent);
+  outline: 1px solid color-mix(in srgb, var(--gl-mark-ghost) 60%, transparent);
+  transition: outline-color var(--gl-dur-moment) var(--gl-ease-out);
+}
+
+.gl-stage.is-locked .gl-stage-frame.is-boxed {
+  outline-color: var(--gl-mark-registered);
+}
+
+.gl-stage-tip {
+  right: var(--gl-space-3);
+  width: fit-content;
+  max-width: calc(100% - 2 * var(--gl-space-3));
+}
+
+.gl-stage-start {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: var(--gl-z-photo-controls);
+  transform: translate(-50%, -50%);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--gl-space-2);
+  min-height: var(--gl-target-touch);
+  padding: 0 var(--gl-space-4);
+  border: 0;
+  border-radius: var(--gl-radius-control);
+  background: var(--gl-scrim);
+  color: var(--gl-mark-registered);
+  font: var(--gl-font-body-strong);
+  cursor: pointer;
+}
+
+.gl-stage-start:focus-visible {
+  outline: 2px solid var(--gl-mark-registered);
+  outline-offset: 2px;
+}
+
+.gl-shutter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gl-space-2) var(--gl-space-3);
+}
+
+.gl-camera-tools,
+.gl-shutter-bar-solo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gl-space-1) var(--gl-space-2);
+}
+
+.gl-btn-tool[aria-pressed='true'] {
+  background: var(--gl-hover);
+  color: var(--gl-text);
+  text-decoration: none;
+  box-shadow: inset 0 -2px 0 var(--gl-text);
+}
+
+.gl-upload-status {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--gl-space-2);
+  margin: 0;
+  color: var(--gl-text-subtle);
+}
+
+.gl-upload-status svg {
+  flex: 0 0 auto;
+  margin-top: 2px;
+}
+
+/* Phones: one big shutter, full width, 56px tall. Secondary tools sit under it at 44px. */
+.gl-capture.is-phone {
+  gap: var(--gl-space-3);
+}
+
+.gl-capture.is-phone .gl-capture-head .gl-h2 {
+  font: var(--gl-font-h3);
+}
+
+.gl-capture.is-phone .gl-shutter-bar {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.gl-capture.is-phone .gl-shutter-bar-solo {
+  display: grid;
+}
+
+.gl-capture.is-phone .gl-btn-shutter {
+  width: 100%;
+  min-height: 56px;
+  justify-content: center;
+  font: var(--gl-font-body-strong);
+}
+
+.gl-capture.is-phone .gl-camera-tools {
+  justify-content: space-between;
+}
+
+.gl-capture.is-phone .gl-stage {
+  border-radius: var(--gl-radius-photo);
+}
+
+.gl-capture.is-phone .gl-meter-hint {
+  min-height: 2lh; /* a one- or two-line hint must not push the shutter around while aiming */
+}
+
+/* Landscape phone: two columns, no subtitle, the stage as tall as the screen allows. */
+.gl-capture.is-landscape .gl-capture-head p {
+  display: none;
+}
+
+.gl-capture.is-landscape .gl-capture-head {
+  align-items: center;
+}
+
+.gl-capture.is-landscape .gl-capture-grid {
+  grid-template-columns: minmax(0, 1fr) minmax(220px, 34%);
+  align-items: start;
+  column-gap: var(--gl-space-4);
+}
+
+.gl-capture.is-landscape .gl-ruler-labels {
+  display: none;
+}
+
+.gl-capture.is-landscape .gl-capture-side .gl-subtle {
+  font: var(--gl-font-caption);
+}

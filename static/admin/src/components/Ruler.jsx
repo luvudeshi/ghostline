@@ -117,6 +117,7 @@ export function ThresholdControl({ id, value, limits, onChange, savedValue, desc
             id={id}
             className="thr__input"
             type="range"
+            aria-label="Minimum certainty to pass on its own"
             min={lo}
             max={hi}
             step={1}

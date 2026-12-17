@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import { imageToCanvas, loadImageElement, readFileMeta, scoreSource } from '../../lib/capture.js';
 import { AlignmentMeter, GhostStage } from './GhostStage.jsx';
 import { Banner, Button } from '../ui.jsx';
-import { SpinnerIcon, UploadIcon } from '../Icons.jsx';
+import { ShutterIcon, SpinnerIcon, UploadIcon } from '../Icons.jsx';
 
 const MAX_FILE_BYTES = 40 * 1024 * 1024;
 /** Some browsers (Chrome on Windows / Android for HEIC) report an empty `type`: fall back to the extension. */
@@ -10,12 +10,16 @@ const IMAGE_EXT = /\.(jpe?g|png|heic|heif|webp|gif|bmp|avif)$/i;
 const looksLikeImage = (file) => (file.type ? file.type.startsWith('image/') : IMAGE_EXT.test(file.name || ''));
 
 /**
- * Fallback when the live camera is unavailable: pick or take a photo. No `capture` attribute, so phones offer
- * both the camera and the gallery (a technician whose live camera is blocked may already have the photo).
- * The chosen image is scored against the ghost exactly like a live frame.
+ * Fallback when the live camera is unavailable: pick or take a photo. The upload input has no `capture`
+ * attribute, so phones offer both the camera and the gallery (a technician whose live camera is blocked may
+ * already have the photo). On a phone whose live camera is blocked, the primary button opens the phone's own
+ * camera straight away (`capture="environment"`). The chosen image is scored against the ghost exactly like
+ * a live frame.
  */
-export function FilePicker({ ghost, mode, opacity, defectBox, defectSpace, reason, onPicked, onRetryCamera, controls }) {
+export function FilePicker({ ghost, mode, opacity, defectBox, defectSpace, reason, onPicked, onRetryCamera, controls, viewport = null }) {
   const inputRef = useRef(null);
+  const cameraInputRef = useRef(null);
+  const nativeCamera = Boolean(viewport?.phone && reason);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const [dragging, setDragging] = useState(false);
@@ -48,6 +52,7 @@ export function FilePicker({ ghost, mode, opacity, defectBox, defectSpace, reaso
       URL.revokeObjectURL(url);
       setBusy(false);
       if (inputRef.current) inputRef.current.value = '';
+      if (cameraInputRef.current) cameraInputRef.current.value = '';
     }
   };
 
@@ -65,7 +70,7 @@ export function FilePicker({ ghost, mode, opacity, defectBox, defectSpace, reaso
   };
 
   return (
-    <div className="gl-stack gl-capture-body">
+    <div className="gl-capture-grid gl-capture-body">
       {reason ? (
         <Banner
           tone="warning"
@@ -81,7 +86,7 @@ export function FilePicker({ ghost, mode, opacity, defectBox, defectSpace, reaso
           {reason}
         </Banner>
       ) : null}
-      <div className={`gl-drop${dragging ? ' is-drag' : ''}`} {...dropProps}>
+      <div className={`gl-capture-main gl-drop${dragging ? ' is-drag' : ''}`} {...dropProps}>
         <GhostStage
           aspect={ghost.aspect}
           ghost={ghost}
@@ -91,37 +96,67 @@ export function FilePicker({ ghost, mode, opacity, defectBox, defectSpace, reaso
           defectSpace={defectSpace}
           rail={controls}
           showTarget={false}
+          maxHeight={viewport?.maxHeight}
           overlay={
             <div className="gl-drop-hint" aria-hidden="true">
               {busy ? <SpinnerIcon size={16} /> : <UploadIcon />}
-              <span>{busy ? 'Reading the photo' : dragging ? 'Drop the after photo' : 'Drop the after photo here'}</span>
+              <span>
+                {busy
+                  ? 'Reading the photo'
+                  : dragging
+                    ? 'Drop the after photo'
+                    : viewport?.phone
+                      ? 'Match the ghost: same spot, same angle'
+                      : 'Drop the after photo here'}
+              </span>
             </div>
           }
         >
           <div className="gl-stage-base gl-stage-empty" />
         </GhostStage>
       </div>
-      <AlignmentMeter score={null} hint="Ghostline measures alignment once you choose a photo. Match the ghost: same spot, same angle." live={false} />
-      <div className="gl-actions gl-actions-capture">
-        <label className={`gl-btn gl-btn-primary gl-btn-touch gl-file-btn${busy ? ' is-busy' : ''}`}>
-          <input
-            ref={inputRef}
-            type="file"
-            accept="image/*"
-            className="gl-visually-hidden"
-            onChange={(e) => handleFile(e.target.files?.[0])}
-            disabled={busy}
-          />
-          {busy ? <SpinnerIcon size={16} /> : <UploadIcon />}
-          <span>{busy ? 'Reading the photo' : 'Upload a photo'}</span>
-        </label>
-        {onRetryCamera && !reason ? (
-          <Button appearance="link" className="gl-btn-touch" onClick={onRetryCamera}>
-            Use the camera
-          </Button>
-        ) : null}
+      <div className="gl-capture-side">
+        <AlignmentMeter score={null} hint="Ghostline measures alignment once you choose a photo. Match the ghost: same spot, same angle." live={false} />
+        <div className="gl-shutter-bar">
+          {nativeCamera ? (
+            <label className={`gl-btn gl-btn-primary gl-btn-touch gl-btn-shutter gl-file-btn${busy ? ' is-busy' : ''}`}>
+              <input
+                ref={cameraInputRef}
+                type="file"
+                accept="image/*"
+                capture="environment"
+                className="gl-visually-hidden"
+                onChange={(e) => handleFile(e.target.files?.[0])}
+                disabled={busy}
+              />
+              {busy ? <SpinnerIcon size={16} /> : <ShutterIcon size={20} />}
+              <span>{busy ? 'Reading the photo' : 'Take photo'}</span>
+            </label>
+          ) : null}
+          <div className={nativeCamera ? 'gl-camera-tools' : 'gl-shutter-bar-solo'}>
+            <label
+              className={`gl-btn gl-btn-touch gl-file-btn${nativeCamera ? ' gl-btn-link gl-btn-tool' : ' gl-btn-primary gl-btn-shutter'}${busy ? ' is-busy' : ''}`}
+            >
+              <input
+                ref={inputRef}
+                type="file"
+                accept="image/*"
+                className="gl-visually-hidden"
+                onChange={(e) => handleFile(e.target.files?.[0])}
+                disabled={busy}
+              />
+              {busy && !nativeCamera ? <SpinnerIcon size={16} /> : <UploadIcon size={20} />}
+              <span>{nativeCamera ? 'Upload a photo instead' : busy ? 'Reading the photo' : 'Upload a photo'}</span>
+            </label>
+            {onRetryCamera && !reason ? (
+              <Button appearance="link" className="gl-btn-touch gl-btn-tool" onClick={onRetryCamera}>
+                Use the camera
+              </Button>
+            ) : null}
+          </div>
+        </div>
+        {error ? <Banner tone="danger">{error}</Banner> : null}
       </div>
-      {error ? <Banner tone="danger">{error}</Banner> : null}
     </div>
   );
 }

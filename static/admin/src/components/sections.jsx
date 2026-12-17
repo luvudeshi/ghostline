@@ -922,7 +922,7 @@ export function UsageSection({ usage, usageError, onReload, modelOptions }) {
             {cur.auditItems ? ` and ${fmtInt(cur.auditItems)} audit work item${cur.auditItems === 1 ? '' : 's'}` : ''} in {monthName} so far, about {fmtUsd(cur.estimatedCostUsd)} of
             Claude use.
           </p>
-          <div className="table-wrap">
+          <div className="table-wrap" role="region" aria-label="Usage this month compared with last month" tabIndex={0}>
             <table className="ruled usage">
               <caption className="gl-visually-hidden">Usage this month compared with last month</caption>
               <thead>
@@ -957,7 +957,7 @@ export function UsageSection({ usage, usageError, onReload, modelOptions }) {
             </table>
           </div>
           {cur.byModel?.length > 0 && (
-            <div className="table-wrap">
+            <div className="table-wrap" role="region" aria-label={`Usage by model, ${monthName}`} tabIndex={0}>
               <table className="ruled">
                 <caption className="ruled__caption">By model, {monthName}</caption>
                 <thead>

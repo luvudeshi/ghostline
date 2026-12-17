@@ -8,7 +8,7 @@
 // budget. All handlers return `{ error }` instead of throwing (see SAMPLE_RESOLVERS).
 import api, { route } from '@forge/api';
 import { kvs, WhereConditions } from '@forge/kvs';
-import { getIssue, searchJql, addLabels, removeLabels, adfText } from '../pipeline/jira.js';
+import { getIssue, getState, searchJql, addLabels, removeLabels, adfText } from '../pipeline/jira.js';
 import { uploadAttachment, toMeta } from '../pipeline/attachments.js';
 import { safe, UserError, userHasPermissions, decodeUpload } from './panel.js';
 import { indexClosedIssueWithin } from '../jobs/recurrenceSweep.js';
@@ -299,7 +299,16 @@ async function findCaseIssue(projectKey, caseId, mapping = undefined) {
 async function loadSampleIssue(issueKey, permission) {
   const key = normalizeIssueKey(issueKey);
   const issue = await getIssue(key, ['labels', 'status', 'attachment', 'comment', 'project']);
-  if (!issue || !(issue.fields?.labels ?? []).includes(SAMPLE_LABEL)) {
+  const labels = issue?.fields?.labels ?? [];
+  if (!issue || !labels.includes(SAMPLE_LABEL)) {
+    throw new UserError(`${key} is not a Ghostline sample work item.`);
+  }
+  // Labels are user-editable, so they prove nothing (security review): the work item must also be the
+  // one this installer recorded for its case in KVS (sample:<project>:<caseId>), which only the app writes.
+  const caseId = caseIdFromLabels(labels);
+  const projectKey = issue.fields?.project?.key ?? key.split('-')[0];
+  const mapping = caseId ? await readMapping(projectKey, caseId) : null;
+  if (!mapping?.issueKey || String(mapping.issueKey).toUpperCase() !== String(issue.key ?? key).toUpperCase()) {
     throw new UserError(`${key} is not a Ghostline sample work item.`);
   }
   if (!(await userHasPermissions({ issueKey: key }, [permission]))) {
@@ -592,6 +601,13 @@ export async function handleSampleClose(req) {
   const issue = await loadSampleIssue(req?.payload?.issueKey, 'TRANSITION_ISSUES');
   const key = issue.key;
   const labels = issue.fields?.labels ?? [];
+  // Closing goes past the proof-of-fix gate, so it needs project-admin rights (security review) and
+  // never applies to a work item Ghostline has already judged (a real fix awaiting proof).
+  if (!(await userHasPermissions({ issueKey: key }, ['ADMINISTER_PROJECTS']))) {
+    throw new UserError(`Closing sample work items needs the Administer Projects permission on ${key.split('-')[0]}.`);
+  }
+  const ghost = await Promise.resolve().then(() => getState(key)).catch(() => null);
+  if (ghost?.verdict) throw new UserError(`${key} already has a Ghostline verdict, so the sample installer will not close it.`);
   if (issue.fields?.status?.statusCategory?.key === 'done') {
     if (labels.includes(EXEMPT_LABEL)) await removeLabels(key, [EXEMPT_LABEL]);
     await indexClosedIssueWithin(SAMPLE_INDEX_MS, { issueKey: key }); // no-op once indexed

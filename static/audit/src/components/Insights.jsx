@@ -27,7 +27,7 @@ export function RecurrenceChains({ chains, itemsByKey, onOpen }) {
                 return (
                   <li key={key} className="chain__node">
                     {i > 0 && (
-                      <span className="chain__link" aria-label="came back as">
+                      <span className="chain__link" role="img" aria-label="came back as">
                         <LoopIcon />
                       </span>
                     )}
