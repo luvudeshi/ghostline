@@ -197,7 +197,7 @@ Panel (`panelResolver`):
 |---|---|---|
 | `getState` | – | `{ issueKey, state, photos:{before, after}, job, hasApiKey, issueStatusCategory }` |
 | `getImage` | `{ attachmentId, maxEdge? = 1024 }` | `{ dataUrl, width, height }` |
-| `getCrops` | `{ afterAttachmentId? }` (default: the verdict's after photo) | `{ crops: null \| { afterAttachmentId, before:{dataUrl,width,height}, after:{dataUrl,width,height}, remainingDefectBox: {x1,y1,x2,y2} in 0..1 of the after crop \| null, createdAt } }` |
+| `getCrops` | `{ afterAttachmentId? }` (default: the verdict's after photo) | `{ crops: null \| { afterAttachmentId, before:{dataUrl,width,height}, after:{dataUrl,width,height}, remainingDefectBox: {x1,y1,x2,y2} in 0..1 of the after crop \| null, reportedBox: baseline defect in 0..1 of the before crop \| null, createdAt } }` |
 | `requestBaseline` | – | `{ queued: true }` |
 | `uploadAfterPhoto` | `{ base64, mimeType, alignmentScore, source?: 'camera'\|'file' }` | `{ attachmentId, queued: true }` |
 | `requestVerify` | `{ afterAttachmentId? }` | `{ queued: true }` |
@@ -225,7 +225,9 @@ Audit page (`auditResolver`):
 The Done gate also lets through work items labelled `ghostline-exempt` (emergency bypass).
 
 ## Rovo actions (`rovoActions(payload, context)`)
-- Dispatch on `context.moduleKey`, which is one of the 6 action keys. Each returns compact JSON.
+- Dispatch on `context.moduleKey`, which is one of the 8 action keys (`ACTION_KEYS`). Each returns compact JSON plus `summary` (2-5 human lines: verdict/headline, key evidence, `Next:` step) and `links` (work item key → Jira browse URL; site from the Rovo context URL, a non-gateway issue `self`, or cached `/serverInfo`; `{}` when unknown). Formatting lives in the pure-ish `src/rovo/format.js`.
+- `get-audit-report` adds `worstContractor`, `assigneeRanking` (real fix rate = verified/audited, worst first, `lowSample` < 3 items last), `worstOffenders` (reason, hard flags explained), `reusedPhotoClusters` (with assignees), `recurrenceChains` (oldest → newest); `headline` names the worst contractor and partial runs. `list-review-queue` orders quickest decisions first.
+- `explain-verdict` (`issueKey`, GET): `{ narrative[], forensics[{check,result:'passed'|'flagged'|'not checkable',detail}], questions[{key,question,answer,confidence,reason,claims?,asked}], compared, decisionRule, reviewerChecklist[], reasons, gateOpen }`.
 - Authorize with `getIssueAsUser` / project browse as the user.
 - `publish-audit-report` (`projectKey`, `spaceKey?`) is handled in src/rovo/publishReport.js and returns `{ projectKey, url, pageId, title, spaceKey, action:'created'|'updated', version, message }`.
 - `verify-fix` enqueues and waits up to 40s by polling state, then returns the current state. `run-fix-audit` returns a runId immediately.
