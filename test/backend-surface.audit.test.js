@@ -335,6 +335,31 @@ describe('auditJob', () => {
     expect(failed.error).toBeUndefined();
   });
 
+  it('a truncated recurrence sweep continues in a follow-up audit event with the work items it did not finish', async () => {
+    m.jira.getIssue.mockImplementation(async (key) => ({ ...doneIssue(Number(key.split('-')[1])), key }));
+    m.verify.runVerify.mockResolvedValue({ ok: true, verdict: { verdict: 'pass', confidence: 90, flags: [], reasons: [] }, recurrenceOf: [] });
+    const rows = [];
+    m.sql.addAuditItem.mockImplementation(async (r) => rows.push(r));
+    m.sql.listAuditItems.mockImplementation(async () => rows);
+    m.sql.getAuditRun.mockResolvedValue({ id: 'run-9', projectKey: 'FAC', eligible: 1 });
+    m.sweep.sweepRecurrences.mockResolvedValueOnce({ projectKey: 'FAC', checked: 2, linked: [], truncated: true, remaining: ['FAC-30', 'FAC-29'] });
+    m.push.mockClear();
+    await auditJob({ body: { auditRunId: 'run-9', issueKeys: ['FAC-1'] } });
+    expect(m.push).toHaveBeenCalledTimes(1);
+    const [queueKey, event] = m.push.mock.calls[0];
+    expect(queueKey).toBe('ghostline-audit');
+    expect(event).toEqual({ body: { auditRunId: 'run-9', sweep: { onlyIssueKeys: ['FAC-30', 'FAC-29'], round: 1 } } });
+
+    // The follow-up event sweeps only those work items (no second claim needed).
+    m.kvs.claimOnce.mockClear();
+    m.sweep.sweepRecurrences.mockResolvedValueOnce({ projectKey: 'FAC', checked: 2, linked: [] });
+    const res = await auditJob(event);
+    expect(m.kvs.claimOnce).not.toHaveBeenCalled();
+    expect(m.sweep.sweepRecurrences).toHaveBeenLastCalledWith(expect.objectContaining({ projectKey: 'FAC', onlyIssueKeys: ['FAC-30', 'FAC-29'] }));
+    expect(res.recurrenceSweep).toMatchObject({ checked: 2 });
+    expect(m.push).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps the run running while other batches are outstanding', async () => {
     m.jira.getIssue.mockResolvedValue(doneIssue(1));
     m.verify.runVerify.mockResolvedValue({ ok: true, verdict: { verdict: 'uncertain', confidence: 40, flags: [], reasons: [] } });

@@ -12,8 +12,13 @@ import { enqueueVerify } from '../jobs/enqueue.js';
 import { jobInFlight } from './issueCreated.js';
 import { indexClosedIssueWithin } from '../jobs/recurrenceSweep.js';
 
-/** Time the trigger spends hashing a closed work item's photos (the trigger itself has 55s). */
+/** Most time the trigger spends hashing a closed work item's photos. */
 export const INDEX_ON_CLOSE_MS = 20 * 1000;
+/**
+ * The trigger's own budget: the Forge function default (25 s; manifest sets no timeoutSeconds for
+ * on-issue-updated) minus a margin. Hashing gets what is left of it after the Jira reads.
+ */
+export const TRIGGER_BUDGET_MS = 22 * 1000;
 
 /** The status change item of an updated:issue changelog, if any. */
 export function statusChange(event) {
@@ -47,6 +52,7 @@ export async function reopenIfNeeded(ref, change) {
 
 /** @returns {Promise<{enqueued:boolean, reason:string, issueKey?:string}>} never throws */
 export async function onIssueUpdated(event) {
+  const startedAt = Date.now();
   try {
     const change = statusChange(event);
     if (!change) return { enqueued: false, reason: 'no-status-change' };
@@ -66,7 +72,10 @@ export async function onIssueUpdated(event) {
 
     const [state, job] = await Promise.all([getState(issueKey), getJob(issueKey).catch(() => null)]);
     // No verification will (re)index this work item's photos: hash them now. Never throws.
-    const indexedThen = async (res) => ({ ...res, index: await indexClosedIssueWithin(INDEX_ON_CLOSE_MS, { issueKey, issue, state }) });
+    const indexedThen = async (res) => {
+      const ms = Math.max(0, Math.min(INDEX_ON_CLOSE_MS, TRIGGER_BUDGET_MS - (Date.now() - startedAt)));
+      return { ...res, index: ms > 0 ? await indexClosedIssueWithin(ms, { issueKey, issue, state }) : { issueKey, indexed: [], skipped: 'timeout' } };
+    };
     if (state && (GATE_ALLOWED_STATUSES.includes(state.status) || state.status === STATUS.OVERRIDDEN_FAIL)) {
       return indexedThen({ enqueued: false, reason: 'already-decided', issueKey });
     }
@@ -77,7 +86,8 @@ export async function onIssueUpdated(event) {
       reporterAccountId: issue.fields?.reporter?.accountId ?? null,
       issueCreated: issue.fields?.created ?? null,
     });
-    if (!before || !after) return { enqueued: false, reason: 'no-photo-pair', issueKey };
+    // Nothing to verify, but a Done work item's AFTER photo alone is enough to be a recurrence source.
+    if (!before || !after) return after ? indexedThen({ enqueued: false, reason: 'no-photo-pair', issueKey }) : { enqueued: false, reason: 'no-photo-pair', issueKey };
     // Already judged this exact photo (fail/uncertain): don't re-run the model on every transition.
     if (state?.verdict?.after?.attachmentId && String(state.verdict.after.attachmentId) === String(after.id)) {
       return indexedThen({ enqueued: false, reason: 'already-verified-this-photo', issueKey });
