@@ -608,7 +608,7 @@ export function register(before, after, options = {}) {
   const reg = nccAt(p, mid.B, mid.A, 1);
   const id = nccAt({ tx: 0, ty: 0, ls: 0, th: 0 }, mid.B, mid.A, 1);
   const tiles = tileAgreement(p, mid.B, mid.A);
-  const confidence = confidenceFrom(reg.ncc, reg.overlap, tiles);
+  const confidence = confidenceFrom(reg.ncc, sharedCoverage(reg.overlap, p.ls, before, after), tiles);
 
   return {
     transform: { scale: Math.exp(p.ls), rotation: p.th, tx: p.tx, ty: p.ty },
@@ -632,12 +632,28 @@ export function register(before, after, options = {}) {
  * @param {{ratio:number, textured:number}} [tiles]
  */
 export function confidenceFrom(ncc, overlap, tiles = { ratio: 1, textured: 20 }) {
-  // Calibrated on synthetic scenes and the audit mock's 47 photo pairs: lined-up matches score NCC 0.42 to 1.0
-  // with 44% to 100% of tiles agreeing; unrelated pairs top out near NCC 0.25 and 27% of tiles.
-  const c = clamp01((ncc - 0.25) / (0.5 - 0.25));
+  // Calibrated on synthetic scenes and the 24 photographic sample pairs in static/audit/public/sample (see
+  // test/ui-shared.register-samples.test.js). Lined-up pass/fail/recurrence pairs score NCC 0.50 to 1.0 with 55% to
+  // 100% of tiles agreeing. Unrelated photos and grid aliases (a ceiling or floor grid lined up one tile off, or a
+  // different ceiling of the same tiles) reach NCC 0.39 to 0.47 with 38% to 41% of tiles agreeing, so both
+  // ramps cross the 0.5 default at 0.45.
+  const c = clamp01((ncc - 0.3) / (0.6 - 0.3));
   const ov = clamp01((overlap - 0.45) / (0.75 - 0.45));
-  const agree = tiles.textured >= 4 ? clamp01((tiles.ratio - 0.25) / (0.5 - 0.25)) : 0;
+  const agree = tiles.textured >= 4 ? clamp01((tiles.ratio - 0.3) / (0.6 - 0.3)) : 0;
   return round(Math.min(c, agree) * ov, 3);
+}
+
+/**
+ * Share of the smaller of the two frames that both photos show. nccAt reports the share of the before frame the
+ * moved after photo covers; when the after photo was taken a step closer it covers less of the before frame
+ * (scale squared) even though every pixel of it is matched, so a close-up of the same patch must not be penalised.
+ * @param {number} overlap share of the before frame covered
+ * @param {number} ls log scale of the transform
+ */
+function sharedCoverage(overlap, ls, before, after) {
+  const aspect = (img) => img.height / img.width;
+  const footprint = Math.exp(2 * ls) * (aspect(after) / aspect(before)); // after frame, in before frames
+  return clamp01(overlap / Math.min(1, footprint));
 }
 
 /** True when the transform moves nothing visibly (under ~half a pixel on a 1000px photo). */
