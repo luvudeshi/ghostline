@@ -143,8 +143,11 @@ export function VerdictCard({ state, photos, onCloseVerified, closing, alreadyDo
   const isOverride = status === STATUS.OVERRIDDEN_PASS || status === STATUS.OVERRIDDEN_FAIL;
   const sentence = isOverride ? VERDICT_TEXT[status] : reasons[0] || VERDICT_TEXT[status] || '';
   const certainty = certaintyWord(confidence);
-  // The answer that set the verdict gets the larger glyph in the punch list.
-  const decisiveKey = stoppedEarly
+  // The answer that set the verdict gets the larger glyph in the punch list. A reviewer's decision is set by
+  // the reviewer, not by any one answer.
+  const decisiveKey = isOverride
+    ? null
+    : stoppedEarly
     ? 'forensics'
     : (rows.find((r) => r.key === 'defectResolved' && r.state === vstate) || rows.find((r) => r.state === vstate))?.key;
 
