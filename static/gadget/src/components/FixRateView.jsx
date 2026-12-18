@@ -182,15 +182,17 @@ function PairedBars({ reported, verified, gapPts, breakdown, hasEvidence }) {
 /**
  * Architectural dimension line (BLUELINE_V2 2.4) from the verified end to the reported end: 1px line, 45-degree
  * slash ticks, extension lines rising to both bar ends, the measurement in a break in the line. When the gap is
- * narrower than 56px the label moves to the right of the reported end. Decorative: the bar group carries the words.
+ * too narrow to show line on both sides of the label (56px at least) the label moves to the right of the reported end. Decorative: the bar group carries the words.
  */
 function Dimension({ points, span }) {
   const ref = useRef(null);
+  const labelRef = useRef(null);
   const [narrow, setNarrow] = useState(false);
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return undefined;
-    const check = () => setNarrow(span * el.getBoundingClientRect().width < 56);
+    // In the line only while at least 12px of line shows on each side of the label (and never under 56px).
+    const check = () => setNarrow(span * el.getBoundingClientRect().width < Math.max(56, (labelRef.current?.offsetWidth || 0) + 24));
     check();
     if (typeof ResizeObserver === 'undefined') return undefined;
     const ro = new ResizeObserver(check);
@@ -204,7 +206,7 @@ function Dimension({ points, span }) {
       <span className="dim__line" />
       <span className="dim__tick dim__tick--from" />
       <span className="dim__tick dim__tick--to" />
-      <span className="dim__label" data-gl-numeric>
+      <span ref={labelRef} className="dim__label" data-gl-numeric>
         {points} {plural(points, 'point', 'points')}
       </span>
     </div>

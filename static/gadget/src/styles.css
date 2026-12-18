@@ -151,6 +151,7 @@ ul {
 }
 .fr__body {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--gl-space-5);
   transition: opacity var(--gl-dur-state) var(--gl-ease-out);
 }
@@ -345,15 +346,15 @@ ul {
 }
 
 /* ---------- the dimension line (BLUELINE_V2 2.4): measures verified end to reported end ---------- */
+/* The layer spans the reported bar down to the verified bar, so 100% is the verified bar's bottom edge and 0 is the
+   reported bar's top: the reported-end extension line can rise to the bar it measures from. */
 .dim {
-  /* y of the dimension line inside this row: the offset below the verified bar */
-  --y: var(--gl-dim-offset);
-  /* how far the reported-end extension line reaches up: verified bar, its label row, the reported bar */
-  --reach: calc(var(--y) + var(--bar-h) * 2 + var(--gl-leading-14) + var(--lbl-gap) + var(--row-gap));
+  /* y of the dimension line: the offset below the verified bar */
+  --y: calc(100% + var(--gl-dim-offset));
   grid-column: 1;
-  grid-row: 5;
+  grid-row: 2 / 5;
   position: relative;
-  height: calc(var(--y) + 9px);
+  z-index: 1;
   pointer-events: none;
 }
 .dim__line,
@@ -379,13 +380,13 @@ ul {
 }
 .dim__ext--from {
   left: calc(var(--v) * 100% - 1px);
-  top: 2px;
-  height: calc(var(--y) + 1px);
+  top: calc(100% + 2px);
+  height: calc(var(--gl-dim-offset) + 1px);
 }
 .dim__ext--to {
   left: calc(var(--r) * 100%);
-  top: calc(var(--reach) * -1 + var(--y));
-  height: calc(var(--reach) + 3px);
+  top: 0;
+  height: calc(100% + var(--gl-dim-offset) + 3px);
 }
 /* architectural slash ticks: 45 degrees, --gl-dim-tick across, a little heavier than the line */
 .dim__tick {
@@ -416,22 +417,22 @@ ul {
 }
 /* a gap under 56px: the measurement moves to the right of the reported end, the line stays whole */
 .dim--narrow .dim__label {
-  left: calc(var(--r) * 100% + var(--gl-space-2));
+  left: calc(var(--r) * 100% + var(--gl-space-1));
   transform: none;
-  padding: 0;
   background: none;
 }
 
 /* ---------- the shared ruler (BLUELINE_V2 3.4) ---------- */
 .ruler {
   grid-column: 1;
-  grid-row: 6;
+  grid-row: 5;
   position: relative;
   height: calc(var(--gl-ruler-tick-major) + 4px + var(--gl-leading-12));
   margin-top: var(--gl-space-2);
 }
+/* room for the dimension line and its label under the verified bar */
 .pair:has(> .dim) .ruler {
-  margin-top: var(--gl-space-1);
+  margin-top: calc(var(--gl-dim-offset) + 6px + var(--gl-space-2));
 }
 .ruler__ticks {
   position: absolute;
@@ -493,7 +494,6 @@ ul {
   --col-h: 72px;
   display: grid;
   grid-template-columns: repeat(var(--n), minmax(0, 1fr));
-  gap: 2px;
 }
 .month {
   display: grid;
@@ -641,6 +641,7 @@ ul {
 .worst {
   order: 1;
   display: none;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--gl-space-2);
   min-width: 0;
 }
@@ -650,15 +651,16 @@ ul {
   }
 }
 @container gadget (min-width: 600px) {
-  /* two columns: bars | trend and offenders, the strip across both underneath */
+  /* two columns: the measured gap with its evidence under it | months and people */
   .fr__body:has(> .fr__side) > .fr__lead {
     grid-area: 1 / 1;
   }
-  .fr__body:has(> .fr__side) > .fr__side {
-    grid-area: 1 / 2;
-  }
   .fr__body:has(> .fr__side) > .worst {
-    grid-area: 2 / 1 / 3 / -1;
+    grid-area: 2 / 1;
+    align-self: start;
+  }
+  .fr__body:has(> .fr__side) > .fr__side {
+    grid-area: 1 / 2 / 3 / 3;
   }
 }
 .worst__head {
