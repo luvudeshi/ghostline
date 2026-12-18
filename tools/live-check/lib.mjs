@@ -375,7 +375,7 @@ export function evidenceRow(item, state, issue) {
   const evidence = atts.filter((a) => String(a.filename ?? '').startsWith(EVIDENCE_PREFIX));
   const evId = state?.verdict?.evidenceAttachmentId;
   const linked = evId ? evidence.some((a) => String(a.id) === String(evId)) : false;
-  const wantsEvidence = [STATUS.PASS, STATUS.FAIL].includes(status);
+  const wantsEvidence = [STATUS.PASS, STATUS.FAIL, STATUS.UNCERTAIN].includes(status); // every live verdict gets the card (#96)
   const parts = [`comment ${hasComment ? 'yes' : 'NO'}`, `evidence ${evidence.length ? evidence.map((a) => a.filename).join(',') : 'none'}`];
   if (evId) parts.push(`property evidenceAttachmentId ${linked ? 'matches' : 'NOT attached'}`);
   if (!hasComment) return row('7 evidence', item, RESULT.FAIL, parts.join('; '));

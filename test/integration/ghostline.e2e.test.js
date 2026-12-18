@@ -19,7 +19,7 @@ vi.mock('@forge/events', () => import('./fakes/forge.js').then((m) => m.forgeEve
 vi.mock('@forge/teamwork-graph', () => import('./fakes/forge.js').then((m) => m.forgeTeamworkGraphModule()));
 
 const { world, resetWorld, asUserContext } = await import('./fakes/forge.js');
-const { APP_ACCOUNT_ID } = await import('./fakes/jira.js');
+const { APP_ACCOUNT_ID, attachmentMediaId } = await import('./fakes/jira.js');
 const { photoSet, scene, decodeBitmap, darkRegion, crackBox, SAFE_SEEDS } = await import('./fakes/images.js');
 const app = await import('../../src/index.js');
 const { clientConfig } = await import('../../src/pipeline/claude.js');
@@ -304,7 +304,7 @@ describe('Ghostline e2e (real handlers, fake Forge + Jira + Claude)', () => {
     expect(verdictComment.content[1]).toMatchObject({
       type: 'mediaSingle',
       attrs: { layout: 'center' },
-      content: [{ type: 'media', attrs: { type: 'file', id: expect.stringMatching(/^[0-9a-f-]{36}$/), collection: '' } }],
+      content: [{ type: 'media', attrs: { type: 'file', id: attachmentMediaId(evidence[0].id), collection: '' } }],
     });
     expect(verdictComment.content[2].content.filter((n) => n.type === 'status').map((n) => n.attrs)).toEqual([
       { text: 'YES', color: 'green' },
@@ -471,6 +471,19 @@ describe('Ghostline e2e (real handlers, fake Forge + Jira + Claude)', () => {
     expect(s.verdict.verdict).toBe('uncertain');
     expect(s.verdict.reasons).toContain('Ghostline is unsure (55%), but this project needs 70% to verify a fix');
     expect(labels(issue.key)).toContain('ghostline-review');
+    // #96: a Needs review verdict gets the evidence card too, shown inline in the comment.
+    const evidence = world.jira.issue(issue.key).fields.attachment.filter((a) => a.filename.startsWith('ghostline-evidence-'));
+    expect(evidence).toHaveLength(1);
+    expect(s.verdict.evidenceAttachmentId).toBe(evidence[0].id);
+    const reviewComment = world.jira
+      .comments(issue.key)
+      .map((c) => c.body)
+      .find((body) => body.content[0]?.attrs?.panelType === 'warning');
+    expect(reviewComment.content[0].content[0].content[0]).toMatchObject({ type: 'text', text: 'Needs review.' });
+    expect(reviewComment.content[1]).toMatchObject({
+      type: 'mediaSingle',
+      content: [{ type: 'media', attrs: { type: 'file', id: attachmentMediaId(evidence[0].id), collection: '' } }],
+    });
     const g = await gate(issue.key);
     expect(g.result).toBe(false);
     expect(g.errorMessage).toBe('Ghostline: Done is blocked because the fix is waiting for a reviewer. It is in the review queue on the Ghostline audit page.');

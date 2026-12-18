@@ -88,7 +88,8 @@ function json(status, body) {
 }
 const noContent = () => new Response(null, { status: 204 });
 const jiraError = (status, ...messages) => json(status, { errorMessages: messages, errors: {} });
-const attachmentMediaId = (id) => `00000000-0000-4000-8000-${String(id).padStart(12, '0')}`;
+/** The Media API file id the fake's redirect targets carry for an attachment (format of Jira's own UUIDs). */
+export const attachmentMediaId = (id) => `00000000-0000-4000-8000-${String(id).padStart(12, '0')}`;
 
 export class FakeJira {
   constructor() {
