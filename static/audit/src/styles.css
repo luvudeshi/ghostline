@@ -926,9 +926,9 @@ kbd {
 
 .dim__tick {
   top: calc(var(--dim-y) - var(--gl-dim-tick) / 2 + 0.5px);
-  width: 1.5px;
+  width: 2px;
   height: var(--gl-dim-tick);
-  margin-left: -0.75px;
+  margin-left: -1px;
   transform: rotate(45deg);
 }
 
@@ -2331,6 +2331,15 @@ kbd {
   margin-top: var(--gl-space-4);
 }
 
+@container app (max-width: 519px) {
+  .detail {
+    padding: var(--gl-space-3);
+  }
+  .compare {
+    padding: var(--gl-space-2);
+  }
+}
+
 /* Punch list: ruled rows with a label column, not cards. */
 .punch__row {
   display: grid;
@@ -2683,6 +2692,7 @@ kbd {
 
 .strip {
   --label-w: 7rem;
+  padding-right: var(--gl-space-1-5, 6px);
 }
 
 .strip__plot {
