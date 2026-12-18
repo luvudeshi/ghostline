@@ -1,11 +1,16 @@
 /**
  * The evidence card: the PNG Ghostline attaches to a work item after a verdict.
  *
- * Layout (1600 px wide, about 900 high; docs/design/DESIGN_SYSTEM.md section 7):
- *   header band in the verdict fill: verdict stamp, work item key + summary, confidence
- *   before | after photos on the Vellum mat, drafted marks (brackets, revision cloud, callout tags)
- *   three answers as a punch list, top reasons, forensic checks
- *   footer: when it was checked, "Verified by Ghostline"
+ * Blueline v2 (docs/design/BLUELINE_V2.md). The card is a drawing sheet, about 2x CSS scale:
+ *   title line: work item key (the drawing number) and summary, quiet graphite on white
+ *   the vellum sheet: before | after prints, each with a 1px keyline, a 3px role rule, a role tag
+ *     on a scrim and a caption under it; drafted marks (brackets, revision cloud, leader + tag)
+ *   the review stamp (the one bold object): square, double ruled in the verdict ink, wash body,
+ *     the verdict word, what it means for Done, the three outcomes with the chosen one inked,
+ *     and "Sure, 91%. Checked 17 Dec 2026, 10:42 UTC"
+ *   beside the stamp: the punch list (photo checks + the three answers) and the reasons
+ *   footer: which model compared the photos, and the Ghostline wordmark
+ * No full-width verdict slab and no bold fills: the photos are the loudest thing on the card.
  *
  * Pure JS on jimp: type is Barlow / Barlow Condensed (SIL OFL, inlined in card-fonts.js) drawn
  * with jimp's vector text; if the fonts cannot be loaded the built-in pixel font is used so the
@@ -17,7 +22,8 @@ import { BODY_WOFF, STRONG_WOFF, DISPLAY_WOFF } from './card-fonts.js';
 import { clampBox, scaleBox, drawText as drawPixelText, measureText as measurePixelText } from './image.js';
 
 // ---------------------------------------------------------------------------
-// Tokens (static/shared/ghostline-tokens.css, light mode)
+// Tokens (static/shared/ghostline-tokens.css, light mode; the card is a printed sheet in both
+// Jira themes, framed by a hairline so it never bleeds into the page)
 // ---------------------------------------------------------------------------
 
 export const CARD_COLORS = {
@@ -27,23 +33,37 @@ export const CARD_COLORS = {
   textSubtle: '#44535d',
   textSubtlest: '#5e6c75',
   border: '#d5dee3',
+  borderBold: '#74838c',
   rule: '#d5dee3',
   bluelineInk: '#1e6a86',
+  photoKeyline: 'rgba(13, 20, 24, 0.16)',
+  scrim: 'rgba(8, 12, 16, 0.56)',
+  onScrim: '#ffffff',
   markGhost: '#8fddf5',
   markHalo: 'rgba(8, 12, 16, 0.72)',
   markLabelText: '#0d1418',
 };
 
-/** Verdict styling: bold fill, text on fill, text on white, tint, border, on-photo mark. */
+/**
+ * Verdict styling. `ink` (= `text`) draws the stamp rules, glyphs and the after print's role rule;
+ * `wash` is the stamp body; `bg` / `border` tint small glyphs; `mark` is the on-photo colour.
+ * `fill` / `onFill` are the bold bar fills, kept for charts and callers; the card no longer uses them.
+ */
 export const VERDICT_STYLE = {
-  pass: { word: 'Verified', fill: '#0a6b58', onFill: '#ffffff', text: '#0a6b58', bg: '#e5f4ef', border: '#5fb8a2', mark: '#39e0b2', shape: 'circle' },
-  fail: { word: 'Not fixed', fill: '#be1e3a', onFill: '#ffffff', text: '#be1e3a', bg: '#fcebee', border: '#e77a8c', mark: '#ff4d6a', shape: 'square' },
-  uncertain: { word: 'Needs review', fill: '#f0b53e', onFill: '#22303a', text: '#855800', bg: '#fbf0d6', border: '#d9a43a', mark: '#ffc54d', shape: 'diamond' },
+  pass: { word: 'Verified', ink: '#0a6b58', text: '#0a6b58', wash: '#f2faf7', bg: '#e5f4ef', border: '#5fb8a2', fill: '#0a6b58', onFill: '#ffffff', mark: '#39e0b2', shape: 'circle' },
+  fail: { word: 'Not fixed', ink: '#be1e3a', text: '#be1e3a', wash: '#fdf4f6', bg: '#fcebee', border: '#e77a8c', fill: '#be1e3a', onFill: '#ffffff', mark: '#ff4d6a', shape: 'square' },
+  uncertain: { word: 'Needs review', ink: '#855800', text: '#855800', wash: '#fdf7e8', bg: '#fbf0d6', border: '#d9a43a', fill: '#f0b53e', onFill: '#22303a', mark: '#ffc54d', shape: 'diamond' },
 };
 
 const IDLE_STYLE = { text: '#5e6c75', bg: '#f1f4f6' };
 const ANSWER_KIND = { yes: 'pass', no: 'fail', uncertain: 'uncertain' };
 const ANSWER_WORD = { yes: 'Yes', no: 'No', uncertain: 'Unsure' };
+const OUTCOMES = ['pass', 'fail', 'uncertain'];
+const CONSEQUENCE = {
+  pass: 'Proof of fix accepted. Done is unlocked.',
+  fail: 'Done is blocked until a new after photo is verified.',
+  uncertain: 'Done stays blocked until a reviewer decides.',
+};
 
 export const FLAG_TEXT = {
   after_identical_to_before: 'Same image as the before photo',
@@ -60,31 +80,72 @@ export const FLAG_TEXT = {
 // Layout
 // ---------------------------------------------------------------------------
 
-/** Geometry of the card; exported so tests can find the photo slots. */
-export function cardLayout({ slotW = 744, slotH = 440 } = {}) {
+/** Stamp internals (card px, 2x the CSS tokens: 2px outer rule, 3px gap, 1px inner, 12/16 padding). */
+const STAMP = {
+  outer: 4,
+  gap: 6,
+  inner: 2,
+  padBlock: 25,
+  padInline: 26,
+  glyph: 40,
+  wordRow: 60,
+  reasonLine: 34,
+  reasonLines: 2,
+  outcomeRow: 30,
+  metaRow: 30,
+};
+STAMP.inset = STAMP.outer + STAMP.gap + STAMP.inner;
+STAMP.h = 2 * (STAMP.inset + STAMP.padBlock) + STAMP.wordRow + 6 + STAMP.reasonLines * STAMP.reasonLine + 18 + 2 + 18 + STAMP.outcomeRow + 10 + STAMP.metaRow;
+
+/** Geometry of the card; exported so tests can find the photo slots, the stamp and the columns. */
+export function cardLayout({ slotW = 736, slotH = 552 } = {}) {
   const M = 40; // outer margin
-  const GAP = 32; // between the photo slots
-  const HEADER = 136;
-  const width = M * 2 + slotW * 2 + GAP;
-  const photoTop = HEADER + 32;
-  const captionTop = photoTop + slotH + 12;
-  const infoTop = captionTop + 30 + 28;
-  const INFO = 196;
-  const footerTop = infoTop + INFO + 12;
-  const height = footerTop + 52;
+  const PAD = 16; // vellum around the prints (--gl-sheet-pad at 2x)
+  const GAP = 16; // between the two prints
+  const width = M * 2 + PAD * 2 + slotW * 2 + GAP;
+  const contentW = width - 2 * M;
+  const header = { x: 0, y: 0, w: width, h: 88 };
+  const sheetTop = header.h + 8;
+  const slotTop = sheetTop + PAD;
+  const captionTop = slotTop + slotH + 14;
+  const sheetH = captionTop + 28 + 14 - sheetTop;
+  const sheet = { x: M, y: sheetTop, w: contentW, h: sheetH };
+  const infoTop = sheetTop + sheetH + 36;
+  const colGap = 44;
+  const wide = contentW >= 1300;
+  const stamp = { x: M, y: infoTop, w: wide ? 560 : Math.min(560, Math.round(contentW * 0.56)), h: STAMP.h };
+  const checks = { x: stamp.x + stamp.w + colGap, y: infoTop, w: wide ? 408 : contentW - stamp.w - colGap, h: STAMP.h };
+  const whyH = 4 * 32 + 44;
+  const why = wide
+    ? { x: checks.x + checks.w + colGap, y: infoTop, w: width - M - (checks.x + checks.w + colGap), h: STAMP.h }
+    : { x: M, y: infoTop + STAMP.h + 32, w: contentW, h: whyH };
+  const infoBottom = Math.max(stamp.y + stamp.h, why.y + why.h);
+  const footerTop = infoBottom + 32;
+  const height = footerTop + 60;
   return {
     width,
     height,
     margin: M,
-    header: { x: 0, y: 0, w: width, h: HEADER },
+    header,
+    sheet,
     slots: [
-      { x: M, y: photoTop, w: slotW, h: slotH },
-      { x: M + slotW + GAP, y: photoTop, w: slotW, h: slotH },
+      { x: M + PAD, y: slotTop, w: slotW, h: slotH },
+      { x: M + PAD + slotW + GAP, y: slotTop, w: slotW, h: slotH },
     ],
     captionTop,
     infoTop,
+    stamp,
+    columns: { checks, why },
     footerTop,
   };
+}
+
+/** Where a photo of `w`x`h` lands inside a slot (contain, centred): the print rectangle. */
+export function printRect(slot, w, h) {
+  const scale = Math.min(slot.w / w, slot.h / h);
+  const pw = Math.max(1, Math.round(w * scale));
+  const ph = Math.max(1, Math.round(h * scale));
+  return { x: slot.x + Math.floor((slot.w - pw) / 2), y: slot.y + Math.floor((slot.h - ph) / 2), w: pw, h: ph };
 }
 
 // ---------------------------------------------------------------------------
@@ -106,19 +167,24 @@ export function loadCardFonts() {
   return fontsPromise;
 }
 
+// Sizes are 2x the CSS scale (12/14/16/20/28 -> 24/28/32/40/56).
 const STYLES = {
-  stamp: { face: 'display', size: 54 },
-  confidence: { face: 'display', size: 54 },
-  key: { face: 'strong', size: 26 },
-  summary: { face: 'body', size: 26 },
-  heading: { face: 'display', size: 26 },
-  body: { face: 'body', size: 22, line: 30 },
-  strong: { face: 'strong', size: 22 },
-  caption: { face: 'strong', size: 20 },
-  captionMeta: { face: 'body', size: 20 },
-  small: { face: 'body', size: 19 },
-  sub: { face: 'body', size: 21 },
-  tag: { face: 'strong', size: 20 },
+  docKey: { face: 'display', size: 40 },
+  docTitle: { face: 'body', size: 30 },
+  stampWord: { face: 'display', size: 56 },
+  stampReason: { face: 'body', size: 26 },
+  outcome: { face: 'body', size: 23 },
+  outcomeOn: { face: 'strong', size: 23 },
+  stampMeta: { face: 'body', size: 22 },
+  heading: { face: 'display', size: 34 },
+  body: { face: 'body', size: 24, line: 32 },
+  strong: { face: 'strong', size: 24 },
+  caption: { face: 'strong', size: 24 },
+  captionMeta: { face: 'body', size: 24 },
+  small: { face: 'body', size: 22 },
+  tag: { face: 'strong', size: 24 },
+  roleTag: { face: 'strong', size: 24 },
+  brand: { face: 'display', size: 28 },
 };
 
 /** Text drawing on top of the vector fonts, or the pixel font when they are unavailable. */
@@ -195,9 +261,9 @@ function hexToRgba(color) {
 
 const line = (img, d, stroke, strokeWidth, extra = {}) => img.drawPath({ path: d, stroke, strokeWidth, cap: 'butt', join: 'miter', ...extra });
 
-/** Stroke drawn twice: a dark halo, then the colour (marks sit on arbitrary pixels). */
-function haloStroke(img, d, color, w = 4, extra = {}) {
-  line(img, d, CARD_COLORS.markHalo, w + 4, extra);
+/** Stroke drawn twice: a dark halo (twice the width, v2 marks), then the colour. */
+function haloStroke(img, d, color, w = 5, extra = {}) {
+  line(img, d, CARD_COLORS.markHalo, w * 2, extra);
   line(img, d, color, w, extra);
 }
 
@@ -211,7 +277,7 @@ function bracketsPath({ x1, y1, x2, y2 }, arm) {
 }
 
 /** Dashed outline of a rectangle as one path of short segments. */
-function dashedRectPath({ x1, y1, x2, y2 }, dash = 10, gap = 8) {
+function dashedRectPath({ x1, y1, x2, y2 }, dash = 12, gap = 8) {
   const segs = [];
   const edge = (ax, ay, bx, by) => {
     const len = Math.hypot(bx - ax, by - ay);
@@ -227,14 +293,21 @@ function dashedRectPath({ x1, y1, x2, y2 }, dash = 10, gap = 8) {
   return segs.join(' ');
 }
 
-/** Revision cloud: scallops bulging outward, walked clockwise. */
+/**
+ * Revision cloud: scallops bulging outward, walked clockwise. The arc radius alternates by a
+ * pixel either way so the cloud reads as drawn rather than stamped (v2 section 2.2).
+ */
 function cloudPath({ x1, y1, x2, y2 }, target = 16) {
   const parts = [`M ${x1} ${y1}`];
+  let k = 0;
   const edge = (ax, ay, bx, by) => {
     const len = Math.hypot(bx - ax, by - ay);
     const n = Math.max(2, Math.round(len / (target * 2)));
-    const r = (len / n / 2) * 1.15;
-    for (let i = 1; i <= n; i++) parts.push(`A ${r} ${r} 0 0 1 ${ax + ((bx - ax) * i) / n} ${ay + ((by - ay) * i) / n}`);
+    const half = len / n / 2;
+    for (let i = 1; i <= n; i++) {
+      const r = Math.max(half * 1.02, half * 1.15 + (k++ % 2 ? -1.5 : 1.5));
+      parts.push(`A ${r} ${r} 0 0 1 ${ax + ((bx - ax) * i) / n} ${ay + ((by - ay) * i) / n}`);
+    }
   };
   edge(x1, y1, x2, y1);
   edge(x2, y1, x2, y2);
@@ -243,27 +316,37 @@ function cloudPath({ x1, y1, x2, y2 }, target = 16) {
   return parts.join(' ');
 }
 
-/** Verdict glyph: circle + check, square + cross, diamond + question mark. */
-function glyph(img, T, kind, cx, cy, size, { stroke, fill, strokeWidth = Math.max(2, size / 12) }) {
+/**
+ * Verdict glyph: circle + check, square + cross, diamond + question mark (idle: circle + dash).
+ * `symbol` colours the check / cross / question mark (defaults to the stroke).
+ */
+function glyph(img, T, kind, cx, cy, size, { stroke, fill, symbol = stroke, strokeWidth = Math.max(2, size / 12) }) {
   const r = size / 2;
   const sw = strokeWidth;
   if (kind === 'pass') {
     img.drawEllipse({ cx, cy, rx: r - sw / 2, ry: r - sw / 2, fill, stroke, strokeWidth: sw });
-    line(img, `M ${cx - r * 0.42} ${cy + r * 0.02} L ${cx - r * 0.1} ${cy + r * 0.34} L ${cx + r * 0.44} ${cy - r * 0.3}`, stroke, sw * 1.1, { join: 'miter', cap: 'square' });
+    line(img, `M ${cx - r * 0.42} ${cy + r * 0.02} L ${cx - r * 0.1} ${cy + r * 0.34} L ${cx + r * 0.44} ${cy - r * 0.3}`, symbol, sw * 1.1, { join: 'miter', cap: 'square' });
   } else if (kind === 'idle') {
     img.drawEllipse({ cx, cy, rx: r - sw / 2, ry: r - sw / 2, fill, stroke, strokeWidth: sw });
-    line(img, `M ${cx - r * 0.38} ${cy} L ${cx + r * 0.38} ${cy}`, stroke, sw * 1.1);
+    line(img, `M ${cx - r * 0.38} ${cy} L ${cx + r * 0.38} ${cy}`, symbol, sw * 1.1);
   } else if (kind === 'fail') {
     const h = r - sw / 2;
     img.drawRect({ x: cx - h, y: cy - h, w: 2 * h, h: 2 * h, fill, stroke, strokeWidth: sw });
     const k = r * 0.36;
-    line(img, `M ${cx - k} ${cy - k} L ${cx + k} ${cy + k} M ${cx + k} ${cy - k} L ${cx - k} ${cy + k}`, stroke, sw * 1.1, { cap: 'square' });
+    line(img, `M ${cx - k} ${cy - k} L ${cx + k} ${cy + k} M ${cx + k} ${cy - k} L ${cx - k} ${cy + k}`, symbol, sw * 1.1, { cap: 'square' });
   } else {
     const h = r * 1.02;
     img.drawPolygon({ points: [{ x: cx, y: cy - h }, { x: cx + h, y: cy }, { x: cx, y: cy + h }, { x: cx - h, y: cy }], fill, stroke, strokeWidth: sw });
     const st = { face: 'strong', size: Math.round(size * 0.62) };
-    T.draw('?', cx - T.width('?', st) / 2, cy - st.size * 0.62, st, stroke);
+    T.draw('?', cx - T.width('?', st) / 2, cy - st.size * 0.62, st, symbol);
   }
+}
+
+/** The wordmark glyph: two offset frames, the back one in blueline ink (v2 section 3.2). */
+function wordmarkGlyph(img, x, y, s, front) {
+  const sw = Math.max(2, s / 10);
+  img.drawRect({ x, y, w: s * 0.72, h: s * 0.56, stroke: CARD_COLORS.bluelineInk, strokeWidth: sw, strokeAlign: 'inside' });
+  img.drawRect({ x: x + s * 0.28, y: y + s * 0.3, w: s * 0.72, h: s * 0.56, stroke: front, strokeWidth: sw, strokeAlign: 'inside' });
 }
 
 // ---------------------------------------------------------------------------
@@ -284,59 +367,77 @@ const sentence = (s) => {
   return t ? t[0].toUpperCase() + t.slice(1) : t;
 };
 
-function drawMark(img, T, b, kind, label, clip) {
+/** Mark weights by the print's rendered width (v2 section 2.2, at 2x). */
+function markScale(printW) {
+  if (printW >= 560) return { stroke: 5, arm: [28, 64], cloud: 18, leader: 2, dot: 6 };
+  if (printW >= 320) return { stroke: 4, arm: [20, 56], cloud: 14, leader: 2, dot: 5 };
+  return { stroke: 3, arm: [12, 24], cloud: 10, leader: 0, dot: 0 };
+}
+
+/**
+ * One drafted mark: brackets / revision cloud, a leader that ends in a dot at the bracket corner,
+ * and a callout tag. `print` is the photo rectangle (x1..y2); tags stay inside it, below the role
+ * rule, and out of the bottom 12% where cameras burn in their timestamp.
+ */
+function drawMark(img, T, b, kind, label, print, scale) {
   const short = Math.min(b.x2 - b.x1, b.y2 - b.y1);
-  const arm = Math.max(18, Math.min(52, Math.round(short * 0.2)));
+  const arm = Math.max(scale.arm[0], Math.min(scale.arm[1], Math.round(short * 0.18)));
   const color = kind === 'reported' ? CARD_COLORS.markGhost : VERDICT_STYLE[kind]?.mark ?? VERDICT_STYLE.uncertain.mark;
+  const sw = scale.stroke;
 
   if (kind === 'reported') {
     line(img, dashedRectPath(b), CARD_COLORS.markHalo, 4);
     line(img, dashedRectPath(b), color, 2);
-    haloStroke(img, bracketsPath(b, arm), color, 4, { cap: 'square' });
+    haloStroke(img, bracketsPath(b, arm), color, sw, { cap: 'square' });
   } else if (kind === 'uncertain') {
-    haloStroke(img, cloudPath(b, Math.max(9, Math.min(16, short / 9))), color, 3.5, { join: 'round', cap: 'round' });
+    haloStroke(img, cloudPath(b, Math.max(9, Math.min(scale.cloud, short / 9))), color, sw - 1, { join: 'round', cap: 'round' });
   } else {
-    haloStroke(img, bracketsPath(b, arm), color, 4, { cap: 'square' });
+    haloStroke(img, bracketsPath(b, arm), color, sw, { cap: 'square' });
   }
 
   // Callout tag above the region (below it, or inside its top-left corner, when there is no room).
   const text = sentence(label);
-  if (!text) return;
+  if (!text || !scale.leader) return;
+  const clip = { x1: print.x1 + 10, y1: print.y1 + 10, x2: print.x2 - 10, y2: print.y1 + Math.floor((print.y2 - print.y1) * 0.88) };
   const prefix = kind === 'pass' ? 'check' : kind === 'uncertain' ? 'question' : null;
-  const icon = prefix === 'check' ? 20 : prefix ? 9 : 0;
-  const padX = 10;
-  const tagH = 34;
-  const tagText = T.fit(text, Math.min(320, clip.x2 - clip.x1 - 2 * padX - icon - 12), 'tag');
-  const tagW = Math.round(T.width(tagText, 'tag') + 2 * padX + (icon ? icon + 6 : 0));
-  const lift = 18; // leader length
-  let tx = Math.max(clip.x1 + 6, Math.min(b.x1, clip.x2 - tagW - 6));
+  const icon = prefix === 'check' ? 20 : prefix ? 12 : 0;
+  const padX = 12;
+  const tagH = 40;
+  const tagText = T.fit(text, Math.min(360, clip.x2 - clip.x1 - 2 * padX - icon - 12), 'tag');
+  const tagW = Math.round(T.width(tagText, 'tag') + 2 * padX + (icon ? icon + 8 : 0));
+  const lift = 22; // leader length
+  let tx = Math.max(clip.x1, Math.min(b.x1 - 10, clip.x2 - tagW));
   let ty;
   let leader = null;
-  if (b.y1 - lift - tagH >= clip.y1 + 6) {
+  if (b.y1 - lift - tagH >= clip.y1) {
     ty = b.y1 - lift - tagH;
-    leader = [b.x1 + 2, b.y1 - 4, b.x1 + 2, ty + tagH];
-  } else if (b.y2 + lift + tagH <= clip.y2 - 6) {
+    leader = { x: b.x1, y1: ty + tagH, y2: b.y1, dot: b.y1 };
+  } else if (b.y2 + lift + tagH <= clip.y2) {
     ty = b.y2 + lift;
-    leader = [b.x1 + 2, b.y2 + 4, b.x1 + 2, ty];
+    leader = { x: b.x1, y1: b.y2, y2: ty, dot: b.y2 };
   } else {
-    tx = Math.min(b.x1 + 10, clip.x2 - tagW - 6);
-    ty = Math.min(b.y1 + 10, clip.y2 - tagH - 6);
+    tx = Math.max(clip.x1, Math.min(b.x1 + 14, clip.x2 - tagW));
+    ty = Math.max(clip.y1, Math.min(b.y1 + 14, clip.y2 - tagH));
   }
-  if (leader && leader[0] >= tx && leader[0] <= tx + tagW) {
-    const [ax, ay, bx, by] = leader;
-    haloStroke(img, `M ${ax} ${ay} L ${bx} ${by}`, color, 2);
+  if (leader && leader.x >= tx + 4 && leader.x <= tx + tagW - 4) {
+    haloStroke(img, `M ${leader.x} ${leader.y1} L ${leader.x} ${leader.y2}`, color, scale.leader);
+    const cy = leader.dot;
+    img.drawEllipse({ cx: leader.x, cy, rx: scale.dot + 2, ry: scale.dot + 2, fill: CARD_COLORS.markHalo });
+    img.drawEllipse({ cx: leader.x, cy, rx: scale.dot, ry: scale.dot, fill: color });
   }
-  img.drawRect({ x: tx - 2, y: ty - 2, w: tagW + 4, h: tagH + 4, fill: CARD_COLORS.markHalo, radius: 5 });
-  img.drawRect({ x: tx, y: ty, w: tagW, h: tagH, fill: color, radius: 3 });
+  // Tag: mark-colour fill with a 2px inked keyline (a hairline halo, not elevation).
+  img.drawRect({ x: tx - 2, y: ty - 2, w: tagW + 4, h: tagH + 4, fill: CARD_COLORS.markHalo, radius: 6 });
+  img.drawRect({ x: tx, y: ty, w: tagW, h: tagH, fill: color, radius: 4 });
   let textX = tx + padX;
+  const textY = ty + (tagH - STYLES.tag.size) / 2 - 1;
   if (prefix === 'check') {
-    line(img, `M ${textX + 1} ${ty + 17} L ${textX + 7} ${ty + 23} L ${textX + 18} ${ty + 11}`, CARD_COLORS.markLabelText, 3, { cap: 'square' });
-    textX += icon + 6;
+    line(img, `M ${textX + 1} ${ty + 20} L ${textX + 7} ${ty + 26} L ${textX + 18} ${ty + 13}`, CARD_COLORS.markLabelText, 3.5, { cap: 'square' });
+    textX += icon + 8;
   } else if (prefix === 'question') {
-    T.draw('?', textX, ty + 5, 'tag', CARD_COLORS.markLabelText);
-    textX += icon + 6;
+    T.draw('?', textX, textY, 'tag', CARD_COLORS.markLabelText);
+    textX += icon + 8;
   }
-  T.draw(tagText, textX, ty + 5, 'tag', CARD_COLORS.markLabelText);
+  T.draw(tagText, textX, textY, 'tag', CARD_COLORS.markLabelText);
 }
 
 /** Shrinks a mark box so `pad` px of stroke/halo stays inside `photo`; keeps at least 8 px. */
@@ -358,14 +459,16 @@ export function insetToPhoto(b, photo, pad) {
 
 /**
  * Fits reasons into the "Why" column: each reason wrapped to 3 lines (2 when there are three or
- * more), `gap` px between reasons. When they do not all fit, the last line is kept for an
+ * more and 3 do not fit), `gap` px between reasons. When they do not all fit, the last line is kept for an
  * "and N more" note and the last reason that fits is shortened to the lines left (pure).
  * @returns {{drawn:string[][], more:number}}
  */
 export function planReasons(why, { width, avail, lineH, gap, wrap }) {
+  const cost = (ls) => ls.reduce((h, l, i) => h + l.length * lineH + (i ? gap : 0), 0);
+  const roomy = why.map((r) => wrap(sentence(r), width, 3));
+  if (cost(roomy) <= avail) return { drawn: roomy, more: 0 };
   const cap = why.length >= 3 ? 2 : 3;
   const wrapped = why.map((r) => wrap(sentence(r), width, cap));
-  const cost = (ls) => ls.reduce((h, l, i) => h + l.length * lineH + (i ? gap : 0), 0);
   if (cost(wrapped) <= avail) return { drawn: wrapped, more: 0 };
   const room = avail - lineH; // the note's line
   const drawn = [];
@@ -404,6 +507,15 @@ export function modelName(id) {
   return `Claude ${m[1][0].toUpperCase()}${m[1].slice(1)} ${m[2]}${m[3] ? `.${m[3]}` : ''}`;
 }
 
+/** Certainty in words first, as the panel says it (static/panel ui.jsx certaintyWord). */
+export function certaintyWord(value) {
+  const v = Number(value);
+  if (value == null || value === '' || !Number.isFinite(v)) return null;
+  if (v >= 85) return 'Sure';
+  if (v >= 60) return 'Fairly sure';
+  return 'Unsure';
+}
+
 function normalizeAnswer(a) {
   if (a === undefined || a === null || a === '') return null; // not recorded
   const s = String(a).toLowerCase();
@@ -417,6 +529,61 @@ function flagLine(f) {
     text: FLAG_TEXT[code] ?? sentence(code.replace(/_/g, ' ')),
     detail: f.detail ? String(f.detail) : '',
   };
+}
+
+// ---------------------------------------------------------------------------
+// The review stamp (v2 section 2.3): the card's one bold object
+// ---------------------------------------------------------------------------
+
+function drawStamp(card, T, S, kind, { reason, meta }) {
+  const V = VERDICT_STYLE[kind] ?? VERDICT_STYLE.uncertain;
+  const C = CARD_COLORS;
+  const ink = V.ink;
+  // Body in the wash, then the double rule: 4px outer, 6px gap, 2px inner, all in the verdict ink.
+  card.drawRect({ x: S.x, y: S.y, w: S.w, h: S.h, fill: V.wash });
+  card.drawRect({ x: S.x, y: S.y, w: S.w, h: S.h, stroke: ink, strokeWidth: STAMP.outer, strokeAlign: 'inside' });
+  const o = STAMP.outer + STAMP.gap;
+  card.drawRect({ x: S.x + o, y: S.y + o, w: S.w - 2 * o, h: S.h - 2 * o, stroke: ink, strokeWidth: STAMP.inner, strokeAlign: 'inside' });
+
+  const x = S.x + STAMP.inset + STAMP.padInline;
+  const innerW = S.w - 2 * (STAMP.inset + STAMP.padInline);
+  let y = S.y + STAMP.inset + STAMP.padBlock;
+
+  // Glyph + word.
+  const gcy = y + STAMP.wordRow / 2;
+  glyph(card, T, kind, x + STAMP.glyph / 2, gcy, STAMP.glyph, { stroke: ink, fill: V.wash, strokeWidth: 3.5 });
+  T.draw(V.word, x + STAMP.glyph + 16, gcy - STYLES.stampWord.size * 0.6, 'stampWord', C.graphite);
+  y += STAMP.wordRow + 6;
+
+  // What the verdict means for the work item.
+  T.wrap(reason, innerW, 'stampReason', STAMP.reasonLines).forEach((ln, i) => T.draw(ln, x, y + i * STAMP.reasonLine, 'stampReason', C.graphite));
+  y += STAMP.reasonLines * STAMP.reasonLine + 18;
+
+  // Rule in the verdict border colour.
+  card.drawRect({ x, y, w: innerW, h: 2, fill: V.border });
+  y += 2 + 18;
+
+  // Outcome row: all three outcomes, the chosen one inked with a filled glyph.
+  const g = 24;
+  const all = OUTCOMES.map((k) => ({ k, word: VERDICT_STYLE[k].word, on: k === kind }));
+  const allW = all.reduce((w, it) => w + g + 10 + T.width(it.word, it.on ? 'outcomeOn' : 'outcome'), 32);
+  // All three outcomes when they fit (they do with the vector fonts); the chosen one alone otherwise.
+  const items = allW <= innerW ? all : all.filter((it) => it.on);
+  const widths = items.map((it) => g + 10 + T.width(it.word, it.on ? 'outcomeOn' : 'outcome'));
+  const gap = Math.max(16, Math.min(36, (innerW - widths.reduce((a, b) => a + b, 0)) / 2));
+  let ox = x;
+  const ocy = y + STAMP.outcomeRow / 2;
+  items.forEach((it, i) => {
+    const st = VERDICT_STYLE[it.k];
+    if (it.on) glyph(card, T, it.k, ox + g / 2, ocy, g, { stroke: st.ink, fill: st.ink, symbol: '#ffffff', strokeWidth: 2.5 });
+    else glyph(card, T, it.k, ox + g / 2, ocy, g, { stroke: C.textSubtlest, fill: V.wash, strokeWidth: 2 });
+    T.draw(it.word, ox + g + 10, ocy - STYLES.outcome.size * 0.62, it.on ? 'outcomeOn' : 'outcome', it.on ? st.ink : C.textSubtlest);
+    ox += widths[i] + gap;
+  });
+  y += STAMP.outcomeRow + 10;
+
+  // "Sure, 91%. Checked 17 Dec 2026, 10:42 UTC"
+  if (meta) T.draw(T.fit(meta, innerW, 'stampMeta'), x, y + 2, 'stampMeta', C.textSubtle);
 }
 
 // ---------------------------------------------------------------------------
@@ -458,8 +625,8 @@ export async function renderEvidenceCard({
   afterAt = null,
   beforeZoned = true,
   afterZoned = true,
-  slotW = 744,
-  slotH = 440,
+  slotW = 736,
+  slotH = 552,
   vectorText = true,
 }) {
   let fonts = null;
@@ -470,215 +637,211 @@ export async function renderEvidenceCard({
       console.warn(`[ghostline] evidence card fonts unavailable, using the pixel font: ${err?.message ?? err}`);
     }
   }
+  if (!VERDICT_STYLE[kind]) kind = 'uncertain';
   const L = cardLayout({ slotW, slotH });
-  const V = VERDICT_STYLE[kind] ?? VERDICT_STYLE.uncertain;
+  const V = VERDICT_STYLE[kind];
   const card = new Jimp({ width: L.width, height: L.height, color: 0xffffffff });
   const T = typesetter(card, fonts);
   const M = L.margin;
   const C = CARD_COLORS;
 
-  // ---- Header band: stamp | key + summary | confidence ---------------------------------------
-  const H = L.header;
-  card.drawRect({ x: 0, y: 0, w: L.width, h: H.h, fill: V.fill });
-  const stampH = 76;
-  const stampY = Math.round((H.h - stampH) / 2);
-  const word = V.word;
-  const glyphSize = 40;
-  const stampW = Math.round(28 + 14 + glyphSize + 16 + T.width(word, 'stamp') + 28);
-  // Tag outline with clipped left corners and a punched eyelet: the inspection tag stamp.
-  const sx = M;
-  const notch = 16;
-  const tagPath = `M ${sx + notch} ${stampY} L ${sx + stampW} ${stampY} L ${sx + stampW} ${stampY + stampH} L ${sx + notch} ${stampY + stampH} L ${sx} ${stampY + stampH - notch} L ${sx} ${stampY + notch} Z`;
-  card.drawPath({ path: tagPath, stroke: V.onFill, strokeWidth: 3, join: 'miter' });
-  card.drawEllipse({ cx: sx + 20, cy: stampY + stampH / 2, rx: 6, ry: 6, stroke: V.onFill, strokeWidth: 3 });
-  glyph(card, T, kind, sx + 42 + glyphSize / 2, stampY + stampH / 2, glyphSize, { stroke: V.onFill, fill: V.fill, strokeWidth: 3.5 });
-  T.draw(word, sx + 42 + glyphSize + 16, stampY + stampH / 2 - 33, 'stamp', V.onFill);
-
-  // Confidence (right).
-  const confValue = Number(verdict?.confidence);
-  const hasConf = verdict?.confidence !== null && verdict?.confidence !== undefined && Number.isFinite(confValue);
-  let confX = L.width - M;
-  if (hasConf) {
-    const confText = `${Math.round(Math.max(0, Math.min(100, confValue)))}%`;
-    confX -= Math.max(T.width(confText, 'confidence'), T.width('Certainty', 'small'));
-    T.draw('Certainty', L.width - M - T.width('Certainty', 'small'), 26, 'small', V.onFill);
-    T.draw(confText, L.width - M - T.width(confText, 'confidence'), 46, 'confidence', V.onFill);
-  }
-
-  // Work item key + summary (middle).
-  const midX = sx + stampW + 36;
-  const midW = confX - 48 - midX;
+  // ---- Title line: the drawing number (work item key) and its title ---------------------------
   const key = issueKey ? String(issueKey) : null;
   const title = sentence(summary || verdict?.defectLabel || '');
-  const subtitle = { pass: 'Proof-of-fix check passed. Done is unlocked.', fail: 'Done is blocked until a new after photo is verified.', uncertain: 'Done stays blocked until a reviewer decides.' }[kind];
-  if (key || title) {
-    const keyW = key ? T.width(key, 'key') + 14 : 0;
-    if (key) T.draw(key, midX, 30, 'key', V.onFill);
-    if (title) {
-      const lines = T.wrap(title, midW - keyW, 'summary', 1);
-      T.draw(lines[0], midX + keyW, 30, 'summary', V.onFill);
-    }
-    T.draw(T.fit(subtitle, midW, 'sub'), midX, 74, 'sub', V.onFill);
-  } else {
-    T.draw(subtitle, midX, 52, 'key', V.onFill);
+  const titleY = 30;
+  let tx = M;
+  if (key) {
+    T.draw(key, tx, titleY - 4, 'docKey', C.graphite);
+    tx += T.width(key, 'docKey') + 18;
   }
+  if (title) T.draw(T.fit(title, L.width - M - tx, 'docTitle'), tx, titleY + 2, 'docTitle', C.textSubtle);
+  if (!key && !title) T.draw('Proof-of-fix check', M, titleY - 4, 'docKey', C.graphite);
 
-  // ---- Photos ----------------------------------------------------------------------------------
+  // ---- The vellum sheet with both prints --------------------------------------------------------
+  const Sh = L.sheet;
+  card.drawRect({ x: Sh.x, y: Sh.y, w: Sh.w, h: Sh.h, fill: C.vellum, radius: 12 });
   const sides = [
     { side: 'before', img: beforeImg, boxes: beforeBoxes, space: beforeSize, rule: C.bluelineInk, label: 'Before', when: formatWhen(beforeAt, { zoned: beforeZoned }) },
-    { side: 'after', img: afterImg, boxes: afterBoxes, space: afterSize, rule: V.fill, label: 'After', when: formatWhen(afterAt, { zoned: afterZoned }) },
+    { side: 'after', img: afterImg, boxes: afterBoxes, space: afterSize, rule: V.ink, label: 'After', when: formatWhen(afterAt, { zoned: afterZoned }) },
   ];
-  const legends = [];
   sides.forEach(({ side, img, boxes, space, rule, label, when }, i) => {
     const s = L.slots[i];
-    card.drawRect({ x: s.x, y: s.y, w: s.w, h: s.h, fill: C.vellum });
     const orig = { width: img.bitmap.width, height: img.bitmap.height };
-    const scale = Math.min(s.w / orig.width, s.h / orig.height);
-    const pw = Math.max(1, Math.round(orig.width * scale));
-    const ph = Math.max(1, Math.round(orig.height * scale));
-    if (pw !== orig.width || ph !== orig.height) img.resize({ w: pw, h: ph });
-    const ox = s.x + Math.floor((s.w - pw) / 2);
-    const oy = s.y + Math.floor((s.h - ph) / 2);
-    card.composite(img, ox, oy);
-    // Top rule: blueline ink on the before photo, verdict colour on the after photo.
-    card.drawRect({ x: s.x, y: s.y, w: s.w, h: 4, fill: rule });
+    const P = printRect(s, orig.width, orig.height);
+    if (P.w !== orig.width || P.h !== orig.height) img.resize({ w: P.w, h: P.h });
+    card.composite(img, P.x, P.y);
+    // The print's edge: a 2px inset keyline (no shadow), then the 6px role rule along its top.
+    card.drawRect({ x: P.x, y: P.y, w: P.w, h: P.h, stroke: C.photoKeyline, strokeWidth: 2, strokeAlign: 'inside' });
+    const RULE = 6;
+    card.drawRect({ x: P.x, y: P.y, w: P.w, h: RULE, fill: rule });
 
+    // Marks, placed first so the role tag can keep clear of them.
     const from = space?.width && space?.height ? space : orig;
-    const shown = { width: pw, height: ph };
-    const clip = { x1: s.x, y1: s.y + 4, x2: s.x + s.w, y2: s.y + s.h };
-    const kinds = new Set();
+    const shown = { width: P.w, height: P.h };
+    const scale = markScale(P.w);
+    const photo = { x1: P.x, y1: P.y + RULE, x2: P.x + P.w, y2: P.y + P.h };
+    const marks = [];
     for (const item of boxes ?? []) {
       if (!item) continue;
-      const local = clampBox(scaleBox(item.box ?? item, from, shown), pw, ph);
+      const local = clampBox(scaleBox(item.box ?? item, from, shown), P.w, P.h);
       if (!local) continue;
       const k = markKind(item, side);
       // Keep the stroke, its halo and (for the cloud) the outward scallops inside the photo, so a
-      // box touching the image edge does not spill over the top rule, the mat or the caption.
-      const b = insetToPhoto({ x1: local.x1 + ox, y1: local.y1 + oy, x2: local.x2 + ox, y2: local.y2 + oy }, { x1: ox, y1: Math.max(oy, s.y + 4), x2: ox + pw, y2: oy + ph }, k === 'uncertain' ? 14 : 4); // below the top rule
-      kinds.add(k);
-      drawMark(card, T, b, k, item.label, clip);
+      // box touching the image edge does not spill over the role rule, the sheet or the caption.
+      const box = insetToPhoto({ x1: local.x1 + P.x, y1: local.y1 + P.y, x2: local.x2 + P.x, y2: local.y2 + P.y }, photo, k === 'uncertain' ? 16 : scale.stroke + 2);
+      marks.push({ k, box, label: item.label });
     }
 
-    // Caption below the photo: role word, when; legend for the marks on the right.
+    // Role tag on a scrim in the print's outer top corner (Before top-left, After top-right),
+    // switching to the other top corner when a mark sits under it.
+    const rw = Math.round(T.width(label, 'roleTag') + 24);
+    const rh = 38;
+    const ry = P.y + RULE + 12;
+    const corners = side === 'before' ? [P.x + 14, P.x + P.w - 14 - rw] : [P.x + P.w - 14 - rw, P.x + 14];
+    const hits = (x) => marks.some(({ box }) => box.x1 - 24 < x + rw && box.x2 + 24 > x && box.y1 - 24 < ry + rh && box.y2 + 24 > ry);
+    const rx = corners.find((x) => !hits(x)) ?? corners[0];
+    if (P.w > rw + 28 && P.h > rh + 40) {
+      card.drawRect({ x: rx, y: ry, w: rw, h: rh, fill: C.scrim, radius: 4 });
+      T.draw(label, rx + 12, ry + (rh - STYLES.roleTag.size) / 2 - 1, 'roleTag', C.onScrim);
+    }
+    const kinds = new Set();
+    for (const m of marks) {
+      kinds.add(m.k);
+      drawMark(card, T, m.box, m.k, m.label, photo, scale);
+    }
+
+    // Caption under the print: "Before, 3 Dec 2026, 09:14 UTC" (role 600, the rest 500 subtle),
+    // from the print's left edge so a narrow (portrait) print keeps its caption under it. The
+    // legend for the marks ends at the print's right edge; when both do not fit, the caption wins.
     const cy = L.captionTop;
-    T.draw(label, s.x, cy, 'caption', C.graphite);
-    if (when) T.draw(when, s.x + T.width(label, 'caption') + 10, cy, 'captionMeta', C.textSubtlest);
-    legends.push({ s, kinds });
-  });
-  for (const { s, kinds } of legends) {
-    const items = [...kinds].map((k) => ({
+    const cx = P.x;
+    const labelW = T.width(label, 'caption');
+    const legend = [...kinds].map((k) => ({
       k,
       text: { reported: 'Reported problem', pass: 'Fixed', fail: 'Still visible', uncertain: 'Unsure' }[k],
       color: k === 'reported' ? C.markGhost : VERDICT_STYLE[k].mark,
     }));
-    let lx = s.x + s.w;
-    for (const it of items.reverse()) {
-      const tw = T.width(it.text, 'captionMeta');
-      lx -= tw;
-      T.draw(it.text, lx, L.captionTop, 'captionMeta', C.textSubtle);
-      lx -= 30;
-      const y = L.captionTop + 3;
-      const sw = { x1: lx - 4, y1: y, x2: lx + 20, y2: y + 18 };
-      if (it.k === 'uncertain') haloStroke(card, cloudPath(sw, 4), it.color, 2, { join: 'round' });
-      else haloStroke(card, bracketsPath(sw, 6), it.color, 2.5, { cap: 'square' });
-      lx -= 28;
+    const legendW = legend.reduce((w, it) => w + T.width(it.text, 'captionMeta') + 64, -30);
+    const metaFull = when ? `, ${when}` : '';
+    const room = s.x + s.w - cx - labelW;
+    const showLegend = legend.length && T.width(metaFull, 'captionMeta') + 32 + legendW <= room;
+    const meta = metaFull ? T.fit(metaFull, showLegend ? room - 32 - legendW : room, 'captionMeta') : '';
+    T.draw(label, cx, cy, 'caption', C.graphite);
+    if (meta) T.draw(meta, cx + labelW, cy, 'captionMeta', C.textSubtle);
+    if (showLegend) {
+      const captionEnd = cx + labelW + T.width(meta, 'captionMeta');
+      let lx = Math.min(s.x + s.w, Math.max(P.x + P.w, captionEnd + 32 + legendW));
+      for (const it of legend.reverse()) {
+        lx -= T.width(it.text, 'captionMeta');
+        T.draw(it.text, lx, cy, 'captionMeta', C.textSubtle);
+        lx -= 34;
+        const sw = { x1: lx - 4, y1: cy + 3, x2: lx + 22, y2: cy + 23 };
+        if (it.k === 'uncertain') haloStroke(card, cloudPath(sw, 4), it.color, 2, { join: 'round' });
+        else haloStroke(card, bracketsPath(sw, 7), it.color, 3, { cap: 'square' });
+        lx -= 30;
+      }
     }
-  }
-
-  // ---- Information: answers | reasons | forensic checks ----------------------------------------
-  const top = L.infoTop;
-  card.drawRect({ x: M, y: top - 20, w: L.width - 2 * M, h: 1, fill: C.rule });
-  const colGap = 48;
-  const col1 = { x: M, w: 380 };
-  const col3 = { w: 420 };
-  col3.x = L.width - M - col3.w;
-  const col2 = { x: col1.x + col1.w + colGap, w: col3.x - colGap - (col1.x + col1.w + colGap) };
-  [col1, col2, col3].forEach((c, i) => {
-    if (i) card.drawRect({ x: c.x - colGap / 2, y: top, w: 1, h: 176, fill: C.rule });
   });
 
-  // Answers (punch list).
-  const a = answers ?? {};
-  const rows = [
-    ['Same place?', a.samePlace ?? verdict?.samePlace],
-    ['Fixed?', a.defectResolved ?? a.fixed ?? verdict?.defectResolved],
-    ['Matches the comment?', a.claimSupported ?? a.matchesClaim ?? verdict?.claimSupported],
-  ];
-  T.draw('Checks', col1.x, top, 'heading', C.graphite);
-  rows.forEach(([q, raw], i) => {
-    const ans = normalizeAnswer(raw);
-    const k = ans ? ANSWER_KIND[ans] : 'idle';
-    const st = VERDICT_STYLE[k] ?? IDLE_STYLE;
-    const ry = top + 44 + i * 44;
-    glyph(card, T, k, col1.x + 12, ry + 15, 24, { stroke: st.text, fill: st.bg, strokeWidth: 2.25 });
-    T.draw(q, col1.x + 38, ry + 1, 'body', C.graphite);
-    const w = ans ? ANSWER_WORD[ans] : 'No answer';
-    T.draw(w, col1.x + col1.w - T.width(w, 'strong'), ry + 1, 'strong', st.text);
-    if (i < rows.length - 1) card.drawRect({ x: col1.x, y: ry + 37, w: col1.w, h: 1, fill: C.rule });
-  });
-
-  // Why (top reasons, wrapped). Reasons that do not fit are counted, never silently dropped.
-  const why = (reasons ?? verdict?.reasons ?? []).filter(Boolean).map(String);
-  T.draw('Why', col2.x, top, 'heading', C.graphite);
-  let wy = top + 44;
-  const LH = STYLES.body.line;
-  if (!why.length) T.draw('No reasons were recorded.', col2.x, wy, 'body', C.textSubtlest);
-  const whyPlan = planReasons(why, { width: col2.w - 22, avail: 5 * LH + 6, lineH: LH, gap: 8, wrap: (t, w, n) => T.wrap(t, w, 'body', n) });
-  for (const lines of whyPlan.drawn) {
-    card.drawRect({ x: col2.x + 2, y: wy + 12, w: 7, h: 7, fill: V.text });
-    lines.forEach((ln, j) => T.draw(ln, col2.x + 22, wy + j * LH, 'body', C.graphite));
-    wy += lines.length * LH + 8;
-  }
-  if (whyPlan.more) T.draw(`and ${whyPlan.more} more in the comment`, col2.x + 22, wy, 'small', C.textSubtlest);
-
-  // Forensic checks.
+  // ---- The review stamp ----------------------------------------------------------------------
   const rawFlags = flags ?? verdict?.flags;
   const fl = (Array.isArray(rawFlags) ? rawFlags : []).filter((f) => f && f.code).map(flagLine).sort((x, y) => Number(y.hard) - Number(x.hard));
-  T.draw('Photo checks', col3.x, top, 'heading', C.graphite);
+  const hard = fl.some((f) => f.hard);
+  const confValue = Number(verdict?.confidence);
+  const hasConf = verdict?.confidence !== null && verdict?.confidence !== undefined && verdict?.confidence !== '' && Number.isFinite(confValue);
+  const checked = formatWhen(createdAt ?? verdict?.createdAt) ?? formatWhen(new Date().toISOString());
+  const pct = hasConf ? Math.round(Math.max(0, Math.min(100, confValue))) : null;
+  // A hard photo flag decides the verdict before the visual check, so certainty is not shown (panel rule).
+  const meta = hasConf && !hard ? `${certaintyWord(pct)}, ${pct}%. Checked ${checked}` : `Checked ${checked}`;
+  drawStamp(card, T, L.stamp, kind, { reason: CONSEQUENCE[kind], meta });
+
+  // ---- Punch list: photo checks, then the three answers ---------------------------------------
+  const P1 = L.columns.checks;
+  const top = L.infoTop;
+  const a = answers ?? {};
+  const qs = [
+    ['samePlace', 'Same place?', a.samePlace ?? verdict?.samePlace],
+    ['fixed', 'Fixed?', a.defectResolved ?? a.fixed ?? verdict?.defectResolved],
+    ['claim', 'Matches the comment?', a.claimSupported ?? a.matchesClaim ?? verdict?.claimSupported],
+  ].map(([id, q, raw]) => ({ id, q, ans: normalizeAnswer(raw) }));
+  // The answer that set the verdict gets the larger glyph (v2 panel brief, punch list).
+  const deciding = hard
+    ? 'photos'
+    : kind === 'pass'
+      ? 'fixed'
+      : (qs.find((r) => r.ans === (kind === 'fail' ? 'no' : 'uncertain'))?.id ?? null);
+  T.draw('Checks', P1.x, top - 4, 'heading', C.graphite);
+  const ROW = 46;
+  let ry = top + 48;
+  const rowRule = (yy) => card.drawRect({ x: P1.x, y: yy, w: P1.w, h: 1, fill: C.rule });
+  const answerRow = (id, q, k, word, wordColor) => {
+    const st = VERDICT_STYLE[k] ?? IDLE_STYLE;
+    const big = deciding === id;
+    const gs = big ? 30 : 24;
+    glyph(card, T, k, P1.x + 15, ry + 16, gs, { stroke: st.text, fill: st.bg, strokeWidth: big ? 2.75 : 2.25 });
+    const ww = T.width(word, 'strong');
+    T.draw(T.fit(q, P1.w - 42 - ww - 14, 'body'), P1.x + 42, ry + 2, 'body', C.graphite);
+    T.draw(word, P1.x + P1.w - ww, ry + 2, 'strong', wordColor ?? st.text);
+  };
+  // Photo checks (forensics).
   if (!Array.isArray(rawFlags)) {
-    glyph(card, T, 'idle', col3.x + 12, top + 59, 24, { stroke: IDLE_STYLE.text, fill: IDLE_STYLE.bg, strokeWidth: 2.25 });
-    T.draw('Not recorded for this check', col3.x + 38, top + 45, 'body', C.textSubtle);
+    answerRow('photos', 'Photo checks', 'idle', 'Not recorded', C.textSubtle);
+    ry += ROW;
   } else if (!fl.length) {
-    glyph(card, T, 'pass', col3.x + 12, top + 59, 24, { stroke: VERDICT_STYLE.pass.text, fill: VERDICT_STYLE.pass.bg, strokeWidth: 2.25 });
-    T.draw('No problems with the photos', col3.x + 38, top + 45, 'body', C.graphite);
-    T.wrap('Times, places and image fingerprints all match', col3.w - 38, 'small', 2).forEach((ln, j) => T.draw(ln, col3.x + 38, top + 74 + j * 25, 'small', C.textSubtlest));
+    answerRow('photos', 'Photo checks', 'pass', 'Passed');
+    ry += ROW;
   } else {
-    let fy = top + 44;
-    const shown = fl.slice(0, 3);
+    answerRow('photos', 'Photo checks', hard ? 'fail' : 'uncertain', `${fl.length} ${fl.length === 1 ? 'problem' : 'problems'}`);
+    ry += 36;
+    const shown = fl.length > 2 ? fl.slice(0, 1) : fl;
     for (const f of shown) {
-      const k = f.hard ? 'fail' : 'uncertain';
-      const st = VERDICT_STYLE[k];
-      glyph(card, T, k, col3.x + 12, fy + 15, 24, { stroke: st.text, fill: st.bg, strokeWidth: 2.25 });
-      const lines = T.wrap(f.text, col3.w - 38, 'body', shown.length > 2 ? 1 : 2);
-      lines.forEach((ln, j) => T.draw(ln, col3.x + 38, fy + j * LH, 'body', C.graphite));
-      fy += lines.length * LH;
-      if (f.detail && shown.length <= 2) {
-        const detail = T.wrap(f.detail, col3.w - 38, 'small', shown.length === 1 ? 2 : 1);
-        detail.forEach((ln, j) => T.draw(ln, col3.x + 38, fy + 2 + j * 25, 'small', C.textSubtlest));
-        fy += detail.length * 25 + 3;
-      }
-      fy += 10;
+      // The detail rides along only when it fits whole; a cut-off detail reads as a broken sentence.
+      const withDetail = f.detail ? `${f.text} (${f.detail.replace(/\.$/, '')})` : f.text;
+      const textLine = T.width(withDetail, 'small') <= P1.w - 42 ? withDetail : T.fit(f.text, P1.w - 42, 'small');
+      T.draw(textLine, P1.x + 42, ry, 'small', C.textSubtle);
+      ry += 28;
     }
-    if (fl.length > shown.length) T.draw(`and ${fl.length - shown.length} more in the comment`, col3.x + 38, fy, 'small', C.textSubtlest);
+    if (fl.length > shown.length) {
+      T.draw(`and ${fl.length - shown.length} more in the comment`, P1.x + 42, ry, 'small', C.textSubtlest);
+      ry += 28;
+    }
+    ry += 10;
+  }
+  for (const r of qs) {
+    rowRule(ry - 7);
+    const k = r.ans ? ANSWER_KIND[r.ans] : 'idle';
+    answerRow(r.id, r.q, k, r.ans ? ANSWER_WORD[r.ans] : 'No answer');
+    ry += ROW;
   }
 
-  // ---- Footer ----------------------------------------------------------------------------------
-  const fy = L.footerTop;
-  card.drawRect({ x: 0, y: fy, w: L.width, h: L.height - fy, fill: C.vellum });
-  card.drawRect({ x: 0, y: fy, w: L.width, h: 1, fill: C.border });
-  const when = formatWhen(createdAt ?? verdict?.createdAt) ?? formatWhen(new Date().toISOString());
-  const model = verdict?.model && verdict.model !== 'none' ? `, ${modelName(verdict.model)}` : '';
-  T.draw(T.fit(`Checked ${when}${model}`, L.width / 2, 'small'), M, fy + 16, 'small', C.textSubtle);
-  const brand = kind === 'pass' ? 'Verified by Ghostline' : 'Checked by Ghostline';
-  const bw = T.width(brand, 'caption');
-  const bx = L.width - M - bw;
-  T.draw(brand, bx, fy + 15, 'caption', C.graphite);
-  // Ghost glyph: two offset frames, the back one in blueline.
-  card.drawRect({ x: bx - 34, y: fy + 17, w: 18, h: 14, stroke: C.markGhost, strokeWidth: 2 });
-  card.drawRect({ x: bx - 28, y: fy + 22, w: 18, h: 14, stroke: C.graphite, strokeWidth: 2 });
+  // ---- Why (reasons, wrapped). Reasons that do not fit are counted, never silently dropped. ----
+  const W2 = L.columns.why;
+  const why = (reasons ?? verdict?.reasons ?? []).filter(Boolean).map(String);
+  T.draw('Why', W2.x, W2.y - 4, 'heading', C.graphite);
+  let wy = W2.y + 48;
+  const LH = STYLES.body.line;
+  const RG = 6; // between reasons
+  if (!why.length) T.draw('No reasons were recorded.', W2.x, wy, 'body', C.textSubtlest);
+  const whyPlan = planReasons(why, { width: W2.w - 24, avail: W2.h - 48, lineH: LH, gap: RG, wrap: (t, w, n) => T.wrap(t, w, 'body', n) });
+  for (const lines of whyPlan.drawn) {
+    card.drawRect({ x: W2.x + 1, y: wy + 12, w: 8, h: 8, fill: V.ink });
+    lines.forEach((ln, j) => T.draw(ln, W2.x + 24, wy + j * LH, 'body', C.graphite));
+    wy += lines.length * LH + RG;
+  }
+  if (whyPlan.more) T.draw(`and ${whyPlan.more} more in the comment`, W2.x + 24, wy, 'small', C.textSubtlest);
 
-  // Hairline frame so the white body does not bleed into Jira's white page.
-  card.drawRect({ x: 0, y: 0, w: L.width, h: L.height, stroke: C.border, strokeWidth: 1, strokeAlign: 'inside' });
+  // ---- Footer: who compared the photos, and the wordmark ---------------------------------------
+  const fy = L.footerTop;
+  card.drawRect({ x: M, y: fy, w: L.width - 2 * M, h: 1, fill: C.border });
+  if (verdict?.model && verdict.model !== 'none') T.draw(T.fit(`Photos compared by ${modelName(verdict.model)}`, L.width / 2, 'small'), M, fy + 19, 'small', C.textSubtle);
+  const brand = kind === 'pass' ? 'Verified by Ghostline' : 'Checked by Ghostline';
+  const bw = T.width(brand, 'brand');
+  const bx = L.width - M - bw;
+  T.draw(brand, bx, fy + 14, 'brand', C.graphite);
+  wordmarkGlyph(card, bx - 42, fy + 17, 30, C.graphite);
+
+  // Hairline frame so the white sheet does not bleed into Jira's page in either theme.
+  card.drawRect({ x: 0, y: 0, w: L.width, h: L.height, stroke: C.border, strokeWidth: 2, strokeAlign: 'inside' });
 
   return card.getBuffer(JimpMime.png);
 }

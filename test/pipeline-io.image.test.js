@@ -148,15 +148,16 @@ describe('sideBySide', { timeout: 30000 }, () => {
     const after = await marked({ w: 480, h: 640, color: 0x00ff00ff, mime: JimpMime.jpeg });
     const png = await sideBySide({ before, after, verdict });
     const img = await Jimp.fromBuffer(png);
-    return { img, header: rgba(img, img.bitmap.width - 4, 4) };
+    const S = cardLayout().stamp;
+    return { img, stamp: rgba(img, S.x + 1, S.y + Math.round(S.h / 2)) };
   };
 
-  it('colours the header band by verdict (design-system verdict fills)', async () => {
-    const fill = (k) => hexRgb(VERDICT_STYLE[k].fill);
-    expect(near((await verdictColorAt('pass')).header, fill('pass'), 3)).toBe(true);
-    expect(near((await verdictColorAt({ verdict: 'fail', confidence: 95 })).header, fill('fail'), 3)).toBe(true);
-    expect(near((await verdictColorAt({ verdict: 'uncertain' })).header, fill('uncertain'), 3)).toBe(true);
-    expect(near((await verdictColorAt(undefined)).header, fill('uncertain'), 3)).toBe(true);
+  it('inks the review stamp by verdict (design-system verdict inks)', async () => {
+    const ink = (k) => hexRgb(VERDICT_STYLE[k].ink);
+    expect(near((await verdictColorAt('pass')).stamp, ink('pass'), 3)).toBe(true);
+    expect(near((await verdictColorAt({ verdict: 'fail', confidence: 95 })).stamp, ink('fail'), 3)).toBe(true);
+    expect(near((await verdictColorAt({ verdict: 'uncertain' })).stamp, ink('uncertain'), 3)).toBe(true);
+    expect(near((await verdictColorAt(undefined)).stamp, ink('uncertain'), 3)).toBe(true);
   });
 
   it('lays out both photos and draws marks rescaled from the analysed space', async () => {
@@ -173,18 +174,19 @@ describe('sideBySide', { timeout: 30000 }, () => {
     const img = await Jimp.fromBuffer(png);
     const L = cardLayout();
     expect([img.bitmap.width, img.bitmap.height]).toEqual([L.width, L.height]);
-    // The 4:3 photo is fitted into the 744x440 slot: scale 440/1200, width 587, centred.
+    // The 4:3 photo is fitted (contain) into the slot and centred.
     const s = L.slots[0];
-    const k = 440 / 1200;
+    const k = Math.min(s.w / 1600, s.h / 1200);
     const ox = s.x + Math.floor((s.w - Math.round(1600 * k)) / 2);
-    const oy = s.y;
+    const oy = s.y + Math.floor((s.h - Math.round(1200 * k)) / 2);
     const at = (v) => Math.round(v * k);
     // Marker centre (840, 640) is untouched by the mark (regions are never filled).
     expect(near(rgba(img, ox + at(840), oy + at(640)), [255, 0, 0], 60)).toBe(true);
-    // The top-left corner bracket of the reported-problem mark sits on the marker's corner in ghost blue.
-    expect(near(rgba(img, ox + at(800), oy + at(600) + 6), hexRgb(CARD_COLORS.markGhost), 40)).toBe(true);
-    // Away from the marker the photo is unchanged.
-    expect(near(rgba(img, ox + 40, oy + 40), [0x77, 0x77, 0x77], 12)).toBe(true);
+    // The top-left corner bracket of the reported-problem mark sits on the marker's corner in ghost
+    // blue (probed down its arm, below the leader dot that marks the corner).
+    expect(near(rgba(img, ox + at(800), oy + at(600) + 14), hexRgb(CARD_COLORS.markGhost), 40)).toBe(true);
+    // Away from the marker (and the role tag in the top corner) the photo is unchanged.
+    expect(near(rgba(img, ox + 40, oy + at(1200) - 40), [0x77, 0x77, 0x77], 12)).toBe(true);
   });
 
   it('rejects when a photo cannot be decoded', async () => {
