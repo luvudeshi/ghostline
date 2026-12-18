@@ -977,7 +977,9 @@ ul {
   gap: var(--gl-space-4);
   justify-items: stretch;
 }
-.state__ghost {
+/* 50% on the drawing only: faded text would fail contrast */
+.state__ghost .bar,
+.state__ghost .ruler__ticks {
   opacity: 0.5;
 }
 /* a note row (BLUELINE_V2 3.7): 16px glyph in the state colour, 14/400 text, no box */
