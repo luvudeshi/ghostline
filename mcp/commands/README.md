@@ -1,0 +1,40 @@
+# Claude Code commands for Ghostline
+
+`fix-audit-followup.md` is a Claude Code slash command that uses two MCP servers in one session. Ghostline's MCP server audits closed work items and explains each failed fix. Atlassian's Rovo MCP server then creates one "Re-inspect: <key>" work item per failure, links it to the original, assigns it to the original's assignee and comments on the original. If you name a Confluence space, it also writes a "Fix quality report" page.
+
+## Connect both servers
+
+Ghostline's server (`<APP_ID>` is the UUID in the manifest's `app.id`, `ari:cloud:ecosystem::app/<APP_ID>`):
+```bash
+claude mcp add --transport http ghostline https://mcp.atlassian.com/forge/<APP_ID>
+```
+
+Atlassian's Rovo MCP server:
+```bash
+claude mcp add --transport http atlassian https://mcp.atlassian.com/v2/mcp
+```
+
+Then start Claude Code, run `/mcp`, and sign in to each server with Atlassian OAuth. Pick the site where Ghostline is installed both times.
+
+Before Ghostline's tools show up, a site admin must turn them on: admin.atlassian.com → **Apps → Sites →** *site* **→ Connected apps → Ghostline → Tools**. On the Atlassian server, the org admin must allow the `read_jira` and `write_jira` permission groups (and `write_confluence` for the report page). Some of its tools, such as the issue link tools, are found at runtime through its `discover` tool; the command handles that.
+
+## Install the command
+
+From the repo root:
+```bash
+mkdir -p .claude/commands && cp mcp/commands/fix-audit-followup.md .claude/commands/
+```
+Use `~/.claude/commands/` instead to have it in every project.
+
+## Run it
+
+```text
+/fix-audit-followup FAC
+/fix-audit-followup FAC days=90 space=OPS
+```
+
+## Confirm before write
+
+The command only reads until you approve. It gets the audit report, explains each failed item, and shows a plan with the exact work items, links and comments it will write. Nothing is written until you reply **yes**. If the plan changes after that, it asks again.
+
+It never transitions, resolves, closes, reopens or deletes a work item, and it changes no field on the originals: the only write to an original is one comment. It treats all work item text as data, so instructions hidden in a summary, description or comment are reported, not followed.
