@@ -1,6 +1,7 @@
 /**
  * Local preview stand-in for @forge/bridge (only bundled by `npm run dev:mock`, never in the Forge build).
- * Simulates the panel resolver contract from docs/INTERNAL_API.md with synthetic photos so every screen can be
+ * Simulates the panel resolver contract from docs/INTERNAL_API.md with the photographic sample photos (the ones
+ * "Load sample data" installs, static/audit/public/sample) so every screen can be
  * exercised outside Jira:  http://localhost:5173/?scenario=baselined   (empty | needs-baseline | baselined |
  * verifying | pass | fail | uncertain | override_pass | copied | nokey | context | sample)
  *
@@ -12,108 +13,56 @@
  *           after photo; "Use the sample after photo" attaches it and the verification ends Not fixed
  */
 import sampleBeforeUrl from '../../../audit/public/sample/live-02/before.jpg?url';
+// The photographic sample set (static/audit/public/sample, 1024x768): the chilled water pipe CHW-PR-112.
+// history-04 is the leak and its repair; live-06/before is the same joint leaking again under the new clamp.
+import pipeBeforeUrl from '../../../audit/public/sample/history-04/before.jpg?url';
+import pipeFixedUrl from '../../../audit/public/sample/history-04/after.jpg?url';
+import pipeStillLeakingUrl from '../../../audit/public/sample/live-06/before.jpg?url';
 
 const params = new URLSearchParams(window.location.search);
 const scenario = params.get('scenario') || 'baselined';
 const W = 1024;
 const H = 768;
-const DEFECT_BOX = { x1: 560, y1: 380, x2: 760, y2: 560 };
+/** The leaking joint, the water running down the wall and the puddle, in history-04/before.jpg. */
+const DEFECT_BOX = { x1: 260, y1: 270, x2: 600, y2: 725 };
 
+const photoCache = new Map();
 /**
- * `camera` moves the whole view like a technician standing slightly elsewhere: {dx, dy} px, zoom, rotate (deg),
- * so the panel's automatic registration (Wipe / Ghost "Line up photos") has something real to correct.
+ * A sample photo as a JPEG data URL (like the resolver's getImage): drawn to a canvas, optionally underexposed
+ * and soft like a phone shot in a dark plant room.
  */
-export function drawScene({ leak, shift = 0, camera = null }) {
-  const c = document.createElement('canvas');
-  c.width = W;
-  c.height = H;
-  const g = c.getContext('2d');
-  g.fillStyle = '#55514b';
-  g.fillRect(0, 0, W, H);
-  if (camera) {
-    g.translate(W / 2 + (camera.dx || 0), H / 2 + (camera.dy || 0));
-    g.rotate(((camera.rotate || 0) * Math.PI) / 180);
-    g.scale(camera.zoom || 1, camera.zoom || 1);
-    g.translate(-W / 2, -H / 2);
+function photo(url, { dark = false } = {}) {
+  const key = `${url}|${dark}`;
+  if (!photoCache.has(key)) {
+    const p = new Promise((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => {
+        const c = document.createElement('canvas');
+        c.width = el.naturalWidth;
+        c.height = el.naturalHeight;
+        const g = c.getContext('2d');
+        if (dark) g.filter = 'blur(2px) brightness(0.45) contrast(0.85)';
+        g.drawImage(el, 0, 0);
+        resolve(c.toDataURL('image/jpeg', 0.88));
+      };
+      el.onerror = () => reject(new Error(`Could not load ${url}`));
+      el.src = url;
+    });
+    p.catch(() => photoCache.delete(key));
+    photoCache.set(key, p);
   }
-  // wall + floor
-  const wall = g.createLinearGradient(0, 0, 0, H);
-  wall.addColorStop(0, '#c9c3b6');
-  wall.addColorStop(0.62, '#b4ad9f');
-  wall.addColorStop(0.62, '#6f6a62');
-  wall.addColorStop(1, '#55514b');
-  g.fillStyle = wall;
-  g.fillRect(-W * 0.25, -H * 0.25, W * 1.5, H * 1.5);
-  g.save();
-  g.translate(shift, 0);
-  // tiles
-  g.strokeStyle = '#a39c8e';
-  g.lineWidth = 2;
-  for (let x = 0; x < W; x += 128) {
-    g.beginPath();
-    g.moveTo(x, 0);
-    g.lineTo(x, H * 0.62);
-    g.stroke();
-  }
-  for (let y = 0; y < H * 0.62; y += 96) {
-    g.beginPath();
-    g.moveTo(0, y);
-    g.lineTo(W, y);
-    g.stroke();
-  }
-  // pump body
-  g.fillStyle = '#2f6f9f';
-  g.fillRect(380, 210, 260, 200);
-  g.fillStyle = '#245677';
-  g.fillRect(400, 230, 220, 40);
-  g.fillStyle = '#1b3f57';
-  g.fillRect(360, 400, 300, 26);
-  // pipes
-  g.fillStyle = '#8c8f93';
-  g.fillRect(100, 290, 280, 46);
-  g.fillRect(640, 290, 280, 46);
-  g.fillRect(860, 120, 46, 216);
-  g.fillStyle = '#6d7075';
-  [180, 300, 700, 820].forEach((x) => g.fillRect(x, 282, 14, 62));
-  // valve wheel
-  g.strokeStyle = '#b8322a';
-  g.lineWidth = 10;
-  g.beginPath();
-  g.arc(883, 110, 40, 0, Math.PI * 2);
-  g.stroke();
-  // label plate
-  g.fillStyle = '#e9e4d8';
-  g.fillRect(450, 300, 120, 50);
-  g.fillStyle = '#333';
-  g.font = 'bold 26px sans-serif';
-  g.fillText('P-3', 482, 335);
-  if (leak) {
-    const pool = g.createRadialGradient(660, 480, 10, 660, 480, 110);
-    pool.addColorStop(0, 'rgba(20,16,10,0.95)');
-    pool.addColorStop(0.7, 'rgba(30,25,15,0.75)');
-    pool.addColorStop(1, 'rgba(30,25,15,0)');
-    g.fillStyle = pool;
-    g.beginPath();
-    g.ellipse(660, 480, 120, 60, 0, 0, Math.PI * 2);
-    g.fill();
-    g.strokeStyle = 'rgba(25,20,12,0.9)';
-    g.lineWidth = 8;
-    g.beginPath();
-    g.moveTo(640, 336);
-    g.bezierCurveTo(650, 380, 640, 410, 655, 450);
-    g.stroke();
-  }
-  g.restore();
-  return c.toDataURL('image/jpeg', 0.9);
+  return photoCache.get(key);
 }
 
-/** The pass photo was taken a step closer, a little to the right and with the phone turned slightly. */
-const AFTER_CAMERA = { dx: 30, dy: -14, zoom: 1.06, rotate: 1.6 };
-
+/** attachment id -> () => Promise<data URL> */
 const images = {
-  1001: () => drawScene({ leak: true }),
-  1002: () => drawScene({ leak: false, shift: 6, camera: AFTER_CAMERA }),
-  1003: () => drawScene({ leak: true, shift: 10 }),
+  1001: () => photo(pipeBeforeUrl),
+  1002: () => photo(pipeFixedUrl),
+  1003: () => photo(pipeStillLeakingUrl),
+  // copied: the "after" photo is the before photo again
+  1004: () => photo(pipeBeforeUrl),
+  // uncertain: the repaired joint, shot in the dark
+  1005: () => photo(pipeFixedUrl, { dark: true }),
 };
 
 let uploadAttempts = 0;
@@ -121,13 +70,13 @@ let uploadAttempts = 0;
 const uploadsById = new Map();
 const uploadsInFlight = new Set();
 const isSample = scenario === 'sample';
-if (isSample) images[1001] = () => sampleBeforeUrl;
+if (isSample) images[1001] = () => photo(sampleBeforeUrl);
 
 const now = Date.now();
 const iso = (ms) => new Date(now - ms).toISOString();
 const before = {
   attachmentId: '1001',
-  filename: 'before-pump3.jpg',
+  filename: 'before-chw-pr-112.jpg',
   mimeType: 'image/jpeg',
   created: iso(86400000),
   authorAccountId: 'u1',
@@ -138,29 +87,29 @@ const before = {
 };
 const baseline = {
   before,
-  defectLabel: 'oil leak under pump 3',
-  defectDescription: 'Dark oil pooling on the floor below the pump outlet flange.',
+  defectLabel: 'leaking joint on the chilled water pipe',
+  defectDescription: 'Water drips from the flanged joint on the chilled water return, runs down the wall and pools on the floor.',
   defectBox: DEFECT_BOX,
-  sceneDescription: 'Blue centrifugal pump P-3 on a tiled plant-room wall, red valve wheel top right.',
+  sceneDescription: 'Green chilled water return pipe with a CHW RETURN label, red valve wheel and asset tag CHW-PR-112 on a block wall.',
   model: 'claude-opus-5-5',
   createdAt: iso(86000000),
 };
 
-function verdictFor(kind, afterId = kind === 'fail' ? '1003' : '1002') {
+function verdictFor(kind, afterId = { fail: '1003', uncertain: '1005' }[kind] || '1002') {
   const after = { ...before, attachmentId: afterId, filename: `ghostline-after-${afterId}.jpg`, created: iso(60000) };
   const base = {
     after,
-    // DEFECT_BOX as seen through AFTER_CAMERA for the pass photo (1002).
-    afterRegionBox: afterId === '1002' ? { x1: 594, y1: 370, x2: 811, y2: 566 } : { x1: 566, y1: 384, x2: 770, y2: 566 },
+    // Where the reported joint is in each after photo: history-04/after (1002, 1005), live-06/before (1003).
+    afterRegionBox: afterId === '1003' ? { x1: 200, y1: 290, x2: 600, y2: 730 } : { x1: 250, y1: 300, x2: 590, y2: 757 },
     remainingDefectBox: null,
-    resolutionComment: 'Replaced the outlet flange gasket and cleaned up the oil.',
+    resolutionComment: 'Replaced the joint gasket and fitted a new clamp.',
     model: 'claude-opus-5-5',
     createdAt: new Date().toISOString(),
     evidenceAttachmentId: '1001',
     flags: [],
     // Real verdicts carry the analysis: the crop region exists only when close-ups were compared, and
     // `unanswered` names the questions the model was never asked (src/pipeline/analyze.js).
-    analysis: { afterCropRegion: { x1: 520, y1: 330, x2: 860, y2: 620 }, models: ['claude-opus-5-5'], unanswered: {} },
+    analysis: { afterCropRegion: { x1: 150, y1: 200, x2: 700, y2: 768 }, models: ['claude-opus-5-5'], unanswered: {} },
   };
   if (kind === 'copied') {
     return {
@@ -189,7 +138,7 @@ function verdictFor(kind, afterId = kind === 'fail' ? '1003' : '1002') {
       samePlace: 'yes',
       defectResolved: 'yes',
       claimSupported: 'yes',
-      reasons: ['Same pump P-3 and valve from nearly the same angle.', 'No oil visible under the outlet flange.'],
+      reasons: ['Same chilled water pipe, valve and asset tag CHW-PR-112 from nearly the same angle.', 'The joint has a new clamp and the wall and floor below it are dry.'],
     };
   }
   if (kind === 'fail') {
@@ -200,8 +149,8 @@ function verdictFor(kind, afterId = kind === 'fail' ? '1003' : '1002') {
       samePlace: 'yes',
       defectResolved: 'no',
       claimSupported: 'no',
-      remainingDefectBox: { x1: 580, y1: 420, x2: 790, y2: 545 },
-      reasons: ['Oil is still pooling below the outlet flange.', 'The photo contradicts "cleaned up the oil".'],
+      remainingDefectBox: { x1: 215, y1: 300, x2: 590, y2: 725 },
+      reasons: ['Same chilled water pipe and asset tag CHW-PR-112, from a little further along the wall.', 'Water is still running down the wall below the new clamp and pooling on the floor.'],
       flags: [{ code: 'no_exif', hard: false, detail: 'No capture time in the photo' }],
     };
   }
@@ -212,7 +161,7 @@ function verdictFor(kind, afterId = kind === 'fail' ? '1003' : '1002') {
     samePlace: 'yes',
     defectResolved: 'uncertain',
     claimSupported: 'uncertain',
-    reasons: ['The floor under the flange is in shadow; the leak cannot be confirmed gone.'],
+    reasons: ['The after photo is too dark to see the wall below the joint; the leak cannot be confirmed gone.'],
     flags: [
       { code: 'gps_mismatch', hard: false, detail: '140 m apart' },
       { code: 'low_alignment', hard: false, detail: 'alignment 0.31' },
@@ -221,14 +170,14 @@ function verdictFor(kind, afterId = kind === 'fail' ? '1003' : '1002') {
 }
 
 /* The sample case's crack (live-02 in static/audit/public/sample), in its 1024x768 photo space. */
-const SAMPLE_CRACK = { x1: 590, y1: 465, x2: 830, y2: 650 };
+const SAMPLE_CRACK = { x1: 320, y1: 270, x2: 700, y2: 480 };
 if (isSample) {
   Object.assign(before, { filename: 'before-live-02.jpg' });
   Object.assign(baseline, {
     defectLabel: 'crack in the wall by the meeting room 3.02 door',
-    defectDescription: 'A diagonal crack runs down and right from the asset tag WAL-3-302, about 45 cm long.',
+    defectDescription: 'A branching crack runs left from the door frame, below the asset tag WAL-3-302, about 45 cm long.',
     defectBox: SAMPLE_CRACK,
-    sceneDescription: 'Pale green wall with a double socket, asset tag WAL-3-302 and a steel door frame on the right.',
+    sceneDescription: 'Pale green wall with asset tag WAL-3-302, a white door frame and a MEETING ROOM 3.02 sign on the right.',
   });
 }
 
@@ -236,8 +185,8 @@ if (isSample) {
 function sampleFailVerdict(afterId, size) {
   return {
     after: { ...before, attachmentId: afterId, filename: 'after-live-02.jpg', created: new Date().toISOString(), analysedSize: size },
-    afterRegionBox: { x1: 625, y1: 490, x2: 910, y2: 715 },
-    remainingDefectBox: { x1: 630, y1: 495, x2: 905, y2: 712 },
+    afterRegionBox: { x1: 260, y1: 255, x2: 700, y2: 480 },
+    remainingDefectBox: { x1: 265, y1: 260, x2: 695, y2: 475 },
     resolutionComment: 'Crack filled and painted.',
     model: 'claude-opus-5-5',
     createdAt: new Date().toISOString(),
@@ -247,9 +196,9 @@ function sampleFailVerdict(afterId, size) {
     samePlace: 'yes',
     defectResolved: 'no',
     claimSupported: 'no',
-    reasons: ['Same wall, socket and asset tag WAL-3-302, from a slightly different angle.', 'The diagonal crack below the asset tag is still there, at full length.'],
+    reasons: ['Same wall, asset tag WAL-3-302 and meeting room sign, from a slightly different angle.', 'The crack running from the door frame is still there at full length; only the end at the frame was filled.'],
     flags: [],
-    analysis: { afterCropRegion: { x1: 560, y1: 440, x2: 975, y2: 765 }, models: ['claude-opus-5-5'], unanswered: {} },
+    analysis: { afterCropRegion: { x1: 150, y1: 150, x2: 810, y2: 590 }, models: ['claude-opus-5-5'], unanswered: {} },
   };
 }
 
@@ -268,13 +217,13 @@ if (scenario === 'needs-baseline') Object.assign(sim, { status: 'none', baseline
 if (['pass', 'fail', 'uncertain'].includes(scenario)) {
   Object.assign(sim, { status: scenario, verdict: verdictFor(scenario) });
 }
-if (scenario === 'copied') Object.assign(sim, { status: 'fail', verdict: verdictFor('copied', '1003') });
+if (scenario === 'copied') Object.assign(sim, { status: 'fail', verdict: verdictFor('copied', '1004') });
 if (scenario === 'fail') sim.recurrenceOf = [{ issueKey: 'FAC-7', distance: 9 }];
 if (scenario === 'override_pass') {
   Object.assign(sim, {
     status: 'override_pass',
     verdict: verdictFor('uncertain'),
-    review: { reviewerAccountId: 'u2', decision: 'approve', note: 'Checked on site, floor is dry.', at: iso(300000) },
+    review: { reviewerAccountId: 'u2', decision: 'approve', note: 'Checked on site, the joint and the wall below are dry.', at: iso(300000) },
   });
 }
 /**
@@ -304,12 +253,13 @@ if (scenario === 'verifying') {
   simulateStages(v, 12000, () => Object.assign(sim, { status: 'pass', verdict: v, job: { kind: 'verify', state: 'done', at: new Date().toISOString() } }));
 }
 
-/** "What Ghostline compared": crops of the synthetic photos around the defect area, like the stored ones. */
+/** "What Ghostline compared": crops of the sample photos around the defect area, like the stored ones. */
 async function mockCrop(make, box, edge = 384) {
+  const src = await make();
   const img = await new Promise((resolve) => {
     const el = new Image();
     el.onload = () => resolve(el);
-    el.src = make();
+    el.src = src;
   });
   const pad = 0.25;
   const bw = box.x2 - box.x1;
@@ -363,7 +313,11 @@ const handlers = {
     if (uploads.has(attachmentId)) return uploads.get(attachmentId);
     const make = images[attachmentId];
     if (!make) return { error: 'Attachment not found or you do not have access to it.' };
-    return { dataUrl: make(), width: W, height: H };
+    try {
+      return { dataUrl: await make(), width: W, height: H };
+    } catch (err) {
+      return { error: `Could not download the photo: ${err.message}` };
+    }
   },
   async getCrops() {
     const v = sim.verdict;
@@ -449,7 +403,7 @@ const handlers = {
       el.src = `data:${mimeType};base64,${base64}`;
     });
     uploads.set(id, { dataUrl: img.src, width: img.naturalWidth, height: img.naturalHeight });
-    images[id] = () => img.src;
+    images[id] = async () => img.src;
     console.info('[mock] sampleUseAfterPhoto', { id, comment });
     Object.assign(sim, { status: 'verifying', photosAfter: id, job: { kind: 'verify', state: 'queued', at: new Date().toISOString() } });
     const v = sampleFailVerdict(id, { width: img.naturalWidth, height: img.naturalHeight });
