@@ -33,6 +33,12 @@ describe('verifying stage ruler and marks (#97)', () => {
     expect(afterMark('deciding', { defectResolved: 'uncertain' }).kind).toBe('uncertain');
   });
 
+  it('draws nothing on the after print when the close-up check is not running (review #97)', () => {
+    expect(afterMark('fixed', { samePlace: 'no' })).toBeNull();
+    expect(afterMark('deciding', { samePlace: 'no' })).toBeNull();
+    expect(afterMark('deciding', {})).toBeNull();
+  });
+
   it('draws nothing on the after print when a photo check stopped the run', () => {
     expect(afterMark('deciding', { forensics: { hard: true } })).toBeNull();
   });

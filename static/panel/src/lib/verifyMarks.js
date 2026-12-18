@@ -32,7 +32,9 @@ const ANSWER_KIND = { yes: 'pass', no: 'fail', uncertain: 'uncertain' };
  */
 export function afterMark(stage, partial) {
   const t = stageTick(stage);
-  if (t == null || t < 2 || partial?.forensics?.hard) return null;
+  if (t == null || t < 2 || partial?.forensics?.hard || partial?.samePlace === 'no') return null;
   const kind = ANSWER_KIND[partial?.defectResolved];
-  return kind ? { kind, label: null } : { kind: 'pending', label: 'Checking here' };
+  if (kind) return { kind, label: null };
+  // Deciding with no close-up answer: that check never ran (no API key), so nothing is being checked here.
+  return stage === 'deciding' ? null : { kind: 'pending', label: 'Checking here' };
 }
