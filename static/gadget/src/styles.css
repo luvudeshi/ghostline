@@ -208,12 +208,28 @@ ul {
 .fr__body:not(:has(> .fr__side)) .fr__lead {
   max-width: 560px;
 }
+/* 600 to 899px: lead, then the plate, then months | people in two equal columns */
 @container gadget (min-width: 600px) {
+  .fr__body:has(> .fr__side) > .fr__lead {
+    max-width: 640px;
+  }
+  .fr__side {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: var(--gl-space-6);
+  }
+}
+/* 900px and wider: lead | side, the plate fills its column */
+@container gadget (min-width: 900px) {
   .fr__body:has(> .fr__side) {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     gap: var(--gl-space-6);
   }
+  .fr__body:has(> .fr__side) > .fr__lead {
+    max-width: none;
+  }
   .fr__side {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--gl-space-5);
     padding-left: var(--gl-space-6);
     border-left: 1px solid var(--gl-border);
   }
@@ -506,6 +522,12 @@ ul {
   display: grid;
   grid-template-columns: repeat(var(--n), minmax(0, 1fr));
 }
+@container gadget (min-width: 900px) {
+  .months {
+    grid-template-columns: repeat(var(--n), minmax(0, 72px));
+    justify-content: center;
+  }
+}
 .month {
   display: grid;
   justify-items: center;
@@ -574,8 +596,10 @@ ul {
   margin: 0 calc(var(--gl-space-2) * -1);
   list-style: none;
 }
+/* the rule spans the bar track only, not the row's hover padding */
 .off__list li + li {
-  border-top: 1px solid var(--gl-rule);
+  background: linear-gradient(var(--gl-rule), var(--gl-rule)) 50% 0 / calc(100% - var(--gl-space-4)) 1px no-repeat border-box;
+  border-top: 1px solid transparent;
 }
 .off__row {
   position: relative;
@@ -662,7 +686,7 @@ ul {
     display: grid;
   }
 }
-@container gadget (min-width: 600px) {
+@container gadget (min-width: 900px) {
   /* two columns: the measured gap with its evidence under it | months and people */
   .fr__body:has(> .fr__side) > .fr__lead {
     grid-area: 1 / 1;
@@ -702,6 +726,30 @@ ul {
 }
 .worst__list > li {
   min-width: 0;
+}
+/* 600px and wider: the plate fills its row, one-line captions */
+@container gadget (min-width: 600px) {
+  .worst__list {
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    width: auto;
+  }
+  .worst__tile {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .worst__key,
+  .worst__when {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .worst__when {
+    font-weight: var(--gl-weight-medium);
+  }
+}
+@container gadget (min-width: 900px) {
+  .worst__list {
+    grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  }
 }
 .worst__tile {
   position: relative;
