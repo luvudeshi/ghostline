@@ -8,6 +8,7 @@ import { requestJiraRaw, route, getState } from '../pipeline/jira.js';
 import { ISSUE_PROPERTY_KEY } from '../contracts.js';
 import { buildEvidenceObject, resolveBaseUrl, sendObjects, isSecurityRestricted, PUBLISHABLE_STATUSES, ISSUE_FIELDS } from './publish.js';
 import { getConnection, getStats, recordStats } from './connection.js';
+import { excludeLivecheck } from '../pipeline/livecheck.js';
 
 const PROJECT_KEY_RE = /^[A-Za-z][A-Za-z0-9_]{0,49}$/;
 export const BACKFILL_MAX = 1000;
@@ -27,7 +28,8 @@ export function backfillJql(projectKey) {
   }
   const statuses = PUBLISHABLE_STATUSES.map((s) => `"${s}"`).join(', ');
   const scope = projectKey ? ` AND project = "${String(projectKey).toUpperCase()}"` : '';
-  return `ghostlineStatus in (${statuses})${scope} ORDER BY updated DESC`;
+  // Live-check work items (tools/live-check) are never published (buildEvidenceObject also drops them).
+  return excludeLivecheck(`ghostlineStatus in (${statuses})${scope} ORDER BY updated DESC`);
 }
 
 /**

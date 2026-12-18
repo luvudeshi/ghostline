@@ -10,6 +10,7 @@ import { getIssue, getState, setState } from '../pipeline/jira.js';
 import { listImageAttachments, classifyPhotos } from '../pipeline/attachments.js';
 import { verifyFix } from '../pipeline/analyze.js';
 import { indexPhoto, listPhotoIndex, setJob, projectOf } from '../store/kvs.js';
+import { isLivecheckIssue } from '../pipeline/livecheck.js';
 import { saveCrops } from '../store/crops.js';
 import { calibration, recentReviews } from '../store/sql.js';
 import { runBaseline, buildPhotoRef, mergePhotoRef, payloadOf, baselineNeedsAnalysis } from './baseline.js';
@@ -373,15 +374,18 @@ async function verifyWithinBudget({ issueKey, afterAttachmentId, mode = 'live', 
     }
     const liveStatus = settledStatus(state);
     const indexStatus = live || [STATUS.NONE, STATUS.BASELINED].includes(liveStatus) ? status : liveStatus;
-    await indexPhoto({
-      projectKey,
-      issueKey,
-      attachmentId: verdict.after.attachmentId,
-      role: 'after',
-      dhash: verdict.after.dhash,
-      status: indexStatus,
-      created: verdict.after.created,
-    }).catch((e) => console.warn(`[ghostline] could not index after photo of ${issueKey}: ${errMsg(e)}`));
+    // Live-check work items (tools/live-check) are checked against the index but never added to it.
+    if (!isLivecheckIssue(issue)) {
+      await indexPhoto({
+        projectKey,
+        issueKey,
+        attachmentId: verdict.after.attachmentId,
+        role: 'after',
+        dhash: verdict.after.dhash,
+        status: indexStatus,
+        created: verdict.after.created,
+      }).catch((e) => console.warn(`[ghostline] could not index after photo of ${issueKey}: ${errMsg(e)}`));
+    }
 
     // 6. Visible effects (live only).
     let effects = null;

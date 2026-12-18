@@ -30,9 +30,10 @@ import {
 } from '../pipeline/recurrence.js';
 import { indexPhoto, getIndexedPhoto, listPhotoIndex, recordRecurrenceLinks, projectOf } from '../store/kvs.js';
 import { recurrenceMaxDistance } from '../settings.js';
+import { isLivecheckIssue } from '../pipeline/livecheck.js';
 
 const errMsg = (e) => (e && e.message ? e.message : String(e));
-const CLOSE_FIELDS = ['attachment', 'reporter', 'created', 'project', 'status'];
+const CLOSE_FIELDS = ['attachment', 'reporter', 'created', 'project', 'status', 'labels'];
 /** Open work items checked per sweep (newest first). */
 export const SWEEP_MAX_ISSUES = 40;
 /** A sweep stops starting new work items with less than this left before its deadline. */
@@ -58,6 +59,8 @@ export async function indexClosedIssue({ issueKey, issue: given, state: givenSta
     const issue = given?.fields?.attachment ? given : await getIssue(issueKey, CLOSE_FIELDS);
     if (!issue) return { issueKey, indexed: [], skipped: 'issue-not-found' };
     const key = issue.key || issueKey;
+    // Live-check work items (tools/live-check) never become a recurrence source.
+    if (isLivecheckIssue(issue)) return { issueKey: key, indexed: [], skipped: 'livecheck' };
     const projectKey = issue.fields?.project?.key || projectOf(key);
     const { before, after } = classifyPhotos({
       attachments: listImageAttachments(issue),
@@ -177,8 +180,9 @@ export async function sweepRecurrences({ projectKey, deadline = Infinity, announ
         break;
       }
       try {
-        const issue = await getIssue(issueKey, ['status', 'created', 'summary', 'issuelinks', 'project']);
+        const issue = await getIssue(issueKey, ['status', 'created', 'summary', 'issuelinks', 'project', 'labels']);
         if (!issue || issue.fields?.status?.statusCategory?.key === 'done') continue; // closed: audit items carry theirs
+        if (isLivecheckIssue(issue)) continue; // live-check work items are never linked or announced
         const state = await getState(issueKey);
         const beforeHash = state?.baseline?.before?.dhash;
         if (!beforeHash) continue;

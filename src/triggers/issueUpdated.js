@@ -63,7 +63,8 @@ export async function onIssueUpdated(event) {
     let category = event?.issue?.fields?.status?.statusCategory?.key;
     let issue = null;
     if (!category || category === 'done') {
-      issue = await getIssue(ref, ['status', 'attachment', 'reporter', 'created']);
+      // `labels`: indexClosedIssue skips live-check work items.
+      issue = await getIssue(ref, ['status', 'attachment', 'reporter', 'created', 'labels']);
       if (!issue) return { enqueued: false, reason: 'issue-not-found' };
       category = issue.fields?.status?.statusCategory?.key;
     }

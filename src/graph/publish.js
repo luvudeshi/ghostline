@@ -14,6 +14,7 @@ import { STATUS, ANSWER } from '../contracts.js';
 import { certaintyText, describeFlag } from '../pipeline/verdict.js';
 import { getIssue, getState, requestJiraRaw, route } from '../pipeline/jira.js';
 import { getConnection, recordStats } from './connection.js';
+import { isLivecheckIssue } from '../pipeline/livecheck.js';
 
 export const EVIDENCE_OBJECT_TYPE = 'atlassian:document';
 export const SCHEMA_VERSION = '1.0';
@@ -21,7 +22,8 @@ export const SCHEMA_VERSION = '1.0';
 export const MAX_OBJECTS_PER_CALL = 100;
 export const MAX_TEXT_CHARS = 8000;
 // `security` is read so work items under an issue-security level are never published (see buildEvidenceObject).
-export const ISSUE_FIELDS = ['summary', 'assignee', 'reporter', 'created', 'status', 'project', 'resolutiondate', 'security'];
+// `labels` so live-check work items (tools/live-check) are never published either.
+export const ISSUE_FIELDS = ['summary', 'assignee', 'reporter', 'created', 'status', 'project', 'resolutiondate', 'security', 'labels'];
 const PUBLISH_TIMEOUT_MS = 15000;
 /** Don't start a setObjects call with less than this left on the caller's budget. */
 const MIN_SEND_MS = 2000;
@@ -160,6 +162,8 @@ export function buildEvidenceObject({ issue, state, baseUrl, now = Date.now() })
   if (!issue?.key || !state || !OUTCOMES[state.status] || !state.verdict) return null;
   // Workspace-visible objects must never leak work items that only some users can browse.
   if (isSecurityRestricted(issue)) return null;
+  // Live-check work items are deployment tests, not evidence anyone should find in Rovo.
+  if (isLivecheckIssue(issue)) return null;
   if (!baseUrl) return null;
   const nowIso = new Date(now).toISOString();
   const f = issue.fields ?? {};
@@ -336,6 +340,11 @@ async function publishOne(issueKey, state, opts = {}) {
       // Never publish restricted work items; remove evidence published before the level was set.
       await removeEvidence(issue, connection.connectionId);
       return { skipped: 'issue-security' };
+    }
+    if (isLivecheckIssue(issue)) {
+      // A live-check work item (tools/live-check): remove anything published before it was labelled.
+      await removeEvidence(issue, connection.connectionId);
+      return { skipped: 'livecheck' };
     }
     const baseUrl = await resolveBaseUrl(issue, { siteUrl: opts.siteUrl });
     if (!baseUrl) return { error: 'could not determine the Jira site URL' };

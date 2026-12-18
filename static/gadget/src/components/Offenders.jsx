@@ -21,11 +21,14 @@ export function Offenders({ offenders, projectKey }) {
                 type="button"
                 className="off__row"
                 onClick={() => openAudit({ project: projectKey, assignee: o.name })}
-                aria-label={`${o.name}: ${o.verified} of ${o.judged} checked work items verified, ${o.broken} still broken. Open in audit`}
               >
                 <span className="off__name">{o.name}</span>
                 <span className="off__count" data-gl-numeric>
+                  {' '}
                   {o.verified} of {o.judged} verified
+                </span>
+                <span className="sr-only">
+                  , {o.broken} still broken. Open in audit
                 </span>
                 <span className="off__bar" aria-hidden="true">
                   <span className="seg seg--verified" style={{ width: w('verified') }} />

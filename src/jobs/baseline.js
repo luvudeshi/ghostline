@@ -13,6 +13,7 @@ import { resolveModel, hasApiKey } from '../pipeline/claude.js';
 import { modelForMode, recurrenceMaxDistance, withUsageScope } from '../settings.js';
 import { findRecurrenceCandidates, confirmRecurrences, modelSamePlaceConfirmer, recycledBeforeMatches, baselineShowsDefect } from '../pipeline/recurrence.js';
 import { indexPhoto, setJob, projectOf } from '../store/kvs.js';
+import { isLivecheckIssue } from '../pipeline/livecheck.js';
 
 /** Statuses a (re-)baseline may move back to BASELINED; later statuses are kept. */
 const PRE_VERDICT = new Set([STATUS.NONE, STATUS.BASELINED, undefined, null]);
@@ -196,10 +197,13 @@ export async function runBaseline({ issueKey, issue: givenIssue, force = false, 
     const keepStatus = current && !PRE_VERDICT.has(current.status);
     const status = keepStatus ? current.status : STATUS.BASELINED;
 
+    // Live-check work items (tools/live-check) test a deployment: they are never linked to, or
+    // matched against, the project's real history, and their photos stay out of the photo index.
+    const livecheck = isLivecheckIssue(issue);
     let detected = [];
     const suspects = [];
     try {
-      detected = await detectRecurrences({ issue, issueKey, beforeRef: baseline.before, beforeImage, baseline, mode, suspects });
+      if (!livecheck) detected = await detectRecurrences({ issue, issueKey, beforeRef: baseline.before, beforeImage, baseline, mode, suspects });
     } catch (e) {
       console.warn(`[ghostline] recurrence check failed for ${issueKey}: ${errMsg(e)}`);
     }
@@ -211,7 +215,7 @@ export async function runBaseline({ issueKey, issue: givenIssue, force = false, 
     const announced = new Set((current?.recurrenceOf || []).map(recKey));
     const fresh = detected.filter((r) => !announced.has(r.issueKey));
 
-    await indexPhoto({ projectKey, issueKey, attachmentId: beforeRef.attachmentId, role: 'before', dhash: baseline.before.dhash, status, created: beforeRef.created });
+    if (!livecheck) await indexPhoto({ projectKey, issueKey, attachmentId: beforeRef.attachmentId, role: 'before', dhash: baseline.before.dhash, status, created: beforeRef.created });
     const state = await setState(issueKey, { status, baseline, recurrenceOf });
 
     if (fresh.length && !quiet) {

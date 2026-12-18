@@ -75,9 +75,10 @@ function doneAgo(days) {
 
 function Tile({ item, thumb }) {
   const when = doneAgo(item.doneDaysAgo);
-  const label = [`${item.issueKey}${item.summary ? `, ${item.summary}` : ''}`, item.detail || item.reason, when].filter(Boolean).join('. ');
+  const extra = item.detail && item.detail !== item.reason ? item.detail : null;
+  // The accessible name is the visible caption plus hidden context, so it always contains what is on screen.
   return (
-    <button type="button" className="worst__tile" onClick={() => openIssue(item.issueKey)} aria-label={`${label}. Open work item`} title={item.summary || undefined}>
+    <button type="button" className="worst__tile" onClick={() => openIssue(item.issueKey)} title={item.summary || undefined}>
       <span className={`worst__photo ${thumb?.state === 'none' ? 'is-empty' : ''}`} aria-hidden="true">
         {thumb?.state === 'ok' && (
           <>
@@ -89,8 +90,11 @@ function Tile({ item, thumb }) {
         {thumb?.state === 'none' && <span className="worst__nophoto">No after photo</span>}
       </span>
       <span className="worst__key">{item.issueKey}</span>
+      {item.summary && <span className="sr-only">, {item.summary}.</span>}{' '}
       <span className="worst__reason">{item.reason}</span>
+      {extra && <span className="sr-only">: {extra}</span>}{' '}
       {when && <span className="worst__when">{when}</span>}
+      <span className="sr-only">. Open work item</span>
     </button>
   );
 }

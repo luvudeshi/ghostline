@@ -23,6 +23,7 @@ import { normalize, toBase64 } from './image.js';
 import { pairPrompt } from './prompts.js';
 import { callClaude, hasApiKey, resolveModel } from './claude.js';
 import { getIssue } from './jira.js';
+import { isLivecheckIssue } from './livecheck.js';
 
 /** KVS photo-index status of a photo indexed when its work item was closed as Done (no verdict). */
 export const INDEX_STATUS_CLOSED = 'closed';
@@ -65,8 +66,8 @@ export async function findRecurrenceCandidates({ projectKey, beforeHash, exclude
   return requireDone ? keepDone(ranked, { reportedAt, ...(lookup ? { lookup } : {}) }) : ranked;
 }
 
-/** Jira fields keepDone reads. */
-export const DONE_LOOKUP_FIELDS = ['status', 'resolutiondate'];
+/** Jira fields keepDone reads (`labels`: live-check work items are never a recurrence source). */
+export const DONE_LOOKUP_FIELDS = ['status', 'resolutiondate', 'labels'];
 
 /**
  * Keeps candidates whose work item Jira says is in the Done status category now, and (with
@@ -74,7 +75,8 @@ export const DONE_LOOKUP_FIELDS = ['status', 'resolutiondate'];
  * trusted on its own: a ticket indexed as 'closed' or 'pass' may have been reopened since (its fix
  * did not hold, so it is still the open ticket for that fault, not an earlier fix).
  * At most MAX_DONE_LOOKUPS candidates (closest first) are looked up; lookups that fail drop the
- * candidate. `lookup` is injectable (tests, a sweep's cache).
+ * candidate, and so do live-check work items (tools/live-check). `lookup` is injectable (tests, a
+ * sweep's cache).
  */
 export async function keepDone(candidates = [], { lookup = (k) => getIssue(k, DONE_LOOKUP_FIELDS), reportedAt = null } = {}) {
   const reported = reportedAt == null ? NaN : typeof reportedAt === 'number' ? reportedAt : Date.parse(reportedAt);
@@ -87,6 +89,8 @@ export async function keepDone(candidates = [], { lookup = (k) => getIssue(k, DO
       .then(() => lookup(c.issueKey))
       .catch(() => null);
     if (issue?.fields?.status?.statusCategory?.key !== 'done') continue;
+    // A live-check work item (tools/live-check) indexed before it was labelled, or by an older version.
+    if (isLivecheckIssue(issue)) continue;
     const resolvedAt = issue.fields.resolutiondate ?? null;
     const resolved = Date.parse(resolvedAt ?? '');
     if (Number.isFinite(reported) && Number.isFinite(resolved) && resolved > reported) continue;
