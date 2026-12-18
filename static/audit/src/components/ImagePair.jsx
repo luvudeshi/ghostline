@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { loadImage } from '../lib/api.js';
 import { GhostModeIcon, PairIcon, RegistrationIcon, VerdictGlyph, WipeIcon } from './Icons.jsx';
 import { Marks } from './Marks.jsx';
-import { cssTransformContained, describeTransform, isIdentity } from '../lib/register.js';
+import { commonView, cssTransformContained, cssView, describeTransform, isIdentity } from '../lib/register.js';
 import { useRegistration } from '../lib/registerPhotos.js';
 import './compare-align.css';
 
@@ -63,7 +63,9 @@ const MODES = [
  *  - Wipe: both photos in one frame, the after photo clipped at a draggable cut line (the review queue's signature).
  *  - Side by side: two prints, before with a blueline top rule, after with a rule in its verdict color.
  *  - Ghost: the before photo as a blueline tracing over the after photo, with a Ghost opacity slider (0 to 80%).
- * Photos are never cropped (object-fit: contain). The stage and its controls sit on the lightbox plate.
+ * Photos are shown whole (object-fit: contain), except when they are lined up: then all three views show the same
+ * shared crop of both photos (registered framing, issue #32), so switching views never moves the spot. The stage
+ * and its controls sit on the lightbox plate.
  */
 /** Natural aspect ratio of a loaded data URL, or null. */
 function useImageRatio(src) {
@@ -140,13 +142,18 @@ export function ImagePair({ beforeId, afterId, maxEdge = 1024, compact = false, 
 
   const afterTone = verdict && verdict !== 'skipped' ? verdict : 'none';
 
-  // Automatic registration: in Wipe and Ghost the after photo is moved onto the before photo, so a technician who
-  // stood a step to the side does not spoil the comparison. Only applied when the match is confident.
+  // Automatic registration: the after photo is moved onto the before photo, so a technician who stood a step to the
+  // side or closer does not spoil the comparison. Only applied when the match is confident. All three views then
+  // show the same framing: the part of the before photo that the moved after photo also covers (commonView), so the
+  // same physical area sits at the same place and scale in Wipe, Ghost and both prints of Side by side.
   const reg = useRegistration(both ? before.data.dataUrl : null, both ? after.data.dataUrl : null);
   const fit = reg.result?.good && !isIdentity(reg.result.transform) ? reg.result.transform : null;
+  // Not confident: the photos stay as taken, and one plain line says why.
+  const asTaken = both && reg.status === 'done' && reg.result && !reg.result.good;
   const [lineUp, setLineUp] = useState(true);
-  const comparing = effective === 'wipe' || effective === 'ghost';
+  const comparing = both;
   const aligned = Boolean(fit && lineUp && comparing && beforeRatio && afterRatio);
+  const view = aligned ? commonView(fit, beforeRatio, afterRatio) : null;
   const [slid, setSlid] = useState(false);
   useEffect(() => {
     if (!aligned || slid) return undefined;
@@ -169,19 +176,22 @@ export function ImagePair({ beforeId, afterId, maxEdge = 1024, compact = false, 
           beforeMarks={beforeMarks}
           afterMarks={afterMarks}
           registration={registration}
+          view={view}
         />
       )}
 
       {effective === 'ghost' && (
         <div className="compare__stage" style={{ aspectRatio: ratio }} ref={stageRef} tabIndex={-1}>
-          <Registered registration={registration}>
-            <img src={after.data.dataUrl} alt="After photo with the before photo traced over it" className="compare__img" draggable="false" />
-          </Registered>
-          <BluelinePrint src={before.data.dataUrl} opacity={ghost / 100} className="compare__ghost" />
-          {beforeMarks}
-          <Registered registration={registration} marks>
-            {afterMarks}
-          </Registered>
+          <Framed view={view}>
+            <Registered registration={registration}>
+              <img src={after.data.dataUrl} alt="After photo with the before photo traced over it" className="compare__img" draggable="false" />
+            </Registered>
+            <BluelinePrint src={before.data.dataUrl} opacity={ghost / 100} className="compare__ghost" />
+            {beforeMarks}
+            <Registered registration={registration} marks>
+              {afterMarks}
+            </Registered>
+          </Framed>
           <span className="compare__tag compare__tag--left">Before, traced</span>
           <span className="compare__tag compare__tag--right">After</span>
         </div>
@@ -191,15 +201,31 @@ export function ImagePair({ beforeId, afterId, maxEdge = 1024, compact = false, 
         <div className="compare__pair">
           <figure className="print print--before">
             <div className="print__mat" style={{ aspectRatio: ratio }}>
-              {before.data ? <img src={before.data.dataUrl} alt="Before photo" draggable="false" /> : <PhotoState img={before} missing="No before photo" label="before photo" />}
-              {before.data && beforeMarks}
+              {before.data ? (
+                <Framed view={view}>
+                  <img src={before.data.dataUrl} alt="Before photo" draggable="false" />
+                  {beforeMarks}
+                </Framed>
+              ) : (
+                <PhotoState img={before} missing="No before photo" label="before photo" />
+              )}
             </div>
             <figcaption>Before</figcaption>
           </figure>
           <figure className={`print print--after print--${afterTone}`}>
             <div className="print__mat" style={{ aspectRatio: ratio }}>
-              {after.data ? <img src={after.data.dataUrl} alt="After photo" draggable="false" /> : <PhotoState img={after} missing="No after photo" label="after photo" />}
-              {after.data && afterMarks}
+              {after.data ? (
+                <Framed view={view}>
+                  <Registered registration={registration}>
+                    <img src={after.data.dataUrl} alt={registration ? 'After photo, lined up with the before photo' : 'After photo'} draggable="false" />
+                  </Registered>
+                  <Registered registration={registration} marks>
+                    {afterMarks}
+                  </Registered>
+                </Framed>
+              ) : (
+                <PhotoState img={after} missing="No after photo" label="after photo" />
+              )}
             </div>
             <figcaption>After</figcaption>
           </figure>
@@ -240,6 +266,7 @@ export function ImagePair({ beforeId, afterId, maxEdge = 1024, compact = false, 
         )}
         {effective === 'wipe' && <span className="compare__hint">Drag the line, or use the arrow keys.</span>}
       </div>
+      {asTaken && <p className="compare__note">Photos taken from different spots, shown as taken.</p>}
     </div>
   );
 }
@@ -260,8 +287,21 @@ function Registered({ registration, marks = false, children }) {
   );
 }
 
+/**
+ * Shows its children through the shared crop of a lined-up pair (`view` from commonView): both photos are zoomed by
+ * the same factor around the same spot, so nothing is stretched. Without a view it renders the children untouched.
+ */
+function Framed({ view, children }) {
+  if (!view) return children;
+  return (
+    <span className="compare__view" style={{ transform: cssView(view) }}>
+      {children}
+    </span>
+  );
+}
+
 /** One frame, both photos, the after photo clipped at the cut line. role=slider on the grip. */
-function Wipe({ before, after, ratio, afterTone, stageRef, beforeMarks = null, afterMarks = null, registration = null }) {
+function Wipe({ before, after, ratio, afterTone, stageRef, beforeMarks = null, afterMarks = null, registration = null, view = null }) {
   const [pos, setPos] = useState(50);
   const frame = useRef(null);
   const dragging = useRef(false);
@@ -311,20 +351,32 @@ function Wipe({ before, after, ratio, afterTone, stageRef, beforeMarks = null, a
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerUp}
     >
-      <img src={before.dataUrl} alt="Before photo" className="compare__img" draggable="false" />
+      <Framed view={view}>
+        <img src={before.dataUrl} alt="Before photo" className="compare__img" draggable="false" />
+      </Framed>
       {registration ? (
         <>
           {/* The clip stays on the stage's cut line; the photo moves inside it. */}
           <span className="compare__after-clip">
-            <Registered registration={registration}>
-              <img src={after.dataUrl} alt="After photo" className="compare__img" draggable="false" />
-            </Registered>
+            <Framed view={view}>
+              <Registered registration={registration}>
+                <img src={after.dataUrl} alt="After photo" className="compare__img" draggable="false" />
+              </Registered>
+            </Framed>
           </span>
-          {beforeMarks}
+          {view ? (
+            <span className="compare__before-clip">
+              <Framed view={view}>{beforeMarks}</Framed>
+            </span>
+          ) : (
+            beforeMarks
+          )}
           <span className="compare__after-clip compare__after-clip--marks">
-            <Registered registration={registration} marks>
-              {afterMarks}
-            </Registered>
+            <Framed view={view}>
+              <Registered registration={registration} marks>
+                {afterMarks}
+              </Registered>
+            </Framed>
           </span>
         </>
       ) : (

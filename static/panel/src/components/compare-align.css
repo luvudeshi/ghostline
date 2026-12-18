@@ -28,3 +28,13 @@
   accent-color: var(--gl-ink-fill);
   cursor: pointer;
 }
+
+/* Registered framing (issue #32): Wipe and Ghost show the same shared crop of both photos. The wrapper fills the
+   stage and is zoomed from its top-left corner. */
+.gl-compare-view {
+  position: absolute;
+  inset: 0;
+  transform-origin: 0 0;
+  pointer-events: none;
+  transition: transform var(--gl-dur-quick) var(--gl-ease-out);
+}

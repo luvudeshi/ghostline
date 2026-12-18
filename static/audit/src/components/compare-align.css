@@ -51,3 +51,40 @@
   accent-color: var(--gl-blueline-ink);
   cursor: pointer;
 }
+
+/* Registered framing (issue #32): every view of a lined-up pair shows the same shared crop of both photos. The
+   wrapper fills the frame and is zoomed from its top-left corner, so the crop fills the stage or print. */
+.compare__view {
+  position: absolute;
+  inset: 0;
+  transform-origin: 0 0;
+  pointer-events: none;
+  transition: transform var(--gl-dur-quick) var(--gl-ease-out);
+}
+
+/* Wipe with a shared crop: the before marks clip on the stage's cut line too, outside the zoomed wrapper. */
+.compare__before-clip {
+  position: absolute;
+  inset: 0;
+  z-index: var(--gl-z-photo-marks);
+  pointer-events: none;
+  clip-path: inset(0 calc(100% - var(--wipe)) 0 0);
+}
+
+.compare__stage .compare__view .compare__layer--before,
+.compare__stage .compare__view .compare__layer--after {
+  clip-path: none;
+}
+
+/* Wipe and Ghost: the marks layers inside the zoomed wrapper still sit above the photos. */
+.compare__view > .compare__layer,
+.compare__view > .compare__reg--marks {
+  z-index: var(--gl-z-photo-marks);
+}
+
+/* The photos could not be lined up reliably: one plain caption under the controls. */
+.compare__note {
+  margin: var(--gl-space-2) 0 0;
+  font: var(--gl-font-caption);
+  color: var(--gl-plate-text-subtle);
+}

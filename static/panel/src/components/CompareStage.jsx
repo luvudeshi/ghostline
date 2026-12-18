@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { RegionMarks, useElementSize } from './Photo.jsx';
 import { GhostIcon, ImageIcon, WipeIcon } from './Icons.jsx';
-import { cssTransform, describeTransform, isIdentity } from '../lib/register.js';
+import { commonView, cssTransform, describeTransform, isIdentity } from '../lib/register.js';
 import { useRegistration } from '../lib/registerPhotos.js';
 import './compare-align.css';
 
@@ -28,6 +28,33 @@ function Layer({ shot, stage, marks, animate, alt, className = '', transform = n
     <div className={`gl-compare-layer ${className}`} style={transform ? { ...rect, transform } : rect}>
       <img src={shot.image.dataUrl} alt={alt} draggable={false} />
       <RegionMarks width={rect.width} height={rect.height} space={space} marks={marks} animate={animate} />
+    </div>
+  );
+}
+
+/**
+ * CSS transform (origin top-left) for a full-stage wrapper that zooms the stage onto `view` (fractions of the before
+ * photo, from commonView), given where the before photo is drawn in the stage. Null when there is nothing to zoom.
+ */
+function stageView(view, beforeRect, stage) {
+  if (!view || !beforeRect || !stage?.width || !stage?.height) return null;
+  const x = beforeRect.left + view.x * beforeRect.width;
+  const y = beforeRect.top + view.y * beforeRect.height;
+  const w = view.w * beforeRect.width;
+  const h = view.h * beforeRect.height;
+  const z = Math.min(stage.width / w, stage.height / h);
+  const dx = stage.width / 2 - z * (x + w / 2);
+  const dy = stage.height / 2 - z * (y + h / 2);
+  const f = (n, d = 2) => Number(n.toFixed(d));
+  return `translate(${f(dx)}px, ${f(dy)}px) scale(${f(z, 4)})`;
+}
+
+/** Wraps stage layers in the shared crop of a lined-up pair; renders them untouched without one. */
+function Framed({ transform, children }) {
+  if (!transform) return children;
+  return (
+    <div className="gl-compare-view" style={{ transform }}>
+      {children}
     </div>
   );
 }
@@ -69,6 +96,11 @@ export function CompareStage({ before, after, beforeMarks = [], afterMarks = [],
   const afterRect = canCompare ? containRect(size.width, size.height, after.image.width, after.image.height) : null;
   const beforeRect = canCompare ? containRect(size.width, size.height, before.image.width, before.image.height) : null;
   const afterTransform = aligned && afterRect && beforeRect ? cssTransform(fit, afterRect, beforeRect) : null;
+  // Registered framing (issue #32): Wipe and Ghost show the part of the before photo that the moved after photo also
+  // covers, both photos zoomed by the same factor, so the spot sits at the same place and scale in each.
+  const viewTransform = afterTransform ? stageView(commonView(fit, before.image.width / before.image.height, after.image.width / after.image.height), beforeRect, size) : null;
+  // Not confident: the photos stay as taken, and the caption says why in plain words.
+  const asTaken = canCompare && reg.status === 'done' && reg.result && !reg.result.good;
   // The after photo slides into place once (the one motion moment of this view); later changes are quick.
   const [slid, setSlid] = useState(false);
   useEffect(() => {
@@ -99,7 +131,11 @@ export function CompareStage({ before, after, beforeMarks = [], afterMarks = [],
     setPos(Math.max(0, Math.min(100, next)));
   };
 
-  const lined = aligned ? ' The after photo is lined up with the before photo automatically.' : '';
+  const lined = aligned
+    ? ' The after photo is lined up with the before photo automatically.'
+    : asTaken
+      ? ' Photos taken from different spots, shown as taken.'
+      : '';
   const caption =
     mode === 'wipe'
       ? `Before on the left, after on the right. Drag the line, or focus it and use the arrow keys.${lined}`
@@ -178,23 +214,29 @@ export function CompareStage({ before, after, beforeMarks = [], afterMarks = [],
               dragging.current = false;
             }}
           >
-            <Layer
-              shot={main}
-              stage={size}
-              marks={main === after ? afterMarks : beforeMarks}
-              animate={animate}
-              alt={main === after ? 'After photo' : 'Before photo'}
-              className={fit ? `gl-registrable${slid ? '' : ' is-first'}` : ''}
-              transform={main === after ? afterTransform : null}
-            />
+            <Framed transform={viewTransform}>
+              <Layer
+                shot={main}
+                stage={size}
+                marks={main === after ? afterMarks : beforeMarks}
+                animate={animate}
+                alt={main === after ? 'After photo' : 'Before photo'}
+                className={fit ? `gl-registrable${slid ? '' : ' is-first'}` : ''}
+                transform={main === after ? afterTransform : null}
+              />
+            </Framed>
             {canCompare && mode === 'wipe' ? (
               <div className="gl-compare-clip" style={{ clipPath: `inset(0 ${100 - pos}% 0 0)` }}>
-                <Layer shot={before} stage={size} marks={beforeMarks} alt="Before photo" className="gl-compare-before" />
+                <Framed transform={viewTransform}>
+                  <Layer shot={before} stage={size} marks={beforeMarks} alt="Before photo" className="gl-compare-before" />
+                </Framed>
               </div>
             ) : null}
             {canCompare && mode === 'ghost' ? (
               <div className="gl-compare-ghost" style={{ opacity: ghost }}>
-                <Layer shot={before} stage={size} marks={[]} alt="" />
+                <Framed transform={viewTransform}>
+                  <Layer shot={before} stage={size} marks={[]} alt="" />
+                </Framed>
               </div>
             ) : null}
             {canCompare && mode === 'wipe' ? (
