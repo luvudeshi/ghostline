@@ -4,7 +4,7 @@
 export const APPS = {
   panel: {
     port: 6173,
-    scenarios: ['empty', 'needs-baseline', 'baselined', 'verifying', 'pass', 'fail', 'fail&gate=off', 'uncertain', 'override_pass', 'nokey', 'context', 'sample'],
+    scenarios: ['empty', 'needs-baseline', 'baselined', 'verifying', 'pass', 'fail', 'fail&gate=off', 'uncertain', 'override_pass', 'nokey', 'context', 'sample', 'sample-review'],
   },
   audit: {
     port: 6174,
@@ -24,7 +24,7 @@ export const APPS = {
 };
 
 /** Extra settle time (ms) for scenarios whose mock deliberately answers slowly. */
-export const SETTLE = { 'gadget:slow': 3200, 'admin:slow': 2400, default: 900 };
+export const SETTLE = { 'gadget:slow': 3200, 'admin:slow': 2400, 'panel:sample-review': 3000, default: 900 };
 
 /**
  * Console errors a scenario is expected to produce (the mock simulates a failure on purpose).
@@ -122,6 +122,40 @@ export const INTERACTIONS = [
       await verify.click();
       await page.getByText(/verifying fix|checking|comparing/i).first().waitFor({ timeout: 8000 });
       t.step('verification started');
+    },
+  },
+  {
+    app: 'panel',
+    name: 'sample after photo through the line-up review',
+    url: 'scenario=sample',
+    async run(page, t) {
+      const offer = page.getByRole('button', { name: 'Use the sample after photo' });
+      await offer.click();
+      const verify = page.getByRole('button', { name: 'Verify with this photo' });
+      await verify.waitFor({ state: 'visible', timeout: 8000 });
+      // The before photo sits over the sample after photo as a ghost, with a score and the caption.
+      await page.locator('img.gl-ghost').waitFor({ state: 'visible', timeout: 4000 });
+      const score = Number(await page.getByRole('meter', { name: 'Alignment' }).getAttribute('aria-valuenow'));
+      if (!(score > 0)) throw new Error(`no alignment score on the review step (${score})`);
+      await page.getByText('Sample after photo (taken by the technician). Ghost = the before photo.').waitFor({ timeout: 2000 });
+      t.step(`review step open, ghost on, alignment ${score}%`);
+      await t.a11y('sample review');
+      await t.shot('review');
+      // Back returns to the baseline view with the offer still there.
+      await page.getByRole('button', { name: 'Back', exact: true }).click();
+      await offer.waitFor({ state: 'visible', timeout: 4000 });
+      t.step('Back returns to the baseline view');
+      await offer.click();
+      await verify.waitFor({ state: 'visible', timeout: 8000 });
+      // Verify must go through the sample resolver (it posts the repair note), never the plain upload.
+      const calls = [];
+      page.on('console', (m) => /\[mock\] (sampleUseAfterPhoto|uploadAfterPhoto)/.test(m.text()) && calls.push(m.text()));
+      await verify.click();
+      await page.getByText(/verifying fix|checking|comparing/i).first().waitFor({ timeout: 8000 });
+      if (!calls.some((c) => c.includes('sampleUseAfterPhoto')) || calls.some((c) => c.includes('uploadAfterPhoto'))) {
+        throw new Error(`Verify did not use the sample resolver (${calls.join(' | ') || 'no call seen'})`);
+      }
+      t.step('verification started through sampleUseAfterPhoto');
     },
   },
   {
