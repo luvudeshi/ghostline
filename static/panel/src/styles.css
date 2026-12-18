@@ -1297,6 +1297,17 @@ body {
   max-height: none;
 }
 
+.gl-closeup-frame {
+  container: gl-closeup / inline-size;
+}
+
+/* Thumbnail scale (under 160px): no tags on the evidence, as for marks. The role rules still say which is which. */
+@container gl-closeup (max-width: 159px) {
+  .gl-onphoto-tag {
+    display: none;
+  }
+}
+
 .gl-closeup-frame > img {
   position: absolute;
   max-width: none;
