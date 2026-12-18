@@ -4,6 +4,15 @@ This is the one page for knowing **who is doing what, where we stand, and what h
 
 **Hard deadline:** Tue **Dec 22 2026, 12:00 PT**. We submit by **09:00 PT** that morning.
 
+## The one rule: work on what judges will notice
+
+We have about 3 days. **Only work that a judge or the video will visibly notice counts.** Before you pick anything, ask: *will this show up on screen in the demo, or in a judge's first 5 minutes after installing?* If not, it waits.
+
+- **Do first:** issues labelled **`demo-critical`**. Find them with `gh issue list -R luvudeshi/ghostline --label demo-critical`. They cover real photos, correct live verdicts with the API key, an install that works on a judge's site, a demo site that looks lived-in, the ghost overlay where judges will see it, the sample tour, the "came back" comparison, the technician's claim next to the photo, the repeat-visit headline, the Get started page, and Rovo/MCP that answers well.
+- **Do later, only if your demo-critical work is merged:** internal hardening such as logs, caps, guards, scale tests and doc refreshes.
+- **Don't:** refactor, rename, restyle working screens, or add features nobody will see. A small change that shows on camera beats a big one that doesn't.
+- **Show it:** every demo-critical PR includes a screenshot or a short screen recording of the visible result.
+
 ## Who's who
 
 | Person | GitHub | Role | Owner label | Status (Dec 18) |
