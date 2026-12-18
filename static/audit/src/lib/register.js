@@ -720,6 +720,153 @@ export function containRect(W, H, w, h) {
   return { left: (W - w * s) / 2, top: (H - h * s) / 2, width: w * s, height: h * s };
 }
 
+/**
+ * The shared framing of a lined-up pair: the largest crop of the before photo, in the before photo's own shape, that
+ * the moved after photo also covers. Showing both photos through this one crop (Wipe, Ghost and Side by side alike)
+ * puts the same physical area at the same position and scale in both, with no empty edge where the after photo
+ * ends. Both photos are zoomed by the same factor, so nothing is stretched and a real change in size stays visible.
+ *
+ * @param {{scale:number, rotation:number, tx:number, ty:number}} t after-to-before transform from register()
+ * @param {number} beforeAspect width / height of the before photo
+ * @param {number} afterAspect width / height of the after photo
+ * @returns {{x:number, y:number, w:number, h:number, zoom:number} | null} the crop as fractions of the before
+ *   frame (w === h, since the crop keeps the frame's shape), or null when no crop is needed (the after photo
+ *   already covers almost all of the before frame) or the overlap is too small to be worth zooming into.
+ */
+export function commonView(t, beforeAspect, afterAspect, { minSize = 0.55, skipAbove = 0.985 } = {}) {
+  if (!t || !(beforeAspect > 0) || !(afterAspect > 0)) return null;
+  const hb = 1 / beforeAspect; // before frame height, in before widths
+  const ha = 1 / afterAspect;
+  // The after frame's corners, moved into before coordinates, clipped to the before frame (both convex).
+  const quad = [
+    [-0.5, -ha / 2],
+    [0.5, -ha / 2],
+    [0.5, ha / 2],
+    [-0.5, ha / 2],
+  ].map(([u, v]) => applyTransform(t, u, v));
+  const poly = clipToRect(quad, -0.5, -hb / 2, 0.5, hb / 2);
+  if (poly.length < 3) return null;
+  const inside = (x, y) => {
+    for (let i = 0; i < poly.length; i += 1) {
+      const [x0, y0] = poly[i];
+      const [x1, y1] = poly[(i + 1) % poly.length];
+      if ((x1 - x0) * (y - y0) - (y1 - y0) * (x - x0) < -1e-9) return false;
+    }
+    return true;
+  };
+  // Clockwise on screen (y down) is the positive orientation inside() expects; flip if the polygon runs the other way.
+  let area = 0;
+  for (let i = 0; i < poly.length; i += 1) {
+    const [x0, y0] = poly[i];
+    const [x1, y1] = poly[(i + 1) % poly.length];
+    area += x0 * y1 - x1 * y0;
+  }
+  if (area < 0) poly.reverse();
+  const fits = (cx, cy, k) => {
+    const dx = k / 2;
+    const dy = (k * hb) / 2;
+    return inside(cx - dx, cy - dy) && inside(cx + dx, cy - dy) && inside(cx + dx, cy + dy) && inside(cx - dx, cy + dy);
+  };
+  const largest = (cx, cy) => {
+    if (!inside(cx, cy)) return 0;
+    let lo = 0;
+    let hi = 1;
+    for (let i = 0; i < 18; i += 1) {
+      const mid = (lo + hi) / 2;
+      if (fits(cx, cy, mid)) lo = mid;
+      else hi = mid;
+    }
+    return lo;
+  };
+  const xs = poly.map((p) => p[0]);
+  const ys = poly.map((p) => p[1]);
+  const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+  let best = { k: 0, cx: 0, cy: 0 };
+  const G = 12;
+  for (let i = 0; i <= G; i += 1) {
+    for (let j = 0; j <= G; j += 1) {
+      const cx = x0 + ((x1 - x0) * i) / G;
+      const cy = y0 + ((y1 - y0) * j) / G;
+      const k = largest(cx, cy);
+      if (k > best.k) best = { k, cx, cy };
+    }
+  }
+  // Polish the centre with a shrinking compass search.
+  let step = Math.max(x1 - x0, y1 - y0) / G;
+  while (step > 1e-4) {
+    let moved = false;
+    for (const [dx, dy] of [
+      [step, 0],
+      [-step, 0],
+      [0, step],
+      [0, -step],
+    ]) {
+      const k = largest(best.cx + dx, best.cy + dy);
+      if (k > best.k + 1e-7) {
+        best = { k, cx: best.cx + dx, cy: best.cy + dy };
+        moved = true;
+      }
+    }
+    if (!moved) step /= 2;
+  }
+  if (best.k >= skipAbove || best.k < minSize) return null;
+  const k = best.k;
+  const r = (n) => Number(n.toFixed(5));
+  return {
+    x: r(best.cx - k / 2 + 0.5),
+    y: r((best.cy - (k * hb) / 2 + hb / 2) / hb),
+    w: r(k),
+    h: r(k),
+    zoom: r(1 / k),
+  };
+}
+
+/** Where a point given as fractions of the before frame lands once the frame shows `view` (fractions too). */
+export function viewPoint(view, fx, fy) {
+  if (!view) return [fx, fy];
+  return [(fx - view.x) / view.w, (fy - view.y) / view.h];
+}
+
+/** CSS transform for a full-frame wrapper (transform-origin: 0 0) that shows only `view` of what it holds. */
+export function cssView(view) {
+  if (!view) return 'none';
+  const f = (n) => Number(n.toFixed(4));
+  return `scale(${f(1 / view.w)}) translate(${f(-view.x * 100)}%, ${f(-view.y * 100)}%)`;
+}
+
+/** Sutherland-Hodgman: a polygon clipped to an axis-aligned rectangle. */
+function clipToRect(points, xmin, ymin, xmax, ymax) {
+  const edges = [
+    (p) => p[0] >= xmin,
+    (p) => p[0] <= xmax,
+    (p) => p[1] >= ymin,
+    (p) => p[1] <= ymax,
+  ];
+  const cut = [
+    (a, b) => [xmin, a[1] + ((b[1] - a[1]) * (xmin - a[0])) / (b[0] - a[0])],
+    (a, b) => [xmax, a[1] + ((b[1] - a[1]) * (xmax - a[0])) / (b[0] - a[0])],
+    (a, b) => [a[0] + ((b[0] - a[0]) * (ymin - a[1])) / (b[1] - a[1]), ymin],
+    (a, b) => [a[0] + ((b[0] - a[0]) * (ymax - a[1])) / (b[1] - a[1]), ymax],
+  ];
+  let out = points;
+  for (let e = 0; e < 4; e += 1) {
+    const input = out;
+    out = [];
+    for (let i = 0; i < input.length; i += 1) {
+      const a = input[(i + input.length - 1) % input.length];
+      const b = input[i];
+      const ina = edges[e](a);
+      const inb = edges[e](b);
+      if (inb) {
+        if (!ina) out.push(cut[e](a, b));
+        out.push(b);
+      } else if (ina) out.push(cut[e](a, b));
+    }
+    if (!out.length) break;
+  }
+  return out;
+}
+
 /** Short human description, for a tooltip: "Shifted 3% left, 2% up, 4% closer, turned 1.5 degrees". */
 export function describeTransform(t) {
   if (!t || isIdentity(t, 0.004)) return 'Already lined up';
