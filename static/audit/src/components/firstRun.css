@@ -24,49 +24,94 @@
 
 @container app (min-width: 760px) {
   .guide__grid {
-    grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+    grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
     gap: var(--gl-space-6);
   }
 }
 
-/* ---------- the sample repair: before and after on the mat ---------- */
-.guide-pair {
+/* ---------- the sample repair: two prints on the lightbox plate (also used by the Get started page) ---------- */
+.guide-specimen {
   margin: 0;
-  padding: var(--gl-space-3);
-  border-radius: var(--gl-radius-container);
-  background: var(--gl-mat);
 }
 
-.guide-pair__photos {
+.guide-specimen__prints {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: var(--gl-space-2);
+  gap: var(--gl-space-3);
 }
 
-.guide-pair__photo {
+.guide-specimen__print {
+  position: relative;
+  display: block;
+  min-width: 0;
+  aspect-ratio: 4 / 3;
+  overflow: hidden;
+  border-radius: var(--gl-radius-photo);
+  background: var(--gl-plate-raised);
+}
+
+.guide-specimen__print img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.guide-specimen__print::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  height: var(--gl-role-rule);
+  background: var(--gl-blueline-ink);
+  z-index: var(--gl-z-photo-controls);
+}
+
+.guide-specimen__print--after::before {
+  background: var(--gl-fail);
+}
+
+.guide-specimen__print::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: var(--gl-z-photo-marks);
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px var(--gl-photo-keyline-plate);
+  pointer-events: none;
+}
+
+.guide-specimen__role {
+  position: absolute;
+  top: var(--gl-space-2);
+  left: var(--gl-space-2);
+  z-index: var(--gl-z-photo-controls);
+  padding: var(--gl-mark-tag-pad);
+  border-radius: var(--gl-mark-tag-radius);
+  background: var(--gl-scrim);
+  color: var(--gl-mark-label-text);
+  font: var(--gl-weight-semibold) var(--gl-size-12) / var(--gl-leading-12) var(--gl-family-body);
+}
+
+.guide-specimen__role--after {
+  left: auto;
+  right: var(--gl-space-2);
+}
+
+.guide-specimen__caption {
   display: grid;
   gap: var(--gl-space-1);
-  min-width: 0;
+  margin-top: var(--gl-space-4);
+  color: var(--gl-plate-text-subtle);
+  font-size: var(--gl-size-14);
+  line-height: var(--gl-leading-14);
 }
 
-.guide-pair__photo img {
-  display: block;
-  width: 100%;
-  aspect-ratio: 4 / 3;
-  object-fit: cover;
-  border-radius: var(--gl-radius-photo);
-  background: var(--gl-surface-sunken);
-}
-
-.guide-pair__cap {
-  font: var(--gl-font-caption);
-  color: var(--gl-text-subtle);
-}
-
-.guide-pair figcaption {
-  margin-top: var(--gl-space-3);
-  max-width: var(--gl-measure);
-  color: var(--gl-text);
+.guide-specimen__caption strong {
+  color: var(--gl-plate-text);
+  font-size: var(--gl-size-16);
+  line-height: var(--gl-leading-16);
+  font-weight: var(--gl-weight-semibold);
 }
 
 /* ---------- the steps ---------- */
