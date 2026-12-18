@@ -596,15 +596,24 @@ export function photoStop(flagLines, kind) {
  * redline frame inside the keyline, a callout tag (reason glyph + words) in the top-left corner,
  * and a note line on the scrim under it.
  */
-function drawPhotoStop(img, T, P, stop, top) {
+function drawPhotoStop(img, T, P, stop, top, role) {
   const C = CARD_COLORS;
   const red = VERDICT_STYLE.fail;
   const sx = P.x + 18;
   const padX = 12;
   const tagH = 40;
   const g = stop.glyph ? 24 : 0;
-  const maxW = P.w - 36 - 140; // keeps clear of the "After" role tag on the right
-  const words = T.fit(stop.tag, maxW - 2 * padX - (g ? g + 10 : 0), 'tag');
+  const chrome = 2 * padX + (g ? g + 10 : 0);
+  // Beside the "After" role tag (top-right) when the words fit there; on a narrow (portrait) print
+  // the tag drops to its own row under the role tag rather than cutting the words off.
+  const beside = role ? role.x - 16 - sx : P.w - 36;
+  const below = P.w - 36;
+  let maxW = beside;
+  if (role && T.width(stop.tag, 'tag') + chrome > beside && P.h > top - P.y + role.h + 12 + tagH + 70) {
+    top += role.h + 12;
+    maxW = below;
+  }
+  const words = T.fit(stop.tag, maxW - chrome, 'tag');
   const tagW = Math.round(T.width(words, 'tag') + 2 * padX + (g ? g + 10 : 0));
   img.drawRect({ x: sx - 2, y: top - 2, w: tagW + 4, h: tagH + 4, fill: C.markHalo, radius: 6 });
   img.drawRect({ x: sx, y: top, w: tagW, h: tagH, fill: red.mark, radius: 4 });
@@ -802,7 +811,8 @@ export async function renderEvidenceCard({
     const corners = side === 'before' ? [P.x + 14, P.x + P.w - 14 - rw] : [P.x + P.w - 14 - rw, P.x + 14];
     const hits = (x) => marks.some(({ box }) => box.x1 - 24 < x + rw && box.x2 + 24 > x && box.y1 - 24 < ry + rh && box.y2 + 24 > ry);
     const rx = corners.find((x) => !hits(x)) ?? corners[0];
-    if (P.w > rw + 28 && P.h > rh + 40) {
+    const roleShown = P.w > rw + 28 && P.h > rh + 40;
+    if (roleShown) {
       card.drawRect({ x: rx, y: ry, w: rw, h: rh, fill: C.scrim, radius: 4 });
       T.draw(label, rx + 12, ry + (rh - STYLES.roleTag.size) / 2 - 1, 'roleTag', C.onScrim);
     }
@@ -812,7 +822,7 @@ export async function renderEvidenceCard({
       drawMark(card, T, m.box, m.k, m.label, photo, scale);
     }
     if (setAside && P.w > 320 && P.h > 160) {
-      drawPhotoStop(card, T, P, stop, ry - 1);
+      drawPhotoStop(card, T, P, stop, ry - 1, roleShown && rx > P.x + P.w / 2 ? { x: rx, h: rh } : null);
       kinds.add('stop');
     }
 

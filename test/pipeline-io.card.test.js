@@ -319,6 +319,26 @@ describe('evidence card', { timeout: 30000 }, () => {
       expect(countNear(soft, L.slots[1], hexRgb(VERDICT_STYLE.fail.mark), 30)).toBeGreaterThan(150);
       const unsure = await render(reuse, 'uncertain');
       expect(near(rgba(unsure, A.x + 3, A.y + Math.round(A.h / 2)), ink, 40)).toBe(false);
+      // A reviewer override to pass on a hard-flag run is not set aside either.
+      const passed = await render(reuse, 'pass');
+      expect(near(rgba(passed, A.x + 3, A.y + Math.round(A.h / 2)), ink, 40)).toBe(false);
+    });
+
+    it('drops the tag under the role tag on a portrait after print instead of cutting its words', async () => {
+      const beforeImg = new Jimp({ width: 1000, height: 750, color: GREY });
+      const afterImg = new Jimp({ width: 600, height: 800, color: GREY });
+      const flag = { code: 'after_identical_to_before', hard: true, detail: 'The after photo is the same picture as the before photo.' };
+      const img = await Jimp.fromBuffer(await renderEvidenceCard({ beforeImg, afterImg, kind: 'fail', ...stopped(flag) }));
+      const A = printRect(cardLayout().slots[1], 600, 800);
+      const mark = hexRgb(VERDICT_STYLE.fail.mark);
+      // Nothing beside the "After" role tag; the whole tag sits on the next row.
+      expect(countNear(img, { x: A.x, y: A.y + 20, w: A.w, h: 34 }, mark, 12)).toBe(0);
+      const row = { x: A.x, y: A.y + 70, w: A.w, h: 34 };
+      expect(countNear(img, row, mark, 12)).toBeGreaterThan(6000);
+      // The tag's right end is well past where a cut-off "Same as the be..." would stop.
+      let right = 0;
+      for (let x = A.x; x < A.x + A.w; x++) if (near(rgba(img, x, A.y + 74), mark, 12)) right = x;
+      expect(right - A.x).toBeGreaterThan(300);
     });
 
     it('reads the tag, glyph, sentence and other work item from the flag', () => {
