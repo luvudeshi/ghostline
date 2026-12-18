@@ -88,6 +88,9 @@ function useImageRatio(src) {
 
 const clamp01 = (n) => Math.max(0, Math.min(1, n));
 
+// The wipe sweep animates the registered --wipe; without CSS.registerProperty it would jump, so it rests (#100).
+const CAN_SWEEP = typeof CSS !== 'undefined' && typeof CSS.registerProperty === 'function';
+
 /**
  * A box in the analysed image's pixel space ({x1,y1,x2,y2} over size {width,height}) as an inset of the stage,
  * accounting for the letterbox that object-fit: contain adds when the photo and the stage differ in shape.
@@ -132,6 +135,13 @@ export function ImagePair({ beforeId, afterId, maxEdge = 1024, compact = false, 
   const both = !!(before.data && after.data);
   const [mode, setMode] = useState('wipe');
   const [ghost, setGhost] = useState(45);
+  // Wipe and Ghost animate in only when the user picks them (#100): never on mount or a new review-queue item.
+  const [entering, setEntering] = useState(null);
+  useEffect(() => {
+    if (!entering) return undefined;
+    const t = setTimeout(() => setEntering(null), 1100);
+    return () => clearTimeout(t);
+  }, [entering]);
   const effective = both ? mode : 'side';
   const beforeRatio = useImageRatio(before.data?.dataUrl);
   const afterRatio = useImageRatio(after.data?.dataUrl);
@@ -177,6 +187,8 @@ export function ImagePair({ beforeId, afterId, maxEdge = 1024, compact = false, 
           afterMarks={afterMarks}
           registration={registration}
           view={view}
+          entering={entering === 'wipe' || entering === 'wipe-late' ? entering : null}
+          onTouch={() => setEntering(null)}
         />
       )}
 
@@ -186,7 +198,7 @@ export function ImagePair({ beforeId, afterId, maxEdge = 1024, compact = false, 
             <Registered registration={registration}>
               <img src={after.data.dataUrl} alt="After photo with the before photo traced over it" className="compare__img" draggable="false" />
             </Registered>
-            <BluelinePrint src={before.data.dataUrl} opacity={ghost / 100} className="compare__ghost" />
+            <BluelinePrint src={before.data.dataUrl} opacity={ghost / 100} className={`compare__ghost${entering === 'ghost' ? ' is-entering' : ''}`} />
             {beforeMarks}
             <Registered registration={registration} marks>
               {afterMarks}
@@ -241,7 +253,12 @@ export function ImagePair({ beforeId, afterId, maxEdge = 1024, compact = false, 
               className="segmented__btn"
               aria-pressed={effective === id}
               disabled={!both && id !== 'side'}
-              onClick={() => setMode(id)}
+              onClick={() => {
+                if (id !== effective && id === 'ghost') setEntering('ghost');
+                else if (id !== effective && id === 'wipe' && CAN_SWEEP) setEntering(fit && !slid ? 'wipe-late' : 'wipe');
+                else setEntering(null);
+                setMode(id);
+              }}
               title={!both && id !== 'side' ? 'Needs both photos' : undefined}
             >
               <Icon />
@@ -301,7 +318,7 @@ function Framed({ view, children }) {
 }
 
 /** One frame, both photos, the after photo clipped at the cut line. role=slider on the grip. */
-function Wipe({ before, after, ratio, afterTone, stageRef, beforeMarks = null, afterMarks = null, registration = null, view = null }) {
+function Wipe({ before, after, ratio, afterTone, stageRef, beforeMarks = null, afterMarks = null, registration = null, view = null, entering = null, onTouch = () => {} }) {
   const [pos, setPos] = useState(50);
   const frame = useRef(null);
   const dragging = useRef(false);
@@ -314,6 +331,7 @@ function Wipe({ before, after, ratio, afterTone, stageRef, beforeMarks = null, a
 
   const onPointerDown = (e) => {
     if (e.button !== undefined && e.button !== 0) return;
+    onTouch();
     dragging.current = true;
     e.currentTarget.setPointerCapture?.(e.pointerId);
     setFromX(e.clientX);
@@ -324,6 +342,7 @@ function Wipe({ before, after, ratio, afterTone, stageRef, beforeMarks = null, a
   };
 
   const onKeyDown = (e) => {
+    onTouch();
     const step = e.shiftKey ? 10 : 2;
     let next = null;
     if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') next = pos - step;
@@ -343,7 +362,9 @@ function Wipe({ before, after, ratio, afterTone, stageRef, beforeMarks = null, a
 
   return (
     <div
-      className={`compare__stage compare__stage--wipe compare__stage--${afterTone}`}
+      className={`compare__stage compare__stage--wipe compare__stage--${afterTone}${
+        entering === 'wipe' ? ' is-sweeping' : entering === 'wipe-late' ? ' is-sweeping after-slide' : ''
+      }`}
       style={{ aspectRatio: ratio, '--wipe': `${pos}%` }}
       ref={setRefs}
       onPointerDown={onPointerDown}
