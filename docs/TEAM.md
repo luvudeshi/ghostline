@@ -57,7 +57,7 @@ Luv's coding agent (`owner:luv-agent`) built most of the app and is now paused. 
 
 | Person | Start here | Then, in order |
 |---|---|---|
-| Toyeshh (co-lead) | #61 onboarding | #62 board triage, #63 readiness scorecard, #64 run-of-show, #65 blind judge install, #66 MCP composed workflow |
+| Toyeshh (co-lead) — **UI first** | #61 onboarding (quick) | **UI:** #83 Get started page, #94 verdict reveal, #97 verifying wait, #95 app icons, #96 verdict comment, #98, #99, #100, #101. **Org (light):** #62 triage, #63 scorecard, #64 run-of-show, #65, #66 |
 | Surin + agent | #45 Luv's Jira access, #46 API key | #17, #18, #34, #35, #51 auto-deploy, #58 judging-window plan, #52 demo site staging, #84 Rovo starters, #53, #54, #55, #56, #57, #59, #60, #83, #85, #36, #37, #15, #47, #48, #49 |
 | Tanush + agent | #39 onboarding | #40 accuracy eval, #81, #78, #79, #80, #41, #42, #44, #43, #82 |
 | Saatvik + agent | #67 onboarding | #68, #69, #70, #71, #72, #73 |
