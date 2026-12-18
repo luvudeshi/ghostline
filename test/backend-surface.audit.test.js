@@ -182,7 +182,7 @@ describe('audit report aggregation', () => {
 
 describe('startAudit', () => {
   it('builds the spec JQL and rejects injection', () => {
-    expect(auditJql('fac', 90)).toBe('project = "FAC" AND statusCategory = Done AND resolved >= -90d ORDER BY resolved DESC');
+    expect(auditJql('fac', 90)).toBe('project = "FAC" AND statusCategory = Done AND resolved >= -90d AND (labels IS EMPTY OR labels NOT IN ("ghostline-livecheck")) ORDER BY resolved DESC');
     expect(() => auditJql('FAC" OR 1=1', 90)).toThrow();
   });
 
@@ -193,7 +193,7 @@ describe('startAudit', () => {
     const run = await startAudit({ projectKey: 'FAC', days: 180 });
 
     expect(m.jira.searchJql).toHaveBeenCalledWith(
-      'project = "FAC" AND statusCategory = Done AND resolved >= -180d ORDER BY resolved DESC',
+      'project = "FAC" AND statusCategory = Done AND resolved >= -180d AND (labels IS EMPTY OR labels NOT IN ("ghostline-livecheck")) ORDER BY resolved DESC',
       ['attachment', 'reporter', 'created', 'summary', 'assignee', 'labels'],
       1000,
     );
@@ -539,7 +539,11 @@ describe('audit resolver', () => {
         : { status: 'override_pass' },
     );
     const res = await call('listReviewQueue', { projectKey: 'FAC' });
-    expect(m.jira.searchJql).toHaveBeenCalledWith('ghostlineStatus = uncertain AND project = "FAC" ORDER BY updated DESC', ['summary', 'project'], 50);
+    expect(m.jira.searchJql).toHaveBeenCalledWith(
+      'ghostlineStatus = uncertain AND project = "FAC" AND (labels IS EMPTY OR labels NOT IN ("ghostline-livecheck")) ORDER BY updated DESC',
+      ['summary', 'project', 'labels'],
+      50,
+    );
     expect(res).toEqual([
       expect.objectContaining({ issueKey: 'FAC-4', projectKey: 'FAC', verdict: 'uncertain', confidence: 55, beforeId: '11', afterId: '12', reasons: ['viewpoint changed'] }),
     ]);
@@ -578,6 +582,27 @@ describe('audit resolver', () => {
     expect(m.jira.removeLabels).toHaveBeenCalledWith('FAC-4', ['ghostline-review', 'ghostline-fail']);
     expect(m.jira.addLabels).not.toHaveBeenCalled();
     expect(m.kvs.updateIssuePhotoStatus).toHaveBeenCalledWith('FAC-4', 'override_pass', { role: 'after' });
+  });
+
+  it('submitReview on a live-check work item settles it but never records a calibration row', async () => {
+    m.jira.getState.mockResolvedValue({ status: 'uncertain', verdict: { verdict: 'uncertain', confidence: 55 } });
+    m.jira.getIssue.mockResolvedValueOnce({ key: 'FAC-4', fields: { labels: ['ghostline-livecheck'], attachment: [], assignee: null } });
+    const res = await call('submitReview', { issueKey: 'FAC-4', decision: 'approve', note: '' });
+    expect(res).toEqual({ ok: true, status: 'override_pass' });
+    expect(m.jira.getIssue).toHaveBeenCalledWith('FAC-4', expect.arrayContaining(['labels']));
+    expect(m.jira.setState).toHaveBeenCalledWith('FAC-4', expect.objectContaining({ status: 'override_pass' }));
+    expect(m.sql.recordReview).not.toHaveBeenCalled();
+  });
+
+  it('listReviewQueue drops live-check work items the JQL index still returns', async () => {
+    m.jira.searchJql.mockResolvedValue([
+      { key: 'FAC-4', fields: { summary: 'Broken light', project: { key: 'FAC' }, labels: ['facilities'] } },
+      { key: 'FAC-6', fields: { summary: '[livecheck x] FAIL', project: { key: 'FAC' }, labels: ['ghostline-livecheck'] } },
+    ]);
+    m.jira.getState.mockResolvedValue({ status: 'uncertain', verdict: { verdict: 'uncertain' } });
+    const res = await call('listReviewQueue', { projectKey: 'FAC' });
+    expect(res.map((r) => r.issueKey)).toEqual(['FAC-4']);
+    expect(m.jira.getState).not.toHaveBeenCalledWith('FAC-6');
   });
 
   it('submitReview reject adds ghostline-fail and survives side-effect failures', async () => {

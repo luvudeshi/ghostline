@@ -18,14 +18,14 @@ export function isLivecheckIssue(issue) {
 }
 
 /**
- * Adds the live-check exclusion to a JQL query, before its ORDER BY. A query whose filter has a
- * top-level OR is parenthesised first so the exclusion applies to all of it. Pure.
+ * Adds the live-check exclusion to a JQL query, before its ORDER BY. A filter that contains an OR
+ * (outside quotes) is parenthesised first so the exclusion applies to all of it. Pure.
  */
 export function excludeLivecheck(jql) {
   const text = String(jql ?? '').trim();
-  const m = text.match(/^(.*?)(\s+ORDER\s+BY\s+.*)?$/is);
+  const m = text.match(/^(.*?)((?:^|\s+)ORDER\s+BY\s+.*)?$/is);
   const where = (m?.[1] ?? '').trim();
-  const order = m?.[2] ?? '';
+  const order = m?.[2] ? ` ${m[2].trim()}` : '';
   if (!where) return `${NOT_LIVECHECK_JQL}${order}`;
   const scoped = /\bOR\b/i.test(where.replace(/"[^"]*"/g, '""')) ? `(${where})` : where;
   return `${scoped} AND ${NOT_LIVECHECK_JQL}${order}`;

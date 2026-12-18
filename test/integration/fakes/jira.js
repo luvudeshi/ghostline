@@ -34,7 +34,7 @@
  * transition sends a resolution.
  *
  * Supported JQL (the shapes src/ builds): project = X, statusCategory = Done, resolved >= -Nd,
- * created >= -Nd, labels = x / labels in (..), ghostlineStatus = x / in (..) (entity property
+ * created >= -Nd, labels = x / in (..) / != / NOT IN (..) / IS [NOT] EMPTY, ghostlineStatus = x / in (..) (entity property
  * alias from manifest.yml), ghostlineConfidence (number), key in (..), key = X, parenthesised OR
  * groups, ORDER BY resolved|updated|created|key ASC|DESC.
  *
@@ -1033,9 +1033,10 @@ function buildPredicate(field, op, rhs, fail) {
     case 'labels': {
       const has = (i, l) => i.fields.labels.map(ci).includes(ci(l));
       if (op === '=') return (i) => has(i, rhs);
-      if (op === '!=') return (i) => !has(i, rhs);
+      // Like Jira: != / NOT IN never match a work item with no labels (hence `labels IS EMPTY OR ...`).
+      if (op === '!=') return (i) => i.fields.labels.length > 0 && !has(i, rhs);
       if (op === 'in') return (i) => rhs.some((l) => has(i, l));
-      if (op === 'not in') return (i) => !rhs.some((l) => has(i, l));
+      if (op === 'not in') return (i) => i.fields.labels.length > 0 && !rhs.some((l) => has(i, l));
       if (op === 'is empty') return (i) => i.fields.labels.length === 0;
       if (op === 'is not empty') return (i) => i.fields.labels.length > 0;
       return fail(`operator ${op} not supported for labels`);

@@ -88,6 +88,17 @@ describe('indexClosedIssue (index on close, no AI)', () => {
     expect((await indexClosedIssue({ issueKey: 'FAC-1' })).skipped).toMatch(/error: 500/);
   });
 
+  it('never indexes a live-check work item (tools/live-check)', async () => {
+    const lc = closedIssue('FAC-9');
+    lc.fields.labels = ['ghostline-livecheck'];
+    m.jira.getIssue.mockResolvedValue(lc);
+    expect(await indexClosedIssue({ issueKey: 'FAC-9' })).toEqual({ issueKey: 'FAC-9', indexed: [], skipped: 'livecheck' });
+    expect(await indexClosedIssue({ issueKey: 'FAC-9', issue: lc, state: null })).toMatchObject({ skipped: 'livecheck' });
+    expect(m.jira.getIssue).toHaveBeenCalledWith('FAC-9', expect.arrayContaining(['labels']));
+    expect(m.kvs.indexPhoto).not.toHaveBeenCalled();
+    expect(m.download).not.toHaveBeenCalled();
+  });
+
   it('indexClosedIssueWithin gives up after its budget', async () => {
     m.jira.getIssue.mockImplementationOnce(() => new Promise(() => {}));
     expect(await indexClosedIssueWithin(5, { issueKey: 'FAC-1' })).toEqual({ issueKey: 'FAC-1', indexed: [], skipped: 'timeout' });
@@ -120,6 +131,22 @@ describe('sweepRecurrences (after an audit run)', () => {
     expect(m.jira.linkIssues).toHaveBeenCalledWith('FAC-20', 'FAC-3', 'Relates');
     expect(m.jira.addComment).toHaveBeenCalledTimes(1);
     expect(m.kvs.recordRecurrenceLinks).toHaveBeenCalledWith('FAC', [{ issueKey: 'FAC-20', of: 'FAC-3', distance: 6, method: 'hash' }]);
+  });
+
+  it('never links or announces live-check work items, open (to check) or Done (as a source)', async () => {
+    m.kvs.index = [
+      { issueKey: 'FAC-20', attachmentId: '50', role: 'before', dhash: H, status: 'baselined' },
+      { issueKey: 'FAC-22', attachmentId: '52', role: 'before', dhash: H, status: 'baselined' },
+      { issueKey: 'FAC-3', attachmentId: '7', role: 'after', dhash: near, status: 'pass' }, // a live-check item indexed by an older version
+    ];
+    const lc = (issue) => ({ ...issue, fields: { ...issue.fields, labels: ['ghostline-livecheck'] } });
+    m.jira.getIssue.mockImplementation(async (k) => (k === 'FAC-20' ? open('FAC-20') : k === 'FAC-22' ? lc(open('FAC-22')) : lc(done())));
+    m.jira.getState.mockResolvedValue(baselined());
+    const r = await sweepRecurrences({ projectKey: 'FAC' });
+    expect(r).toEqual({ projectKey: 'FAC', checked: 1, linked: [] }); // FAC-22 (live-check) is not even checked
+    expect(m.jira.linkIssues).not.toHaveBeenCalled();
+    expect(m.jira.addComment).not.toHaveBeenCalled();
+    expect(m.jira.setState).not.toHaveBeenCalled();
   });
 
   it('is idempotent: known recurrences are logged but not re-linked or re-announced; existing Jira links are kept', async () => {
