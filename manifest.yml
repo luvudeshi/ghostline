@@ -23,7 +23,7 @@ modules:
       resource: panel
       resolver:
         function: panel-resolver
-      title: Ghostline · Proof of Fix
+      title: Ghostline proof of fix
       icon: resource:panel;icon.svg
   jira:issueContext:
     - key: ghostline-status
@@ -65,7 +65,7 @@ modules:
       useAsGetStarted: true
   jira:dashboardGadget:
     - key: ghostline-fix-rate-gadget
-      title: Ghostline — Real fix rate
+      title: Ghostline real fix rate
       description: Jira's reported resolution rate next to the share of Done work items Ghostline verified as really fixed, with trend and worst offenders.
       thumbnail: resource:gadget;icon.svg
       resource: gadget
