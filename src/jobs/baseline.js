@@ -118,10 +118,14 @@ export async function detectRecurrences({ issue, issueKey, beforeRef, beforeImag
 /** Link the earlier work items ('Relates'), then post the history comment that says so. */
 async function announceRecurrences(issue, issueKey, recurrences) {
   const keys = recurrences.map((r) => r.issueKey);
+  let linked = true;
   for (const k of keys) {
-    await linkIssues(issueKey, k, 'Relates').catch(() => {});
+    await linkIssues(issueKey, k, 'Relates').catch((e) => {
+      linked = false;
+      console.warn(`[ghostline] could not link ${issueKey} to ${k}: ${errMsg(e)}`);
+    });
   }
-  await addComment(issueKey, historyComment({ kind: 'came-back', keys, base: await siteBaseUrl(issue) }));
+  await addComment(issueKey, historyComment({ kind: 'came-back', keys, base: await siteBaseUrl(issue), linked }));
 }
 
 async function warnRecycledBefore(issue, issueKey, suspects) {

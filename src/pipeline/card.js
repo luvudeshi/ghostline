@@ -825,7 +825,7 @@ export async function renderEvidenceCard({
   const noteX = drawHistoryNote(card, T, recurrenceOf, { right: L.width - M, cy: Math.round(titleY + 2 + STYLES.docTitle.size * 0.62), maxW: Math.round((L.width - 2 * M) * 0.56) });
   const titleEnd = noteX < L.width - M ? noteX - 32 : L.width - M;
   if (title && titleEnd - tx > 40) T.draw(T.fit(title, titleEnd - tx, 'docTitle'), tx, titleY + 2, 'docTitle', C.textSubtle);
-  if (!key && !title) T.draw('Proof-of-fix check', M, titleY - 4, 'docKey', C.graphite);
+  if (!key && !title) T.draw(T.fit('Proof-of-fix check', titleEnd - M, 'docKey'), M, titleY - 4, 'docKey', C.graphite);
 
   // Photo checks: hard ones first. A hard check that stopped the run sets the after print aside.
   const rawFlags = flags ?? verdict?.flags;

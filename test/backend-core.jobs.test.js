@@ -224,6 +224,20 @@ describe('runBaseline', () => {
     expect(JSON.stringify(panel)).not.toContain('Linked as Relates'); // a warning is never linked
   });
 
+  it('does not claim "Linked as Relates" when the link could not be made', async () => {
+    getIssue.mockResolvedValue(mkIssue());
+    findRecurrenceCandidates.mockResolvedValueOnce([{ issueKey: 'FAC-0', attachmentId: '5', distance: 6 }]);
+    linkIssues.mockRejectedValueOnce(new Error('403 link issues permission'));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await runBaseline({ issueKey: 'FAC-1' });
+    expect(addComment).toHaveBeenCalledTimes(1);
+    const body = JSON.stringify(addComment.mock.calls[0][1]);
+    expect(body).toContain('This problem came back.');
+    expect(body).toContain('https://acme.atlassian.net/browse/FAC-0');
+    expect(body).not.toContain('Linked as Relates');
+    warn.mockRestore();
+  });
+
   it('a forced re-baseline keeps earlier recurrences and does not announce them again', async () => {
     getIssue.mockResolvedValue(mkIssue());
     db.state.set('FAC-1', { status: 'baselined', baseline: { ...baselineResult }, recurrenceOf: [{ issueKey: 'FAC-7', distance: 12 }] });

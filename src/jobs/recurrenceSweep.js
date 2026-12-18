@@ -119,8 +119,8 @@ function linkedKeys(issue) {
   return out;
 }
 
-async function announce(issue, issueKey, keys) {
-  await addComment(issueKey, historyComment({ kind: 'came-back', keys, base: await siteBaseUrl(issue) }));
+async function announce(issue, issueKey, keys, linked = true) {
+  await addComment(issueKey, historyComment({ kind: 'came-back', keys, base: await siteBaseUrl(issue), linked }));
 }
 
 /** A model same-place check is only started with at least this long left before the deadline. */
@@ -221,9 +221,13 @@ export async function sweepRecurrences({ projectKey, deadline = Infinity, announ
           if (added.length) {
             await setState(issueKey, { recurrenceOf: [...latest, ...added.map(({ issueKey: k, distance }) => ({ issueKey: k, distance }))] });
             const linked = linkedKeys(issue);
+            let allLinked = true;
             for (const c of added) {
               if (!linked.has(c.issueKey)) {
-                await linkIssues(issueKey, c.issueKey, 'Relates').catch((e) => console.warn(`[ghostline] could not link ${issueKey} to ${c.issueKey}: ${errMsg(e)}`));
+                await linkIssues(issueKey, c.issueKey, 'Relates').catch((e) => {
+                  allLinked = false;
+                  console.warn(`[ghostline] could not link ${issueKey} to ${c.issueKey}: ${errMsg(e)}`);
+                });
               }
               const entry = { issueKey, of: c.issueKey, distance: c.distance, method: c.method };
               result.linked.push(entry);
@@ -234,6 +238,7 @@ export async function sweepRecurrences({ projectKey, deadline = Infinity, announ
                 issue,
                 issueKey,
                 added.map((c) => c.issueKey),
+                allLinked,
               ).catch((e) => console.warn(`[ghostline] could not announce recurrence on ${issueKey}: ${errMsg(e)}`));
             }
           }

@@ -144,6 +144,23 @@ describe('sweepRecurrences (after an audit run)', () => {
     expect(m.kvs.recordRecurrenceLinks).toHaveBeenCalledWith('FAC', [{ issueKey: 'FAC-20', of: 'FAC-3', distance: 6, method: 'hash' }]);
   });
 
+  it('announces without "Linked as Relates" when the Relates link fails', async () => {
+    m.kvs.index = [
+      { issueKey: 'FAC-20', attachmentId: '50', role: 'before', dhash: H, status: 'baselined' },
+      { issueKey: 'FAC-3', attachmentId: '7', role: 'after', dhash: near, status: 'uncertain', created: '2026-10-30T00:00:00.000Z' },
+    ];
+    m.jira.getIssue.mockImplementation(async (k) => (k === 'FAC-20' ? open('FAC-20') : done()));
+    m.jira.getState.mockResolvedValue(baselined());
+    m.jira.linkIssues.mockRejectedValueOnce(new Error('403'));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await sweepRecurrences({ projectKey: 'FAC' });
+    warn.mockRestore();
+    expect(m.jira.addComment).toHaveBeenCalledTimes(1);
+    const body = JSON.stringify(m.jira.addComment.mock.calls[0][1]);
+    expect(body).toContain('This problem came back.');
+    expect(body).not.toContain('Linked as Relates');
+  });
+
   it('never links or announces live-check work items, open (to check) or Done (as a source)', async () => {
     m.kvs.index = [
       { issueKey: 'FAC-20', attachmentId: '50', role: 'before', dhash: H, status: 'baselined' },
@@ -290,6 +307,15 @@ describe('sweepRecurrences (after an audit run)', () => {
 });
 
 describe('historyComment (one builder for the three history announcements)', () => {
+  it('drops the "Linked as Relates" line when told the link is not there', async () => {
+    const { historyComment } = await import('../src/pipeline/historyComment.js');
+    const linked = JSON.stringify(historyComment({ keys: ['FAC-3'], base: 'https://acme.atlassian.net' }));
+    const unlinked = JSON.stringify(historyComment({ keys: ['FAC-3'], base: 'https://acme.atlassian.net', linked: false }));
+    expect(linked).toContain('Linked as Relates, so the history stays together.');
+    expect(unlinked).not.toContain('Linked as Relates');
+    expect(unlinked).toContain('This problem came back.');
+  });
+
   it('lists each earlier work item as its own smart link and pluralizes the sentence', async () => {
     const { historyComment } = await import('../src/pipeline/historyComment.js');
     const doc = historyComment({ kind: 'came-back', keys: ['FAC-3', { issueKey: 'FAC-9' }, 'FAC-3'], base: 'https://acme.atlassian.net' });

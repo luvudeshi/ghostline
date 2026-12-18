@@ -41,9 +41,11 @@ const para = (...content) => ({ type: 'paragraph', content });
 
 /**
  * ADF comment for earlier work items in the history of this one.
- * @param {{kind?:'came-back'|'recycled', keys:(string|{issueKey:string})[], base?:string|null}} args
+ * `linked` false drops the "Linked as Relates" line (a Relates link could not be made), so the
+ * comment never claims a link that is not there.
+ * @param {{kind?:'came-back'|'recycled', keys:(string|{issueKey:string})[], base?:string|null, linked?:boolean}} args
  */
-export function historyComment({ kind = 'came-back', keys = [], base = null } = {}) {
+export function historyComment({ kind = 'came-back', keys = [], base = null, linked = true } = {}) {
   const copy = COPY[kind] ?? COPY['came-back'];
   const list = [...new Set((keys || []).map((k) => (typeof k === 'string' ? k : k?.issueKey)).filter(Boolean).map(String))];
   const site = typeof base === 'string' && /^https:\/\//.test(base) ? base.replace(/\/+$/, '') : null;
@@ -53,6 +55,6 @@ export function historyComment({ kind = 'came-back', keys = [], base = null } = 
     para(text(list.length > 1 ? copy.many : copy.one)),
     ...list.map((k) => para(ref(k))),
   ];
-  if (copy.footnote) content.push(para(text(copy.footnote, [{ type: 'textColor', attrs: { color: HISTORY_SUBTLE } }])));
+  if (copy.footnote && linked) content.push(para(text(copy.footnote, [{ type: 'textColor', attrs: { color: HISTORY_SUBTLE } }])));
   return { type: 'doc', version: 1, content: [{ type: 'panel', attrs: { panelType: 'note' }, content }] };
 }
