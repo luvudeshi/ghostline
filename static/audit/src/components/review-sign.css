@@ -1,0 +1,164 @@
+/*
+ * Review queue countersignature (issue #106). For a moment after a decision the decided work item stays on screen:
+ * the compact review stamp (Blueline v2 2.3) seats over the compare plate with the reviewer's sign line, and the
+ * queue row takes the decision and folds away. Then the next item opens.
+ */
+
+/* The compare plate's frame, so the stamp can sit over its corner. Takes the plate's place in the wide layout. */
+.review-plate {
+  position: relative;
+  min-width: 0;
+}
+
+@container app (min-width: 1000px) {
+  .review__detail > .review-plate {
+    grid-column: 1;
+    grid-row: 2 / span 2;
+  }
+}
+
+/* The stamp: compact (glyph plus word) with the panel's double rule and the countersignature line. */
+.review-sign.stamp {
+  position: absolute;
+  top: var(--gl-space-4);
+  right: var(--gl-space-4);
+  z-index: calc(var(--gl-z-photo-controls) + 1);
+  display: grid;
+  gap: var(--gl-space-0-5);
+  box-sizing: border-box;
+  max-width: calc(100% - 2 * var(--gl-space-4));
+  min-height: 0;
+  padding: calc(var(--gl-space-2) + var(--gl-stamp-rule-gap) + var(--gl-stamp-rule-inner))
+    calc(var(--gl-space-3) + var(--gl-stamp-rule-gap) + var(--gl-stamp-rule-inner));
+  border: var(--gl-stamp-rule-outer) solid var(--stamp-ink);
+  box-shadow:
+    inset 0 0 0 var(--gl-stamp-rule-gap) var(--stamp-wash),
+    inset 0 0 0 calc(var(--gl-stamp-rule-gap) + var(--gl-stamp-rule-inner)) var(--stamp-ink);
+  color: var(--gl-text);
+  pointer-events: none;
+  animation: gl-seat var(--gl-dur-land) var(--gl-ease-land) both;
+}
+
+.review-sign__head {
+  display: grid;
+  grid-template-columns: var(--gl-stamp-glyph) minmax(0, 1fr);
+  gap: var(--gl-space-2);
+  align-items: center;
+}
+
+.review-sign__head .glyph {
+  color: var(--stamp-ink);
+}
+
+.review-sign__line {
+  padding-left: calc(var(--gl-stamp-glyph) + var(--gl-space-2));
+  font: var(--gl-font-caption);
+  font-variant-numeric: tabular-nums;
+  color: var(--gl-text);
+  white-space: nowrap;
+}
+
+/* The panel's stamp seat: a small press from 104% with a slight overshoot. */
+@keyframes gl-seat {
+  from {
+    opacity: 0;
+    transform: scale(1.04);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* The decided row: the decision's wash and a 3px rule in its ink, the decision in place of the certainty. */
+.review__list .queue-row.review-sign__row {
+  cursor: default;
+}
+.review__list .queue-row.review-sign__row--pass {
+  background: var(--gl-pass-wash);
+  box-shadow: inset 3px 0 0 var(--gl-pass);
+}
+.review__list .queue-row.review-sign__row--fail {
+  background: var(--gl-fail-wash);
+  box-shadow: inset 3px 0 0 var(--gl-fail);
+}
+.review-sign__row--pass .queue-row__thumb {
+  --thumb-rule: var(--gl-pass);
+}
+.review-sign__row--fail .queue-row__thumb {
+  --thumb-rule: var(--gl-fail);
+}
+
+.queue-row__cert.review-sign__cert {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--gl-space-1);
+  font-weight: var(--gl-weight-semibold);
+}
+.review-sign__row--pass .review-sign__cert {
+  color: var(--gl-pass);
+}
+.review-sign__row--fail .review-sign__cert {
+  color: var(--gl-fail);
+}
+
+/* At 700ms the row folds away (rows 1fr to 0fr, fading), over --gl-dur-state. */
+.review-sign__item {
+  display: grid;
+  grid-template-rows: 1fr;
+  animation: review-sign-fold var(--gl-dur-state) var(--gl-ease-out) 700ms forwards;
+}
+.review-sign__item > .queue-row {
+  min-height: 0;
+  overflow: hidden;
+  animation: review-sign-fold-row var(--gl-dur-state) var(--gl-ease-out) 700ms forwards;
+}
+
+@keyframes review-sign-fold {
+  to {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
+}
+@keyframes review-sign-fold-row {
+  to {
+    padding-top: 0;
+    padding-bottom: 0;
+    border-bottom-width: 0;
+  }
+}
+
+/* Narrow: the queue is a sideways strip, so the card folds sideways. */
+@container app (max-width: 759px) {
+  .review-sign__item {
+    min-width: 0;
+    overflow: hidden;
+    animation-name: review-sign-fold-x;
+  }
+  .review-sign__item > .queue-row {
+    animation: none;
+  }
+}
+
+@keyframes review-sign-fold-x {
+  to {
+    flex-basis: 0;
+    margin-inline-end: calc(-1 * var(--gl-space-2));
+    opacity: 0;
+  }
+}
+
+/* Reduced motion: no seat and no fold. The stamp just appears, and the hold is shorter. */
+.review-sign.is-still,
+.review-sign__item.is-still,
+.review-sign__item.is-still > .queue-row {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .review-sign.stamp,
+  .review-sign__item,
+  .review-sign__item > .queue-row {
+    animation: none;
+  }
+}
