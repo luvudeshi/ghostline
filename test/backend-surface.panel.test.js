@@ -12,6 +12,7 @@ const m = vi.hoisted(() => ({
   image: { normalize: vi.fn(), toDataUrl: vi.fn() },
   kvs: { getJob: vi.fn(), setJob: vi.fn() },
   enqueue: { enqueueBaseline: vi.fn(), enqueueVerify: vi.fn() },
+  gate: { gateOn: vi.fn() },
 }));
 
 vi.mock('@forge/api', () => {
@@ -26,6 +27,7 @@ vi.mock('../src/pipeline/attachments.js', async (importOriginal) => ({ ...(await
 vi.mock('../src/pipeline/image.js', () => m.image);
 vi.mock('../src/store/kvs.js', () => m.kvs);
 vi.mock('../src/jobs/enqueue.js', () => m.enqueue);
+vi.mock('../src/pipeline/gateStatus.js', () => m.gate);
 
 const { panelResolver, decodeUpload, MAX_UPLOAD_BYTES } = await import('../src/resolvers/panel.js');
 
@@ -54,6 +56,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   m.kvs.getJob.mockResolvedValue(null);
   m.jira.getState.mockResolvedValue(null);
+  m.gate.gateOn.mockResolvedValue(null);
   m.requestJira.mockImplementation(async (r) => {
     if (r.value.startsWith('/rest/api/3/mypermissions')) {
       const perms = new URLSearchParams(r.value.split('?')[1]).get('permissions').split(',');
@@ -87,6 +90,29 @@ describe('panel resolver', () => {
     m.jira.getIssue.mockResolvedValue(issue);
     const res = await call('getState');
     expect(res.issueStatusCategory).toBe('done');
+  });
+
+  it('getState says whether the Done gate is on for the work item\'s project and issue type', async () => {
+    const issue = issueWith([att('1', 'leak.jpg', '2026-12-01T10:01:00Z')]);
+    issue.fields.project = { key: 'FAC' };
+    issue.fields.issuetype = { id: '10004', name: 'Task' };
+    m.jira.getIssue.mockResolvedValue(issue);
+
+    m.gate.gateOn.mockResolvedValue(true);
+    expect((await call('getState')).gate).toEqual({ on: true, projectKey: 'FAC' });
+    expect(m.gate.gateOn).toHaveBeenLastCalledWith('FAC', { issueTypeId: '10004' });
+    // The issue type is asked for with the issue, so no second read is needed.
+    expect(m.jira.getIssue.mock.calls[0][1]).toContain('issuetype');
+
+    m.gate.gateOn.mockResolvedValue(false);
+    expect((await call('getState')).gate).toEqual({ on: false, projectKey: 'FAC' });
+  });
+
+  it('getState keeps gate.on null when the gate status is unknown, and falls back to the key prefix for the project', async () => {
+    m.jira.getIssue.mockResolvedValue(issueWith([]));
+    const res = await call('getState', undefined, 'fac-7');
+    expect(res.gate).toEqual({ on: null, projectKey: 'FAC' });
+    expect(m.gate.gateOn).toHaveBeenLastCalledWith('FAC', { issueTypeId: null });
   });
 
   it('getState without issue context returns an error object, never throws', async () => {

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { router, view } from '@forge/bridge';
 import { RecurrenceNote } from './RecurrenceNote.jsx';
+import { GateOffNote, gateIsOff } from './GateNote.jsx';
 import { CompareStage } from './CompareStage.jsx';
 import { ComparedCrops, comparedCaption } from './ComparedCrops.jsx';
 import { CloseUp, Photo, cropRect, usePhoto } from './Photo.jsx';
@@ -50,7 +51,7 @@ function answerSentence(q, verdict) {
 }
 
 /** Screen 5: the verdict. The answers ink in, then the marks are drawn onto the evidence. */
-export function VerdictCard({ state, photos, onCloseVerified, closing, alreadyDone, onRecapture, onRerun, rerunning }) {
+export function VerdictCard({ state, photos, gate = null, onCloseVerified, closing, alreadyDone, onRecapture, onRerun, rerunning }) {
   const [showEvidence, setShowEvidence] = useState(false);
   const verdict = state?.verdict || null;
   // If a re-run failed the stored status may still read `verifying`; show the last real verdict instead.
@@ -315,25 +316,31 @@ export function VerdictCard({ state, photos, onCloseVerified, closing, alreadyDo
               </div>
             ) : null}
             <RecurrenceNote recurrenceOf={state?.recurrenceOf} />
-            <div className={`gl-note gl-gate gl-gate-${isPass ? 'open' : isUncertain ? 'held' : 'blocked'}`}>
-              <span className="gl-note-icon">{isPass ? <UnlockIcon /> : <LockIcon />}</span>
-              <p>
-                {isPass && alreadyDone
-                  ? 'Closed as verified. The evidence comment is on the work item.'
-                  : isPass
-                    ? 'Done is allowed.'
-                    : isUncertain
-                      ? 'Sent to the review queue. Done stays blocked until a reviewer approves.'
-                      : 'Done is blocked until an after photo shows the fix.'}
-                {isUncertain ? (
-                  <span className="gl-subtle">
-                    {' '}
-                    In an emergency, the &ldquo;ghostline-exempt&rdquo; label lets Done through, and the bypass stays visible
-                    on the work item.
-                  </span>
-                ) : null}
-              </p>
-            </div>
+            {/* Only promise a block Jira will enforce: with the gate off this project (gate.on === false)
+                nothing stops Done, so the blocked wording and the bypass hint give way to saying so. */}
+            {!isPass && gateIsOff(gate) ? (
+              <GateOffNote lead={isUncertain ? 'Sent to the review queue.' : null} />
+            ) : (
+              <div className={`gl-note gl-gate gl-gate-${isPass ? 'open' : isUncertain ? 'held' : 'blocked'}`}>
+                <span className="gl-note-icon">{isPass ? <UnlockIcon /> : <LockIcon />}</span>
+                <p>
+                  {isPass && alreadyDone
+                    ? 'Closed as verified. The evidence comment is on the work item.'
+                    : isPass
+                      ? 'Done is allowed.'
+                      : isUncertain
+                        ? 'Sent to the review queue. Done stays blocked until a reviewer approves.'
+                        : 'Done is blocked until an after photo shows the fix.'}
+                  {isUncertain ? (
+                    <span className="gl-subtle">
+                      {' '}
+                      In an emergency, the &ldquo;ghostline-exempt&rdquo; label lets Done through, and the bypass stays
+                      visible on the work item.
+                    </span>
+                  ) : null}
+                </p>
+              </div>
+            )}
           </div>
         </div>
       </div>

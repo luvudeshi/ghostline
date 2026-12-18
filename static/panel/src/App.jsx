@@ -423,6 +423,7 @@ export default function App() {
         <BaselineView
           state={data.state}
           photos={data.photos}
+          gate={data.gate}
           onCapture={(how) => {
             setCaptureStart(how === 'file' ? 'file' : 'camera');
             setMode('capture');
@@ -438,6 +439,7 @@ export default function App() {
       <VerdictCard
         state={data.state}
         photos={data.photos}
+        gate={data.gate}
         onCloseVerified={onCloseVerified}
         closing={busy.close}
         alreadyDone={closedLocally || data.issueStatusCategory === 'done'}

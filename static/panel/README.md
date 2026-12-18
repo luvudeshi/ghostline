@@ -9,7 +9,8 @@ npm run dev:mock             # local preview with a simulated @forge/bridge
 ```
 
 Mock preview: open `http://localhost:5173/?scenario=<name>` with `empty`, `needs-baseline`, `baselined`,
-`verifying`, `pass`, `fail`, `uncertain`, `override_pass`, `copied`, `nokey`, `context` or `sample`. The mock lives in
+`verifying`, `pass`, `fail`, `uncertain`, `override_pass`, `copied`, `nokey`, `context` or `sample`. Add `&gate=off` (the Done gate is
+not on the project's workflow, for example `?scenario=fail&gate=off`) or `&gate=unknown` to any of them. The mock lives in
 `src/dev/mockBridge.js`. It is aliased in only for `--mode mock` and never ships in the Forge build.
 
 ## Screens
