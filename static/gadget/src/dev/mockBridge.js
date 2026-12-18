@@ -93,16 +93,17 @@ function demoFixRate(projectKey, days) {
 }
 
 /**
- * Still-broken tiles (resolver `worst`), with crops rendered from the audit sample photos by the real
- * gadget.js thumbRegion + image.js crop (240x180 JPEG) and the box in 0..1 of the crop.
+ * Still-broken tiles (resolver `worst`), with crops of the sample after photos (static/audit/public/sample/
+ * history-05, -06, -13 after.jpg) around the still-visible defect, cut like gadget.js thumbRegion + image.js crop
+ * (240x180 JPEG), and the box in 0..1 of the crop.
  */
 const DEMO_WORST = [
   { n: 212, days: 4, confidence: 96, summary: 'Crack above fire door in stairwell C', reason: 'Problem still visible', detail: 'The reported problem is still visible in the after photo',
-    thumb: { dataUrl: thumbFireDoor, width: 240, height: 180, box: { x1: 0.7283, y1: 0.3752, x2: 0.9206, y2: 1 }, mark: 'still-visible' } },
+    thumb: { dataUrl: thumbFireDoor, width: 240, height: 180, box: { x1: 0.2937, y1: 0.1878, x2: 0.7063, y2: 0.8122 }, mark: 'still-visible' } },
   { n: 198, days: 9, confidence: 93, summary: 'Damp patch on ceiling in corridor outside lab 4', reason: 'Problem still visible', detail: 'The reported problem is still visible in the after photo',
-    thumb: { dataUrl: thumbCeiling, width: 240, height: 180, box: { x1: 0.0793, y1: 0.1866, x2: 0.6077, y2: 0.8116 }, mark: 'still-visible' } },
+    thumb: { dataUrl: thumbCeiling, width: 240, height: 180, box: { x1: 0.3838, y1: 0.1523, x2: 0.9053, y2: 0.9648 }, mark: 'still-visible' } },
   { n: 171, days: 17, confidence: 91, summary: 'Cracked tile in washroom W3', reason: 'Problem still visible', detail: 'The reported problem is still visible in the after photo',
-    thumb: { dataUrl: thumbTile, width: 240, height: 180, box: { x1: 0.2628, y1: 0.1877, x2: 0.7372, y2: 0.8123 }, mark: 'still-visible' } },
+    thumb: { dataUrl: thumbTile, width: 240, height: 180, box: { x1: 0.2537, y1: 0.1922, x2: 0.7463, y2: 0.8078 }, mark: 'still-visible' } },
 ];
 
 function demoWorst(projectKey) {
