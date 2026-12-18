@@ -8,6 +8,7 @@
 export const HANDOFF_TTL_MS = 2 * 60 * 1000;
 
 const shown = new Map();
+const verifiedAt = new Map();
 let scope = '';
 
 const keyOf = (issueKey, label) => `${issueKey || ''}\u0000${label}`;
@@ -24,6 +25,13 @@ export function handoffScope() {
 /** The verifying screen showed `label` answered as `state`. */
 export function rememberRow(issueKey, label, state, now = Date.now()) {
   shown.set(keyOf(issueKey, label), { state, at: now });
+  verifiedAt.set(issueKey || '', now);
+}
+
+/** True when this work item's verifying screen was on show in the last 2 minutes: the verdict is a hand-off. */
+export function recentlyVerified(issueKey, now = Date.now()) {
+  const at = verifiedAt.get(issueKey || '');
+  return at != null && now - at <= HANDOFF_TTL_MS;
 }
 
 /** True when the verifying screen showed this row with this same answer in the last 2 minutes. */

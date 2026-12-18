@@ -22,6 +22,23 @@
   animation: gl-handoff-in var(--gl-dur-quick) var(--gl-ease-out) both;
 }
 
+.gl-compared-swap {
+  display: grid;
+}
+
+.gl-compared-swap > * {
+  grid-area: 1 / 1;
+}
+
+.gl-compared-out {
+  pointer-events: none;
+  animation: gl-handoff-out var(--gl-dur-quick) var(--gl-ease-out) forwards;
+}
+
+@keyframes gl-handoff-out {
+  to { opacity: 0; }
+}
+
 @keyframes gl-handoff-in {
   from { opacity: 0; }
   to { opacity: 1; }

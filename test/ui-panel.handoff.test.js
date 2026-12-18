@@ -27,3 +27,13 @@ describe('panel verdict hand-off (#94)', () => {
     expect(wasShown('GHST-6', 'Matches the comment?', 'pass', 0)).toBe(false);
   });
 });
+
+describe('hand-off scope (#94 review)', () => {
+  it('knows a work item was just verifying, and only that one', async () => {
+    const { recentlyVerified } = await import('../static/panel/src/lib/handoff.js');
+    rememberRow('GHST-7', 'Photo checks', 'pass', 1000);
+    expect(recentlyVerified('GHST-7', 2000)).toBe(true);
+    expect(recentlyVerified('GHST-7', 1000 + HANDOFF_TTL_MS + 1)).toBe(false);
+    expect(recentlyVerified('GHST-8', 2000)).toBe(false);
+  });
+});
