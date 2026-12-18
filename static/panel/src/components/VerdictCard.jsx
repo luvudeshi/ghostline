@@ -315,7 +315,7 @@ export function VerdictCard({ state, photos, gate = null, onCloseVerified, closi
                 </p>
               </div>
             ) : null}
-            <RecurrenceNote recurrenceOf={state?.recurrenceOf} />
+            <RecurrenceNote recurrenceOf={state?.recurrenceOf} beforeId={beforeId} />
             {/* Only promise a block Jira will enforce: with the gate off this project (gate.on === false)
                 nothing stops Done, so the blocked wording and the bypass hint give way to saying so. */}
             {!isPass && gateIsOff(gate) ? (

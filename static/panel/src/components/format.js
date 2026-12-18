@@ -9,6 +9,17 @@ export function formatWhen(iso) {
   }
 }
 
+/** A day without the time, in the user's locale: "12 Dec". Null for a missing or unusable date. */
+export function formatDay(iso) {
+  const d = iso ? new Date(iso) : null;
+  if (!d || Number.isNaN(d.getTime())) return null;
+  try {
+    return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+  } catch {
+    return d.toISOString().slice(0, 10);
+  }
+}
+
 /** "Before, 3 Dec 09:14": a role word plus when, comma-joined (never middle dots). */
 export function photoCaption(role, iso, extra) {
   return [role, formatWhen(iso), extra].filter(Boolean).join(', ');

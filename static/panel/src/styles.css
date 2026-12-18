@@ -438,6 +438,113 @@ body {
 .gl-gate-open .gl-note-icon { color: var(--gl-pass); }
 .gl-gate-held .gl-note-icon { color: var(--gl-uncertain); }
 
+/* Came back (v2 4b.7, as on the audit page): the sentence, then two prints laid on one vellum sheet, joined
+   by a redline with the loop glyph in a 20px circle. Oldest first: the after photo that closed the earlier
+   work item, then this work item's before photo. Under 360px of room the prints stack. */
+.gl-cameback {
+  container: gl-cameback / inline-size;
+  display: grid;
+  gap: var(--gl-space-2);
+  min-width: 0;
+}
+
+.gl-cameback-strip {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: start;
+  gap: var(--gl-space-2);
+  /* Two prints of at most 244px, the 88px connector, two 8px gaps and the sheet's 8px pad. */
+  max-width: 608px;
+  padding: var(--gl-sheet-pad);
+  border-radius: var(--gl-radius-container);
+  background: var(--gl-mat);
+}
+
+.gl-cameback-print .gl-caption {
+  padding: 0 var(--gl-space-0-5);
+  overflow-wrap: anywhere;
+}
+
+.gl-cameback-print .gl-link {
+  font: inherit;
+  font-weight: var(--gl-weight-semibold);
+}
+
+/* The connector's line runs level with the middle of a 4:3 print: half the print's height (its width is
+   half of what the sheet has left after the connector, gaps and pad, 120px in all), less half the glyph. */
+.gl-cameback-link {
+  display: grid;
+  justify-items: center;
+  align-content: start;
+  gap: var(--gl-space-1);
+  width: 88px;
+  padding-top: calc((min(100cqi, 608px) - 120px) * 0.1875 - 10px);
+  color: var(--gl-fail);
+}
+
+.gl-cameback-glyph {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+}
+
+.gl-cameback-glyph::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  border-top: 1px solid var(--gl-fail);
+}
+
+.gl-cameback-glyph svg {
+  position: relative;
+  box-sizing: border-box;
+  width: 20px;
+  height: 20px;
+  padding: 2px;
+  border: 1px solid var(--gl-fail);
+  border-radius: var(--gl-radius-round);
+  background: var(--gl-surface);
+}
+
+.gl-cameback-gap {
+  font: var(--gl-font-caption);
+  font-weight: var(--gl-weight-semibold);
+  color: var(--gl-text);
+  text-align: center;
+  text-wrap: balance;
+}
+
+/* A phone in portrait: the prints stack, oldest on top, and the connector becomes one line between them. */
+@container gl-cameback (max-width: 439px) {
+  .gl-cameback-strip {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .gl-cameback-link {
+    grid-auto-flow: column;
+    justify-content: start;
+    align-items: center;
+    width: auto;
+    padding-top: 0;
+    gap: var(--gl-space-2);
+  }
+
+  .gl-cameback-glyph {
+    width: auto;
+  }
+
+  .gl-cameback-glyph::before {
+    content: none;
+  }
+
+  .gl-cameback-gap {
+    text-align: left;
+  }
+}
+
 /* ------------------------------------------------------------------ loading */
 
 .gl-skeleton,

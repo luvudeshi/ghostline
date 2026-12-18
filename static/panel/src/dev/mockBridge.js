@@ -3,13 +3,18 @@
  * Simulates the panel resolver contract from docs/INTERNAL_API.md with the photographic sample photos (the ones
  * "Load sample data" installs, static/audit/public/sample) so every screen can be
  * exercised outside Jira:  http://localhost:5173/?scenario=baselined   (empty | needs-baseline | baselined |
- * verifying | pass | fail | uncertain | override_pass | copied | nokey | context | sample | sample-review)
+ * verifying | pass | fail | uncertain | override_pass | copied | cameback | nokey | context | sample | sample-review)
  *
  *   copied  a hard photo-check fail (the after photo is a copy of the before photo): the real verify job
  *           stops before the visual check, so the answers are unasked and no box is located
  *
  *   &gate=off      on any scenario: the Done gate is not on this project's workflow (getState `gate.on` false),
  *                  e.g. ?scenario=fail&gate=off. &gate=unknown answers null (the status could not be read).
+ *
+ *   cameback  waiting for its after photo, and the before photo matches a spot that was closed as fixed
+ *             before (the pipe leaking again under the new clamp): the "Came back" two-print strip. The fail
+ *             scenario shows the same strip on a verdict. &recur=hidden (the earlier work item is not visible
+ *             to this user) and &recur=error keep the plain sentence.
  *
  *   empty   no photos yet: what to do next, and the link to the sample data on the Ghostline Audit page
  *   sample  an open sample work item from "Load sample data" (live-02, the real sample photos) waiting for its
@@ -269,6 +274,20 @@ if (['pass', 'fail', 'uncertain'].includes(scenario)) {
 }
 if (scenario === 'copied') Object.assign(sim, { status: 'fail', verdict: verdictFor('copied', '1004') });
 if (scenario === 'fail') sim.recurrenceOf = [{ issueKey: 'FAC-7', distance: 9 }];
+if (scenario === 'cameback') {
+  // The pipe is leaking again under the clamp fitted on FAC-7 (live-06 repeats history-04 in the sample set).
+  images[1001] = () => photo(pipeStillLeakingUrl);
+  Object.assign(sim, {
+    baseline: {
+      ...baseline,
+      defectLabel: 'chilled water pipe leaking again at the clamped joint',
+      defectDescription: 'Water runs down the wall from under the new clamp on the chilled water return and pools on the floor.',
+      defectBox: { x1: 200, y1: 290, x2: 600, y2: 730 },
+    },
+    // Closest match first in the strip, whatever the stored order.
+    recurrenceOf: [{ issueKey: 'FAC-3', distance: 14 }, { issueKey: 'FAC-7', distance: 6 }],
+  });
+}
 if (scenario === 'override_pass') {
   Object.assign(sim, {
     status: 'override_pass',
@@ -370,6 +389,25 @@ const handlers = {
     } catch (err) {
       return { error: `Could not download the photo: ${err.message}` };
     }
+  },
+  async getRecurrence({ earlierKey } = {}) {
+    await delay(350);
+    const key = String(earlierKey || '').toUpperCase();
+    if (!(sim.recurrenceOf || []).some((r) => r.issueKey === key)) return { error: `${key} is not recorded as an earlier fix of this work item.` };
+    const recur = params.get('recur');
+    if (recur === 'hidden') return { hidden: true };
+    if (recur === 'error') return { error: 'Jira took too long to respond.' };
+    return {
+      issueKey: key,
+      summary: 'Chilled water return leaking at the flanged joint (CHW-PR-112)',
+      // Closed as fixed 6 days before this one was reported.
+      resolvedAt: iso(7 * 86400000),
+      assignee: 'Marco Ruiz',
+      verdictStatus: 'pass',
+      reportedAt: before.created,
+      afterAttachmentId: '1002',
+      afterThumb: { dataUrl: await photo(pipeFixedUrl), width: W, height: H },
+    };
   },
   async getCrops() {
     const v = sim.verdict;
