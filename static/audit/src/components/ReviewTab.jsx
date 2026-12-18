@@ -1,17 +1,21 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { api } from '../lib/api.js';
+import { api, loadImage } from '../lib/api.js';
 import { normalizeItem } from '../lib/report.js';
 import { ImagePair, Thumb } from './ImagePair.jsx';
 import { Marks } from './Marks.jsx';
 import { ConfidenceMeter, EmptyState, ErrorBanner, FlagChip, IssueKey, LoadingBlock, VerdictPill } from './ui.jsx';
 import { RefreshIcon, VerdictGlyph } from './Icons.jsx';
 import { certaintyWord, cleanDetail, flagWords } from './copy.js';
+import { countersign, holdMs, prefersReducedMotion, skipsHold } from '../lib/reviewSign.js';
+import './review-sign.css';
 
 /**
  * Review queue: every verification Ghostline was not sure about (ghostlineStatus = uncertain).
  * A list on the left, the wipe compare and the decision on the right. Approve and Reject carry equal weight,
  * because the decision tunes Ghostline and the UI must not steer it.
  * Shortcuts: A approve, R reject, J/K next/previous, arrow keys move the wipe.
+ * After a decision the decided item holds for 900ms and is countersigned (the compact review stamp seats on the
+ * compare, the row takes the decision and folds away), then the next item opens. J, K, A, R or a row click skip it.
  */
 /** The three questions, worded exactly as in the issue panel's punch list (glossary, design system 11). */
 const CHECKS = [
@@ -39,6 +43,17 @@ export function ReviewTab({ projectKey, projects, ready = true, toast, onCountCh
   const rootRef = useRef(null);
   const stageRef = useRef(null);
   const focusStageNext = useRef(false);
+  // The countersigned item: already gone from the queue (so the counts are right), still on screen for the hold.
+  const [leaving, setLeaving] = useState(null); // { item, at, note, sign, reduced }
+  const leaveTimer = useRef(null);
+  const leavingKey = useRef(null);
+  const endHold = useCallback(() => {
+    clearTimeout(leaveTimer.current);
+    leaveTimer.current = null;
+    leavingKey.current = null;
+    setLeaving(null);
+  }, []);
+  useEffect(() => () => clearTimeout(leaveTimer.current), []);
 
   useEffect(() => {
     if (projectKey) setScope(projectKey);
@@ -85,9 +100,24 @@ export function ReviewTab({ projectKey, projects, ready = true, toast, onCountCh
     if (queue) onCountChange?.(queue.length);
   }, [queue, onCountChange]);
 
-  const sorted = useMemo(() => (queue ? [...queue].sort((a, b) => (a.confidence ?? 0) - (b.confidence ?? 0)) : []), [queue]);
+  const sorted = useMemo(() => (queue ? [...queue].sort(byCertainty) : []), [queue]);
   const selected = sorted.find((q) => q.issueKey === selectedKey) || sorted[0] || null;
   const selectedIndex = selected ? sorted.indexOf(selected) : -1;
+  // What the list and the detail draw: the queue, plus the countersigned item while it holds.
+  // It keeps the row it had (by position, not by re-sorting, so equal certainties never swap places mid-hold).
+  const listed = useMemo(() => {
+    if (!leaving || sorted.some((q) => q.issueKey === leaving.item.issueKey)) return sorted;
+    const copy = [...sorted];
+    copy.splice(Math.min(leaving.at, copy.length), 0, leaving.item);
+    return copy;
+  }, [sorted, leaving]);
+  const shown = leaving ? leaving.item : selected;
+
+  // While the reviewer looks at one item, fetch the next one's photos, so after the countersign it opens on photos.
+  const upNext = selectedIndex >= 0 ? sorted[selectedIndex + 1] : null;
+  useEffect(() => {
+    for (const id of [upNext?.beforeId, upNext?.afterId]) if (id) loadImage(id).catch(() => {});
+  }, [upNext?.beforeId, upNext?.afterId]);
 
   const decide = async (item, decision, note) => {
     // optimistic: remove the row right away, put it back if the resolver fails
@@ -97,6 +127,13 @@ export function ReviewTab({ projectKey, projects, ready = true, toast, onCountCh
     setQueue((q) => q.filter((x) => x.issueKey !== item.issueKey));
     setSelectedKey(next?.issueKey || null);
     focusStageNext.current = true;
+    // Countersign: the decided item stays on screen with the stamp, then the next one opens.
+    const reduced = prefersReducedMotion();
+    clearTimeout(leaveTimer.current);
+    // The note stays in the box for the hold, even once it is saved and the draft is cleared.
+    setLeaving({ item, at: Math.max(sortedIdx, 0), note: notes[item.issueKey] ?? note, sign: countersign(decision, new Date()), reduced });
+    leaveTimer.current = setTimeout(endHold, holdMs(reduced));
+    leavingKey.current = item.issueKey;
     setPending((p) => new Set(p).add(item.issueKey));
     try {
       const res = await api.submitReview(item.issueKey, decision, note);
@@ -110,6 +147,8 @@ export function ReviewTab({ projectKey, projects, ready = true, toast, onCountCh
         decision === 'approve' ? `Fix approved. ${item.issueKey} can now move to Done.` : `Fix rejected. ${item.issueKey} stays blocked.`,
       );
     } catch (e) {
+      // Not saved: no countersignature. Put the item back and open it, as before.
+      if (leavingKey.current === item.issueKey) endHold();
       setQueue((q) => {
         if (q.some((x) => x.issueKey === item.issueKey)) return q;
         const copy = [...q];
@@ -142,7 +181,7 @@ export function ReviewTab({ projectKey, projects, ready = true, toast, onCountCh
     };
     attempt();
     return () => clearTimeout(timer);
-  }, [selected?.issueKey]);
+  }, [shown?.issueKey]);
 
   // J/K move through the list. A/R are handled by the detail (it owns the note and the reject confirmation).
   const actions = useRef({});
@@ -154,7 +193,11 @@ export function ReviewTab({ projectKey, projects, ready = true, toast, onCountCh
       const t = e.target;
       if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
       const k = e.key.toLowerCase();
-      if (k === 'j' || k === 'k') {
+      if (leaving && skipsHold(k)) {
+        // During the countersign hold these keys skip to the next item; they never act on one not yet seen.
+        endHold();
+        e.preventDefault();
+      } else if (k === 'j' || k === 'k') {
         if (!sorted.length) return;
         const i = Math.max(0, Math.min(sorted.length - 1, selectedIndex + (k === 'j' ? 1 : -1)));
         setSelectedKey(sorted[i].issueKey);
@@ -169,7 +212,7 @@ export function ReviewTab({ projectKey, projects, ready = true, toast, onCountCh
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [sorted, selectedIndex]);
+  }, [sorted, selectedIndex, leaving, endHold]);
 
   return (
     <div ref={rootRef} className="review-root">
@@ -178,7 +221,15 @@ export function ReviewTab({ projectKey, projects, ready = true, toast, onCountCh
           <label className="runbar__label" htmlFor="review-scope">
             Show
           </label>
-          <select id="review-scope" className="select" value={scope} onChange={(e) => setScope(e.target.value)}>
+          <select
+            id="review-scope"
+            className="select"
+            value={scope}
+            onChange={(e) => {
+              endHold();
+              setScope(e.target.value);
+            }}
+          >
             <option value="">All projects</option>
             {projects.map((p) => (
               <option key={p.key} value={p.key}>
@@ -197,7 +248,7 @@ export function ReviewTab({ projectKey, projects, ready = true, toast, onCountCh
       <ErrorBanner error={error} onRetry={load} />
       {loading && !queue && <LoadingBlock label="Loading the review queue" />}
 
-      {queue && sorted.length === 0 && (
+      {queue && sorted.length === 0 && !leaving && (
         <EmptyState title="Nothing needs review.">
           <p>
             When Ghostline can't be sure a fix is real, because of an odd angle, glare or a photo without a capture time, it sends the work item here
@@ -206,14 +257,29 @@ export function ReviewTab({ projectKey, projects, ready = true, toast, onCountCh
         </EmptyState>
       )}
 
-      {sorted.length > 0 && (
+      {listed.length > 0 && (
         <div className="review">
           <ul className="review__list" aria-label="Waiting for review">
-            {sorted.map((item) => {
-              const on = selected?.issueKey === item.issueKey;
+            {listed.map((item) => {
+              const signed = leaving?.item.issueKey === item.issueKey ? leaving : null;
+              const on = !leaving && selected?.issueKey === item.issueKey;
               return (
-                <li key={item.issueKey}>
-                  <button type="button" className={`queue-row ${on ? 'is-on' : ''}`} aria-current={on ? 'true' : undefined} onClick={() => setSelectedKey(item.issueKey)}>
+                <li
+                  key={item.issueKey}
+                  className={signed ? `review-sign__item${signed.reduced ? ' is-still' : ''}` : undefined}
+                  aria-hidden={signed ? 'true' : undefined}
+                >
+                  <button
+                    type="button"
+                    className={`queue-row ${on ? 'is-on' : ''} ${signed ? `review-sign__row review-sign__row--${signed.sign.state}` : ''}`}
+                    aria-current={on ? 'true' : undefined}
+                    tabIndex={signed ? -1 : undefined}
+                    onClick={() => {
+                      if (signed) return;
+                      if (leaving) endHold();
+                      setSelectedKey(item.issueKey);
+                    }}
+                  >
                     <Thumb attachmentId={item.afterId} alt="" className="queue-row__thumb">
                       <Marks kind="cloud" tone="uncertain" scallop={10} inset={{ t: 0.22, r: 0.22, b: 0.22, l: 0.22 }} />
                     </Thumb>
@@ -223,7 +289,14 @@ export function ReviewTab({ projectKey, projects, ready = true, toast, onCountCh
                         {!scope && <span className="muted">, {item.projectKey}</span>}
                       </span>
                       <span className="queue-row__why">{whyLine(item)}</span>
-                      <span className="queue-row__cert">{certaintyWord(item.confidence) || 'Not rated'}</span>
+                      {signed ? (
+                        <span className="queue-row__cert review-sign__cert">
+                          <VerdictGlyph verdict={signed.sign.state} size={12} />
+                          {signed.sign.rowWord}
+                        </span>
+                      ) : (
+                        <span className="queue-row__cert">{certaintyWord(item.confidence) || 'Not rated'}</span>
+                      )}
                     </span>
                   </button>
                 </li>
@@ -231,21 +304,41 @@ export function ReviewTab({ projectKey, projects, ready = true, toast, onCountCh
             })}
           </ul>
 
-          {selected && (
+          {shown && (
             <ReviewDetail
-              key={selected.issueKey}
-              item={selected}
-              busy={pending.has(selected.issueKey)}
+              key={shown.issueKey}
+              item={shown}
+              busy={!!leaving || pending.has(shown.issueKey)}
+              signed={leaving ? leaving.sign : null}
+              stillSign={!!leaving?.reduced}
               onDecide={decide}
-              note={notes[selected.issueKey] || ''}
+              note={leaving ? leaving.note || '' : notes[shown.issueKey] || ''}
               onNoteChange={setNote}
               stageRef={stageRef}
               actionsRef={actions}
-              projectLabel={selected.projectKey}
+              projectLabel={shown.projectKey}
             />
           )}
         </div>
       )}
+    </div>
+  );
+}
+
+const byCertainty = (a, b) => (a.confidence ?? 0) - (b.confidence ?? 0);
+
+/**
+ * The countersignature: the compact review stamp (Blueline v2 2.3) with the double rule and the sign line, seated
+ * over the top-right corner of the compare plate for the hold. Visual only; the toast announces the decision.
+ */
+function CountersignStamp({ sign, still }) {
+  return (
+    <div className={`review-sign stamp stamp--${sign.state}${still ? ' is-still' : ''}`} aria-hidden="true">
+      <span className="review-sign__head">
+        <VerdictGlyph verdict={sign.state} size={20} />
+        <span className="stamp__word">{sign.word}</span>
+      </span>
+      <span className="review-sign__line">{sign.sign}</span>
     </div>
   );
 }
@@ -270,7 +363,7 @@ function reviewRegions(item) {
   return before.length || after.length ? { before, after } : null;
 }
 
-function ReviewDetail({ item, busy, onDecide, note, onNoteChange, stageRef, actionsRef, projectLabel }) {
+function ReviewDetail({ item, busy, signed = null, stillSign = false, onDecide, note, onNoteChange, stageRef, actionsRef, projectLabel }) {
   const [confirmReject, setConfirmReject] = useState(false);
   const approve = () => !busy && onDecide(item, 'approve', note.trim());
   const reject = () => {
@@ -302,7 +395,10 @@ function ReviewDetail({ item, busy, onDecide, note, onNoteChange, stageRef, acti
         </h2>
       </header>
 
-      <ImagePair beforeId={item.beforeId} afterId={item.afterId} verdict="uncertain" stageRef={stageRef} regions={reviewRegions(item)} />
+      <div className="review-plate">
+        <ImagePair beforeId={item.beforeId} afterId={item.afterId} verdict="uncertain" stageRef={stageRef} regions={reviewRegions(item)} />
+        {signed && <CountersignStamp sign={signed} still={stillSign} />}
+      </div>
 
       <dl className="punch">
         <div className="punch__row">
@@ -382,6 +478,7 @@ function ReviewDetail({ item, busy, onDecide, note, onNoteChange, stageRef, acti
           <textarea
             rows={2}
             value={note}
+            readOnly={!!signed}
             onChange={(e) => {
               onNoteChange(item.issueKey, e.target.value);
               if (confirmReject) setConfirmReject(false);
@@ -400,7 +497,7 @@ function ReviewDetail({ item, busy, onDecide, note, onNoteChange, stageRef, acti
             {confirmReject ? 'Reject without a note' : 'Reject fix'}
           </button>
           {confirmReject && (
-            <button type="button" className="btn btn--subtle" onClick={() => setConfirmReject(false)}>
+            <button type="button" className="btn btn--subtle" disabled={busy} onClick={() => setConfirmReject(false)}>
               Cancel
             </button>
           )}

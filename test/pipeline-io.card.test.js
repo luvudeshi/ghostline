@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { Jimp, JimpMime } from 'jimp';
 import { sideBySide } from '../src/pipeline/image.js';
-import { renderEvidenceCard, cardLayout, printRect, loadCardFonts, formatWhen, modelName, certaintyWord, VERDICT_STYLE, CARD_COLORS, FLAG_TEXT, planReasons, insetToPhoto } from '../src/pipeline/card.js';
+import { renderEvidenceCard, recurrenceNote, cardLayout, printRect, loadCardFonts, formatWhen, modelName, certaintyWord, VERDICT_STYLE, CARD_COLORS, FLAG_TEXT, PHOTO_STOP, photoStop, planReasons, insetToPhoto } from '../src/pipeline/card.js';
 import { FLAGS } from '../src/contracts.js';
 import * as forensics from '../src/pipeline/forensics.js';
 
@@ -235,5 +235,176 @@ describe('evidence card', { timeout: 30000 }, () => {
     const L = cardLayout();
     expect(countNear(img, L.slots[1], hexRgb(VERDICT_STYLE.fail.mark), 30)).toBeGreaterThan(150);
     expect(countNear(img, L.slots[1], hexRgb(VERDICT_STYLE.uncertain.mark), 30)).toBe(0);
+  });
+  describe('a photo check that stopped the run (#104)', () => {
+    const stopped = (flag) => ({
+      issueKey: 'FAC-134',
+      summary: 'Broken tile at goods-in doorway',
+      beforeBoxes: [{ box: { x1: 300, y1: 300, x2: 700, y2: 650 }, color: 'red', label: 'broken tile' }],
+      // Never drawn: a set-aside print carries no verdict marks.
+      afterBoxes: [{ box: { x1: 300, y1: 300, x2: 700, y2: 650 }, color: 'red', label: 'still visible' }],
+      verdict: {
+        verdict: 'fail',
+        confidence: 95,
+        samePlace: 'uncertain',
+        defectResolved: 'uncertain',
+        claimSupported: 'uncertain',
+        reasons: ['The after photo is already attached to FAC-103.'],
+        flags: [flag],
+        model: 'none',
+        createdAt: '2026-12-17T10:42:00Z',
+      },
+    });
+    const GREY = 0x888888ff;
+    const render = async (flag, kind = 'fail') => {
+      const beforeImg = new Jimp({ width: 1000, height: 750, color: GREY });
+      const afterImg = new Jimp({ width: 1000, height: 750, color: GREY });
+      const png = await renderEvidenceCard({ beforeImg, afterImg, kind, ...stopped(flag) });
+      return Jimp.fromBuffer(png);
+    };
+    const reuse = { code: 'after_reused_from_other_issue', hard: true, detail: 'The after photo is already attached to FAC-103.' };
+
+    for (const flag of [
+      reuse,
+      { code: 'after_identical_to_before', hard: true, detail: 'The after photo is the same picture as the before photo.' },
+      { code: 'after_captured_before_ticket', hard: true, detail: 'The after photo was taken 3 days before this work item was reported.' },
+      { code: 'after_captured_before_before', hard: true, detail: 'The after photo was taken 2 hours earlier than the before photo.' },
+    ]) {
+      it(`sets the after print aside for ${flag.code}`, async () => {
+        const img = await render(flag);
+        const L = cardLayout();
+        const A = printRect(L.slots[1], 1000, 750);
+        const B = printRect(L.slots[0], 1000, 750);
+        const ink = hexRgb(VERDICT_STYLE.fail.ink);
+        const midY = A.y + Math.round(A.h / 2);
+        // Redline frame inside the keyline on all four sides of the after print, not on the before print.
+        expect(near(rgba(img, A.x + 3, midY), ink, 6)).toBe(true);
+        expect(near(rgba(img, A.x + A.w - 4, midY), ink, 6)).toBe(true);
+        expect(near(rgba(img, A.x + Math.round(A.w / 2), A.y + A.h - 4), ink, 6)).toBe(true);
+        expect(near(rgba(img, B.x + 3, B.y + Math.round(B.h / 2)), ink, 40)).toBe(false);
+        // The scrim dims the after print (~0.35); the before print is untouched.
+        const [ar] = rgba(img, A.x + Math.round(A.w / 2), midY);
+        const [br] = rgba(img, B.x + Math.round(B.w / 2), B.y + Math.round(B.h / 2));
+        expect(br).toBe(0x88);
+        expect(ar).toBeLessThan(0x88 - 30);
+        expect(ar).toBeGreaterThan(0x88 - 70);
+        // The callout tag in the top-left corner is filled with the fail mark colour, and the mark
+        // that the after boxes would have drawn is not there (no mark colour below the tag area).
+        const mark = hexRgb(VERDICT_STYLE.fail.mark);
+        expect(countNear(img, { x: A.x, y: A.y, w: 360, h: 80 }, mark, 12)).toBeGreaterThan(3000);
+        expect(countNear(img, { x: A.x, y: A.y + 140, w: A.w, h: A.h - 140 }, mark, 30)).toBe(0);
+        // The caption legend carries the same tag swatch at the print's right edge.
+        expect(countNear(img, { x: A.x + A.w - 360, y: L.captionTop - 6, w: 360, h: 40 }, mark, 12)).toBeGreaterThan(300);
+        // The three answer rows are gone: no amber "Unsure" glyphs or words in the punch list, and
+        // nothing is drawn below the muted "Visual check: not needed" row.
+        const C1 = L.columns.checks;
+        expect(countNear(img, { x: C1.x, y: L.infoTop, w: C1.w, h: L.stamp.h }, hexRgb(VERDICT_STYLE.uncertain.text), 20)).toBe(0);
+        expect(countNear(img, { x: C1.x, y: L.infoTop + 140, w: C1.w, h: 80 }, hexRgb(CARD_COLORS.textSubtlest), 20)).toBeGreaterThan(150);
+        let inked = 0;
+        for (let y = L.infoTop + 240; y < L.infoTop + L.stamp.h; y++) for (let x = C1.x; x < C1.x + C1.w; x++) if (!near(rgba(img, x, y), [255, 255, 255], 8)) inked++;
+        expect(inked).toBe(0);
+        // The footer says no visual comparison was needed even though no model is named.
+        expect(countNear(img, { x: L.margin, y: L.footerTop + 10, w: 500, h: 40 }, hexRgb(CARD_COLORS.textSubtle), 30)).toBeGreaterThan(300);
+      });
+    }
+
+    it('leaves a non-fail card with a hard flag, and a soft-flag fail, as they were', async () => {
+      const L = cardLayout();
+      const A = printRect(L.slots[1], 1000, 750);
+      const ink = hexRgb(VERDICT_STYLE.fail.ink);
+      const soft = await render({ code: 'gps_mismatch', hard: false, detail: '212 m apart' });
+      expect(near(rgba(soft, A.x + 3, A.y + Math.round(A.h / 2)), ink, 40)).toBe(false);
+      // The soft-flag fail keeps its answer rows (amber "Unsure" here) and its after mark.
+      expect(countNear(soft, { x: L.columns.checks.x, y: L.infoTop, w: L.columns.checks.w, h: L.stamp.h }, hexRgb(VERDICT_STYLE.uncertain.text), 20)).toBeGreaterThan(50);
+      expect(countNear(soft, L.slots[1], hexRgb(VERDICT_STYLE.fail.mark), 30)).toBeGreaterThan(150);
+      const unsure = await render(reuse, 'uncertain');
+      expect(near(rgba(unsure, A.x + 3, A.y + Math.round(A.h / 2)), ink, 40)).toBe(false);
+      // A reviewer override to pass on a hard-flag run is not set aside either.
+      const passed = await render(reuse, 'pass');
+      expect(near(rgba(passed, A.x + 3, A.y + Math.round(A.h / 2)), ink, 40)).toBe(false);
+    });
+
+    it('drops the tag under the role tag on a portrait after print instead of cutting its words', async () => {
+      const beforeImg = new Jimp({ width: 1000, height: 750, color: GREY });
+      const afterImg = new Jimp({ width: 600, height: 800, color: GREY });
+      const flag = { code: 'after_identical_to_before', hard: true, detail: 'The after photo is the same picture as the before photo.' };
+      const img = await Jimp.fromBuffer(await renderEvidenceCard({ beforeImg, afterImg, kind: 'fail', ...stopped(flag) }));
+      const A = printRect(cardLayout().slots[1], 600, 800);
+      const mark = hexRgb(VERDICT_STYLE.fail.mark);
+      // Nothing beside the "After" role tag; the whole tag sits on the next row.
+      expect(countNear(img, { x: A.x, y: A.y + 20, w: A.w, h: 34 }, mark, 12)).toBe(0);
+      const row = { x: A.x, y: A.y + 70, w: A.w, h: 34 };
+      expect(countNear(img, row, mark, 12)).toBeGreaterThan(6000);
+      // The tag's right end is well past where a cut-off "Same as the be..." would stop.
+      let right = 0;
+      for (let x = A.x; x < A.x + A.w; x++) if (near(rgba(img, x, A.y + 74), mark, 12)) right = x;
+      expect(right - A.x).toBeGreaterThan(300);
+    });
+
+    it('reads the tag, glyph, sentence and other work item from the flag', () => {
+      const line = (f) => ({ code: f.code, hard: f.hard, text: FLAG_TEXT[f.code], detail: f.detail ?? '' });
+      expect(photoStop([line(reuse)], 'fail')).toEqual({
+        glyph: 'stack',
+        tag: 'Reused photo',
+        code: 'after_reused_from_other_issue',
+        full: 'The after photo is already attached to FAC-103.',
+        note: 'Also attached to FAC-103',
+      });
+      // Older verdicts carry only the key as the detail.
+      expect(photoStop([line({ ...reuse, detail: 'FAC-103' })], 'fail')).toMatchObject({ full: 'The after photo is already attached to FAC-103.', note: 'Also attached to FAC-103' });
+      expect(photoStop([line({ ...reuse, detail: '' })], 'fail')).toMatchObject({ full: 'Already used on another work item.', note: null });
+      expect(photoStop([line({ code: 'after_captured_before_ticket', hard: true })], 'fail')).toMatchObject({ glyph: 'clock', tag: 'Taken before the report', note: null });
+      expect(photoStop([line({ code: 'after_identical_to_before', hard: true })], 'fail')).toMatchObject({ glyph: 'stack', tag: 'Same as the before photo' });
+      expect(photoStop([line(reuse)], 'uncertain')).toBeNull();
+      expect(photoStop([line({ code: 'no_exif', hard: false })], 'fail')).toBeNull();
+      // Every hard flag code in the contract has a tag.
+      for (const f of Object.values(FLAGS).filter((x) => x.hard)) expect(PHOTO_STOP[f.code], f.code).toBeTruthy();
+    });
+  });
+
+  it('words the "Came back" note with at most two keys, then "+n more"', () => {
+    const say = (r) => recurrenceNote(r).map((x) => x.text).join('');
+    const keys = (r) => recurrenceNote(r).filter((x) => x.key).map((x) => x.text);
+    expect(recurrenceNote([])).toBeNull();
+    expect(recurrenceNote(null)).toBeNull();
+    expect(say([{ issueKey: 'FAC-104', distance: 6 }])).toBe('Came back. Closed as fixed before in FAC-104.');
+    expect(say(['FAC-104', 'FAC-88'])).toBe('Came back. Closed as fixed before in FAC-104 and FAC-88.');
+    expect(say(['FAC-104', 'FAC-88', 'FAC-61', { issueKey: 'FAC-40' }, 'FAC-104'])).toBe('Came back. Closed as fixed before in FAC-104, FAC-88 +2 more.');
+    expect(keys(['FAC-104', 'FAC-88', 'FAC-61'])).toEqual(['FAC-104', 'FAC-88']); // only keys take the redline ink
+  });
+
+  it('a card for a problem that came back carries the note on the title line, the only redline in the header', async () => {
+    const L = cardLayout();
+    const band = { x: L.width / 2, y: 0, w: L.width / 2 - L.margin, h: L.header.h };
+    const redline = hexRgb(CARD_COLORS.redline);
+    const render = async (extra) => {
+      const beforeImg = new Jimp({ width: 400, height: 300, color: 0x777777ff });
+      const afterImg = new Jimp({ width: 400, height: 300, color: 0x777777ff });
+      return Jimp.fromBuffer(await renderEvidenceCard({ beforeImg, afterImg, kind: 'pass', ...full('pass'), ...extra }));
+    };
+    const plain = await render({});
+    const back = await render({ recurrenceOf: [{ issueKey: 'FAC-104', distance: 6 }] });
+    expect(CARD_COLORS.redline).toBe('#be1e3a');
+    expect(countNear(plain, band, redline, 30)).toBe(0);
+    // The 2px ring, the loop glyph and the key are inked in redline, inside the unchanged 88px band.
+    expect(countNear(back, band, redline, 30)).toBeGreaterThan(300);
+    expect(countNear(back, { x: 0, y: L.header.h, w: L.width, h: 8 }, redline, 30)).toBe(0);
+    expect([back.bitmap.width, back.bitmap.height]).toEqual([L.width, L.height]);
+    // The ring is white inside: its centre (right-aligned, before the text) is not redline.
+    let ringLeft = L.width;
+    for (let x = band.x; x < L.width - L.margin; x++) for (let y = 20; y < 80; y++) if (near(rgba(back, x, y), redline, 30)) ringLeft = Math.min(ringLeft, x);
+    expect(ringLeft).toBeLessThan(L.width - L.margin - 400);
+    // Below the header, the cards are the same picture.
+    const tail = (img) => { const d = img.bitmap.data; return d.subarray(L.header.h * L.width * 4); };
+    expect(Buffer.compare(Buffer.from(tail(plain)), Buffer.from(tail(back)))).toBe(0);
+  });
+
+  it('the note still fits with the pixel-font fallback', async () => {
+    const beforeImg = new Jimp({ width: 400, height: 300, color: 0x777777ff });
+    const afterImg = new Jimp({ width: 400, height: 300, color: 0x777777ff });
+    const png = await renderEvidenceCard({ beforeImg, afterImg, kind: 'fail', vectorText: false, ...full('fail'), recurrenceOf: ['FAC-104', 'FAC-88', 'FAC-61'] });
+    const img = await Jimp.fromBuffer(png);
+    const L = cardLayout();
+    expect(countNear(img, { x: L.margin, y: 0, w: L.width - 2 * L.margin, h: L.header.h }, hexRgb(CARD_COLORS.redline), 30)).toBeGreaterThan(100);
   });
 });

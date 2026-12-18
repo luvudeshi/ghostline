@@ -851,13 +851,14 @@ export function adfText(node) {
   if (typeof node === 'string') return node;
   if (Array.isArray(node)) return node.map(adfText).join('');
   if (node.type === 'text') return node.text || '';
+  if (node.type === 'inlineCard') return node.attrs?.url || '';
   const inner = adfText(node.content || []);
   return ['paragraph', 'heading', 'listItem', 'tableRow'].includes(node.type) ? `${inner}\n` : inner;
 }
 
 /** Light ADF validation: Jira rejects text nodes with empty text and unknown node types. */
 function assertAdf(node) {
-  const KNOWN = new Set(['doc', 'paragraph', 'text', 'heading', 'bulletList', 'orderedList', 'listItem', 'table', 'tableRow', 'tableHeader', 'tableCell', 'hardBreak', 'rule', 'panel', 'codeBlock', 'blockquote', 'mention', 'emoji']);
+  const KNOWN = new Set(['doc', 'paragraph', 'text', 'heading', 'bulletList', 'orderedList', 'listItem', 'table', 'tableRow', 'tableHeader', 'tableCell', 'hardBreak', 'rule', 'panel', 'codeBlock', 'blockquote', 'mention', 'emoji', 'inlineCard']);
   const walk = (n) => {
     if (!n || typeof n !== 'object') throw new Error('FakeJira: ADF node is not an object');
     if (!KNOWN.has(n.type)) throw new Error(`FakeJira: unknown ADF node type ${n.type}`);

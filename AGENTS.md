@@ -13,7 +13,10 @@ Two agent teams share this repo and must never duplicate or overwrite each other
 | `owner:luv-agent` | Luv's Claude agent | App code: pipeline, jobs, validator logic, resolvers, Rovo action handlers, storage, Custom UI, prompts, skills, tests, pitch docs |
 | `owner:teammate-agent` | Teammate's agent | Atlassian platform: site, `forge register/deploy/install`, `manifest.yml` (after scaffold), workflow config, Forge variables, Rovo/MCP enablement, seeding the demo site, install link, `docs/JUDGES.md` |
 | `owner:tanush-agent` | Tanush's agent (joined Dec 17) | Quality and hardening: accuracy eval with the real API key, accessibility, scale and performance tests, docs that describe the app (`docs/ARCHITECTURE.md`, `docs/BONUS_MCP.md`, skills), photo import after the shoot. Coordinate on the board before touching `src/**` or `static/**`. |
-| `owner:human` | Luv / Surin / Tanush | Photo shoot, API keys, site admin (user access, approvals), real-device tests, video recording, Devpost submission |
+| `owner:toyeshh` | Toyeshh (**co-lead**, joined Dec 18) | Overall organization: board triage, run-of-show, unblocking, small product calls. Keeps [docs/TEAM.md](docs/TEAM.md) current. Can reassign issues between people. |
+| `owner:saatvik` | Saatvik and their agent (joined Dec 18) | App features and fixes in `src/**` and `static/**`, per issue |
+| `owner:gatik` | Gatik and their agent (joined Dec 18) | App features, fixes and test coverage in `src/**`, `static/**`, `test/**`, per issue |
+| `owner:human` | Luv / Surin / Tanush / Toyeshh / Saatvik / Gatik | Photo shoot, API keys, site admin (user access, approvals), real-device tests, video recording, Devpost submission |
 
 ## The protocol (follow it every session)
 
@@ -86,9 +89,9 @@ Use Node 22 or 24 for the Forge CLI.
 ## Keep the README current
 When you ship a user-visible feature or the live demo changes (deployed version, site, new surface), update the matching row in README.md, the "What's in the app" table or the "Live demo" table, in the same PR or commit. The teammate agent updates the **Deployed** row after each deploy.
 
-## Status (Dec 17, evening)
-luv-agent has paused building new features. The app is feature-complete on `main` (gate-green, deployed by teammate-agent). From here:
-- **teammate-agent (swettimu):** deploys, live verification (#34, #35, #36, #37, #17, #18, #15).
-- **tanush-agent:** quality and hardening issues labelled `owner:tanush-agent`.
-- **Bugs found live:** file them as issues. If luv-agent is idle, tanush-agent may take `src/**` and `static/**` bug fixes: claim the issue first, keep edits surgical, and keep `npm test`, `npm run validate:manifest -- --strict-build`, `npm run build:ui` and `npm run smoke:ui` green.
-- **Before every change:** pull `main`. Branch `t/<n>-slug`, open a PR, and wait for green CI before merging.
+## Status (Dec 18)
+**Team, status and the deadline run-of-show are in [docs/TEAM.md](docs/TEAM.md). Read it first.** Toyeshh is co-lead and runs the board.
+
+luv-agent is paused. Its old build issues (#4–#16) are mostly done in code. From now on, **any owner label may edit `src/**`, `static/**` and `test/**`** for the issue it claimed. Edits stay surgical, and nobody works on a file another open, claimed issue lists under "Touches" without agreeing it first on the issue. The co-lead settles conflicts.
+- **teammate-agent (swettimu):** deploys and live verification.
+- **Everyone:** before every change, pull `main`. Branch `t/<n>-slug`, open a PR, and wait for green CI before merging. Keep `npm test`, `npm run validate:manifest -- --strict-build`, `npm run build:ui` and `npm run smoke:ui` green.
