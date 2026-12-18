@@ -6,6 +6,7 @@ const m = vi.hoisted(() => ({
     getIssue: vi.fn(),
     getIssueAsUser: vi.fn(),
     getState: vi.fn(),
+    searchJql: vi.fn(),
     setState: vi.fn(async (k, p) => p),
     transitionToDone: vi.fn(),
   },
@@ -344,6 +345,60 @@ describe('panel resolver', () => {
       expect((await call('getRecurrence', { earlierKey: 'GHST-4' })).resolvedAt).toBe('2026-12-12T16:00:00.000+0000');
       arrange({ earlierIssue: earlier({ resolutiondate: null, statuscategorychangedate: '2026-12-12T16:00:00.000+0000', status: { statusCategory: { key: 'indeterminate' } } }) });
       expect((await call('getRecurrence', { earlierKey: 'GHST-4' })).resolvedAt).toBeNull();
+    });
+  });
+
+  describe('sampleSiblings (sample tour)', () => {
+    const sample = (key, ...labels) => ({ key, fields: { labels: ['ghostline-sample', ...labels] } });
+
+    it('lists the open sample work items of this project by case, keys only', async () => {
+      m.jira.searchJql.mockResolvedValue([
+        sample('GHST-4', 'ghostline-sample-history-04'),
+        sample('GHST-17', 'ghostline-sample-live-01'),
+        sample('GHST-18', 'ghostline-sample-live-02'),
+        sample('GHST-22', 'ghostline-sample-live-06'),
+      ]);
+      const res = await call('sampleSiblings', undefined, 'GHST-18');
+      expect(res).toEqual({
+        projectKey: 'GHST',
+        samples: [
+          { caseId: 'live-01', issueKey: 'GHST-17' },
+          { caseId: 'live-02', issueKey: 'GHST-18' },
+          { caseId: 'live-06', issueKey: 'GHST-22' },
+        ],
+      });
+      // One search, on the sample label, in this work item's project, reading labels only.
+      expect(m.jira.searchJql).toHaveBeenCalledTimes(1);
+      const [jql, fields] = m.jira.searchJql.mock.calls[0];
+      expect(jql).toBe('project = "GHST" AND labels = ghostline-sample ORDER BY created ASC');
+      expect(fields).toEqual(['labels']);
+    });
+
+    it('keeps the first work item created for a case and ignores items without a live case label', async () => {
+      m.jira.searchJql.mockResolvedValue([
+        sample('GHST-18', 'ghostline-sample-live-02'),
+        sample('GHST-31', 'ghostline-sample-live-02'), // loaded a second time
+        sample('GHST-40'), // the sample label alone
+        { key: 'GHST-41', fields: { labels: ['ghostline-sample-live-03'] } }, // a case label without the sample label
+        { key: 'GHST-42', fields: {} },
+        null,
+      ]);
+      const res = await call('sampleSiblings', undefined, 'GHST-18');
+      expect(res.samples).toEqual([{ caseId: 'live-02', issueKey: 'GHST-18' }]);
+    });
+
+    it('answers with an empty list, without searching, for someone who cannot browse the work item', async () => {
+      m.requestJira.mockImplementation(async () => permsRes([]));
+      const res = await call('sampleSiblings', undefined, 'GHST-18');
+      expect(res).toEqual({ projectKey: 'GHST', samples: [] });
+      expect(m.jira.searchJql).not.toHaveBeenCalled();
+    });
+
+    it('takes the project from the work item on screen, never from the payload', async () => {
+      m.jira.searchJql.mockResolvedValue([]);
+      const res = await call('sampleSiblings', { projectKey: 'SECRET', issueKey: 'SECRET-1' }, 'fac-7');
+      expect(res).toEqual({ projectKey: 'FAC', samples: [] });
+      expect(m.jira.searchJql.mock.calls[0][0]).toContain('project = "FAC"');
     });
   });
 

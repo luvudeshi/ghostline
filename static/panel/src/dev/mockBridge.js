@@ -22,6 +22,9 @@
  *           before photo over it), and "Verify with this photo" there attaches it; the check ends Not fixed
  *   sample-review  the same work item with "Use the sample after photo" already pressed, so the review step
  *           can be opened by URL (and swept by the UI smoke at every width and theme)
+ *   Both show the sample tour strip above the header ("Sample 1 of 8"). &case=live-05 moves it to another
+ *   stop (live-01 to live-08; the photos stay live-02's), &siblings=error fails the lookup of the other
+ *   samples (no links) and &siblings=few answers as a site that only has three of them.
  */
 import sampleBeforeUrl from '../../../audit/public/sample/live-02/before.jpg?url';
 // The photographic sample set (static/audit/public/sample, 1024x768): the chilled water pipe CHW-PR-112.
@@ -81,6 +84,12 @@ let uploadAttempts = 0;
 const uploadsById = new Map();
 const uploadsInFlight = new Set();
 const isSample = scenario === 'sample' || scenario === 'sample-review';
+// The sample set's open cases live in GHST-17 (live-01) to GHST-24 (live-08), after the 16 closed ones.
+// &case=live-05 moves the sample tour to another stop (the photos stay live-02's).
+const SAMPLE_CASES = ['live-01', 'live-02', 'live-03', 'live-04', 'live-05', 'live-06', 'live-07', 'live-08'];
+const sampleKeyOf = (caseId) => `GHST-${16 + Number(caseId.slice(-2))}`;
+const sampleCase = isSample ? (SAMPLE_CASES.includes(params.get('case')) ? params.get('case') : 'live-02') : null;
+const issueKey = isSample ? sampleKeyOf(sampleCase) : 'FAC-12';
 /** getState `gate.on`: true unless the URL says otherwise (see the header). */
 const gateParam = params.get('gate');
 const gateOn = gateParam === 'off' ? false : gateParam === 'unknown' ? null : true;
@@ -361,7 +370,7 @@ function photos() {
 const handlers = {
   async getState() {
     return {
-      issueKey: isSample ? 'GHST-18' : 'FAC-12',
+      issueKey,
       state: {
         status: sim.status,
         confidence: sim.verdict?.confidence ?? null,
@@ -375,7 +384,7 @@ const handlers = {
       photos: photos(),
       job: sim.job,
       hasApiKey: sim.hasApiKey,
-      sampleCase: isSample ? 'live-02' : null,
+      sampleCase,
       gate: { on: gateOn, projectKey: isSample ? 'GHST' : 'FAC' },
     };
   },
@@ -482,6 +491,16 @@ const handlers = {
     if (uploadMode === 'lost-reply' && uploadAttempts === 1) throw new Error('Network request failed');
     return { attachmentId: id, queued: true, ...(uploadId ? { uploadId } : {}) };
   },
+  // The sample tour's other stops. &siblings=error fails the lookup (the strip shows without links);
+  // &siblings=few answers as a site where only three of the samples exist.
+  async sampleSiblings() {
+    await delay(250);
+    const mode = params.get('siblings');
+    if (mode === 'error') return { error: 'Jira took too long to respond.' };
+    if (!isSample) return { projectKey: 'FAC', samples: [] };
+    const cases = mode === 'few' ? ['live-02', 'live-04', 'live-06'] : SAMPLE_CASES;
+    return { projectKey: 'GHST', samples: cases.map((caseId) => ({ caseId, issueKey: sampleKeyOf(caseId) })) };
+  },
   async sampleUseAfterPhoto({ base64, mimeType = 'image/jpeg', comment }) {
     if (!isSample) return { error: 'Only the open work items from "Load sample data" have a sample after photo.' };
     if (!base64) return { error: 'No photo data received.' };
@@ -542,8 +561,8 @@ export const view = {
   getContext: async () => ({
     // ?scenario=context, or &ctx=1 with any scenario: the issue-context module (ghostline-status).
     moduleKey: scenario === 'context' || params.get('ctx') ? 'ghostline-status' : 'ghostline-panel',
-    // The same work item getState answers for: the sample scenario is GHST-18, not FAC-12.
-    extension: { issue: { key: isSample ? 'GHST-18' : 'FAC-12' }, project: { key: isSample ? 'GHST' : 'FAC' } },
+    // The same work item getState answers for: the sample scenarios are GHST-17 to GHST-24 (&case), not FAC-12.
+    extension: { issue: { key: issueKey }, project: { key: isSample ? 'GHST' : 'FAC' } },
   }),
   theme: { enable: async () => {} },
 };
