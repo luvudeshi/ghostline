@@ -19,6 +19,7 @@ import { getUploadRecord, putUploadRecord, deleteUploadRecord, UPLOAD_ID_RE, UPL
 import { enqueueBaseline, enqueueVerify } from '../jobs/enqueue.js';
 import { settledStatus, OVERRIDE_STATUSES } from '../jobs/status.js';
 import { canReview } from '../security/access.js';
+import { gateOn } from '../pipeline/gateStatus.js';
 
 /** Max decoded size of an after photo sent from the browser (invoke payload limit is 500 KB). */
 export const MAX_UPLOAD_BYTES = 500 * 1024;
@@ -30,6 +31,8 @@ export const MAX_DATA_URL_CHARS = 4.5 * 1024 * 1024;
 export const JOB_IN_FLIGHT_MS = 10 * 60 * 1000;
 
 const PHOTO_FIELDS = ['summary', 'reporter', 'created', 'attachment', 'project', 'status', 'labels'];
+/** getState also needs the issue type: a project can gate one issue type's workflow and not another's. */
+const STATE_FIELDS = [...PHOTO_FIELDS, 'issuetype'];
 const ATTACHMENT_ID_RE = /^\d{1,20}$/;
 const ISSUE_KEY_RE = /^[A-Za-z][A-Za-z0-9_]*-\d+$/;
 
@@ -245,9 +248,15 @@ export async function assertMayVerify(issueKey, { state, after, newestAfterId })
 
 export async function handleGetState(req) {
   const issueKey = issueKeyFromContext(req);
-  const [state, issue, job] = await Promise.all([readState(issueKey), getIssue(issueKey, PHOTO_FIELDS), getJob(issueKey)]);
+  // The project's gate status is cached (src/pipeline/gateStatus.js); asking by the key's prefix here
+  // starts a cold lookup alongside the reads below, and the per-issue-type answer then costs nothing.
+  const keyPrefix = issueKey.replace(/-\d+$/, '').toUpperCase();
+  const gateWarm = gateOn(keyPrefix);
+  const [state, issue, job] = await Promise.all([readState(issueKey), getIssue(issueKey, STATE_FIELDS), getJob(issueKey)]);
   if (!issue) throw new UserError(`Work item ${issueKey} was not found.`);
   const photos = photosForIssue(issue, state?.verdict?.after?.attachmentId);
+  const projectKey = String(issue.fields?.project?.key || keyPrefix).toUpperCase();
+  await gateWarm;
   return {
     issueKey,
     state: state ?? { status: STATUS.NONE, confidence: null, baseline: null, verdict: null, review: null, recurrenceOf: [] },
@@ -256,6 +265,8 @@ export async function handleGetState(req) {
     hasApiKey: Boolean(process.env.ANTHROPIC_API_KEY),
     issueStatusCategory: issue.fields?.status?.statusCategory?.key ?? null,
     sampleCase: liveSampleCaseOf(issue.fields?.labels),
+    // Whether Jira really blocks Done here: true | false | null (unknown, the panel keeps its usual wording).
+    gate: { on: await gateOn(projectKey, { issueTypeId: issue.fields?.issuetype?.id ?? null }), projectKey },
   };
 }
 
