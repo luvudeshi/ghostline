@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api } from '../api.js';
 import { CloseUp } from './Photo.jsx';
 
@@ -37,6 +37,17 @@ export function ComparedCrops({ afterId, verdictKey, vstate, expected = true, ch
     };
   }, [afterId, verdictKey, ask]);
 
+  // While the stored crops load, show the client close-ups (the photos are already cached), then fade the
+  // stored ones in over the same place (#94).
+  const showedFallback = useRef(false);
+  if (crops === undefined && children) {
+    showedFallback.current = true;
+    return (
+      <div className="gl-compared-wait" aria-busy="true">
+        {children}
+      </div>
+    );
+  }
   if (crops === undefined) {
     const placeholder = { x: 0, y: 0, w: 1, h: 1, box: null };
     return (
@@ -53,7 +64,7 @@ export function ComparedCrops({ afterId, verdictKey, vstate, expected = true, ch
   const before = wholeCrop(crops.before, crops.reportedBox);
   const after = wholeCrop(crops.after, crops.remainingDefectBox);
   return (
-    <figure className="gl-closeups gl-compared">
+    <figure className={`gl-closeups gl-compared${showedFallback.current ? ' is-swapped' : ''}`}>
       <div className="gl-closeup-pair">
         <CloseUp
           image={crops.before}

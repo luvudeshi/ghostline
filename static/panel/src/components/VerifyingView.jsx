@@ -1,9 +1,12 @@
 import { useEffect, useState } from 'react';
+import { view } from '@forge/bridge';
 import { Banner, Button, PunchList, PunchRow, printCaption } from './ui.jsx';
 import { Photo } from './Photo.jsx';
 import { ReviewStamp } from './ReviewStamp.jsx';
 import { QUESTIONS } from '../lib/status.js';
 import { progressRows } from '../lib/progress.js';
+import { loadImage } from '../hooks/useImage.js';
+import { handoffScope, rememberRow, setHandoffScope } from '../lib/handoff.js';
 
 /**
  * The verify job streams its stage and the answers known so far (job.stage / job.partial): each row
@@ -36,6 +39,18 @@ export function VerifyingView({ since, previewUrl, afterId, beforeId, timedOut, 
   const box = baseline?.defectBox || null;
   const space = baseline?.before?.analysedSize || null;
   const pendingMark = box && space ? [{ box, kind: 'pending' }] : [];
+
+  // The verdict screen reads both photos at 1024 from the same cache: warm it now so they are there at frame 0.
+  useEffect(() => {
+    for (const id of [beforeId, afterId]) if (id) loadImage(id, 1024).catch(() => {});
+  }, [beforeId, afterId]);
+  useEffect(() => {
+    view.getContext().then((ctx) => setHandoffScope(ctx?.extension?.issue?.key), () => {});
+  }, []);
+  // Remember the answers already shown, so the verdict does not spin them again.
+  useEffect(() => {
+    live?.forEach((row, i) => row?.done && rememberRow(handoffScope(), ROWS[i].label, row.state));
+  });
 
   const timer = (
     <>

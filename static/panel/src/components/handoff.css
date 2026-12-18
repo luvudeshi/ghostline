@@ -1,0 +1,35 @@
+/*
+ * The verdict hand-off (#94, BLUELINE_V2 3.10 "Panel verdict"). A row the verifying screen already answered
+ * keeps its glyph and only fades its new words in; the status lozenge changes colour instead of popping.
+ * Durations are tokens, so reduced motion (1ms) shows the final state at once.
+ */
+.gl-punch-row.is-handed .gl-punch-answer {
+  opacity: 0;
+  animation: gl-fade var(--gl-dur-quick) var(--gl-ease-out) forwards;
+}
+
+/* Rows were already on screen, so the brackets draw at once and the stamp seats by about +820ms. */
+.gl-verdict-screen.is-fresh:has(.gl-punch-row.is-handed) {
+  --gl-mark-delay: 0ms !important;
+}
+
+/* The stored close-ups replace the client close-ups in place. */
+.gl-compared-wait {
+  display: contents;
+}
+
+.gl-compared.is-swapped {
+  animation: gl-handoff-in var(--gl-dur-quick) var(--gl-ease-out) both;
+}
+
+@keyframes gl-handoff-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.gl-status .gl-lozenge {
+  transition:
+    background-color var(--gl-dur-quick) var(--gl-ease-out),
+    box-shadow var(--gl-dur-quick) var(--gl-ease-out),
+    color var(--gl-dur-quick) var(--gl-ease-out);
+}
