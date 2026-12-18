@@ -32,9 +32,10 @@ const ANSWER_KIND = { yes: 'pass', no: 'fail', uncertain: 'uncertain' };
  */
 export function afterMark(stage, partial) {
   const t = stageTick(stage);
-  if (t == null || t < 2 || partial?.forensics?.hard || partial?.samePlace === 'no') return null;
+  if (t == null || t < 2 || partial?.forensics?.hard) return null;
   const kind = ANSWER_KIND[partial?.defectResolved];
   if (kind) return { kind, label: null };
-  // Deciding with no close-up answer: that check never ran (no API key), so nothing is being checked here.
+  // Deciding with no close-up answer: that check never ran (a decisive "different place" skips straight to deciding,
+  // as does a missing API key), so nothing is being checked here. A low-confidence "no" still runs it, at `fixed`.
   return stage === 'deciding' ? null : { kind: 'pending', label: 'Checking here' };
 }

@@ -34,9 +34,12 @@ describe('verifying stage ruler and marks (#97)', () => {
   });
 
   it('draws nothing on the after print when the close-up check is not running (review #97)', () => {
-    expect(afterMark('fixed', { samePlace: 'no' })).toBeNull();
-    expect(afterMark('deciding', { samePlace: 'no' })).toBeNull();
+    // A decisive "no" (confidence >= 60) goes straight to deciding: no close-up, no brackets.
+    expect(afterMark('deciding', { samePlace: 'no', samePlaceConfidence: 85 })).toBeNull();
     expect(afterMark('deciding', {})).toBeNull();
+    // A low-confidence "no" moves on to fixed and the close-up runs, so the brackets show and ink (review #97).
+    expect(afterMark('fixed', { samePlace: 'no', samePlaceConfidence: 40 })).toEqual({ kind: 'pending', label: 'Checking here' });
+    expect(afterMark('deciding', { samePlace: 'no', samePlaceConfidence: 40, defectResolved: 'yes' })?.kind).not.toBe('pending');
   });
 
   it('draws nothing on the after print when a photo check stopped the run', () => {
