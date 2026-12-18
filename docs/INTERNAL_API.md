@@ -239,7 +239,7 @@ The issue key comes from `req.context.extension.issue.key`.
 Panel (`panelResolver`):
 | name | payload | returns |
 |---|---|---|
-| `getState` | – | `{ issueKey, state, photos:{before, after}, job, hasApiKey, issueStatusCategory }` |
+| `getState` | – | `{ issueKey, state, photos:{before, after}, job, hasApiKey, issueStatusCategory, sampleCase, gate:{ on, projectKey } }` |
 | `getImage` | `{ attachmentId, maxEdge? = 1024 }` | `{ dataUrl, width, height }`; `maxEdge <= 400` (`FAST_THUMB_EDGE`) uses Jira's rendered thumbnail instead of decoding the original (falls back to the original) |
 | `getCrops` | `{ afterAttachmentId? }` (default: the verdict's after photo) | `{ crops: null \| { afterAttachmentId, before:{dataUrl,width,height}, after:{dataUrl,width,height}, remainingDefectBox: {x1,y1,x2,y2} in 0..1 of the after crop \| null, reportedBox: baseline defect in 0..1 of the before crop \| null, createdAt } }` |
 | `requestBaseline` | – | `{ queued: true }` |
@@ -248,6 +248,8 @@ Panel (`panelResolver`):
 | `closeAsVerified` | – | `{ ok, error? }` |
 
 `getState.job` carries the live verify progress (`stage`, `partial`, `startedAt`) while `state.status === 'verifying'`.
+
+`getState.gate.on` says whether Jira really blocks Done for this work item: `true` (the validator is on the workflow its project and issue type use), `false` (it is not, or the admin setting does not enforce the project: the panel then never says "Done is blocked") or `null` (unknown: the panel keeps its usual wording). It comes from `gateOn(projectKey, { issueTypeId? })` in `src/pipeline/gateStatus.js`, which never throws, gives up after 4 s, and caches per project in KVS `gate:<KEY>` (5 min for a known answer, 1 min for an unknown one). Other callers (the audit guide, the admin page) can import `gateOn` as it is.
 `state.review` belongs to the verdict it overrode: every new verdict the verify job writes (live verdict, no-before-photo, job failure) sets `review: null`; the panel shows a review only while the status is `override_pass`/`override_fail` (`currentReview()`).
 `getCrops` also returns `{ crops: null }` when the current verdict is the job's failure verdict (`model: 'none'`) or an unreadable photo (`analysis: null`): crops stored for that photo are from an earlier run.
 `uploadAfterPhoto` stores the photo as `ghostline-after-<ts>.jpg`, writes `state.capture`, and enqueues verify.

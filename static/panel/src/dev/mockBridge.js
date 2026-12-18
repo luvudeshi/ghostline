@@ -8,6 +8,9 @@
  *   copied  a hard photo-check fail (the after photo is a copy of the before photo): the real verify job
  *           stops before the visual check, so the answers are unasked and no box is located
  *
+ *   &gate=off      on any scenario: the Done gate is not on this project's workflow (getState `gate.on` false),
+ *                  e.g. ?scenario=fail&gate=off. &gate=unknown answers null (the status could not be read).
+ *
  *   empty   no photos yet: what to do next, and the link to the sample data on the Ghostline Audit page
  *   sample  an open sample work item from "Load sample data" (live-02, the real sample photos) waiting for its
  *           after photo; "Use the sample after photo" attaches it and the verification ends Not fixed
@@ -70,6 +73,9 @@ let uploadAttempts = 0;
 const uploadsById = new Map();
 const uploadsInFlight = new Set();
 const isSample = scenario === 'sample';
+/** getState `gate.on`: true unless the URL says otherwise (see the header). */
+const gateParam = params.get('gate');
+const gateOn = gateParam === 'off' ? false : gateParam === 'unknown' ? null : true;
 if (isSample) images[1001] = () => photo(sampleBeforeUrl);
 
 const now = Date.now();
@@ -306,6 +312,7 @@ const handlers = {
       job: sim.job,
       hasApiKey: sim.hasApiKey,
       sampleCase: isSample ? 'live-02' : null,
+      gate: { on: gateOn, projectKey: isSample ? 'GHST' : 'FAC' },
     };
   },
   async getImage({ attachmentId }) {

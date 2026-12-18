@@ -4,7 +4,7 @@
 export const APPS = {
   panel: {
     port: 6173,
-    scenarios: ['empty', 'needs-baseline', 'baselined', 'verifying', 'pass', 'fail', 'uncertain', 'override_pass', 'nokey', 'context', 'sample'],
+    scenarios: ['empty', 'needs-baseline', 'baselined', 'verifying', 'pass', 'fail', 'fail&gate=off', 'uncertain', 'override_pass', 'nokey', 'context', 'sample'],
   },
   audit: {
     port: 6174,
