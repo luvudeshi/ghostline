@@ -3,7 +3,7 @@
  * Simulates the panel resolver contract from docs/INTERNAL_API.md with the photographic sample photos (the ones
  * "Load sample data" installs, static/audit/public/sample) so every screen can be
  * exercised outside Jira:  http://localhost:5173/?scenario=baselined   (empty | needs-baseline | baselined |
- * verifying | pass | fail | uncertain | override_pass | copied | nokey | context | sample)
+ * verifying | pass | fail | uncertain | override_pass | copied | nokey | context | sample | sample-review)
  *
  *   copied  a hard photo-check fail (the after photo is a copy of the before photo): the real verify job
  *           stops before the visual check, so the answers are unasked and no box is located
@@ -13,7 +13,10 @@
  *
  *   empty   no photos yet: what to do next, and the link to the sample data on the Ghostline Audit page
  *   sample  an open sample work item from "Load sample data" (live-02, the real sample photos) waiting for its
- *           after photo; "Use the sample after photo" attaches it and the verification ends Not fixed
+ *           after photo; "Use the sample after photo" opens it on the line-up review step (the ghost of the
+ *           before photo over it), and "Verify with this photo" there attaches it; the check ends Not fixed
+ *   sample-review  the same work item with "Use the sample after photo" already pressed, so the review step
+ *           can be opened by URL (and swept by the UI smoke at every width and theme)
  */
 import sampleBeforeUrl from '../../../audit/public/sample/live-02/before.jpg?url';
 // The photographic sample set (static/audit/public/sample, 1024x768): the chilled water pipe CHW-PR-112.
@@ -72,7 +75,7 @@ let uploadAttempts = 0;
 // Like src/store/uploads.js: uploadId -> stored result, and the ids whose first send is still running.
 const uploadsById = new Map();
 const uploadsInFlight = new Set();
-const isSample = scenario === 'sample';
+const isSample = scenario === 'sample' || scenario === 'sample-review';
 /** getState `gate.on`: true unless the URL says otherwise (see the header). */
 const gateParam = params.get('gate');
 const gateOn = gateParam === 'off' ? false : gateParam === 'unknown' ? null : true;
@@ -478,6 +481,17 @@ const handlers = {
       : { ok: false, error: 'This fix has not been verified yet, so it cannot be closed as verified.' };
   },
 };
+
+// sample-review: press "Use the sample after photo" as soon as the offer is on screen (mock only), so the
+// line-up review step has a URL of its own.
+if (scenario === 'sample-review' && typeof document !== 'undefined') {
+  const started = Date.now();
+  const id = setInterval(() => {
+    const btn = [...document.querySelectorAll('button')].find((b) => /Use the sample after photo/.test(b.textContent || ''));
+    if (btn && !btn.disabled) btn.click();
+    if (btn || Date.now() - started > 10000) clearInterval(id);
+  }, 100);
+}
 
 export async function invoke(name, payload) {
   await delay(150);

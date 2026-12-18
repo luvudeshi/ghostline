@@ -22,6 +22,7 @@ import { VerdictCard } from './components/VerdictCard.jsx';
 import { ContextView } from './components/ContextView.jsx';
 import { SampleAfterOffer } from './components/SampleAfterOffer.jsx';
 import { hasSampleAfter, loadSampleAfter } from './lib/sampleAfter.js';
+import { samplePreset, sendPreset } from './lib/samplePreset.js';
 
 const CONTEXT_MODULE_KEY = 'ghostline-status';
 /** Light follow-up poll for the evidence card after a fresh verdict (see startEvidenceWait). */
@@ -62,6 +63,8 @@ export default function App() {
   const [banner, setBanner] = useState(null);
   const [mode, setMode] = useState('view'); // 'view' | 'capture'
   const [captureStart, setCaptureStart] = useState('camera'); // 'camera' | 'file'
+  // An already-loaded photo to review instead of capturing one (the sample after photo, lib/samplePreset.js).
+  const [capturePreset, setCapturePreset] = useState(null);
   const [wait, setWait] = useState(null); // verification we are waiting for
   const [timedOut, setTimedOut] = useState(false);
   const [busy, setBusy] = useState({});
@@ -294,9 +297,11 @@ export default function App() {
       await load({ silent: true });
     });
 
-  const onUploaded = ({ attachmentId, previewUrl, queueError = null }) => {
+  const onUploaded = ({ attachmentId, previewUrl, queueError = null, commentWarning = null }) => {
     setMode('view');
+    setCapturePreset(null);
     setClosedLocally(false);
+    if (commentWarning) setBanner({ tone: 'warning', title: 'The repair note was not posted', text: commentWarning });
     if (queueError) {
       // The photo is attached but no verification is running: say so, and offer to verify it.
       setBanner({ tone: 'warning', title: 'Photo attached, but the check didn’t start', text: `${queueError} Select Verify attached photo to try again.` });
@@ -307,16 +312,28 @@ export default function App() {
     load({ silent: true });
   };
 
-  // Open sample work item ("Load sample data"): attach the bundled after photo and verify it, no phone needed.
+  // Open sample work item ("Load sample data"): the bundled after photo, no phone needed. It opens on the
+  // line-up review step (the ghost of the before photo over it, the alignment score, the retake hint);
+  // "Verify with this photo" there attaches it and starts the check.
   const onUseSampleAfter = () =>
     withBusy('sample', async () => {
       const photo = await loadSampleAfter(dataRef.current?.sampleCase);
-      const res = await api.useSampleAfterPhoto(photo);
+      setCapturePreset(samplePreset(photo));
+      setMode('capture');
+    });
+
+  // The review step couldn't be shown (the photo or the ghost didn't load here): send the photo as before.
+  const onSamplePresetFailed = (preset) => {
+    setMode('view');
+    setCapturePreset(null);
+    withBusy('sample', async () => {
+      const sent = await sendPreset(api, preset);
       setClosedLocally(false);
-      startWaiting({ afterAttachmentId: res?.attachmentId ?? null, previewUrl: photo.previewUrl, afterId: res?.attachmentId ?? null });
-      if (res?.commentWarning) setBanner({ tone: 'warning', title: 'The repair note was not posted', text: res.commentWarning });
+      startWaiting({ afterAttachmentId: sent.attachmentId, previewUrl: preset.photo.previewUrl, afterId: sent.attachmentId });
+      if (sent.commentWarning) setBanner({ tone: 'warning', title: 'The repair note was not posted', text: sent.commentWarning });
       load({ silent: true });
     });
+  };
 
   const onCheckAgain = () => {
     if (!wait) return;
@@ -371,7 +388,20 @@ export default function App() {
   } else if (!data) {
     body = <Skeleton aspect={16 / 9} label="Loading the photos" />;
   } else if (mode === 'capture') {
-    body = <CaptureFlow state={data.state} photos={data.photos} initialStep={captureStart} onCancel={() => setMode('view')} onUploaded={onUploaded} />;
+    body = (
+      <CaptureFlow
+        state={data.state}
+        photos={data.photos}
+        initialStep={captureStart}
+        preset={capturePreset}
+        onPresetFailed={onSamplePresetFailed}
+        onCancel={() => {
+          setMode('view');
+          setCapturePreset(null);
+        }}
+        onUploaded={onUploaded}
+      />
+    );
   } else if (wait) {
     body = (
       <VerifyingView
@@ -425,6 +455,7 @@ export default function App() {
           photos={data.photos}
           gate={data.gate}
           onCapture={(how) => {
+            setCapturePreset(null);
             setCaptureStart(how === 'file' ? 'file' : 'camera');
             setMode('capture');
           }}
@@ -444,6 +475,7 @@ export default function App() {
         closing={busy.close}
         alreadyDone={closedLocally || data.issueStatusCategory === 'done'}
         onRecapture={() => {
+          setCapturePreset(null);
           setCaptureStart('camera');
           setMode('capture');
         }}
