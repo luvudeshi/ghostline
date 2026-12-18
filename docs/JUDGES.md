@@ -2,9 +2,9 @@
 
 ## Install Ghostline on Jira
 
-The production install link is pending the fresh-site rehearsal in issue #17. A site administrator opens the link, selects the Jira site, reviews the requested permissions, and installs Ghostline. Open **Apps → Ghostline Audit** in Jira after installing.
+Ghostline 2.0.0 has been deployed to production. The judge installation link is pending public distribution setup in issue #17 and approved Privacy Policy and Terms of Use URLs in issue #115. A site administrator opens the link, selects the Jira site, reviews the requested permissions, and installs Ghostline. Open **Apps → Ghostline Audit** in Jira after installing.
 
-Ghostline reads work items and users, writes work item evidence and status, uses Forge storage, and manages Jira configuration for its workflow integration. The sample data installer needs project-management permission to create a demo space. The optional Teamwork Graph connector requests read, write, and delete access for Jira graph objects. Forge sends work item photos and relevant text to `api.anthropic.com` for visual verification. The team configures the Anthropic key in Forge for the installed environment.
+Ghostline reads work items and users, writes work item evidence and status, uses Forge storage, and manages Jira configuration for its workflow integration. The sample data installer needs project-management permission to create a demo space. The optional Teamwork Graph connector requests read, write, and delete access for Jira graph objects. Ghostline sends re-encoded before/after photos and close-up crops, relevant work-item text (summary, description and repair comment), model findings, and recent reviewer decisions and notes to the Anthropic API (api.anthropic.com) for repair verification. The optional Teamwork Graph connector publishes text evidence under workspace-level access controls, so enable it only on a site where that visibility is appropriate. The team configures the Anthropic key in Forge for the installed environment.
 
 ## Load sample work items
 
@@ -49,7 +49,7 @@ The table describes the expected sample outcomes. The live model-backed checks r
 
 ## Run an audit
 
-After the sample history finishes loading, select **Run audit on GHST now**. For another project, select it in **Ghostline Audit**, set the look-back period, and select **Run audit**. The audit processes resolved work items with before and after photos in the background. After it finishes, open the result to inspect the verdicts, photo reuse, and recurrences for the eligible work items. In an evidence view, switch between **Side by side**, **Wipe**, and **Ghost**. When automatic registration finds a reliable match, **Line up photos** aligns the shared view for comparison.
+After the sample history finishes loading, select **Run audit on GHST now**. For another project, select it in **Ghostline Audit**, set the look-back period, and select **Run audit**. The audit processes resolved work items with before and after photos in the background. After it finishes, open the result to inspect the verdicts, photo reuse, and recurrences for the eligible work items. In an evidence view, switch between **Side by side**, **Wipe**, and **Ghost**. When automatic registration finds a reliable match, **Line up photos** aligns the shared view for comparison. On the development site, GHST-8 (reused after photo) loaded both images and exposed the Wipe divider, Ghost opacity and automatic alignment controls. The live audit report contains 16 historical examples.
 
 ## Try Fix Auditor and MCP
 
