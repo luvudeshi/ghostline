@@ -51,6 +51,8 @@ export const api = {
    * closed it (`afterThumb`), or `{ hidden: true }` when this user can't browse it.
    */
   getRecurrence: (earlierKey) => call('getRecurrence', { earlierKey: String(earlierKey) }),
+  /** Sample tour: where the project's other open sample work items live, `{ projectKey, samples: [{ caseId, issueKey }] }`. */
+  sampleSiblings: () => call('sampleSiblings'),
   requestBaseline: () => call('requestBaseline'),
   /** `uploadId`: one per captured photo, reused on retry (idempotent; may answer `{ pending: true }`). */
   uploadAfterPhoto: ({ base64, mimeType, alignmentScore, source, uploadId }) =>

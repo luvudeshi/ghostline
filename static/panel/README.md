@@ -9,7 +9,7 @@ npm run dev:mock             # local preview with a simulated @forge/bridge
 ```
 
 Mock preview: open `http://localhost:5173/?scenario=<name>` with `empty`, `needs-baseline`, `baselined`,
-`verifying`, `pass`, `fail`, `uncertain`, `override_pass`, `copied`, `nokey`, `context`, `sample`, `sample-review` (the sample after photo already open on the line-up review step) or `cameback` (a baselined work item that repeats two earlier ones: the "came back" strip; `fail` shows it on a verdict). Add `&recur=hidden` or `&recur=error` to see the strip fall back to the one-line note. Add `&gate=off` (the Done gate is
+`verifying`, `pass`, `fail`, `uncertain`, `override_pass`, `copied`, `nokey`, `context`, `sample`, `sample-review` (the sample after photo already open on the line-up review step) or `cameback` (a baselined work item that repeats two earlier ones: the "came back" strip; `fail` shows it on a verdict). Add `&recur=hidden` or `&recur=error` to see the strip fall back to the one-line note. The two sample scenarios show the sample tour strip; `&case=live-05` moves it to another stop (`live-01` to `live-08`), `&siblings=error` shows it without links and `&siblings=few` as a site with only three of the samples. Add `&gate=off` (the Done gate is
 not on the project's workflow, for example `?scenario=fail&gate=off`) or `&gate=unknown` to any of them. The mock lives in
 `src/dev/mockBridge.js`. It is aliased in only for `--mode mock` and never ships in the Forge build.
 
