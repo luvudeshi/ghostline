@@ -1,0 +1,59 @@
+# Team, status and run-of-show
+
+This is the one page for knowing **who is doing what, where we stand, and what happens when**, up to the deadline. The co-lead keeps it current. Read [AGENTS.md](../AGENTS.md) for the working protocol and [PROJECT_BRIEF.md](PROJECT_BRIEF.md) for the rules and judging.
+
+**Hard deadline:** Tue **Dec 22 2026, 12:00 PT**. We submit by **09:00 PT** that morning.
+
+## Who's who
+
+| Person | GitHub | Role | Owner label |
+|---|---|---|---|
+| Luv | `luvudeshi` | Lead. Product calls, API key, Devpost, video | `owner:human` / `owner:luv-agent` |
+| Toyeshh | `toyeshhm` | **Co-lead: overall organization.** Runs the board, the plan and the run-of-show below; unblocks people; makes small calls so Luv doesn't have to | `owner:toyeshh` |
+| Surin | `swettimu` | Atlassian platform: site admin, deploys (with a Codex agent), JUDGES.md, Rovo/MCP enablement | `owner:teammate-agent` (agent), `owner:human` (Surin) |
+| Tanush | `tagrawal029` | Quality: accuracy eval, accessibility, scale, docs | `owner:tanush-agent` |
+| Saatvik | `Saatvik538` | Build: app features and fixes | `owner:saatvik` |
+| Gatik | `gatik-g` | Build and QA: app features, fixes, test coverage | `owner:gatik` |
+
+Luv's coding agent (`owner:luv-agent`) built most of the app and is now paused. Its old build issues (#4–#16) are mostly done in code and need verifying and closing.
+
+## Where we stand (Dec 18)
+
+**Done and on `main`** (every commit on `main` has passed the full gate: tests, manifest checks, all four UI builds):
+- **Issue panel:** before photo with the problem marked, live camera capture with the ghost overlay, verdict, Wipe/Ghost/Side-by-side compare.
+- **Done gate:** blocks Done until the after photo passes. Verified live on FAC-277.
+- **Audit page, dashboard gadget and admin page.**
+- **Rovo agent and MCP:** a Rovo agent with 8 actions, plus an MCP server.
+- **Teamwork Graph connector.**
+- **One-click sample data:** creates a `GHST` project with 24 cases.
+- **Post-deploy live check:** `npm run live:check`.
+- **Design:** Blueline v2 across all apps.
+- **Deployed:** the dev site runs `3.4.0`. See the README Deployed row.
+
+**Blocking the demo right now:**
+
+| Blocker | Issue | Owner |
+|---|---|---|
+| Luv has no Jira access on the demo site | #45 | Surin |
+| No `ANTHROPIC_API_KEY` on the site, so every live verdict is "Needs review" | #46, #2 | Luv → Surin |
+| Photos are generated, not real | #48, #3 | Surin + anyone with a phone |
+| No production deploy or judge install link yet | #17 | Surin |
+| JUDGES.md covers only the Done gate | #18 | Surin |
+
+## Run-of-show (all times PT)
+
+| When | What must be true | Owner |
+|---|---|---|
+| **Fri Dec 18** | Everyone onboarded and running the app locally. Luv has Jira access. API key set on dev. Photo shoot done. | Toyeshh checks; owners per issue |
+| **Sat Dec 19** | Real photos imported. Accuracy eval run with the real key. Most new tasks in review. First production deploy plus install link, tested on a second site. | Tanush, Surin |
+| **Sun Dec 20, 18:00** | **Feature freeze.** Only bug fixes merge after this. JUDGES.md complete. Fresh-site rehearsal using only JUDGES.md. | Toyeshh calls the freeze |
+| **Mon Dec 21** | Video recorded and uploaded (public YouTube, under 5 min). Devpost draft complete. Final production deploy. Install link re-tested. | Luv, Surin |
+| **Tue Dec 22, 09:00** | **Submitted.** Three hours of buffer before 12:00. | Luv |
+
+## Rules of the road
+
+- **Before work:** claim the issue (assign yourself, comment `claimed`). Branch `t/<n>-slug`, open a PR to `main`, and get green CI before merging.
+- **Before merging:** keep it green: `npm test`, `npm run validate:manifest -- --strict-build`, `npm run build:ui`, `npm run smoke:ui`.
+- **When blocked:** add the `blocked` label and write who and what you're waiting on. The co-lead chases it.
+- **Secrets:** never put a secret in git, an issue or a PR. The API key lives only in Forge variables.
+- **Two people, one file:** if two tasks touch the same files, the co-lead decides the order.
