@@ -13,6 +13,7 @@ import { uploadAttachment, toMeta } from '../pipeline/attachments.js';
 import { safe, UserError, userHasPermissions, decodeUpload } from './panel.js';
 import { indexClosedIssueWithin } from '../jobs/recurrenceSweep.js';
 import { contractorLabel, SAMPLE_CONTRACTORS } from '../pipeline/contractor.js';
+import { handleSampleGateStatus, handleSampleEnableGate, handleSampleTryDone } from './sampleGate.js';
 
 export const SAMPLE_LABEL = 'ghostline-sample';
 export const SAMPLE_CASE_LABEL_PREFIX = 'ghostline-sample-';
@@ -172,7 +173,7 @@ async function errorInfo(res) {
   return { msg: text ? text.slice(0, 300) : `HTTP ${res.status}`, body };
 }
 
-async function errorText(res) {
+export async function errorText(res) {
   return (await errorInfo(res)).msg;
 }
 
@@ -187,7 +188,7 @@ export function classifyProjectCreateError(status, body) {
   return 'next-template';
 }
 
-const isAuthError = (err) => err && (err.name === 'NeedsAuthenticationError' || /auth|consent/i.test(String(err.message)));
+export const isAuthError = (err) => err && (err.name === 'NeedsAuthenticationError' || /auth|consent/i.test(String(err.message)));
 
 /** Runs the request as the user; on 401/403 (or no user consent) retries as the app. */
 async function asUserThenApp(path, init) {
@@ -201,7 +202,7 @@ async function asUserThenApp(path, init) {
   return { res: await api.asApp().requestJira(path, init), as: 'app' };
 }
 
-async function readJson(res) {
+export async function readJson(res) {
   const text = await res.text();
   return text ? JSON.parse(text) : null;
 }
@@ -214,7 +215,7 @@ async function getProject(key) {
   return { id: p?.id ?? null, key: p?.key ?? key, name: p?.name ?? key, style: p?.style ?? null };
 }
 
-async function hasGlobalAdmin() {
+export async function hasGlobalAdmin() {
   const res = await api.asUser().requestJira(route`/rest/api/3/mypermissions?permissions=${'ADMINISTER'}`, {
     headers: { Accept: 'application/json' },
   });
@@ -300,7 +301,7 @@ async function findCaseIssue(projectKey, caseId, mapping = undefined) {
 }
 
 /** Loads a sample issue and checks the user may perform `permission` on it. */
-async function loadSampleIssue(issueKey, permission) {
+export async function loadSampleIssue(issueKey, permission) {
   const key = normalizeIssueKey(issueKey);
   const issue = await getIssue(key, ['labels', 'status', 'attachment', 'comment', 'project']);
   const labels = issue?.fields?.labels ?? [];
@@ -572,7 +573,7 @@ export function resolutionFieldFor(transition) {
   return { name: pick?.name || 'Done' };
 }
 
-async function transitionWithResolution(who, issueKey) {
+export async function transitionWithResolution(who, issueKey) {
   try {
     const { transition, error } = await doneTransition(who, issueKey);
     if (!transition) return { ok: false, error };
@@ -598,8 +599,8 @@ async function resolutionWarning(issueKey) {
 /**
  * {issueKey} -> {ok, alreadyDone?, warning?}. Moves a history sample to Done (setting a resolution
  * when the transition screen has one). `ghostline-exempt` is added just for the transition so the
- * proof-of-fix gate (if installed on the workflow) lets it through, and removed right after so the
- * audit sees an ordinary closed ticket.
+ * proof-of-fix gate (sampleEnableGate adds it to the sample project's workflow) lets it through, and
+ * removed right after so the audit sees an ordinary closed ticket.
  */
 export async function handleSampleClose(req) {
   const issue = await loadSampleIssue(req?.payload?.issueKey, 'TRANSITION_ISSUES');
@@ -646,4 +647,8 @@ export const SAMPLE_RESOLVERS = Object.freeze({
   sampleAttach: safe('sampleAttach', handleSampleAttach),
   sampleComment: safe('sampleComment', handleSampleComment),
   sampleClose: safe('sampleClose', handleSampleClose),
+  // The Done gate on the sample project (src/resolvers/sampleGate.js).
+  sampleGateStatus: safe('sampleGateStatus', handleSampleGateStatus),
+  sampleEnableGate: safe('sampleEnableGate', handleSampleEnableGate),
+  sampleTryDone: safe('sampleTryDone', handleSampleTryDone),
 });

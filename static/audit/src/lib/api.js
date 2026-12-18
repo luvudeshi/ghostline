@@ -36,6 +36,11 @@ export const api = {
   getImage: (attachmentId, maxEdge) => call('getImage', { attachmentId, maxEdge }),
   /** Sample work items in a project ("Load sample data"); indexOnly: only what Jira search sees yet. */
   sampleStatus: (projectKey, { indexOnly = false } = {}) => call('sampleStatus', indexOnly ? { projectKey, indexOnly: true } : { projectKey }),
+  /** The Done gate on the sample project's workflow (src/resolvers/sampleGate.js). */
+  sampleGateStatus: (projectKey) => call('sampleGateStatus', { projectKey }),
+  sampleEnableGate: (projectKey) => call('sampleEnableGate', { projectKey }),
+  /** Moves an open sample to Done as the user; `{blocked, message}` is Jira's answer. */
+  sampleTryDone: (issueKey) => call('sampleTryDone', { issueKey }),
 };
 
 /* ---------- image cache: data URLs are large, keep a small LRU and dedupe in-flight requests ---------- */

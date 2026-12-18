@@ -116,6 +116,7 @@ export function SampleDataInstaller({ projects = [], currentProjectKey, onClose,
   const [tick, setTick] = useState(0);
   const [auditState, setAuditState] = useState('idle'); // idle | starting | started
   const [afterBusy, setAfterBusy] = useState({});
+  const [gate, setGate] = useState(null); // sampleEnableGate answer for the demo project: {on, manual?}
   const stopRef = useRef(false);
 
   useEffect(() => {
@@ -169,8 +170,19 @@ export function SampleDataInstaller({ projects = [], currentProjectKey, onClose,
     }
     if (r?.pending) throw new Error(`Jira is taking too long to create project ${newKey}. Try again, or pick an existing project.`);
     const key = r?.project?.key || newKey;
-    setProjectNote(r?.created ? `Created ${r.project?.style ? `${r.project.style} ` : ''}project ${key}.` : `Using existing project ${key}.`);
+    const made = r?.created ? `Created ${r.project?.style ? `${r.project.style} ` : ''}project ${key}.` : `Using existing project ${key}.`;
+    setProjectNote(made);
     onProjectReady?.(key, { created: Boolean(r?.created) });
+    // The Done gate goes on before any sample closes (closing uses ghostline-exempt), and only on the demo
+    // project: one this installer just created, or GHST. An existing project typed in here is left alone.
+    if (!r?.created && key !== DEFAULT_KEY) return key;
+    const g = await call('sampleEnableGate', { projectKey: key }).catch((e) => ({ on: null, manual: { reason: e.message } }));
+    setGate(g);
+    setProjectNote(
+      g?.on
+        ? `${made} The Done gate is on for ${key}.`
+        : `${made} The Done gate is not on yet: ${g?.manual?.reason || 'Ghostline could not add it.'} Getting started shows how to add it.`,
+    );
     return key;
   }
 
@@ -220,6 +232,7 @@ export function SampleDataInstaller({ projects = [], currentProjectKey, onClose,
     if (!manifest) return;
     stopRef.current = false;
     setFatal(null);
+    if (!(projectKey && onlyFailed)) setGate(null);
     setPhase('running');
     setFinishedAt(null);
     setStartedAt(Date.now());
@@ -496,8 +509,11 @@ export function SampleDataInstaller({ projects = [], currentProjectKey, onClose,
             <div className="sample-live">
               <h3>Try a live verification</h3>
               <p className="muted small">
-                Open a ticket, then in the <strong>Ghostline</strong> panel capture an after photo (or attach the sample after photo here) and press
-                Verify. Then try moving it to Done: the proof-of-fix check blocks tickets that aren’t really fixed.
+                Open a work item, then in the <strong>Ghostline</strong> panel capture an after photo (or attach the sample after photo here) and
+                select Verify fix.{' '}
+                {gate?.on
+                  ? `Then try moving it to Done: the Done gate on ${projectKey} blocks work items that aren’t really fixed.`
+                  : 'Moving it to Done is only blocked once the Done gate is on the workflow. Getting started shows how to add it.'}
               </p>
               <ul className="sample-live__list">
                 {liveRows.map((r) => {
