@@ -488,12 +488,6 @@ strong {
   color: var(--gl-uncertain);
 }
 
-@container app (min-width: 520px) {
-  .title-block {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-}
-
 @container app (min-width: 960px) {
   .layout {
     grid-template-columns: 188px minmax(0, 1fr);
