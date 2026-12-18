@@ -1,0 +1,637 @@
+{
+  "pass": {
+    "type": "doc",
+    "version": 1,
+    "content": [
+      {
+        "type": "panel",
+        "attrs": {
+          "panelType": "success"
+        },
+        "content": [
+          {
+            "type": "paragraph",
+            "content": [
+              {
+                "type": "text",
+                "text": "Verified.",
+                "marks": [
+                  {
+                    "type": "strong"
+                  }
+                ]
+              },
+              {
+                "type": "text",
+                "text": " The after photo shows \"Crack in the wall\" is fixed, in the same place."
+              }
+            ]
+          },
+          {
+            "type": "paragraph",
+            "content": [
+              {
+                "type": "text",
+                "text": "Done is allowed."
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "mediaSingle",
+        "attrs": {
+          "layout": "center"
+        },
+        "content": [
+          {
+            "type": "media",
+            "attrs": {
+              "type": "file",
+              "id": "11111111-2222-4333-8444-555555555555",
+              "collection": ""
+            }
+          }
+        ]
+      },
+      {
+        "type": "paragraph",
+        "content": [
+          {
+            "type": "text",
+            "text": "Same place? "
+          },
+          {
+            "type": "status",
+            "attrs": {
+              "text": "YES",
+              "color": "green"
+            }
+          },
+          {
+            "type": "text",
+            "text": "  Fixed? "
+          },
+          {
+            "type": "status",
+            "attrs": {
+              "text": "YES",
+              "color": "green"
+            }
+          },
+          {
+            "type": "text",
+            "text": "  Matches the comment? "
+          },
+          {
+            "type": "status",
+            "attrs": {
+              "text": "YES",
+              "color": "green"
+            }
+          }
+        ]
+      },
+      {
+        "type": "paragraph",
+        "content": [
+          {
+            "type": "text",
+            "text": "Why",
+            "marks": [
+              {
+                "type": "strong"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "bulletList",
+        "content": [
+          {
+            "type": "listItem",
+            "content": [
+              {
+                "type": "paragraph",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "The crack is filled and painted over."
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "paragraph",
+        "content": [
+          {
+            "type": "text",
+            "text": "Sure, 91%. Checked by Ghostline with photo checks and Claude vision, 17 Dec 2026, 10:42 UTC."
+          }
+        ]
+      }
+    ]
+  },
+  "fail": {
+    "type": "doc",
+    "version": 1,
+    "content": [
+      {
+        "type": "panel",
+        "attrs": {
+          "panelType": "error"
+        },
+        "content": [
+          {
+            "type": "paragraph",
+            "content": [
+              {
+                "type": "text",
+                "text": "Not fixed.",
+                "marks": [
+                  {
+                    "type": "strong"
+                  }
+                ]
+              },
+              {
+                "type": "text",
+                "text": " The after photo doesn't show \"Crack in the wall\" fixed yet."
+              }
+            ]
+          },
+          {
+            "type": "paragraph",
+            "content": [
+              {
+                "type": "text",
+                "text": "Done is blocked",
+                "marks": [
+                  {
+                    "type": "strong"
+                  }
+                ]
+              },
+              {
+                "type": "text",
+                "text": " until a new after photo shows the fix."
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "mediaSingle",
+        "attrs": {
+          "layout": "center"
+        },
+        "content": [
+          {
+            "type": "media",
+            "attrs": {
+              "type": "file",
+              "id": "11111111-2222-4333-8444-555555555555",
+              "collection": ""
+            }
+          }
+        ]
+      },
+      {
+        "type": "paragraph",
+        "content": [
+          {
+            "type": "text",
+            "text": "Same place? "
+          },
+          {
+            "type": "status",
+            "attrs": {
+              "text": "YES",
+              "color": "green"
+            }
+          },
+          {
+            "type": "text",
+            "text": "  Fixed? "
+          },
+          {
+            "type": "status",
+            "attrs": {
+              "text": "NO",
+              "color": "red"
+            }
+          },
+          {
+            "type": "text",
+            "text": "  Matches the comment? "
+          },
+          {
+            "type": "status",
+            "attrs": {
+              "text": "NO",
+              "color": "red"
+            }
+          }
+        ]
+      },
+      {
+        "type": "paragraph",
+        "content": [
+          {
+            "type": "text",
+            "text": "Why",
+            "marks": [
+              {
+                "type": "strong"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "bulletList",
+        "content": [
+          {
+            "type": "listItem",
+            "content": [
+              {
+                "type": "paragraph",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "The crack is still visible under the paint."
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "paragraph",
+        "content": [
+          {
+            "type": "text",
+            "text": "Next step:",
+            "marks": [
+              {
+                "type": "strong"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " finish the repair, then capture a new after photo in the Ghostline panel, lined up with the ghost."
+          }
+        ]
+      },
+      {
+        "type": "paragraph",
+        "content": [
+          {
+            "type": "text",
+            "text": "Sure, 88%. Checked by Ghostline with photo checks and Claude vision, 17 Dec 2026, 10:42 UTC."
+          }
+        ]
+      }
+    ]
+  },
+  "uncertain": {
+    "type": "doc",
+    "version": 1,
+    "content": [
+      {
+        "type": "panel",
+        "attrs": {
+          "panelType": "warning"
+        },
+        "content": [
+          {
+            "type": "paragraph",
+            "content": [
+              {
+                "type": "text",
+                "text": "Needs review.",
+                "marks": [
+                  {
+                    "type": "strong"
+                  }
+                ]
+              },
+              {
+                "type": "text",
+                "text": " Ghostline isn't sure \"Crack in the wall\" is fixed."
+              }
+            ]
+          },
+          {
+            "type": "paragraph",
+            "content": [
+              {
+                "type": "text",
+                "text": "Sent to the review queue.",
+                "marks": [
+                  {
+                    "type": "strong"
+                  }
+                ]
+              },
+              {
+                "type": "text",
+                "text": " Done stays blocked until a reviewer approves."
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "paragraph",
+        "content": [
+          {
+            "type": "text",
+            "text": "Evidence image: "
+          },
+          {
+            "type": "text",
+            "text": "ghostline-evidence-GHST-3-needs-review-1766054520000.png",
+            "marks": [
+              {
+                "type": "strong"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": ", attached to this work item."
+          }
+        ]
+      },
+      {
+        "type": "paragraph",
+        "content": [
+          {
+            "type": "text",
+            "text": "Same place? "
+          },
+          {
+            "type": "status",
+            "attrs": {
+              "text": "YES",
+              "color": "green"
+            }
+          },
+          {
+            "type": "text",
+            "text": "  Fixed? "
+          },
+          {
+            "type": "status",
+            "attrs": {
+              "text": "UNSURE",
+              "color": "yellow"
+            }
+          },
+          {
+            "type": "text",
+            "text": "  Matches the comment? "
+          },
+          {
+            "type": "status",
+            "attrs": {
+              "text": "YES",
+              "color": "green"
+            }
+          }
+        ]
+      },
+      {
+        "type": "paragraph",
+        "content": [
+          {
+            "type": "text",
+            "text": "Why",
+            "marks": [
+              {
+                "type": "strong"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "bulletList",
+        "content": [
+          {
+            "type": "listItem",
+            "content": [
+              {
+                "type": "paragraph",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "The crack is filled and painted over."
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "paragraph",
+        "content": [
+          {
+            "type": "text",
+            "text": "Photo checks",
+            "marks": [
+              {
+                "type": "strong"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "bulletList",
+        "content": [
+          {
+            "type": "listItem",
+            "content": [
+              {
+                "type": "paragraph",
+                "content": [
+                  {
+                    "type": "status",
+                    "attrs": {
+                      "text": "Check",
+                      "color": "yellow"
+                    }
+                  },
+                  {
+                    "type": "text",
+                    "text": " The after photo has no capture time or location, so Ghostline can't date it"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "paragraph",
+        "content": [
+          {
+            "type": "text",
+            "text": "Unsure, 55%. Checked by Ghostline with photo checks and Claude vision, 17 Dec 2026, 10:42 UTC."
+          }
+        ]
+      }
+    ]
+  },
+  "reused": {
+    "type": "doc",
+    "version": 1,
+    "content": [
+      {
+        "type": "panel",
+        "attrs": {
+          "panelType": "error"
+        },
+        "content": [
+          {
+            "type": "paragraph",
+            "content": [
+              {
+                "type": "text",
+                "text": "Not fixed.",
+                "marks": [
+                  {
+                    "type": "strong"
+                  }
+                ]
+              },
+              {
+                "type": "text",
+                "text": " A photo check stopped the run: The after photo is already attached to another work item."
+              }
+            ]
+          },
+          {
+            "type": "paragraph",
+            "content": [
+              {
+                "type": "text",
+                "text": "Done is blocked",
+                "marks": [
+                  {
+                    "type": "strong"
+                  }
+                ]
+              },
+              {
+                "type": "text",
+                "text": " until a new after photo shows the fix."
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "mediaSingle",
+        "attrs": {
+          "layout": "center"
+        },
+        "content": [
+          {
+            "type": "media",
+            "attrs": {
+              "type": "file",
+              "id": "11111111-2222-4333-8444-555555555555",
+              "collection": ""
+            }
+          }
+        ]
+      },
+      {
+        "type": "paragraph",
+        "content": [
+          {
+            "type": "text",
+            "text": "Stopped before the visual check, because a photo check failed."
+          }
+        ]
+      },
+      {
+        "type": "paragraph",
+        "content": [
+          {
+            "type": "text",
+            "text": "Photo checks",
+            "marks": [
+              {
+                "type": "strong"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "bulletList",
+        "content": [
+          {
+            "type": "listItem",
+            "content": [
+              {
+                "type": "paragraph",
+                "content": [
+                  {
+                    "type": "status",
+                    "attrs": {
+                      "text": "Failed",
+                      "color": "red"
+                    }
+                  },
+                  {
+                    "type": "text",
+                    "text": " The after photo is already attached to another work item"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "paragraph",
+        "content": [
+          {
+            "type": "text",
+            "text": "Next step:",
+            "marks": [
+              {
+                "type": "strong"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " finish the repair, then capture a new after photo in the Ghostline panel, lined up with the ghost."
+          }
+        ]
+      },
+      {
+        "type": "paragraph",
+        "content": [
+          {
+            "type": "text",
+            "text": "Sure, 95%. Checked by Ghostline with photo checks, 17 Dec 2026, 10:42 UTC."
+          }
+        ]
+      }
+    ]
+  }
+}
