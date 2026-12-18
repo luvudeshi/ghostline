@@ -2,6 +2,8 @@ import { GhostStage, AlignmentMeter } from './GhostStage.jsx';
 import { Banner, Button } from '../ui.jsx';
 import { POOR_ALIGNMENT, GOOD_ALIGNMENT } from '../../lib/vision.js';
 import { RefreshIcon, SpinnerIcon, TargetIcon } from '../Icons.jsx';
+import { useRegistration } from '../../lib/registerPhotos.js';
+import { captureHint } from '../../lib/captureHint.js';
 
 function kb(bytes) {
   return `${Math.round(bytes / 1024)} KB`;
@@ -48,11 +50,15 @@ export function ConfirmStep({
   const poor = Number.isFinite(score) && score < POOR_ALIGNMENT;
   const good = Number.isFinite(score) && score >= GOOD_ALIGNMENT;
   const aspectDiffers = Math.abs(shot.canvas.width / shot.canvas.height - ghost.aspect) > 0.02;
+  // Once per photo (not in the live loop): line the frozen photo up with the before photo and turn the difference
+  // into one specific move for a retake ("Step back a little", "Move left", "Level the phone").
+  const reg = useRegistration(good ? null : ghost?.dataUrl, good ? null : shot.previewUrl);
+  const move = good ? null : captureHint(reg.result)?.text;
   const hint = good
     ? 'Lined up with the before photo.'
     : poor
-      ? 'This photo is from a different angle. Ghostline will still check it, but a mismatched angle is more likely to need review.'
-      : 'Nearly lined up. Ghostline will check it as it is, or you can retake it.';
+      ? `This photo is from a different angle.${move ? ` To line it up, ${move.charAt(0).toLowerCase()}${move.slice(1)}` : ''} Ghostline will still check it, but a mismatched angle is more likely to need review.`
+      : `Nearly lined up.${move ? ` To line it up, ${move.charAt(0).toLowerCase()}${move.slice(1)}` : ''} Ghostline will check it as it is, or you can retake it.`;
 
   return (
     <div className="gl-capture-grid gl-capture-body">
