@@ -1,0 +1,99 @@
+name: deploy-dev
+
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-dev
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DEPLOY_SHA: ${{ github.event.workflow_run.head_sha }}
+      FORGE_DISABLE_ANALYTICS: '1'
+      NO_COLOR: '1'
+      DEMO_SITE: one-atlas-l1q1g.atlassian.net
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm run build:ui
+      - run: npm run validate:manifest -- --strict-build
+      - run: npm install --global @forge/cli@16.2.0
+
+      - name: Check whether this is still the latest main commit
+        id: current
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          latest="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')"
+          if [[ "$latest" == "$DEPLOY_SHA" ]]; then
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Skipped deployment of $DEPLOY_SHA because main advanced to $latest." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Deploy and verify the existing Jira installation
+        if: steps.current.outputs.deploy == 'true'
+        env:
+          FORGE_EMAIL: ${{ secrets.FORGE_EMAIL }}
+          FORGE_API_TOKEN: ${{ secrets.FORGE_API_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "$FORGE_EMAIL" || -z "$FORGE_API_TOKEN" ]]; then
+            echo "::error::Configure FORGE_EMAIL and FORGE_API_TOKEN as repository Actions secrets."
+            exit 1
+          fi
+
+          forge deploy -e development --non-interactive | tee "$RUNNER_TEMP/forge-deploy.log"
+
+          installation_status() {
+            forge install list -e development --json --non-interactive |
+              jq -er --arg site "$DEMO_SITE" '
+                map(select(.environment == "development" and .site == $site and .product == "Jira"))
+                | if length == 1 then .[0].status else error("Expected one installed development Jira app") end'
+          }
+
+          status="$(installation_status)"
+          if [[ "$status" != "Up-to-date" ]]; then
+            forge install --upgrade -e development -s "$DEMO_SITE" -p Jira --non-interactive
+            status="$(installation_status)"
+          fi
+          if [[ "$status" != "Up-to-date" ]]; then
+            echo "::error::Jira installation status: $status"
+            exit 1
+          fi
+
+          version="$(sed -n 's/.*version of your app \[\([^]]*\)\].*/\1/p' "$RUNNER_TEMP/forge-deploy.log" | tail -1)"
+          if [[ -z "$version" ]]; then
+            version="$(forge deploy list -e development --since 1h --json --non-interactive |
+              jq -er 'map(select(.status == "Success")) | sort_by(.createdAt) | last | "major " + .majorVersion')"
+          fi
+          {
+            echo "### Ghostline development deployment"
+            echo "- Commit: $DEPLOY_SHA"
+            echo "- Forge version: $version"
+            echo "- Jira: https://$DEMO_SITE ($status)"
+          } >> "$GITHUB_STEP_SUMMARY"
