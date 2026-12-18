@@ -31,13 +31,13 @@ For a team-managed Jira project, start at **Space settings → Work types**, sel
 
 Create a disposable **Task** in the configured space. With no verification evidence attached, open its status menu and select **Mark as done**. If Jira shows a transition screen, select the **Done** resolution and submit it.
 
-Ghostline should reject the transition with `Ghostline: no proof-of-fix photo yet.` Reload the work item to confirm its original status. A transition dialog can display the proposed Done status before Jira accepts the change.
+Ghostline should reject the transition with `Ghostline: Done is blocked because there is no before photo yet. Attach a photo of the problem, then capture an after photo of the repair in the Ghostline panel.` Reload the work item to confirm its original status. A transition dialog can display the proposed Done status before Jira accepts the change.
 
 This check passed on the development installation using [FAC-277](https://one-atlas-l1q1g.atlassian.net/browse/FAC-277). The work item remained **Open** after reload.
 
 ## Try the three verdicts
 
-For each case, select **Attach sample after photo** on its row in the sample installer, then open the linked work item. Open **Ghostline · Proof of Fix** and select **Verify attached photo**. With your own photos, select **Capture after photo**, line up the view using the ghost overlay, and select **Verify fix**. Use the file picker if camera access is unavailable.
+For each case, open the linked sample work item and choose **Use the sample after photo** in **Ghostline · Proof of Fix**. Ghostline attaches the bundled after photo, posts the repair note, and starts the check. If the after photo is already attached, select **Verify attached photo**. With your own photos, select **Capture after photo**, line up the view using the ghost overlay and capture hints, and select **Verify fix**. Use the file picker if camera access is unavailable.
 
 | Sample work item | Expected result | What to check |
 | --- | --- | --- |
@@ -49,7 +49,7 @@ The table describes the expected sample outcomes. The live model-backed checks r
 
 ## Run an audit
 
-After the sample history finishes loading, select **Run audit on GHST now**. For another project, select it in **Ghostline Audit**, set the look-back period, and select **Run audit**. The audit processes resolved work items with before and after photos in the background. After it finishes, open the result to inspect the verdicts, photo reuse, and recurrences for the eligible work items.
+After the sample history finishes loading, select **Run audit on GHST now**. For another project, select it in **Ghostline Audit**, set the look-back period, and select **Run audit**. The audit processes resolved work items with before and after photos in the background. After it finishes, open the result to inspect the verdicts, photo reuse, and recurrences for the eligible work items. In an evidence view, switch between **Side by side**, **Wipe**, and **Ghost**. When automatic registration finds a reliable match, **Line up photos** aligns the shared view for comparison.
 
 ## Try Fix Auditor and MCP
 
