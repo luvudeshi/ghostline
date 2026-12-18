@@ -2,7 +2,8 @@
 //   getIssue -> classify -> download/normalize -> dHash + EXIF -> PhotoRef -> analyzeBaseline (Claude)
 //   -> index the photo in KVS -> recurrence check against earlier verified fixes -> issue property.
 import { STATUS } from '../contracts.js';
-import { getIssue, getState, setState, addComment, linkIssues, adfText } from '../pipeline/jira.js';
+import { getIssue, getState, setState, addComment, linkIssues } from '../pipeline/jira.js';
+import { historyComment, siteBaseUrl } from '../pipeline/historyComment.js';
 import { listImageAttachments, classifyPhotos } from '../pipeline/attachments.js';
 import { downloadAttachmentDecodable } from '../pipeline/photoSource.js';
 import { normalize } from '../pipeline/image.js';
@@ -114,30 +115,17 @@ export async function detectRecurrences({ issue, issueKey, beforeRef, beforeImag
   return confirmed.map(({ issueKey: k, distance }) => ({ issueKey: k, distance }));
 }
 
-async function announceRecurrences(issueKey, recurrences) {
+/** Link the earlier work items ('Relates'), then post the history comment that says so. */
+async function announceRecurrences(issue, issueKey, recurrences) {
   const keys = recurrences.map((r) => r.issueKey);
-  await addComment(
-    issueKey,
-    adfText([
-      [{ text: 'Ghostline: This problem came back', bold: true }],
-      `The before photo on this work item matches the verified after photo of ${keys.join(', ')}, which was closed as fixed. It looks like the same problem, reported again.`,
-      'The earlier work items have been linked so the history stays together.',
-    ]),
-  );
   for (const k of keys) {
     await linkIssues(issueKey, k, 'Relates').catch(() => {});
   }
+  await addComment(issueKey, historyComment({ kind: 'came-back', keys, base: await siteBaseUrl(issue) }));
 }
 
-async function warnRecycledBefore(issueKey, suspects) {
-  const keys = [...new Set(suspects.map((s) => s.issueKey))];
-  await addComment(
-    issueKey,
-    adfText([
-      [{ text: 'Ghostline: before photo matches an earlier fix photo', bold: true }],
-      `The before photo on this work item is the same picture as the after photo of ${keys.join(', ')}, which was closed as fixed. It may be an old photo rather than a new problem. A reviewer should check it.`,
-    ]),
-  );
+async function warnRecycledBefore(issue, issueKey, suspects) {
+  await addComment(issueKey, historyComment({ kind: 'recycled', keys: suspects.map((s) => s.issueKey), base: await siteBaseUrl(issue) }));
 }
 
 const recKey = (r) => (typeof r === 'string' ? r : r?.issueKey);
@@ -219,12 +207,12 @@ export async function runBaseline({ issueKey, issue: givenIssue, force = false, 
     const state = await setState(issueKey, { status, baseline, recurrenceOf });
 
     if (fresh.length && !quiet) {
-      await announceRecurrences(issueKey, fresh).catch((e) =>
+      await announceRecurrences(issue, issueKey, fresh).catch((e) =>
         console.warn(`[ghostline] could not announce recurrence on ${issueKey}: ${errMsg(e)}`),
       );
     }
     if (suspects.length && !sameBefore && !quiet) {
-      await warnRecycledBefore(issueKey, suspects).catch((e) =>
+      await warnRecycledBefore(issue, issueKey, suspects).catch((e) =>
         console.warn(`[ghostline] could not warn about a recycled before photo on ${issueKey}: ${errMsg(e)}`),
       );
     }

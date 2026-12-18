@@ -170,6 +170,7 @@ export async function uploadEvidence(issueKey, state, { summary = null } = {}) {
     // EXIF times without an offset tag are camera wall-clock, not UTC; Jira's `created` is zoned.
     beforeZoned: baseline?.before?.capturedAt ? baseline.before.capturedAtZoned === true : true,
     afterZoned: verdict?.after?.capturedAt ? verdict.after.capturedAtZoned === true : true,
+    recurrenceOf: (state.recurrenceOf ?? []).map((r) => (typeof r === 'string' ? r : r?.issueKey)).filter(Boolean),
   });
   const filename = `ghostline-evidence-${Date.now()}.png`;
   const meta = await uploadAttachment(issueKey, filename, png, 'image/png');

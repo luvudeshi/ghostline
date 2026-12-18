@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { Jimp, JimpMime } from 'jimp';
 import { sideBySide } from '../src/pipeline/image.js';
-import { renderEvidenceCard, cardLayout, printRect, loadCardFonts, formatWhen, modelName, certaintyWord, VERDICT_STYLE, CARD_COLORS, FLAG_TEXT, PHOTO_STOP, photoStop, planReasons, insetToPhoto } from '../src/pipeline/card.js';
+import { renderEvidenceCard, recurrenceNote, cardLayout, printRect, loadCardFonts, formatWhen, modelName, certaintyWord, VERDICT_STYLE, CARD_COLORS, FLAG_TEXT, PHOTO_STOP, photoStop, planReasons, insetToPhoto } from '../src/pipeline/card.js';
 import { FLAGS } from '../src/contracts.js';
 import * as forensics from '../src/pipeline/forensics.js';
 
@@ -360,5 +360,51 @@ describe('evidence card', { timeout: 30000 }, () => {
       // Every hard flag code in the contract has a tag.
       for (const f of Object.values(FLAGS).filter((x) => x.hard)) expect(PHOTO_STOP[f.code], f.code).toBeTruthy();
     });
+  });
+
+  it('words the "Came back" note with at most two keys, then "+n more"', () => {
+    const say = (r) => recurrenceNote(r).map((x) => x.text).join('');
+    const keys = (r) => recurrenceNote(r).filter((x) => x.key).map((x) => x.text);
+    expect(recurrenceNote([])).toBeNull();
+    expect(recurrenceNote(null)).toBeNull();
+    expect(say([{ issueKey: 'FAC-104', distance: 6 }])).toBe('Came back. Closed as fixed before in FAC-104.');
+    expect(say(['FAC-104', 'FAC-88'])).toBe('Came back. Closed as fixed before in FAC-104 and FAC-88.');
+    expect(say(['FAC-104', 'FAC-88', 'FAC-61', { issueKey: 'FAC-40' }, 'FAC-104'])).toBe('Came back. Closed as fixed before in FAC-104, FAC-88 +2 more.');
+    expect(keys(['FAC-104', 'FAC-88', 'FAC-61'])).toEqual(['FAC-104', 'FAC-88']); // only keys take the redline ink
+  });
+
+  it('a card for a problem that came back carries the note on the title line, the only redline in the header', async () => {
+    const L = cardLayout();
+    const band = { x: L.width / 2, y: 0, w: L.width / 2 - L.margin, h: L.header.h };
+    const redline = hexRgb(CARD_COLORS.redline);
+    const render = async (extra) => {
+      const beforeImg = new Jimp({ width: 400, height: 300, color: 0x777777ff });
+      const afterImg = new Jimp({ width: 400, height: 300, color: 0x777777ff });
+      return Jimp.fromBuffer(await renderEvidenceCard({ beforeImg, afterImg, kind: 'pass', ...full('pass'), ...extra }));
+    };
+    const plain = await render({});
+    const back = await render({ recurrenceOf: [{ issueKey: 'FAC-104', distance: 6 }] });
+    expect(CARD_COLORS.redline).toBe('#be1e3a');
+    expect(countNear(plain, band, redline, 30)).toBe(0);
+    // The 2px ring, the loop glyph and the key are inked in redline, inside the unchanged 88px band.
+    expect(countNear(back, band, redline, 30)).toBeGreaterThan(300);
+    expect(countNear(back, { x: 0, y: L.header.h, w: L.width, h: 8 }, redline, 30)).toBe(0);
+    expect([back.bitmap.width, back.bitmap.height]).toEqual([L.width, L.height]);
+    // The ring is white inside: its centre (right-aligned, before the text) is not redline.
+    let ringLeft = L.width;
+    for (let x = band.x; x < L.width - L.margin; x++) for (let y = 20; y < 80; y++) if (near(rgba(back, x, y), redline, 30)) ringLeft = Math.min(ringLeft, x);
+    expect(ringLeft).toBeLessThan(L.width - L.margin - 400);
+    // Below the header, the cards are the same picture.
+    const tail = (img) => { const d = img.bitmap.data; return d.subarray(L.header.h * L.width * 4); };
+    expect(Buffer.compare(Buffer.from(tail(plain)), Buffer.from(tail(back)))).toBe(0);
+  });
+
+  it('the note still fits with the pixel-font fallback', async () => {
+    const beforeImg = new Jimp({ width: 400, height: 300, color: 0x777777ff });
+    const afterImg = new Jimp({ width: 400, height: 300, color: 0x777777ff });
+    const png = await renderEvidenceCard({ beforeImg, afterImg, kind: 'fail', vectorText: false, ...full('fail'), recurrenceOf: ['FAC-104', 'FAC-88', 'FAC-61'] });
+    const img = await Jimp.fromBuffer(png);
+    const L = cardLayout();
+    expect(countNear(img, { x: L.margin, y: 0, w: L.width - 2 * L.margin, h: L.header.h }, hexRgb(CARD_COLORS.redline), 30)).toBeGreaterThan(100);
   });
 });

@@ -14,6 +14,7 @@ vi.mock('../src/pipeline/jira.js', () => ({
   linkIssues: vi.fn(async () => {}),
   adfText: vi.fn((p) => ({ type: 'doc', version: 1, content: p })),
 }));
+vi.mock('../src/graph/publish.js', () => ({ resolveBaseUrl: vi.fn(async () => 'https://acme.atlassian.net') }));
 vi.mock('../src/pipeline/attachments.js', async () => {
   const real = await vi.importActual('../src/pipeline/attachments.js');
   return { ...real, downloadAttachment: vi.fn(async (id) => Buffer.from(`raw-${id}`)) };
@@ -194,6 +195,17 @@ describe('runBaseline', () => {
     expect(db.state.get('FAC-1').recurrenceOf).toEqual([{ issueKey: 'FAC-0', distance: 6 }]);
     expect(addComment).toHaveBeenCalledTimes(1);
     expect(linkIssues).toHaveBeenCalledWith('FAC-1', 'FAC-0', 'Relates');
+    // Linked first, then the history comment that says so.
+    expect(linkIssues.mock.invocationCallOrder[0]).toBeLessThan(addComment.mock.invocationCallOrder[0]);
+    // History, not a verdict: a note panel with a smart link to the earlier work item.
+    const body = addComment.mock.calls[0][1];
+    expect(body.content).toHaveLength(1);
+    expect(body.content[0]).toMatchObject({ type: 'panel', attrs: { panelType: 'note' } });
+    const paras = body.content[0].content;
+    expect(paras[0].content[0]).toEqual({ type: 'text', text: 'This problem came back.', marks: [{ type: 'strong' }] });
+    expect(paras[1].content[0].text).toBe('The before photo matches the after photo of a work item that was closed as fixed.');
+    expect(paras[2].content).toEqual([{ type: 'inlineCard', attrs: { url: 'https://acme.atlassian.net/browse/FAC-0' } }]);
+    expect(paras[3].content[0]).toEqual({ type: 'text', text: 'Linked as Relates, so the history stays together.', marks: [{ type: 'textColor', attrs: { color: '#626f86' } }] });
     // The search is told when this work item was reported (no extra Jira lookup).
     expect(findRecurrenceCandidates).toHaveBeenCalledWith(expect.objectContaining({ reportedAt: '2026-12-01T09:00:00.000Z' }));
   });
@@ -205,7 +217,11 @@ describe('runBaseline', () => {
     expect(r.recurrenceOf).toEqual([]);
     expect(linkIssues).not.toHaveBeenCalled();
     expect(addComment).toHaveBeenCalledTimes(1);
-    expect(JSON.stringify(addComment.mock.calls[0][1])).toContain('before photo matches an earlier fix photo');
+    const panel = addComment.mock.calls[0][1].content[0];
+    expect(panel).toMatchObject({ type: 'panel', attrs: { panelType: 'note' } });
+    expect(panel.content[0].content[0]).toEqual({ type: 'text', text: 'This before photo was used before.', marks: [{ type: 'strong' }] });
+    expect(panel.content).toContainEqual({ type: 'paragraph', content: [{ type: 'inlineCard', attrs: { url: 'https://acme.atlassian.net/browse/FAC-0' } }] });
+    expect(JSON.stringify(panel)).not.toContain('Linked as Relates'); // a warning is never linked
   });
 
   it('a forced re-baseline keeps earlier recurrences and does not announce them again', async () => {
