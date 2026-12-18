@@ -79,7 +79,9 @@ export function cleanDetail(detail) {
     .replace(/\s*\((?:perceptual )?hash distance[^)]*\)/gi, '')
     .replace(/perceptual hash distance \d+\s*/gi, '')
     .replace(/\s*\(byte-identical image\)/gi, '')
-    .trim();
+    .trim()
+    // What is left after stripping the internals can be a lone full stop: show nothing rather than ". ."
+    .replace(/^[\s.,;:]+$/, '');
 }
 
 /** One short tag (1 to 4 words) for a still-broken tile on the wall. */

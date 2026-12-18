@@ -3,6 +3,7 @@
  */
 import { ALIGN_H, ALIGN_W, alignment, edgeOverlay, sobel, toGray } from './vision.js';
 import { coverCrop, fitWithin } from './geometry.js';
+import { chooseUploadSize } from './mobileCapture.js';
 import * as exifr from 'exifr/dist/lite.esm.mjs';
 import {
   MAX_UPLOAD_EDGE,
@@ -42,22 +43,32 @@ export function loadImageElement(url) {
   });
 }
 
+/** A usable source rectangle inside a width x height source, or null. */
+function validRect(rect, width, height) {
+  if (!rect) return null;
+  const { sx, sy, sw, sh } = rect;
+  if (![sx, sy, sw, sh].every(Number.isFinite) || sw < 1 || sh < 1) return null;
+  if (sx < 0 || sy < 0 || sx + sw > width + 1 || sy + sh > height + 1) return null;
+  return { sx, sy, sw: Math.min(sw, width - sx), sh: Math.min(sh, height - sy) };
+}
+
 /**
  * Grayscale ALIGN_W x ALIGN_H template of `src`, cropped like `object-fit: cover` to `aspect`
  * (the BEFORE photo's aspect), so the template matches what is shown in the capture stage.
+ * `rect` (source pixels) overrides the crop: the live camera passes the letterboxed ghost frame.
  */
-export function grayTemplate(src, aspect, canvas = makeCanvas(ALIGN_W, ALIGN_H)) {
+export function grayTemplate(src, aspect, canvas = makeCanvas(ALIGN_W, ALIGN_H), rect = null) {
   const { width, height } = sourceSize(src);
   if (!width || !height) return null;
-  const { sx, sy, sw, sh } = coverCrop(width, height, aspect || width / height);
-  const c = ctx2d(canvas);
+  const { sx, sy, sw, sh } = validRect(rect, width, height) || coverCrop(width, height, aspect || width / height);
+  const c = ctx2d(canvas || makeCanvas(ALIGN_W, ALIGN_H));
   c.drawImage(src, sx, sy, sw, sh, 0, 0, ALIGN_W, ALIGN_H);
   return toGray(c.getImageData(0, 0, ALIGN_W, ALIGN_H).data, ALIGN_W, ALIGN_H);
 }
 
-/** Alignment of `src` against the BEFORE template. */
-export function scoreSource(src, beforeGray, aspect, canvas) {
-  const g = grayTemplate(src, aspect, canvas);
+/** Alignment of `src` (optionally only its `rect`) against the BEFORE template. */
+export function scoreSource(src, beforeGray, aspect, canvas, rect = null) {
+  const g = grayTemplate(src, aspect, canvas, rect);
   if (!g || !beforeGray) return null;
   return alignment(beforeGray, g, ALIGN_W, ALIGN_H);
 }
@@ -78,14 +89,14 @@ export function edgeGhostDataUrl(img, maxEdge = 640) {
 }
 
 /**
- * Freeze the current video frame, cropped to exactly what the stage showed (cover crop to `aspect`) and
- * capped at MAX_UPLOAD_EDGE.
+ * Freeze the current video frame, cropped to exactly what the ghost frame showed (`rect` in video pixels,
+ * else the cover crop to `aspect`) and capped at MAX_UPLOAD_EDGE.
  * @returns {HTMLCanvasElement}
  */
-export function snapVideo(video, aspect) {
+export function snapVideo(video, aspect, rect = null) {
   const { width, height } = sourceSize(video);
   if (!width || !height) throw new Error('The camera has not produced a frame yet.');
-  const { sx, sy, sw, sh } = coverCrop(width, height, aspect);
+  const { sx, sy, sw, sh } = validRect(rect, width, height) || coverCrop(width, height, aspect);
   const { width: w, height: h } = fitWithin(sw, sh, MAX_UPLOAD_EDGE);
   const canvas = makeCanvas(w, h);
   canvas.getContext('2d').drawImage(video, sx, sy, sw, sh, 0, 0, w, h);
@@ -117,6 +128,21 @@ function canvasToBytes(canvas, quality) {
   });
 }
 
+/**
+ * One id per captured photo, sent with every attempt to upload it (the first send and each "Try again"),
+ * so the resolver attaches and verifies it at most once even when a reply is lost on a flaky link.
+ */
+export function newUploadId(cryptoImpl = typeof crypto !== 'undefined' ? crypto : null) {
+  if (typeof cryptoImpl?.randomUUID === 'function') return cryptoImpl.randomUUID();
+  const b = new Uint8Array(16);
+  if (typeof cryptoImpl?.getRandomValues === 'function') cryptoImpl.getRandomValues(b);
+  else for (let i = 0; i < b.length; i++) b[i] = Math.floor(Math.random() * 256);
+  b[6] = (b[6] & 0x0f) | 0x40; // RFC 4122 version 4
+  b[8] = (b[8] & 0x3f) | 0x80;
+  const hex = [...b].map((x) => x.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
 export function canvasPreviewUrl(canvas) {
   return canvas.toDataURL('image/jpeg', 0.85);
 }
@@ -127,8 +153,15 @@ export function canvasPreviewUrl(canvas) {
  * @param {{capturedAt: Date|string|null, gps: {lat:number, lon:number}|null}} meta
  * @returns {Promise<{base64:string, mimeType:'image/jpeg', bytes:number, quality:number, width:number, height:number}>}
  */
-export async function encodeForUpload(canvas, meta) {
+export async function encodeForUpload(canvas, meta, connection = typeof navigator !== 'undefined' ? navigator.connection : null) {
   const exif = buildExifSegment({ capturedAt: meta?.capturedAt ?? null, gps: meta?.gps ?? null });
+  // Slow links (2G, Data Saver) start smaller; the quality/scale search below still guarantees the budget.
+  const start = chooseUploadSize({ width: canvas.width, height: canvas.height }, connection);
+  if (start.scale < 1) {
+    const resized = makeCanvas(start.width, start.height);
+    resized.getContext('2d').drawImage(canvas, 0, 0, resized.width, resized.height);
+    canvas = resized; // eslint-disable-line no-param-reassign
+  }
   let last = { width: canvas.width, height: canvas.height };
   const { bytes, quality } = await encodeUnderLimit(
     async (q, scale) => {
@@ -176,12 +209,14 @@ export async function readFileMeta(file) {
 export function cameraErrorMessage(err) {
   const name = err?.name || '';
   if (name === 'NotAllowedError' || name === 'SecurityError') {
-    return 'Camera access was blocked. You can still choose or take a photo below.';
+    return 'Camera access is blocked for this page. Allow camera access for this site, or take the photo with your phone’s camera.';
   }
   if (name === 'NotFoundError' || name === 'OverconstrainedError') return 'No camera was found on this device.';
   if (name === 'NotReadableError' || name === 'AbortError') return 'The camera is being used by another app.';
-  if (name === 'Unsupported') return 'Live camera is not available here. Choose or take a photo instead.';
-  return err?.message || 'The camera could not be started.';
+  if (name === 'Unsupported' || name === 'NotSupportedError' || name === 'TypeError') {
+    return 'This browser doesn’t allow the live camera here. Take the photo with your phone’s camera, or upload one.';
+  }
+  return 'The camera could not be started. Take the photo with your phone’s camera, or upload one.';
 }
 
 export function cameraSupported() {

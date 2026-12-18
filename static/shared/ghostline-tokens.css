@@ -381,3 +381,137 @@ html[data-color-mode='light'] {
     border: 0;
   }
 }
+
+/* =====================================================================================================
+ * Blueline v2 additions (docs/design/BLUELINE_V2.md). Additive only: nothing above is renamed or changed.
+ * New ideas: the lightbox plate (where people inspect many photos), the print keyline, the review stamp,
+ * scale-aware mark strokes, dimension lines for gaps, patterned bars with a tint body, one more display size.
+ * ===================================================================================================== */
+:root {
+  /* ---------- Lightbox plate: the backlit inspection surface (audit wall, item detail, review compare, gadget tiles) ---------- */
+  --gl-plate: #1a242b;                        /* graphite-blue, not neutral black. 14:1 against Vellum, so it reads as one object */
+  --gl-plate-raised: #222e36;                 /* letterbox behind a contained photo on the plate */
+  --gl-plate-text: #e4ecef;                   /* 13.2:1 on plate */
+  --gl-plate-text-subtle: #a3b3bc;            /* 7.3:1 on plate */
+  --gl-plate-rule: rgba(228, 236, 239, 0.14);
+  --gl-plate-edge: transparent;               /* 1px outline; only needed in dark mode where plate ~ Jira surface */
+  --gl-plate-focus: #85b8ff;                  /* 7.7:1 on plate; Jira's dark focus blue */
+  --gl-plate-grid: radial-gradient(circle, rgba(228, 236, 239, 0.07) 0.75px, transparent 1px) 0 0 / 24px 24px;  /* light-table measuring grid */
+  --gl-plate-pad: var(--gl-space-4);          /* 16px; 24px at container >= 1024px */
+  --gl-plate-gap: var(--gl-space-3);          /* 12px between tiles */
+
+  /* ---------- Prints: how every photo sits on a surface ---------- */
+  --gl-photo-keyline: rgba(13, 20, 24, 0.16); /* 1px inset line at the photo edge, drawn over the pixels' outermost row only */
+  --gl-photo-keyline-plate: rgba(255, 255, 255, 0.1);
+  --gl-role-rule: 3px;                        /* before (blueline ink) / after (verdict color) top rule. v1 drew 2px */
+  --gl-sheet-pad: var(--gl-space-2);          /* vellum margin around the panel's hero print */
+
+  /* ---------- Verdict washes: one step lighter than *-bg, for large areas (stamp body, selected rows) ---------- */
+  --gl-pass-wash: #f2faf7;
+  --gl-fail-wash: #fdf4f6;
+  --gl-uncertain-wash: #fdf7e8;
+  --gl-pending-wash: #f1f8fb;
+
+  /* ---------- Review stamp: the verdict, drawn like a drawing-review stamp (square, double ruled, never rotated) ---------- */
+  --gl-stamp-rule-outer: 2px;
+  --gl-stamp-rule-inner: 1px;
+  --gl-stamp-rule-gap: 3px;
+  --gl-stamp-pad-block: var(--gl-space-3);
+  --gl-stamp-pad-inline: var(--gl-space-4);
+  --gl-stamp-min: 260px;
+  --gl-stamp-max: 440px;
+  --gl-stamp-glyph: 20px;
+
+  /* ---------- Marks: stroke follows the rendered photo size (screen px, non-scaling stroke) ---------- */
+  --gl-mark-stroke-hero: 2.5px;               /* rendered photo >= 480px wide */
+  --gl-mark-halo-stroke-hero: 5px;
+  --gl-mark-stroke-thumb: 1.5px;              /* rendered photo < 160px wide */
+  --gl-mark-halo-stroke-thumb: 3px;
+  --gl-mark-leader-dot: 3px;                  /* radius of the dot where a leader meets its bracket corner */
+  --gl-mark-tag-pad: 2px 6px;
+  --gl-mark-tag-radius: 2px;
+  --gl-mark-tag-keyline: 0 0 0 1px rgba(8, 12, 16, 0.72);   /* box-shadow used as a hairline halo, not as elevation */
+
+  /* ---------- Dimension line: measures a gap (reported vs verified), architectural slash ticks ---------- */
+  --gl-dim-line: var(--gl-text-subtle);
+  --gl-dim-stroke: 1px;
+  --gl-dim-tick: 7px;                         /* slash tick length, drawn at 45 degrees */
+  --gl-dim-offset: 6px;                       /* distance below the bar it measures */
+
+  /* ---------- Data viz v2: patterns get a tint body and an outline so they hold up in dark mode ---------- */
+  --gl-viz-broken-pattern: repeating-linear-gradient(135deg, var(--gl-viz-broken) 0 1.5px, transparent 1.5px 5px), var(--gl-fail-bg);
+  --gl-viz-review-pattern: radial-gradient(circle, var(--gl-viz-review) 1px, transparent 1.3px) 0 0 / 4px 4px, var(--gl-uncertain-bg);
+  --gl-viz-bar-hero: 20px;                    /* gadget headline pair */
+  --gl-viz-bar-page: 16px;                    /* audit page */
+  --gl-viz-bar: 12px;                         /* inline and per-person rows */
+  --gl-ruler-tick-minor: 4px;
+  --gl-ruler-tick-major: 8px;
+  --gl-ruler-index: 8px;                      /* triangle index / threshold tag pointer */
+
+  /* ---------- Type v2: one larger display step for the audit headline on wide containers ---------- */
+  --gl-size-48: 48px;
+  --gl-leading-48: 52px;
+  --gl-font-headline: var(--gl-weight-medium) clamp(28px, 1.6vw + 20px, var(--gl-size-48)) / 1.08 var(--gl-family-display);
+  --gl-font-figure: var(--gl-weight-semibold) var(--gl-size-20) / var(--gl-leading-20) var(--gl-family-display);  /* values at bar ends */
+  --gl-tracking-display: -0.012em;
+
+  /* ---------- Motion v2: the per-surface signature moments ---------- */
+  --gl-dur-land: 260ms;                       /* panel: the review stamp lands after the marks are drawn */
+  --gl-dur-light: 320ms;                      /* audit: a tile on the lightbox switches on */
+  --gl-dur-drop: 560ms;                       /* gadget: verified bar retracts from the reported length */
+  --gl-ease-land: cubic-bezier(0.22, 1.25, 0.36, 1);   /* small overshoot, like a stamp seating */
+  --gl-ease-drop: cubic-bezier(0.65, 0, 0.35, 1);
+  --gl-stagger-cap: 12;                       /* items past this render in their final state */
+}
+
+html[data-color-mode='dark'] {
+  /* v2 cohesion: the vellum sheet sits one step above Jira's dark surface, so it never merges with the lightbox
+     plate (two materials, two values) and evidence sheets don't read as black holes. */
+  --gl-mat: #242c31;
+  /* Jira's claim is a quiet graphite bar in dark; the near-white ink fill out-shouted the verified bar it measures. */
+  --gl-viz-reported: #8696a0;
+  --gl-plate: #0d1215;
+  --gl-plate-raised: #151c21;
+  --gl-plate-edge: #2b353c;
+  --gl-photo-keyline: rgba(255, 255, 255, 0.1);
+  --gl-pass-wash: #10241f;
+  --gl-fail-wash: #2c161b;
+  --gl-uncertain-wash: #271f0e;
+  --gl-pending-wash: #0f252e;
+}
+
+@media (prefers-color-scheme: dark) {
+  html:not([data-color-mode]) {
+    --gl-mat: #242c31;
+    --gl-viz-reported: #8696a0;
+    --gl-plate: #0d1215;
+    --gl-plate-raised: #151c21;
+    --gl-plate-edge: #2b353c;
+    --gl-photo-keyline: rgba(255, 255, 255, 0.1);
+    --gl-pass-wash: #10241f;
+    --gl-fail-wash: #2c161b;
+    --gl-uncertain-wash: #271f0e;
+    --gl-pending-wash: #0f252e;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --gl-dur-land: 1ms;
+    --gl-dur-light: 1ms;
+    --gl-dur-drop: 1ms;
+    --gl-ease-land: linear;
+    --gl-ease-drop: linear;
+  }
+}
+
+@media (forced-colors: active) {
+  :root {
+    --gl-plate: Canvas;
+    --gl-plate-text: CanvasText;
+    --gl-plate-text-subtle: CanvasText;
+    --gl-plate-rule: CanvasText;
+    --gl-plate-focus: Highlight;
+    --gl-plate-grid: none;
+  }
+}

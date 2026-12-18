@@ -82,13 +82,15 @@ export function ExternalIcon() {
   );
 }
 
-/** Ghostline mark: a dashed blueline "before" echo behind the solid, ticked "after". Same as the gadget and audit page. */
-export function GhostMark({ size = 28 }) {
+/**
+ * Ghostline wordmark glyph: two offset frames, the back one in blueline (the before photo), the front
+ * one in ink (the after photo lined up over it). Same path data as the audit page and the gadget.
+ */
+export function GhostMark({ size = 20 }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden="true" className="ghost-mark">
-      <rect x="3" y="7" width="18" height="18" rx="4" className="ghost-mark__before" />
-      <rect x="11" y="3" width="18" height="18" rx="4" className="ghost-mark__after" />
-      <path d="M15 12.5l3 3 6-6" className="ghost-mark__tick" />
+    <svg width={size} height={size} viewBox="0 0 20 20" fill="none" aria-hidden="true" focusable="false" className="ghost-glyph">
+      <rect x="2" y="2" width="11" height="11" className="ghost-glyph__before" strokeWidth="1.5" />
+      <rect x="7" y="7" width="11" height="11" className="ghost-glyph__after" strokeWidth="1.5" />
     </svg>
   );
 }

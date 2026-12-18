@@ -182,7 +182,7 @@ describe('audit report aggregation', () => {
 
 describe('startAudit', () => {
   it('builds the spec JQL and rejects injection', () => {
-    expect(auditJql('fac', 90)).toBe('project = "FAC" AND statusCategory = Done AND resolved >= -90d ORDER BY resolved DESC');
+    expect(auditJql('fac', 90)).toBe('project = "FAC" AND statusCategory = Done AND resolved >= -90d AND (labels IS EMPTY OR labels NOT IN ("ghostline-livecheck")) ORDER BY resolved DESC');
     expect(() => auditJql('FAC" OR 1=1', 90)).toThrow();
   });
 
@@ -193,8 +193,8 @@ describe('startAudit', () => {
     const run = await startAudit({ projectKey: 'FAC', days: 180 });
 
     expect(m.jira.searchJql).toHaveBeenCalledWith(
-      'project = "FAC" AND statusCategory = Done AND resolved >= -180d ORDER BY resolved DESC',
-      ['attachment', 'reporter', 'created', 'summary', 'assignee'],
+      'project = "FAC" AND statusCategory = Done AND resolved >= -180d AND (labels IS EMPTY OR labels NOT IN ("ghostline-livecheck")) ORDER BY resolved DESC',
+      ['attachment', 'reporter', 'created', 'summary', 'assignee', 'labels'],
       1000,
     );
     expect(run).toMatchObject({ id: 'run-1', total: 25, eligible: 23, state: 'running', batches: 23 });
@@ -335,6 +335,31 @@ describe('auditJob', () => {
     expect(failed.error).toBeUndefined();
   });
 
+  it('a truncated recurrence sweep continues in a follow-up audit event with the work items it did not finish', async () => {
+    m.jira.getIssue.mockImplementation(async (key) => ({ ...doneIssue(Number(key.split('-')[1])), key }));
+    m.verify.runVerify.mockResolvedValue({ ok: true, verdict: { verdict: 'pass', confidence: 90, flags: [], reasons: [] }, recurrenceOf: [] });
+    const rows = [];
+    m.sql.addAuditItem.mockImplementation(async (r) => rows.push(r));
+    m.sql.listAuditItems.mockImplementation(async () => rows);
+    m.sql.getAuditRun.mockResolvedValue({ id: 'run-9', projectKey: 'FAC', eligible: 1 });
+    m.sweep.sweepRecurrences.mockResolvedValueOnce({ projectKey: 'FAC', checked: 2, linked: [], truncated: true, remaining: ['FAC-30', 'FAC-29'] });
+    m.push.mockClear();
+    await auditJob({ body: { auditRunId: 'run-9', issueKeys: ['FAC-1'] } });
+    expect(m.push).toHaveBeenCalledTimes(1);
+    const [queueKey, event] = m.push.mock.calls[0];
+    expect(queueKey).toBe('ghostline-audit');
+    expect(event).toEqual({ body: { auditRunId: 'run-9', sweep: { onlyIssueKeys: ['FAC-30', 'FAC-29'], round: 1 } } });
+
+    // The follow-up event sweeps only those work items (no second claim needed).
+    m.kvs.claimOnce.mockClear();
+    m.sweep.sweepRecurrences.mockResolvedValueOnce({ projectKey: 'FAC', checked: 2, linked: [] });
+    const res = await auditJob(event);
+    expect(m.kvs.claimOnce).not.toHaveBeenCalled();
+    expect(m.sweep.sweepRecurrences).toHaveBeenLastCalledWith(expect.objectContaining({ projectKey: 'FAC', onlyIssueKeys: ['FAC-30', 'FAC-29'] }));
+    expect(res.recurrenceSweep).toMatchObject({ checked: 2 });
+    expect(m.push).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps the run running while other batches are outstanding', async () => {
     m.jira.getIssue.mockResolvedValue(doneIssue(1));
     m.verify.runVerify.mockResolvedValue({ ok: true, verdict: { verdict: 'uncertain', confidence: 40, flags: [], reasons: [] } });
@@ -346,7 +371,7 @@ describe('auditJob', () => {
     expect(res.run.state).toBe('running');
   });
 
-  it('only counts a photo-index recurrence resolved before the audited issue was created', async () => {
+  it('hash-only fallback: the shared Done/resolved-before rule runs in findRecurrenceCandidates; a same-picture match is not a recurrence', async () => {
     m.jira.getIssue.mockImplementation(async (key, fields) =>
       key === 'FAC-1'
         ? { ...doneIssue(1), key }
@@ -363,8 +388,9 @@ describe('auditJob', () => {
     m.sql.listAuditItems.mockImplementation(async () => rows);
     m.sql.getAuditRun.mockResolvedValue({ id: 'run-1', eligible: 1 });
     await auditJob({ body: { auditRunId: 'run-1', issueKeys: ['FAC-1'] } });
+    // FAC-50 (distance 3) is the same picture as this BEFORE photo: a recycled photo, skipped.
     expect(rows[0].recurrenceOf).toBe('FAC-OLD-1');
-    expect(m.recurrence.findRecurrenceCandidates).toHaveBeenCalledWith(expect.objectContaining({ maxDistance: 8 }));
+    expect(m.recurrence.findRecurrenceCandidates).toHaveBeenCalledWith(expect.objectContaining({ maxDistance: 8, reportedAt: doneIssue(1).fields.created }));
   });
 
   it('trusts verify\'s (model-confirmed) empty recurrence list instead of a loose hash lookup', async () => {
@@ -485,7 +511,8 @@ describe('audit resolver', () => {
     expect(m.kvs.listRecurrenceLinks).toHaveBeenCalledWith('FAC');
     expect(res.summary.recurrences).toEqual([
       { issueKey: 'FAC-5', of: 'FAC-1' },
-      { issueKey: 'FAC-9', of: 'FAC-1', distance: 3, source: 'sweep' },
+      // FAC-9 is not an audit item (an open work item): a stub lets the page draw and open it.
+      { issueKey: 'FAC-9', of: 'FAC-1', distance: 3, source: 'sweep', issue: expect.objectContaining({ issueKey: 'FAC-9', summary: 'Issue 9', open: true }) },
     ]);
     // An unreadable link log never breaks the report.
     m.kvs.listRecurrenceLinks.mockRejectedValueOnce(new Error('kvs down'));
@@ -512,7 +539,11 @@ describe('audit resolver', () => {
         : { status: 'override_pass' },
     );
     const res = await call('listReviewQueue', { projectKey: 'FAC' });
-    expect(m.jira.searchJql).toHaveBeenCalledWith('ghostlineStatus = uncertain AND project = "FAC" ORDER BY updated DESC', ['summary', 'project'], 50);
+    expect(m.jira.searchJql).toHaveBeenCalledWith(
+      'ghostlineStatus = uncertain AND project = "FAC" AND (labels IS EMPTY OR labels NOT IN ("ghostline-livecheck")) ORDER BY updated DESC',
+      ['summary', 'project', 'labels'],
+      50,
+    );
     expect(res).toEqual([
       expect.objectContaining({ issueKey: 'FAC-4', projectKey: 'FAC', verdict: 'uncertain', confidence: 55, beforeId: '11', afterId: '12', reasons: ['viewpoint changed'] }),
     ]);
@@ -525,7 +556,7 @@ describe('audit resolver', () => {
     ]);
     m.jira.getState.mockResolvedValue({ status: 'uncertain', verdict: { verdict: 'uncertain' } });
     m.requestJira.mockImplementation(async (r) =>
-      jsonRes({ permissions: { BROWSE_PROJECTS: { havePermission: r.value.includes('projectKey=FAC') } } }),
+      jsonRes({ permissions: { BROWSE_PROJECTS: { havePermission: /projectKey=FAC|issueKey=FAC-/.test(r.value) } } }),
     );
     const res = await call('listReviewQueue', {});
     expect(res.map((r) => r.issueKey)).toEqual(['FAC-4']);
@@ -551,6 +582,27 @@ describe('audit resolver', () => {
     expect(m.jira.removeLabels).toHaveBeenCalledWith('FAC-4', ['ghostline-review', 'ghostline-fail']);
     expect(m.jira.addLabels).not.toHaveBeenCalled();
     expect(m.kvs.updateIssuePhotoStatus).toHaveBeenCalledWith('FAC-4', 'override_pass', { role: 'after' });
+  });
+
+  it('submitReview on a live-check work item settles it but never records a calibration row', async () => {
+    m.jira.getState.mockResolvedValue({ status: 'uncertain', verdict: { verdict: 'uncertain', confidence: 55 } });
+    m.jira.getIssue.mockResolvedValueOnce({ key: 'FAC-4', fields: { labels: ['ghostline-livecheck'], attachment: [], assignee: null } });
+    const res = await call('submitReview', { issueKey: 'FAC-4', decision: 'approve', note: '' });
+    expect(res).toEqual({ ok: true, status: 'override_pass' });
+    expect(m.jira.getIssue).toHaveBeenCalledWith('FAC-4', expect.arrayContaining(['labels']));
+    expect(m.jira.setState).toHaveBeenCalledWith('FAC-4', expect.objectContaining({ status: 'override_pass' }));
+    expect(m.sql.recordReview).not.toHaveBeenCalled();
+  });
+
+  it('listReviewQueue drops live-check work items the JQL index still returns', async () => {
+    m.jira.searchJql.mockResolvedValue([
+      { key: 'FAC-4', fields: { summary: 'Broken light', project: { key: 'FAC' }, labels: ['facilities'] } },
+      { key: 'FAC-6', fields: { summary: '[livecheck x] FAIL', project: { key: 'FAC' }, labels: ['ghostline-livecheck'] } },
+    ]);
+    m.jira.getState.mockResolvedValue({ status: 'uncertain', verdict: { verdict: 'uncertain' } });
+    const res = await call('listReviewQueue', { projectKey: 'FAC' });
+    expect(res.map((r) => r.issueKey)).toEqual(['FAC-4']);
+    expect(m.jira.getState).not.toHaveBeenCalledWith('FAC-6');
   });
 
   it('submitReview reject adds ghostline-fail and survives side-effect failures', async () => {
@@ -599,6 +651,9 @@ describe('audit resolver', () => {
       decided: 0,
       uncertainReviewed: 0,
       uncertainApproved: 0,
+      passMinConfidence: 70,
+      calibrated: false,
+      resetAt: null,
       recent: [{ issueKey: 'FAC-1', decision: 'approve' }],
     });
     expect(m.sql.recentReviews).toHaveBeenCalledWith('FAC', 6);

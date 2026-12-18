@@ -139,28 +139,29 @@ describe('confluence/report (pure)', () => {
     assertBalanced(xhtml);
     // headline: warning panel because 27% >= 10%
     expect(xhtml).toMatch(/^<ac:structured-macro ac:name="warning"/);
-    expect(xhtml).toContain('27.3% of Done tickets still show the problem');
+    expect(xhtml).toContain('<ac:parameter ac:name="title">27.3% of Done work items still show the problem</ac:parameter>');
     expect(xhtml).toContain('Up to <strong>45.5%</strong>');
     // stats + lozenges
     expect(xhtml).toContain('<h2>At a glance</h2>');
     expect(xhtml).toContain(lozenge('fail'));
     // assignee table
-    expect(xhtml).toContain('Real fix rate by assignee / contractor');
+    expect(xhtml).toContain('<h2>Real fix rate by assignee</h2>');
     expect(xhtml).toContain('<strong>50%</strong>');
     // still-broken list with links, highest confidence first, escaped summaries, flags
     expect(xhtml).toContain('<h2>Still broken (3)</h2>');
     expect(xhtml.indexOf('browse/FAC-1')).toBeLessThan(xhtml.indexOf('browse/FAC-2'));
     expect(xhtml).toContain('Cracked tile &lt;lobby&gt; &amp; &quot;entrance&quot;');
-    expect(xhtml).toContain('Photo reused from another ticket');
+    expect(xhtml).toContain('<em>Reused photo</em>');
     expect(xhtml).toContain('still leaking'); // JSON-string reasons parsed
     // uncertain, clusters, recurrences, flags, methodology, footer
-    expect(xhtml).toContain('Waiting for human review (1)');
-    expect(xhtml).toContain('Reused photo clusters (1)');
+    expect(xhtml).toContain('<h2>Waiting for review (1)</h2>');
+    expect(xhtml).toContain('<h2>Reused photos (1)</h2>');
     expect(xhtml).toContain('<a href="https://acme.atlassian.net/browse/FAC-7">FAC-7</a>');
     expect(xhtml).toContain('Problems that came back (1)');
-    expect(xhtml).toContain('Forensic findings');
-    expect(xhtml).toContain('Localize → crop → compare');
-    expect(xhtml).toContain('Human review calibration');
+    expect(xhtml).toContain('<h2>Photo check findings</h2>');
+    expect(xhtml).toContain('<strong>Fixed?</strong> Ghostline first finds the reported problem in the before photo');
+    expect(xhtml).toContain('<strong>Review and calibration.</strong>');
+    expect(xhtml).not.toMatch(/\bAI\b|forensic|\bticket|→| · /i);
     expect(xhtml).toContain('Facilities (FAC)');
     expect(xhtml).toContain('audit run run-1');
     expect(xhtml).not.toMatch(/<script/i);
@@ -176,7 +177,7 @@ describe('confluence/report (pure)', () => {
     expect(xhtml).toMatch(/^<ac:structured-macro ac:name="info"/);
     expect(xhtml).toContain('Partial results');
     expect(xhtml).toContain('No audited Done work item still shows the problem.');
-    expect(xhtml).not.toContain('Waiting for human review');
+    expect(xhtml).not.toContain('Waiting for review');
   });
 
   it('degrades gracefully for an empty run, a missing summary and no run at all', () => {
@@ -413,12 +414,21 @@ describe('confluence/publish', () => {
   });
 
   describe('resolver + rovo surfaces', () => {
-    it('registers listConfluenceSpaces and publishReport, returning {error} instead of throwing', async () => {
+    it('registers listConfluenceSpaces, publishReport and getConfluenceStatus, returning {error} instead of throwing', async () => {
       const defs = {};
       registerConfluence({ define: (name, fn) => (defs[name] = fn) });
-      expect(Object.keys(defs)).toEqual(['listConfluenceSpaces', 'publishReport']);
+      expect(Object.keys(defs)).toEqual(['listConfluenceSpaces', 'publishReport', 'getConfluenceStatus']);
+
+      // getConfluenceStatus: Jira-only install (Forge throws / 401 / 403) hides the button; other failures don't.
+      m.requestConfluence.mockRejectedValueOnce(new Error('permission-scope-required'));
+      expect(await defs.getConfluenceStatus({ payload: {} })).toMatchObject({ enabled: false, reason: expect.any(String) });
+      m.requestConfluence.mockResolvedValueOnce(res({}, 403));
+      expect((await defs.getConfluenceStatus({ payload: {} })).enabled).toBe(false);
+      m.requestConfluence.mockResolvedValueOnce(res({}, 503));
+      expect(await defs.getConfluenceStatus({ payload: {} })).toEqual({ enabled: true });
 
       site();
+      expect(await defs.getConfluenceStatus({ payload: {} })).toEqual({ enabled: true });
       const list = await defs.listConfluenceSpaces({ payload: {} });
       expect(list.spaces.map((s) => s.key)).toEqual(['OPS', 'TEAM', '~7120204b1c9e']);
       expect(list.defaultSpaceKey).toBe('~7120204b1c9e'); // own personal space: least exposure

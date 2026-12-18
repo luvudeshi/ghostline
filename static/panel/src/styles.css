@@ -1,7 +1,8 @@
 /*
- * Ghostline issue panel: "Blueline" (docs/design/DESIGN_SYSTEM.md).
+ * Ghostline issue panel: "Blueline" v2 (docs/design/BLUELINE_V2.md, over docs/design/DESIGN_SYSTEM.md).
  * Tokens only (src/styles/ghostline-tokens.css, synced from static/shared). No raw hex values here.
- * Boldness lives in the photos, the ghost and the drafted marks; the chrome stays quiet and Jira-native.
+ * The one bold thing is the review stamp in the hero print's title strip. Photos sit as prints on a vellum
+ * sheet; everything else (status line, punch list, notes, buttons) stays quiet and Jira-native.
  */
 
 /* ------------------------------------------------------------------ frame */
@@ -103,7 +104,8 @@ body {
   display: flex;
   align-items: center;
   gap: var(--gl-space-2);
-  min-height: var(--gl-target-min);
+  min-height: 40px;
+  border-bottom: 1px solid var(--gl-border);
 }
 
 .gl-status-text {
@@ -126,26 +128,14 @@ body {
   white-space: nowrap;
   background: var(--gl-idle-bg);
   color: var(--gl-text-subtle);
+  box-shadow: inset 0 0 0 1px var(--gl-border);
 }
 
-.gl-lozenge.gl-state-pass { background: var(--gl-pass-bg); color: var(--gl-pass); }
-.gl-lozenge.gl-state-fail { background: var(--gl-fail-bg); color: var(--gl-fail); }
-.gl-lozenge.gl-state-uncertain { background: var(--gl-uncertain-bg); color: var(--gl-uncertain); }
-.gl-lozenge.gl-state-pending { background: var(--gl-pending-bg); color: var(--gl-pending); }
-
-.gl-lozenge-bold.gl-state-pass { background: var(--gl-pass-fill); color: var(--gl-on-pass-fill); }
-.gl-lozenge-bold.gl-state-fail { background: var(--gl-fail-fill); color: var(--gl-on-fail-fill); }
-.gl-lozenge-bold.gl-state-uncertain { background: var(--gl-uncertain-fill); color: var(--gl-on-uncertain-fill); }
-
-.gl-lozenge-bold .gl-glyph-shape,
-.gl-lozenge-bold .gl-glyph-mark {
-  stroke: currentColor;
-  fill: none;
-}
-
-.gl-lozenge-bold .gl-glyph-dot {
-  fill: currentColor;
-}
+/* One lozenge everywhere (v2 3.3): tint body, state ink, 1px inset border. Never the bold fill. */
+.gl-lozenge.gl-state-pass { background: var(--gl-pass-bg); color: var(--gl-pass); box-shadow: inset 0 0 0 1px var(--gl-pass-border); }
+.gl-lozenge.gl-state-fail { background: var(--gl-fail-bg); color: var(--gl-fail); box-shadow: inset 0 0 0 1px var(--gl-fail-border); }
+.gl-lozenge.gl-state-uncertain { background: var(--gl-uncertain-bg); color: var(--gl-uncertain); box-shadow: inset 0 0 0 1px var(--gl-uncertain-border); }
+.gl-lozenge.gl-state-pending { background: var(--gl-pending-bg); color: var(--gl-pending); box-shadow: inset 0 0 0 1px var(--gl-pending-border); }
 
 .gl-chip {
   display: inline-flex;
@@ -207,7 +197,7 @@ body {
   padding: 0 var(--gl-space-3);
   border: 1px solid transparent;
   border-radius: var(--gl-radius-control);
-  font: var(--gl-weight-medium) var(--gl-size-14) / var(--gl-leading-14) var(--gl-family-body);
+  font: var(--gl-weight-semibold) var(--gl-size-14) / var(--gl-leading-14) var(--gl-family-body);
   color: var(--gl-text);
   background: var(--gl-neutral-fill);
   cursor: pointer;
@@ -406,14 +396,29 @@ body {
 .gl-banner-success { background: var(--gl-pass-bg); }
 .gl-banner-success .gl-banner-icon { color: var(--gl-pass); }
 
+/* Note rows (v2 3.7): a 16px glyph in the state color and a sentence. No box, no tint, no left border.
+   They gather under the punch list, below one rule. */
+.gl-notes {
+  display: grid;
+  gap: var(--gl-space-3);
+  padding-top: var(--gl-space-3);
+  border-top: 1px solid var(--gl-rule);
+}
+
+.gl-notes:empty {
+  display: none;
+}
+
+.gl-punch + .gl-notes {
+  padding-top: 0;
+  border-top: 0;
+}
+
 .gl-note {
   display: grid;
   grid-template-columns: 16px minmax(0, 1fr);
-  gap: var(--gl-space-3);
+  gap: var(--gl-space-2);
   align-items: start;
-  padding: var(--gl-space-3) var(--gl-space-4);
-  border-radius: var(--gl-radius-control);
-  background: var(--gl-surface-sunken);
 }
 
 .gl-note p {
@@ -424,12 +429,14 @@ body {
 .gl-note-icon {
   display: inline-flex;
   padding-top: 2px;
+  color: var(--gl-text-subtle);
 }
 
-.gl-note-fail { background: var(--gl-fail-bg); }
-.gl-note-fail .gl-note-icon { color: var(--gl-fail); }
-.gl-note-pass { background: var(--gl-pass-bg); }
-.gl-note-pass .gl-note-icon { color: var(--gl-pass); }
+.gl-note-fail .gl-note-icon,
+.gl-gate-blocked .gl-note-icon { color: var(--gl-fail); }
+.gl-note-pass .gl-note-icon,
+.gl-gate-open .gl-note-icon { color: var(--gl-pass); }
+.gl-gate-held .gl-note-icon { color: var(--gl-uncertain); }
 
 /* ------------------------------------------------------------------ loading */
 
@@ -470,6 +477,35 @@ body {
   min-width: 0;
 }
 
+/* A sheet of vellum holds one piece of evidence (v2 2.1): the hero print, the close-up pair, the pair being
+   checked. 8px of vellum around the prints, 6px corners. Flat: no shadow, no border. */
+.gl-sheet {
+  container: gl-sheet / inline-size;
+  display: grid;
+  gap: var(--gl-space-2);
+  align-content: start;
+  min-width: 0;
+  margin: 0;
+  padding: var(--gl-sheet-pad);
+  border-radius: var(--gl-radius-container);
+  background: var(--gl-mat);
+}
+
+.gl-sheet .gl-photo-mat {
+  justify-content: center;
+}
+
+/* A capped print is centred on its sheet; its caption and title strip keep to the print's edges. */
+.gl-sheet > .gl-photo,
+.gl-title-strip {
+  width: 100%;
+  margin-inline: auto;
+}
+
+.gl-sheet .gl-photo > .gl-caption {
+  padding: 0 var(--gl-space-0-5);
+}
+
 .gl-photo-frame,
 .gl-compare-stage,
 .gl-closeup-frame {
@@ -478,6 +514,19 @@ body {
   overflow: hidden;
   border-radius: var(--gl-radius-photo);
   background: var(--gl-mat);
+}
+
+/* The print keyline: a 1px inset line at the photo's edge, so a pale photo still ends on the vellum.
+   A line, not a shadow. */
+.gl-photo-frame::after,
+.gl-closeup-frame::after,
+.gl-compare-layer::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px var(--gl-photo-keyline);
+  pointer-events: none;
 }
 
 .gl-photo-frame > img {
@@ -497,7 +546,7 @@ body {
   content: '';
   position: absolute;
   inset: 0 0 auto;
-  height: 2px;
+  height: var(--gl-role-rule);
   z-index: var(--gl-z-photo-controls);
   background: var(--gl-border-bold);
   pointer-events: none;
@@ -563,6 +612,19 @@ body {
   stroke-width: 1px;
 }
 
+/* Where the leader meets its bracket corner: a drafted dot, so the eye knows where the callout attaches. */
+.gl-leader-dot {
+  stroke: var(--gl-mark-halo);
+  stroke-width: 2px;
+  paint-order: stroke;
+}
+
+/* Scale-aware strokes (v2 2.2): the class follows the rendered photo width (Photo.jsx markScale). */
+.gl-marks-hero .gl-mark-ink { stroke-width: var(--gl-mark-stroke-hero); }
+.gl-marks-hero .gl-mark-halo { stroke-width: var(--gl-mark-halo-stroke-hero); }
+.gl-marks-thumb .gl-mark-ink { stroke-width: var(--gl-mark-stroke-thumb); }
+.gl-marks-thumb .gl-mark-halo { stroke-width: var(--gl-mark-halo-stroke-thumb); }
+
 /* Waiting for a decision: dashed brackets, marching slowly. */
 .gl-mark-march {
   stroke-dasharray: var(--gl-mark-dash);
@@ -596,16 +658,15 @@ body {
 
 .gl-mark-tag {
   position: absolute;
-  height: 22px;
-  padding: 3px 7px;
-  border-radius: var(--gl-radius-lozenge);
-  font: var(--gl-font-caption);
-  font-weight: var(--gl-weight-semibold);
+  height: 20px;
+  padding: var(--gl-mark-tag-pad);
+  border-radius: var(--gl-mark-tag-radius);
+  font: var(--gl-weight-semibold) var(--gl-size-12) / var(--gl-leading-12) var(--gl-family-body);
   color: var(--gl-mark-label-text);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  box-shadow: 0 0 0 1px var(--gl-mark-halo);
+  box-shadow: var(--gl-mark-tag-keyline);
 }
 
 .gl-mark-tag-reported,
@@ -637,6 +698,11 @@ body {
     grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
     gap: var(--gl-space-5);
   }
+
+  /* The hero sheet starts under the compare control: start the detail column on the same top edge. */
+  .gl-split:has(> .gl-hero > .gl-compare > .gl-compare-tools) > .gl-split-detail {
+    padding-top: calc(var(--gl-target-min) + var(--gl-space-2));
+  }
 }
 
 .gl-regions {
@@ -649,7 +715,7 @@ body {
 
 .gl-regions li {
   display: grid;
-  grid-template-columns: 22px minmax(0, 1fr);
+  grid-template-columns: 20px minmax(0, 1fr);
   gap: var(--gl-space-2);
   align-items: start;
 }
@@ -659,16 +725,18 @@ body {
   color: var(--gl-text-subtle);
 }
 
+/* The side-list number is the on-photo tag itself: same size, fill, keyline and type. */
 .gl-region-n {
   display: inline-grid;
   place-items: center;
-  width: 22px;
-  height: 22px;
-  border-radius: var(--gl-radius-lozenge);
+  min-width: 20px;
+  height: 20px;
+  padding: var(--gl-mark-tag-pad);
+  border-radius: var(--gl-mark-tag-radius);
   background: var(--gl-mark-ghost);
   color: var(--gl-mark-label-text);
-  font: var(--gl-font-caption);
-  font-weight: var(--gl-weight-semibold);
+  box-shadow: var(--gl-mark-tag-keyline);
+  font: var(--gl-weight-semibold) var(--gl-size-12) / var(--gl-leading-12) var(--gl-family-body);
   font-variant-numeric: tabular-nums;
 }
 
@@ -684,17 +752,23 @@ body {
 
 .gl-punch-row {
   display: grid;
-  grid-template-columns: 16px minmax(7rem, 11rem) minmax(0, 1fr);
+  grid-template-columns: 24px minmax(7rem, 11rem) minmax(0, 1fr);
   gap: var(--gl-space-3);
   align-items: start;
-  padding: var(--gl-space-2) 0;
+  padding: var(--gl-space-3) 0;
   border-bottom: 1px solid var(--gl-rule);
 }
 
 .gl-punch-glyph {
   position: relative;
-  display: inline-flex;
+  display: grid;
+  justify-items: center;
   padding-top: 2px;
+}
+
+/* The answer that set the verdict: a 20px glyph, centred on the label's first line. */
+.gl-punch-row.is-decisive .gl-punch-glyph {
+  padding-top: 0;
 }
 
 .gl-punch-label {
@@ -713,7 +787,7 @@ body {
 }
 
 .gl-punch-note {
-  padding: var(--gl-space-2) 0 var(--gl-space-2) calc(16px + var(--gl-space-3));
+  padding: var(--gl-space-3) 0 var(--gl-space-3) calc(24px + var(--gl-space-3));
   border-bottom: 1px solid var(--gl-rule);
   color: var(--gl-text-subtle);
 }
@@ -728,7 +802,7 @@ body {
 
 @container gl-punch (max-width: 479px) {
   .gl-punch-row {
-    grid-template-columns: 16px minmax(0, 1fr);
+    grid-template-columns: 24px minmax(0, 1fr);
     gap: var(--gl-space-0-5) var(--gl-space-3);
   }
 
@@ -742,6 +816,8 @@ body {
   position: absolute;
   top: 2px;
   left: 0;
+  right: 0;
+  margin: 0 auto;
   animation: gl-fade-out var(--gl-dur-quick) linear calc(var(--gl-dur-state) * var(--i)) forwards;
 }
 
@@ -766,55 +842,211 @@ body {
 
 /* ------------------------------------------------------------------ verdict */
 
-.gl-verdict {
+.gl-verdict-screen {
+  --gl-mark-delay: 0ms;
+}
+
+/*
+ * The review stamp (v2 2.3): the verdict drawn like a drawing-review stamp on a submittal. Square, never
+ * rotated, double ruled in the verdict ink (2px outer, 3px gap, 1px inner), body in the verdict wash. It lists
+ * all three outcomes and inks the chosen one. Flat lines only: no shadow, no texture.
+ */
+.gl-stamp {
+  --gl-stamp-ink: var(--gl-pending);
+  --gl-stamp-wash: var(--gl-pending-wash);
+  --gl-stamp-line: var(--gl-pending-border);
   display: grid;
-  grid-template-columns: 24px minmax(0, 1fr);
-  gap: var(--gl-space-1) var(--gl-space-3);
-  align-items: start;
-  padding: var(--gl-space-3) var(--gl-space-4) var(--gl-space-3) var(--gl-space-4);
-  border-radius: var(--gl-radius-container);
-  background: var(--gl-idle-bg);
+  gap: var(--gl-space-1);
+  align-content: start;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  max-width: var(--gl-stamp-max);
+  padding: calc(var(--gl-stamp-pad-block) + var(--gl-space-0-5)) calc(var(--gl-stamp-pad-inline) + var(--gl-space-0-5));
+  border: var(--gl-stamp-rule-outer) solid var(--gl-stamp-ink);
+  border-radius: 0;
+  background: var(--gl-stamp-wash);
+  box-shadow:
+    inset 0 0 0 var(--gl-stamp-rule-gap) var(--gl-stamp-wash),
+    inset 0 0 0 calc(var(--gl-stamp-rule-gap) + var(--gl-stamp-rule-inner)) var(--gl-stamp-ink);
+  color: var(--gl-text);
 }
 
-.gl-verdict-glyph {
-  margin-top: 4px;
+.gl-stamp-pass { --gl-stamp-ink: var(--gl-pass); --gl-stamp-wash: var(--gl-pass-wash); --gl-stamp-line: var(--gl-pass-border); }
+.gl-stamp-fail { --gl-stamp-ink: var(--gl-fail); --gl-stamp-wash: var(--gl-fail-wash); --gl-stamp-line: var(--gl-fail-border); }
+.gl-stamp-uncertain { --gl-stamp-ink: var(--gl-uncertain); --gl-stamp-wash: var(--gl-uncertain-wash); --gl-stamp-line: var(--gl-uncertain-border); }
+
+/* Waiting to be filled in: one dashed rule, nothing inked. */
+.gl-stamp-pending {
+  border: 1px dashed var(--gl-pending);
+  box-shadow: none;
+  padding: calc(var(--gl-stamp-pad-block) + 1px) calc(var(--gl-stamp-pad-inline) + 1px);
 }
 
-.gl-verdict .gl-glyph-shape,
-.gl-verdict .gl-glyph-mark {
+.gl-stamp-head {
+  display: grid;
+  grid-template-columns: var(--gl-stamp-glyph) minmax(0, 1fr);
+  gap: var(--gl-space-2);
+  align-items: center;
+}
+
+.gl-stamp-word {
+  margin: 0;
+  font: var(--gl-font-verdict);
+  letter-spacing: var(--gl-tracking-display);
+  color: var(--gl-text);
+  text-wrap: balance;
+}
+
+.gl-stamp-pending .gl-stamp-word {
+  font: var(--gl-weight-semibold) var(--gl-size-20) / var(--gl-leading-20) var(--gl-family-display);
+  color: var(--gl-text-subtle);
+}
+
+.gl-stamp-reason {
+  margin: 0;
+  padding-left: calc(var(--gl-stamp-glyph) + var(--gl-space-2));
+  font: var(--gl-font-body);
+  color: var(--gl-text);
+  text-wrap: pretty;
+}
+
+.gl-stamp-pending .gl-stamp-reason {
+  color: var(--gl-text-subtle);
+}
+
+/* The outcome row, under one rule in the verdict's border color. */
+.gl-stamp-outcomes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gl-space-1) var(--gl-space-4);
+  margin: var(--gl-space-2) 0 0;
+  padding: var(--gl-space-2) 0 0;
+  list-style: none;
+  border-top: 1px solid var(--gl-stamp-line);
+  font: var(--gl-font-caption);
+  color: var(--gl-text-subtlest);
+}
+
+.gl-stamp-pending .gl-stamp-outcomes {
+  border-top-style: dashed;
+}
+
+.gl-stamp-outcomes li {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--gl-space-1);
+  white-space: nowrap;
+}
+
+.gl-stamp-outcomes .gl-glyph-shape,
+.gl-stamp-outcomes .gl-glyph-mark {
   stroke: currentColor;
   fill: none;
 }
 
-.gl-verdict .gl-glyph-dot {
+.gl-stamp-outcomes .gl-glyph-dot {
   fill: currentColor;
 }
 
-.gl-verdict-text {
-  display: grid;
-  gap: var(--gl-space-0-5);
+.gl-stamp-outcomes li.is-chosen {
+  color: var(--gl-stamp-ink);
+  font-weight: var(--gl-weight-semibold);
 }
 
-.gl-verdict-word {
+/* The chosen outcome is inked solid; its mark is cut out of the ink in the stamp's wash. */
+.gl-stamp-outcomes li.is-chosen .gl-glyph-shape {
+  fill: currentColor;
+}
+
+.gl-stamp-outcomes li.is-chosen .gl-glyph-mark {
+  stroke: var(--gl-stamp-wash);
+}
+
+.gl-stamp-outcomes li.is-chosen .gl-glyph-dot {
+  fill: var(--gl-stamp-wash);
+}
+
+.gl-stamp-meta,
+.gl-stamp-sign {
   margin: 0;
-  font: var(--gl-font-verdict);
-  letter-spacing: -0.01em;
-}
-
-.gl-verdict-text p {
-  margin: 0;
-  max-width: var(--gl-measure);
-}
-
-.gl-verdict-text .gl-verdict-meta {
-  margin-top: var(--gl-space-1);
   font: var(--gl-font-caption);
-  opacity: 0.88;
+  font-variant-numeric: tabular-nums;
+  color: var(--gl-text-subtle);
 }
 
-.gl-verdict-pass { background: var(--gl-pass-fill); color: var(--gl-on-pass-fill); }
-.gl-verdict-fail { background: var(--gl-fail-fill); color: var(--gl-on-fail-fill); }
-.gl-verdict-uncertain { background: var(--gl-uncertain-fill); color: var(--gl-on-uncertain-fill); }
+.gl-stamp-sign {
+  font-weight: var(--gl-weight-semibold);
+  color: var(--gl-text);
+}
+
+/* The title strip under the hero print: the stamp on the left, the print's caption on the right. */
+.gl-title-strip {
+  display: grid;
+  grid-template-columns: minmax(var(--gl-stamp-min), var(--gl-stamp-max)) minmax(0, 1fr);
+  gap: var(--gl-space-2) var(--gl-space-4);
+  align-items: start;
+}
+
+.gl-title-strip > .gl-stamp:only-child {
+  grid-column: 1 / -1;
+}
+
+.gl-print-caption {
+  justify-self: end;
+  max-width: 36ch;
+  padding: var(--gl-space-0-5) var(--gl-space-0-5) 0 0;
+  text-align: right;
+  color: var(--gl-text-subtle);
+}
+
+.gl-caption-role {
+  font-weight: var(--gl-weight-semibold);
+  color: var(--gl-text);
+}
+
+@container gl-sheet (max-width: 519px) {
+  .gl-title-strip {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .gl-title-strip .gl-stamp {
+    max-width: none;
+  }
+
+  .gl-print-caption {
+    order: -1;
+    justify-self: start;
+    max-width: none;
+    padding: 0 var(--gl-space-0-5);
+    text-align: left;
+  }
+}
+
+/*
+ * The one moment: the answers ink in, the brackets draw (420ms) and the tag lands (140ms), then the stamp
+ * seats: a small press from 104% with a slight overshoot. Only on a fresh verdict.
+ */
+.gl-verdict-screen.is-fresh .gl-stamp {
+  animation: gl-seat var(--gl-dur-land) var(--gl-ease-land) calc(var(--gl-mark-delay) + var(--gl-dur-moment) + var(--gl-dur-quick)) both;
+}
+
+/* Until the hero print is on the sheet there are no marks to follow: hold the stamp back. */
+.gl-verdict-screen.is-fresh.is-waiting-print .gl-stamp {
+  opacity: 0;
+  animation: none;
+}
+
+@keyframes gl-seat {
+  from {
+    opacity: 0;
+    transform: scale(1.04);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
 
 .gl-hero {
   display: grid;
@@ -833,27 +1065,9 @@ body {
   max-width: var(--gl-measure);
 }
 
-.gl-gate {
-  display: flex;
-  gap: var(--gl-space-2);
-  align-items: flex-start;
-}
-
-.gl-gate > svg {
-  flex: 0 0 auto;
-  margin-top: 2px;
-}
-
-.gl-gate p {
-  margin: 0;
-  max-width: var(--gl-measure);
-}
-
-.gl-gate-blocked > svg { color: var(--gl-fail); }
-.gl-gate-open > svg { color: var(--gl-pass); }
-
-.gl-verdict-screen:has(.gl-verdict-uncertain) .gl-gate-blocked > svg {
-  color: var(--gl-uncertain);
+/* The stamp sits in the hero sheet; the preview stamps (baselined, verifying) stand on their own. */
+.gl-stamp-preview {
+  margin-top: var(--gl-space-2);
 }
 
 /* ------------------------------------------------------------------ compare (verdict hero) */
@@ -872,6 +1086,8 @@ body {
 
 .gl-segmented {
   display: inline-flex;
+  box-sizing: border-box;
+  min-height: var(--gl-target-min);
   padding: 2px;
   gap: 2px;
   border-radius: var(--gl-radius-control);
@@ -900,6 +1116,7 @@ body {
 .gl-seg.is-on {
   background: var(--gl-surface);
   color: var(--gl-text);
+  font-weight: var(--gl-weight-semibold);
   box-shadow: inset 0 0 0 1px var(--gl-border-bold);
 }
 
@@ -946,33 +1163,60 @@ body {
   z-index: 2;
 }
 
+/* In the wipe, the before half carries the blueline role rule, the after half the verdict rule. */
+.gl-compare-clip::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 3;
+  height: var(--gl-role-rule);
+  background: var(--gl-blueline-ink);
+}
+
 .gl-compare-ghost {
   transition: opacity var(--gl-dur-quick) linear;
 }
 
+/* Role tags on the print ("Before" top-left, "After" top-right): white on the scrim, with a key in the role's
+   mark color so the tag matches the rule along the print's top edge. */
 .gl-onphoto-tag {
   position: absolute;
-  top: var(--gl-space-2);
+  top: calc(var(--gl-role-rule) + var(--gl-space-1-5, 6px));
   z-index: 3;
-  padding: 2px 7px;
-  border-radius: var(--gl-radius-lozenge);
-  font: var(--gl-font-caption);
-  font-weight: var(--gl-weight-semibold);
-  color: var(--gl-mark-label-text);
-  box-shadow: 0 0 0 1px var(--gl-mark-halo);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--gl-space-1);
+  padding: var(--gl-mark-tag-pad);
+  border-radius: var(--gl-mark-tag-radius);
+  background: var(--gl-scrim);
+  font: var(--gl-weight-semibold) var(--gl-size-12) / var(--gl-leading-12) var(--gl-family-body);
+  color: var(--gl-mark-registered);
   pointer-events: none;
   transition: opacity var(--gl-dur-quick) linear;
 }
 
+.gl-onphoto-tag::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  background: var(--gl-mark-registered);
+}
+
 .gl-onphoto-before {
-  left: var(--gl-space-2);
+  left: var(--gl-space-1-5, 6px);
+}
+
+.gl-onphoto-before::before {
   background: var(--gl-mark-ghost);
 }
 
 .gl-onphoto-after {
-  right: var(--gl-space-2);
-  background: var(--gl-mark-registered);
+  right: var(--gl-space-1-5, 6px);
 }
+
+.gl-rule-pass .gl-onphoto-after::before { background: var(--gl-mark-pass); }
+.gl-rule-fail .gl-onphoto-after::before { background: var(--gl-mark-fail); }
+.gl-rule-uncertain .gl-onphoto-after::before { background: var(--gl-mark-uncertain); }
 
 .gl-wipe-handle {
   position: absolute;
@@ -995,7 +1239,7 @@ body {
   left: 21px;
   width: 2px;
   background: var(--gl-mark-registered);
-  box-shadow: 0 0 0 1px var(--gl-mark-halo);
+  box-shadow: 0 0 0 2px var(--gl-mark-halo);
 }
 
 .gl-wipe-grip {
@@ -1029,17 +1273,39 @@ body {
 
 /* ------------------------------------------------------------------ close-ups */
 
+/* The close-up pair: one vellum sheet, both crops at the same scale, role tags in the top corners. */
 .gl-closeups {
-  margin: 0;
   display: grid;
   gap: var(--gl-space-2);
+  margin: 0;
+  padding: var(--gl-sheet-pad);
+  border-radius: var(--gl-radius-container);
+  background: var(--gl-mat);
+}
+
+.gl-closeups > .gl-caption {
+  padding: 0 var(--gl-space-0-5);
 }
 
 .gl-closeup-pair {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--gl-space-2);
-  max-width: 440px;
+}
+
+.gl-closeup-pair .gl-photo-empty {
+  max-height: none;
+}
+
+.gl-closeup-frame {
+  container: gl-closeup / inline-size;
+}
+
+/* Thumbnail scale (under 160px): no tags on the evidence, as for marks. The role rules still say which is which. */
+@container gl-closeup (max-width: 159px) {
+  .gl-onphoto-tag {
+    display: none;
+  }
 }
 
 .gl-closeup-frame > img {
@@ -1110,6 +1376,17 @@ body {
   border-radius: var(--gl-radius-container);
   background: var(--gl-mat);
   isolation: isolate;
+}
+
+/* The capture stage is the before print being traced: the 3px blueline role rule along its top edge. */
+.gl-stage::after {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 4;
+  height: var(--gl-role-rule);
+  background: var(--gl-blueline-ink);
+  pointer-events: none;
 }
 
 .gl-stage-base {
@@ -1330,20 +1607,22 @@ body {
   color: var(--gl-pass);
 }
 
+/* The shared ruler (v2 3.4): 1px baseline, minor ticks every 10 (4px), major ticks at 0, 50 and 100 (8px). */
 .gl-ruler {
   position: relative;
   height: 24px;
   border-bottom: 1px solid var(--gl-border-bold);
-  margin-bottom: 8px;
+  margin-bottom: var(--gl-space-1);
 }
 
 .gl-ruler-ticks {
   position: absolute;
   inset: 0;
-  border-right: 1px solid var(--gl-border-bold);
   background:
-    repeating-linear-gradient(to right, var(--gl-border-bold) 0 1px, transparent 1px 10%) left bottom / 100% 12px no-repeat,
-    repeating-linear-gradient(to right, var(--gl-border-bold) 0 1px, transparent 1px 5%) left bottom / 100% 5px no-repeat;
+    linear-gradient(var(--gl-border-bold), var(--gl-border-bold)) left bottom / 1px var(--gl-ruler-tick-major) no-repeat,
+    linear-gradient(var(--gl-border-bold), var(--gl-border-bold)) 50% bottom / 1px var(--gl-ruler-tick-major) no-repeat,
+    linear-gradient(var(--gl-border-bold), var(--gl-border-bold)) right bottom / 1px var(--gl-ruler-tick-major) no-repeat,
+    repeating-linear-gradient(to right, var(--gl-border-bold) 0 1px, transparent 1px 10%) left bottom / 100% var(--gl-ruler-tick-minor) no-repeat;
 }
 
 .gl-ruler-zone {
@@ -1364,27 +1643,28 @@ body {
   line-height: 12px;
 }
 
+/* The shared index: an 8px downward triangle in ink, pointing at the reading on the baseline. */
 .gl-ruler-index {
   position: absolute;
-  bottom: -9px;
+  top: calc(100% - var(--gl-ruler-tick-major) - var(--gl-ruler-index));
   width: 0;
   height: 0;
-  margin-left: -6px;
-  border-left: 6px solid transparent;
-  border-right: 6px solid transparent;
-  border-bottom: 9px solid var(--gl-text);
+  margin-left: calc(var(--gl-ruler-index) * -0.75);
+  border-left: calc(var(--gl-ruler-index) * 0.75) solid transparent;
+  border-right: calc(var(--gl-ruler-index) * 0.75) solid transparent;
+  border-top: var(--gl-ruler-index) solid var(--gl-ink-fill);
   transition: left var(--gl-dur-quick) var(--gl-ease-out), border-color var(--gl-dur-moment) var(--gl-ease-out);
 }
 
 .gl-meter.is-locked .gl-ruler-index {
-  border-bottom-color: var(--gl-pass);
+  border-top-color: var(--gl-pass);
 }
 
 .gl-ruler-labels {
   display: flex;
   justify-content: space-between;
   font: var(--gl-font-caption);
-  color: var(--gl-text-subtlest);
+  color: var(--gl-viz-label);
 }
 
 .gl-meter-hint {
@@ -1435,10 +1715,15 @@ body {
 
 /* ------------------------------------------------------------------ verifying */
 
-.gl-timer span {
-  margin-left: var(--gl-space-1);
-  font-variant-numeric: tabular-nums;
-  color: var(--gl-text-subtlest);
+.gl-sheet-pair .gl-pair {
+  gap: var(--gl-space-2);
+}
+
+/* The pair being checked stays side by side, equal widths, at every size: the comparison is the point. */
+@container gl-app (max-width: 420px) {
+  .gl-sheet-pair .gl-pair {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 /* ------------------------------------------------------------------ issue context (sidebar) */
@@ -1461,13 +1746,37 @@ body {
 }
 
 .gl-context-thumbs {
-  display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--gl-space-2);
+  max-width: calc(2 * 320px + var(--gl-space-2) + 2 * var(--gl-sheet-pad));
 }
 
 .gl-context-thumbs .gl-photo {
   gap: var(--gl-space-1);
+}
+
+/* Before a verdict: the empty after frame, the same shape as the before print, waiting to be filled. */
+.gl-after-slot {
+  align-self: start;
+}
+
+.gl-after-frame {
+  box-sizing: border-box;
+  width: 100%;
+  align-self: start;
+  display: grid;
+  place-items: center;
+  padding: var(--gl-space-2);
+  border: 1px dashed var(--gl-border-bold);
+  border-radius: var(--gl-radius-photo);
+  font: var(--gl-font-caption);
+  color: var(--gl-text-subtle);
+  text-align: center;
+}
+
+@container gl-app (max-width: 359px) {
+  .gl-context-thumbs.is-waiting {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .gl-context .gl-punch-row {
@@ -1489,10 +1798,6 @@ body {
 @container gl-app (max-width: 420px) {
   .gl-pair {
     grid-template-columns: minmax(0, 1fr);
-  }
-
-  .gl-verdict {
-    padding: var(--gl-space-3);
   }
 
   .gl-ghost-controls {
@@ -1566,17 +1871,31 @@ body {
     display: none;
   }
 
+  .gl-verdict-screen.is-fresh .gl-stamp,
+  .gl-verdict-screen.is-fresh.is-waiting-print .gl-stamp {
+    opacity: 1;
+    animation: none;
+  }
+
   .gl-flash {
     display: none;
   }
 }
 
 @media (forced-colors: active) {
-  .gl-verdict,
   .gl-banner,
-  .gl-note,
   .gl-lozenge {
     border: 1px solid CanvasText;
+  }
+
+  .gl-stamp {
+    border-color: CanvasText;
+    outline: 1px solid CanvasText;
+    outline-offset: calc(-1 * (var(--gl-stamp-rule-outer) + var(--gl-stamp-rule-gap) + var(--gl-stamp-rule-inner)));
+  }
+
+  .gl-stamp-outcomes li.is-chosen {
+    text-decoration: underline;
   }
 }
 
@@ -1584,4 +1903,259 @@ body {
 .gl-lozenge .gl-glyph-trace {
   animation: none;
   opacity: 0;
+}
+
+/* ------------------------------------------------------------------ capture on phones (#12)
+ * The camera stage is sized from the stream and the screen (lib/mobileCapture.js), the ghost is letterboxed
+ * into `.gl-stage-frame` (exactly the pixels scored and snapped) and the feed outside it is dimmed.
+ * Portrait phone: stage edge to edge, meter, then a 56px shutter at the bottom within thumb reach.
+ * Landscape phone: stage on the left, meter and shutter in a column on the right (under the right thumb).
+ */
+
+.gl-capture {
+  touch-action: manipulation; /* no double-tap zoom on the shutter */
+}
+
+.gl-capture-grid {
+  display: grid;
+  gap: var(--gl-space-3);
+  min-width: 0;
+}
+
+.gl-capture-grid > .gl-banner {
+  grid-column: 1 / -1;
+}
+
+.gl-capture-main,
+.gl-capture-side {
+  display: grid;
+  gap: var(--gl-space-3);
+  align-content: start;
+  min-width: 0;
+}
+
+.gl-stage {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.gl-stage.is-camera {
+  max-width: none;
+}
+
+.gl-stage-frame {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+/* The letterboxed ghost frame: the feed outside it is context, dimmed on a flat scrim (no blur, no texture). */
+.gl-stage-frame.is-boxed {
+  inset: auto;
+  box-shadow: 0 0 0 100vmax color-mix(in srgb, var(--gl-scrim) 72%, transparent);
+  outline: 1px solid color-mix(in srgb, var(--gl-mark-ghost) 60%, transparent);
+  transition: outline-color var(--gl-dur-moment) var(--gl-ease-out);
+}
+
+.gl-stage.is-locked .gl-stage-frame.is-boxed {
+  outline-color: var(--gl-mark-registered);
+}
+
+.gl-stage-tip {
+  right: var(--gl-space-3);
+  width: fit-content;
+  max-width: calc(100% - 2 * var(--gl-space-3));
+}
+
+.gl-stage-start {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: var(--gl-z-photo-controls);
+  transform: translate(-50%, -50%);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--gl-space-2);
+  min-height: var(--gl-target-touch);
+  padding: 0 var(--gl-space-4);
+  border: 0;
+  border-radius: var(--gl-radius-control);
+  background: var(--gl-scrim);
+  color: var(--gl-mark-registered);
+  font: var(--gl-font-body-strong);
+  cursor: pointer;
+}
+
+.gl-stage-start:focus-visible {
+  outline: 2px solid var(--gl-mark-registered);
+  outline-offset: 2px;
+}
+
+.gl-shutter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gl-space-2) var(--gl-space-3);
+}
+
+.gl-camera-tools,
+.gl-shutter-bar-solo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gl-space-1) var(--gl-space-2);
+}
+
+.gl-btn-tool[aria-pressed='true'] {
+  background: var(--gl-hover);
+  color: var(--gl-text);
+  text-decoration: none;
+  box-shadow: inset 0 -2px 0 var(--gl-text);
+}
+
+.gl-upload-status {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--gl-space-2);
+  margin: 0;
+  color: var(--gl-text-subtle);
+}
+
+.gl-upload-status svg {
+  flex: 0 0 auto;
+  margin-top: 2px;
+}
+
+/* Phones: one big shutter, full width, 56px tall. Secondary tools sit under it at 44px. */
+.gl-capture.is-phone {
+  gap: var(--gl-space-3);
+}
+
+.gl-capture.is-phone .gl-capture-head .gl-h2 {
+  font: var(--gl-font-h3);
+}
+
+.gl-capture.is-phone .gl-shutter-bar {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.gl-capture.is-phone .gl-shutter-bar-solo {
+  display: grid;
+}
+
+.gl-capture.is-phone .gl-btn-shutter {
+  width: 100%;
+  min-height: 56px;
+  justify-content: center;
+  font: var(--gl-font-body-strong);
+}
+
+.gl-capture.is-phone .gl-camera-tools {
+  justify-content: space-between;
+}
+
+.gl-capture.is-phone .gl-stage {
+  border-radius: var(--gl-radius-photo);
+}
+
+.gl-capture.is-phone .gl-meter-hint {
+  min-height: 2lh; /* a one- or two-line hint must not push the shutter around while aiming */
+}
+
+/* Landscape phone: two columns, no subtitle, the stage as tall as the screen allows. */
+.gl-capture.is-landscape .gl-capture-head p {
+  display: none;
+}
+
+.gl-capture.is-landscape .gl-capture-head {
+  align-items: center;
+}
+
+.gl-capture.is-landscape .gl-capture-grid {
+  grid-template-columns: minmax(0, 1fr) minmax(240px, 38%);
+  align-items: start;
+  column-gap: var(--gl-space-4);
+}
+
+.gl-capture.is-landscape .gl-ruler-labels {
+  display: none;
+}
+
+.gl-capture.is-landscape .gl-capture-side .gl-subtle {
+  font: var(--gl-font-caption);
+}
+
+/* Landscape phone: the ghost controls leave the photo (they would cover a fifth of the ghost frame) and sit
+ * in the side column, as plain controls on the surface. */
+.gl-rail.gl-rail-docked {
+  position: static;
+  padding: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--gl-text);
+}
+
+.gl-rail-docked .gl-ghost-controls {
+  flex-wrap: nowrap;
+  gap: var(--gl-space-2);
+}
+
+.gl-rail-docked .gl-range {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.gl-rail-docked .gl-range input[type='range'] {
+  width: 100%;
+  min-width: 64px;
+  accent-color: var(--gl-blueline-ink);
+}
+
+.gl-rail-docked .gl-range-val {
+  color: var(--gl-text-subtle);
+}
+
+.gl-rail-docked .gl-segmented-rail .gl-seg {
+  width: var(--gl-target-touch);
+  padding: 0;
+  justify-content: center;
+  color: var(--gl-text-subtle);
+}
+
+.gl-rail-docked .gl-segmented-rail .gl-seg:hover {
+  background: var(--gl-hover);
+  color: var(--gl-text);
+}
+
+.gl-rail-docked .gl-segmented-rail .gl-seg.is-on {
+  color: var(--gl-blueline-ink);
+  box-shadow: inset 0 -2px 0 var(--gl-blueline-ink);
+}
+
+.gl-rail-docked .gl-segmented-rail .gl-seg > span {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.gl-rail-docked :focus-visible,
+.gl-rail-docked .gl-seg:has(input:focus-visible) {
+  outline: var(--gl-focus-ring);
+  outline-offset: var(--gl-focus-offset);
+}
+
+/* Landscape phone: the shutter sits at the bottom of the side column, level with the stage's bottom edge. */
+.gl-capture.is-landscape .gl-capture-side {
+  display: flex;
+  flex-direction: column;
+  align-self: stretch;
+}
+
+.gl-capture.is-landscape .gl-capture-side .gl-shutter-bar {
+  margin-top: auto;
 }

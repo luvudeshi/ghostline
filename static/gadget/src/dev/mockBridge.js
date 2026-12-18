@@ -1,7 +1,9 @@
 /**
  * Local preview stand-in for @forge/bridge (only bundled by `npm run dev:mock`, never in the Forge build).
  * Simulates the gadget resolver contract (src/resolvers/gadget.js) so every state can be exercised outside Jira:
- *   http://localhost:5173/?scenario=demo           (demo | empty | noconfig | error | slow)
+ *   http://localhost:5173/?scenario=demo           (demo | empty | auditing | audit-error | noconfig | error | slow)
+ *   auditing / audit-error: an audit exists but nothing in the window is checked yet (running / stopped early),
+ *   as the resolver reports it: auditRun in that state, lastCompletedAudit null.
  *   http://localhost:5173/?mode=edit               config form (view.submit switches back to view mode)
  *   http://localhost:5173/?theme=dark              approximate Atlassian dark tokens
  */
@@ -84,21 +86,24 @@ function demoFixRate(projectKey, days) {
     ],
     worst: demoWorst(projectKey),
     auditRun: { id: `${projectKey}-mock`, state: 'done', startedAt: new Date(Date.now() - 2 * 86400000).toISOString(), finishedAt: new Date(Date.now() - 2 * 86400000 + 600000).toISOString() },
+    // Like the resolver: the newest FINISHED run ("last audit"); auditRun may be a newer running one.
+    lastCompletedAudit: { id: `${projectKey}-mock`, startedAt: new Date(Date.now() - 2 * 86400000).toISOString(), finishedAt: new Date(Date.now() - 2 * 86400000 + 600000).toISOString() },
     generatedAt: new Date().toISOString(),
   };
 }
 
 /**
- * Still-broken tiles (resolver `worst`), with crops rendered from the audit sample photos by the real
- * gadget.js thumbRegion + image.js crop (240x180 JPEG) and the box in 0..1 of the crop.
+ * Still-broken tiles (resolver `worst`), with crops of the sample after photos (static/audit/public/sample/
+ * history-05, -06, -13 after.jpg) around the still-visible defect, cut like gadget.js thumbRegion + image.js crop
+ * (240x180 JPEG), and the box in 0..1 of the crop.
  */
 const DEMO_WORST = [
   { n: 212, days: 4, confidence: 96, summary: 'Crack above fire door in stairwell C', reason: 'Problem still visible', detail: 'The reported problem is still visible in the after photo',
-    thumb: { dataUrl: thumbFireDoor, width: 240, height: 180, box: { x1: 0.7283, y1: 0.3752, x2: 0.9206, y2: 1 }, mark: 'still-visible' } },
+    thumb: { dataUrl: thumbFireDoor, width: 240, height: 180, box: { x1: 0.2937, y1: 0.1878, x2: 0.7063, y2: 0.8122 }, mark: 'still-visible' } },
   { n: 198, days: 9, confidence: 93, summary: 'Damp patch on ceiling in corridor outside lab 4', reason: 'Problem still visible', detail: 'The reported problem is still visible in the after photo',
-    thumb: { dataUrl: thumbCeiling, width: 240, height: 180, box: { x1: 0.0793, y1: 0.1866, x2: 0.6077, y2: 0.8116 }, mark: 'still-visible' } },
+    thumb: { dataUrl: thumbCeiling, width: 240, height: 180, box: { x1: 0.3838, y1: 0.1523, x2: 0.9053, y2: 0.9648 }, mark: 'still-visible' } },
   { n: 171, days: 17, confidence: 91, summary: 'Cracked tile in washroom W3', reason: 'Problem still visible', detail: 'The reported problem is still visible in the after photo',
-    thumb: { dataUrl: thumbTile, width: 240, height: 180, box: { x1: 0.2628, y1: 0.1877, x2: 0.7372, y2: 0.8123 }, mark: 'still-visible' } },
+    thumb: { dataUrl: thumbTile, width: 240, height: 180, box: { x1: 0.2537, y1: 0.1922, x2: 0.7463, y2: 0.8078 }, mark: 'still-visible' } },
 ];
 
 function demoWorst(projectKey) {
@@ -126,7 +131,7 @@ function emptyFixRate(projectKey, days) {
     verified: { rate: null, passShare: null, judged: 0, coverage: 0, fromLive: 0, fromAudit: 0 },
     gapPts: null,
     breakdown: { verified: 0, broken: 0, review: 0, unverified: done },
-    trend, offenders: [], worst: [], auditRun: null, generatedAt: new Date().toISOString(),
+    trend, offenders: [], worst: [], auditRun: null, lastCompletedAudit: null, generatedAt: new Date().toISOString(),
   };
 }
 
@@ -134,6 +139,10 @@ const handlers = {
   async getFixRate({ projectKey, days }) {
     await sleep(scenario === 'slow' ? 2500 : 350);
     if (scenario === 'error') return { error: `Project ${projectKey} was not found or you do not have access to it.` };
+    if (scenario === 'auditing' || scenario === 'audit-error') {
+      const at = new Date(Date.now() - 120000).toISOString();
+      return { ...emptyFixRate(projectKey, days), auditRun: { id: `${projectKey}-run`, state: scenario === 'auditing' ? 'running' : 'error', startedAt: at, finishedAt: null } };
+    }
     return scenario === 'empty' ? emptyFixRate(projectKey, days) : demoFixRate(projectKey, days);
   },
   async getWorstThumb({ projectKey, issueKey }) {

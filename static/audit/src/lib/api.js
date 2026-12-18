@@ -34,11 +34,39 @@ export const api = {
   submitReview: (issueKey, decision, note) => call('submitReview', { issueKey, decision, note }),
   getCalibration: (projectKey) => call('getCalibration', { projectKey }),
   getImage: (attachmentId, maxEdge) => call('getImage', { attachmentId, maxEdge }),
+  /** Sample work items in a project ("Load sample data"); indexOnly: only what Jira search sees yet. */
+  sampleStatus: (projectKey, { indexOnly = false } = {}) => call('sampleStatus', indexOnly ? { projectKey, indexOnly: true } : { projectKey }),
 };
 
 /* ---------- image cache: data URLs are large, keep a small LRU and dedupe in-flight requests ---------- */
 const IMAGE_CACHE_MAX = 48;
 const imageCache = new Map();
+
+/**
+ * Each getImage is a resolver invocation that downloads and decodes a photo: a page of thumbnails would
+ * otherwise start dozens at once (slow, and the platform rate-limits invocations). At most
+ * IMAGE_CONCURRENCY run together; the rest wait in order.
+ */
+const IMAGE_CONCURRENCY = 4;
+let imageActive = 0;
+const imageWaiting = [];
+function withImageSlot(fn) {
+  return new Promise((resolve, reject) => {
+    const start = () => {
+      imageActive += 1;
+      Promise.resolve()
+        .then(fn)
+        .then(resolve, reject)
+        .finally(() => {
+          imageActive -= 1;
+          const next = imageWaiting.shift();
+          if (next) next();
+        });
+    };
+    if (imageActive < IMAGE_CONCURRENCY) start();
+    else imageWaiting.push(start);
+  });
+}
 
 export function loadImage(attachmentId, maxEdge = 1024) {
   const key = `${attachmentId}:${maxEdge}`;
@@ -48,7 +76,7 @@ export function loadImage(attachmentId, maxEdge = 1024) {
     imageCache.set(key, hit);
     return hit;
   }
-  const p = api.getImage(attachmentId, maxEdge).then((r) => {
+  const p = withImageSlot(() => api.getImage(attachmentId, maxEdge)).then((r) => {
     if (!r?.dataUrl) throw new ApiError('Image unavailable');
     return r;
   });

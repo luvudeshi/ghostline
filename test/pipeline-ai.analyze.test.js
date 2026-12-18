@@ -181,7 +181,7 @@ describe('verifyFix', () => {
       evidenceAttachmentId: null,
       after: { attachmentId: '200', dhash: 'ffffffffffffffff' },
     });
-    expect(v.reasons.join(' ')).toMatch(/Same place: Same pump nameplate/);
+    expect(v.reasons).toContain('Same place? Same pump nameplate and red valve.');
     expect(claude.callClaude).toHaveBeenCalledTimes(3);
     // crops at the baseline box (before) and the model's region (after)
     expect(crop.mock.calls[0][1]).toEqual(baseline.defectBox);
@@ -280,7 +280,7 @@ describe('verifyFix', () => {
     });
     const v = await verifyFix(args);
     expect(v.verdict).toBe('uncertain');
-    expect(v.reasons[0]).toMatch(/Could not read the after photo/);
+    expect(v.reasons[0]).toBe("Ghostline couldn't read the after photo (404). Upload a JPEG or PNG photo and verify the fix again.");
     expect(v.after.attachmentId).toBe('200');
   });
 

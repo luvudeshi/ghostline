@@ -11,8 +11,9 @@ import { readExif } from '../pipeline/exif.js';
 import { analyzeBaseline } from '../pipeline/analyze.js';
 import { resolveModel, hasApiKey } from '../pipeline/claude.js';
 import { modelForMode, recurrenceMaxDistance, withUsageScope } from '../settings.js';
-import { findRecurrenceCandidates, confirmRecurrences, modelSamePlaceConfirmer } from '../pipeline/recurrence.js';
+import { findRecurrenceCandidates, confirmRecurrences, modelSamePlaceConfirmer, recycledBeforeMatches, baselineShowsDefect } from '../pipeline/recurrence.js';
 import { indexPhoto, setJob, projectOf } from '../store/kvs.js';
+import { isLivecheckIssue } from '../pipeline/livecheck.js';
 
 /** Statuses a (re-)baseline may move back to BASELINED; later statuses are kept. */
 const PRE_VERDICT = new Set([STATUS.NONE, STATUS.BASELINED, undefined, null]);
@@ -73,7 +74,7 @@ export function fallbackBaseline(issue, beforeRef, reason) {
   return {
     before: beforeRef,
     defectLabel: String(summary).slice(0, 80),
-    defectDescription: `AI analysis unavailable (${reason}); using the ticket summary as the defect description.`,
+    defectDescription: `The visual check couldn't read the before photo (${reason}), so Ghostline uses the work item summary to describe the problem.`,
     defectBox: null,
     sceneDescription: '',
     model: 'none',
@@ -93,14 +94,23 @@ function classify(issue, preferredAfterId) {
 /**
  * Look for earlier issues whose verified AFTER photo matches this BEFORE photo.
  * Loose hash matches are confirmed with a Claude same-place check (when an API key is set).
+ * `suspects` (optional array) receives earlier work items whose AFTER photo is the same picture as
+ * this BEFORE photo (a recycled photo, never linked as a recurrence).
  */
-export async function detectRecurrences({ issue, issueKey, beforeRef, beforeImage, baseline, mode = 'live' }) {
+export async function detectRecurrences({ issue, issueKey, beforeRef, beforeImage, baseline, mode = 'live', suspects = null }) {
   const projectKey = issue?.fields?.project?.key || projectOf(issueKey);
   const maxDistance = await recurrenceMaxDistance(); // admin "Recurrence candidate" setting; never throws
-  const candidates = await findRecurrenceCandidates({ projectKey, beforeHash: beforeRef.dhash, excludeIssueKey: issueKey, maxDistance });
+  const candidates = await findRecurrenceCandidates({
+    projectKey,
+    beforeHash: beforeRef.dhash,
+    excludeIssueKey: issueKey,
+    maxDistance,
+    reportedAt: issue?.fields?.created, // undefined: looked up
+  });
   if (!candidates.length) return [];
   const confirm = modelSamePlaceConfirmer({ issue, baseline, beforeImage, mode });
-  const confirmed = await confirmRecurrences(candidates, confirm);
+  const confirmed = await confirmRecurrences(candidates, confirm, { defectPresent: baselineShowsDefect(baseline) });
+  if (Array.isArray(suspects)) for (const c of recycledBeforeMatches(candidates, confirmed)) suspects.push({ issueKey: c.issueKey, distance: c.distance });
   return confirmed.map(({ issueKey: k, distance }) => ({ issueKey: k, distance }));
 }
 
@@ -109,14 +119,37 @@ async function announceRecurrences(issueKey, recurrences) {
   await addComment(
     issueKey,
     adfText([
-      [{ text: 'Ghostline: possible recurrence ↺', bold: true }],
-      `The BEFORE photo on this work item matches the verified AFTER photo of ${keys.join(', ')}, which was closed as fixed. The same problem may have come back.`,
+      [{ text: 'Ghostline: This problem came back', bold: true }],
+      `The before photo on this work item matches the verified after photo of ${keys.join(', ')}, which was closed as fixed. It looks like the same problem, reported again.`,
       'The earlier work items have been linked so the history stays together.',
     ]),
   );
   for (const k of keys) {
     await linkIssues(issueKey, k, 'Relates').catch(() => {});
   }
+}
+
+async function warnRecycledBefore(issueKey, suspects) {
+  const keys = [...new Set(suspects.map((s) => s.issueKey))];
+  await addComment(
+    issueKey,
+    adfText([
+      [{ text: 'Ghostline: before photo matches an earlier fix photo', bold: true }],
+      `The before photo on this work item is the same picture as the after photo of ${keys.join(', ')}, which was closed as fixed. It may be an old photo rather than a new problem. A reviewer should check it.`,
+    ]),
+  );
+}
+
+const recKey = (r) => (typeof r === 'string' ? r : r?.issueKey);
+
+/** Earlier recurrences of the same BEFORE photo, plus new detections (by issueKey, the new entry wins). */
+export function mergeRecurrences(existing = [], detected = []) {
+  const byKey = new Map();
+  for (const r of [...(existing || []), ...(detected || [])]) {
+    const k = recKey(r);
+    if (k) byKey.set(k, typeof r === 'string' ? { issueKey: r, distance: null } : r);
+  }
+  return [...byKey.values()];
 }
 
 /**
@@ -164,20 +197,35 @@ export async function runBaseline({ issueKey, issue: givenIssue, force = false, 
     const keepStatus = current && !PRE_VERDICT.has(current.status);
     const status = keepStatus ? current.status : STATUS.BASELINED;
 
-    let recurrenceOf = [];
+    // Live-check work items (tools/live-check) test a deployment: they are never linked to, or
+    // matched against, the project's real history, and their photos stay out of the photo index.
+    const livecheck = isLivecheckIssue(issue);
+    let detected = [];
+    const suspects = [];
     try {
-      recurrenceOf = await detectRecurrences({ issue, issueKey, beforeRef: baseline.before, beforeImage, baseline, mode });
+      if (!livecheck) detected = await detectRecurrences({ issue, issueKey, beforeRef: baseline.before, beforeImage, baseline, mode, suspects });
     } catch (e) {
       console.warn(`[ghostline] recurrence check failed for ${issueKey}: ${errMsg(e)}`);
     }
+    // Same BEFORE photo re-analysed: recurrences found earlier (by a model check this run may not
+    // repeat, or by the post-audit sweep) are kept, so they are never dropped and re-announced.
+    const sameBefore = current?.baseline?.before?.attachmentId != null && String(current.baseline.before.attachmentId) === String(beforeRef.attachmentId);
+    const previous = sameBefore ? current?.recurrenceOf || [] : [];
+    const recurrenceOf = mergeRecurrences(previous, detected);
+    const announced = new Set((current?.recurrenceOf || []).map(recKey));
+    const fresh = detected.filter((r) => !announced.has(r.issueKey));
 
-    await indexPhoto({ projectKey, issueKey, attachmentId: beforeRef.attachmentId, role: 'before', dhash: baseline.before.dhash, status, created: beforeRef.created });
+    if (!livecheck) await indexPhoto({ projectKey, issueKey, attachmentId: beforeRef.attachmentId, role: 'before', dhash: baseline.before.dhash, status, created: beforeRef.created });
     const state = await setState(issueKey, { status, baseline, recurrenceOf });
 
-    const isNewRecurrence = recurrenceOf.length && !(current?.recurrenceOf || []).length;
-    if (isNewRecurrence && !quiet) {
-      await announceRecurrences(issueKey, recurrenceOf).catch((e) =>
+    if (fresh.length && !quiet) {
+      await announceRecurrences(issueKey, fresh).catch((e) =>
         console.warn(`[ghostline] could not announce recurrence on ${issueKey}: ${errMsg(e)}`),
+      );
+    }
+    if (suspects.length && !sameBefore && !quiet) {
+      await warnRecycledBefore(issueKey, suspects).catch((e) =>
+        console.warn(`[ghostline] could not warn about a recycled before photo on ${issueKey}: ${errMsg(e)}`),
       );
     }
 

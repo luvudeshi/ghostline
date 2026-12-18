@@ -56,7 +56,17 @@ export async function isJiraAdmin() {
 }
 
 /**
- * Wraps a handler: admin check first, then the handler; any error becomes `{ error }`.
+ * Forge's "the user has not granted access yet" error. It must leave the resolver as a throw: the
+ * platform answers it with the "Allow access" consent screen. Swallowed into `{ error }` (or a
+ * forbidden result) it would lock a real admin out with no way to consent.
+ */
+export function isConsentError(err) {
+  return Boolean(err) && (err.name === 'NeedsAuthenticationError' || err.name === 'NEEDS_AUTHENTICATION_ERR' || err.code === 'NEEDS_AUTHENTICATION_ERR');
+}
+
+/**
+ * Wraps a handler: admin check first, then the handler; any error becomes `{ error }`, except Forge's
+ * consent error, which is rethrown so the user is asked to allow access.
  * Non-admins get `{ error, code: 'forbidden' }` so the UI can show a friendly screen.
  */
 export const adminOnly = (name, fn) => async (req) => {
@@ -65,6 +75,7 @@ export const adminOnly = (name, fn) => async (req) => {
     try {
       admin = await isJiraAdmin();
     } catch (e) {
+      if (isConsentError(e)) throw e;
       console.warn(`[ghostline] admin check failed: ${e?.message || e}`);
     }
     if (!admin) {
@@ -72,6 +83,7 @@ export const adminOnly = (name, fn) => async (req) => {
     }
     return await fn(req);
   } catch (err) {
+    if (isConsentError(err)) throw err;
     console.error(`[ghostline] admin resolver ${name} failed:`, err);
     const out = { error: err?.message ? String(err.message) : `${name} failed` };
     if (err instanceof SettingsValidationError) {
@@ -273,7 +285,9 @@ export async function handleGetCalibrations(req) {
       keys.slice(i, i + 5).map(async (projectKey) => {
         try {
           const cal = await effectiveCalibration(projectKey, { settings });
-          const { exemplars, ...rest } = cal;
+          // Unreadable reviewer history is an error row, not a healthy "no decisions yet" project.
+          if (cal.unavailable) return { projectKey, error: cal.error, passMinConfidence: cal.passMinConfidence };
+          const { exemplars, decisions, ...rest } = cal;
           return { projectKey, ...rest };
         } catch (e) {
           return { projectKey, error: e?.message || 'Calibration unavailable' };
@@ -287,7 +301,8 @@ export async function handleGetCalibrations(req) {
 
 export async function handleResetCalibration(req) {
   const result = await resetProjectCalibration(req?.payload?.projectKey, { accountId: req?.context?.accountId ?? null });
-  const calibration = await effectiveCalibration(result.projectKey).catch(() => null);
+  const cal = await effectiveCalibration(result.projectKey).catch(() => null);
+  const calibration = cal ? (({ exemplars, decisions, ...rest }) => rest)(cal) : null;
   return { ok: true, ...result, calibration };
 }
 

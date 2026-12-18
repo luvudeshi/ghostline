@@ -61,8 +61,8 @@ const issue = (n, resolved, assignee) => ({
 describe('gadget JQL', () => {
   it('scopes done/active/status queries to the project and window', () => {
     const q = fixRateJql('fac', 90);
-    expect(q.done).toBe('project = "FAC" AND statusCategory = Done AND resolved >= -90d ORDER BY resolved DESC');
-    expect(q.active).toBe('project = "FAC" AND (created >= -90d OR resolved >= -90d)');
+    expect(q.done).toBe('project = "FAC" AND statusCategory = Done AND resolved >= -90d AND (labels IS EMPTY OR labels NOT IN ("ghostline-livecheck")) ORDER BY resolved DESC');
+    expect(q.active).toBe('project = "FAC" AND (created >= -90d OR resolved >= -90d) AND (labels IS EMPTY OR labels NOT IN ("ghostline-livecheck"))');
     expect(q.status.verified).toContain('ghostlineStatus in (pass, override_pass)');
     expect(q.status.broken).toContain('ghostlineStatus in (fail, override_fail)');
     expect(q.status.review).toContain('ghostlineStatus in (uncertain)');

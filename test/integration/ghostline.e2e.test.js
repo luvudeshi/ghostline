@@ -339,7 +339,8 @@ describe('Ghostline e2e (real handlers, fake Forge + Jira + Claude)', () => {
     const objects = [...world.graph.objects.values()];
     const mine = objects.find((o) => JSON.stringify(o).includes(issue.key));
     expect(mine, JSON.stringify(objects).slice(0, 500)).toBeTruthy();
-    expect(JSON.stringify(mine)).toMatch(/Verified fix/);
+    expect(JSON.stringify(mine)).toMatch(new RegExp(`"displayName":"Proof-of-fix evidence ${issue.key} [^"]*: Verified"`));
+    expect(JSON.stringify(mine)).toContain('Result: Verified (the visual check said Verified, ');
   }, 60000);
 
   it('3. FAIL: defect still visible -> doneGate blocks with an actionable message, ghostline-fail label; a new good photo then passes', async () => {
@@ -695,6 +696,10 @@ describe('Ghostline e2e (real handlers, fake Forge + Jira + Claude)', () => {
     await uploadAfter(first.key, p.afterFixed);
     await drain();
     expect(state(first.key).status).toBe('pass');
+    // The verified fix is closed as Done (a recurrence source must be Done in Jira, resolved before
+    // the new report).
+    expect((await world.jira.transitionAs(TECH, first.key, 'done')).status).toBeLessThan(300);
+    await drain();
     // Weeks later the same panel cracks again; the reporter shoots it from the technician's spot.
     const again = await scene(seed, { crack: true, quality: 88, shift: 18, dy: 10, light: 0.35 });
     const created = new Date().toISOString();
@@ -710,9 +715,11 @@ describe('Ghostline e2e (real handlers, fake Forge + Jira + Claude)', () => {
     await drain();
     const s = state(second.key);
     expect(s.status).toBe('baselined');
+    // A thin crack barely moves the 64-bit hash (same picture on the hash): linked only because the
+    // baseline found the crack in the new BEFORE photo and the model confirmed the place.
     expect(s.recurrenceOf.map((r) => r.issueKey)).toEqual([first.key]);
     expect(world.jira.links).toEqual([expect.objectContaining({ inward: second.key, outward: first.key, type: 'Relates' })]);
-    expect(world.jira.commentTexts(second.key).some((t) => t.startsWith('Ghostline: possible recurrence'))).toBe(true);
+    expect(world.jira.commentTexts(second.key).some((t) => t.startsWith('Ghostline: This problem came back'))).toBe(true);
     const rec = await rovo('find-recurrences', { issueKey: second.key });
     expect(rec.error).toBeUndefined();
     expect(rec.recurrences.map((r) => r.issueKey)).toContain(first.key);

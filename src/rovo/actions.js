@@ -7,10 +7,11 @@ import { getIssue, getIssueAsUser, getState } from '../pipeline/jira.js';
 import { getJob } from '../store/kvs.js';
 import { findRecurrenceCandidates } from '../pipeline/recurrence.js';
 import { recurrenceMaxDistance } from '../settings.js';
-import { startAudit, normalizeDays } from '../jobs/audit.js';
-import { photosForIssue, queueVerify, jobInFlight, reviewerDecided } from '../resolvers/panel.js';
+import { normalizeDays } from '../jobs/audit.js';
+import { photosForIssue, queueVerify, jobInFlight, reviewerDecided, assertMayVerify, userHasPermissions } from '../resolvers/panel.js';
+import { redactInvisibleKeys } from '../security/access.js';
 import { OVERRIDE_STATUSES } from '../jobs/status.js';
-import { assertProjectAccess, buildAuditReport, fetchReviewQueue } from '../resolvers/audit.js';
+import { assertProjectAccess, buildAuditReport, fetchReviewQueue, startAuditAuthorized } from '../resolvers/audit.js';
 import { publishAuditReport } from './publishReport.js';
 import {
   resolveSiteBase,
@@ -89,7 +90,7 @@ async function authorizeIssue(issueKey, inv) {
 /** Compact, model-friendly view of the Ghostline state of one issue. */
 export function compactState(issueKey, state) {
   if (!state || !state.status || state.status === STATUS.NONE) {
-    return { issueKey, status: STATUS.NONE, message: 'Ghostline has not analysed this work item yet.' };
+    return { issueKey, status: STATUS.NONE, message: 'Ghostline has not read any photos on this work item yet.' };
   }
   const v = state.verdict ?? null;
   return {
@@ -155,13 +156,13 @@ async function verifyFix(payload, inv) {
   if (!issue) throw new ActionError(`Work item ${issueKey} was not found.`);
   const { before, after } = photosForIssue(issue);
   if (!before) {
-    return { issueKey, status: current?.status ?? STATUS.NONE, message: 'No BEFORE photo is attached, so there is nothing to verify against.' };
+    return { issueKey, status: current?.status ?? STATUS.NONE, message: 'No before photo is attached, so there is nothing to compare the after photo with.' };
   }
   if (!after) {
     return {
       issueKey,
       status: current?.status ?? STATUS.NONE,
-      message: 'No AFTER photo yet. The technician should capture one from the Ghostline panel on the work item.',
+      message: 'No after photo yet. The technician should capture one from the Ghostline panel on the work item.',
     };
   }
   // Already judged on this exact AFTER photo: answer from the stored result. Re-running would cost a
@@ -174,9 +175,20 @@ async function verifyFix(payload, inv) {
       ...compactState(issueKey, current),
       pending: false,
       message: OVERRIDE_STATUSES.has(current?.status)
-        ? 'A reviewer already decided on this AFTER photo; their decision stands. A new AFTER photo is needed to verify again.'
-        : 'This AFTER photo was already verified; this is the stored result. Ask again with force=true to re-run the check.',
+        ? 'A reviewer already decided on this after photo; their decision stands. A new after photo is needed to verify the fix again.'
+        : 'This after photo was already checked; this is the stored result. Ask again with force=true to verify the fix again.',
     };
+  }
+  // Security review: running a verification changes the work item (status, labels, comment) and costs a
+  // model call, so it needs Edit work items; re-judging a photo the model already judged is a reviewer's call.
+  if (!(await userHasPermissions({ issueKey }, ['BROWSE_PROJECTS', 'EDIT_ISSUES']))) {
+    throw new ActionError(`You do not have permission to verify ${issueKey} (Edit work items is required). Use get-fix-evidence to read the result.`);
+  }
+  try {
+    // Re-judging an already judged photo, or a photo older than a reopen, needs a reviewer.
+    await assertMayVerify(issueKey, { state: current, after, newestAfterId: after.id });
+  } catch (err) {
+    return { ...compactState(issueKey, current), pending: false, message: String(err?.message ?? err) };
   }
   const since = Date.now();
   const alreadyRunning = current?.status === STATUS.VERIFYING && jobInFlight(job) && job.kind === 'verify';
@@ -188,7 +200,7 @@ async function verifyFix(payload, inv) {
       issueKey,
       status: STATUS.VERIFYING,
       pending: true,
-      message: 'Verification is still running. Ask for the fix evidence again in a minute.',
+      message: 'Verifying fix. The check is still running; ask for the result again in a minute.',
     };
   }
   return { ...compactState(issueKey, state), pending: false };
@@ -202,8 +214,7 @@ async function getFixEvidence(payload, inv) {
 }
 
 async function runFixAudit(payload) {
-  const projectKey = await assertProjectAccess(projectKeyFrom(payload));
-  const run = await startAudit({ projectKey, days: normalizeDays(payload?.days ?? 180) });
+  const { projectKey, run } = await startAuditAuthorized(projectKeyFrom(payload), payload?.days ?? 180);
   return {
     runId: run.id,
     projectKey,
@@ -213,10 +224,10 @@ async function runFixAudit(payload) {
     eligible: run.eligible,
     message:
       run.state === 'done'
-        ? `Found ${run.total} Done work items; ${run.eligible} had a before/after photo pair to audit.`
+        ? `Found ${run.total} Done work items; ${run.eligible} had a before and an after photo to audit.`
         : run.state === 'queued'
-          ? `Audit started: Ghostline is finding the Done work items in ${projectKey} that have before/after photos. Ask for the audit report in a few minutes.`
-          : `Auditing ${run.eligible} of ${run.total} Done work items with before/after photos. Ask for the audit report in a few minutes.`,
+          ? `Audit started: Ghostline is finding the Done work items in ${projectKey} that have a before and an after photo. Ask for the audit report in a few minutes.`
+          : `Auditing ${run.eligible} of ${run.total} Done work items with a before and an after photo. Ask for the audit report in a few minutes.`,
   };
 }
 
@@ -295,7 +306,7 @@ async function findRecurrences(payload, inv) {
     return {
       issueKey,
       recurrences: known,
-      message: 'This work item has no analysed BEFORE photo yet, so photo similarity cannot be checked.',
+      message: 'Ghostline has not read the before photo on this work item yet, so it cannot look for earlier work items with a matching photo.',
     };
   }
   const maxDistance = await recurrenceMaxDistance(); // admin "Recurrence candidate" setting; never throws
@@ -314,7 +325,7 @@ async function findRecurrences(payload, inv) {
     issueKey,
     recurrences: visible,
     message: visible.length
-      ? `Found ${visible.length} earlier Done work item(s) whose fixed photo resembles this problem's photo.`
+      ? `Found ${visible.length} earlier Done work item(s) whose after photo resembles this work item's before photo: the problem may have come back.`
       : 'No earlier Done work items with a similar photo were found.',
   };
 }
@@ -385,12 +396,20 @@ const HANDLERS = {
   'explain-verdict': explainVerdict,
 };
 
+/** Issue-level actions whose results can reference other work items. */
+const REDACTED_ACTIONS = new Set(['verify-fix', 'get-fix-evidence', 'explain-verdict']);
+
 export const rovoActions = async (payload, context) => {
   const key = resolveActionKey(payload, context);
   if (!key) return { error: `Unknown Ghostline action. Supported: ${ACTION_KEYS.join(', ')}.` };
   try {
     const inv = {};
-    const result = await HANDLERS[key](payload ?? {}, inv);
+    let result = await HANDLERS[key](payload ?? {}, inv);
+    if (REDACTED_ACTIONS.has(key) && result && typeof result === 'object' && !result.error) {
+      // Security review: recurrence keys and keys in flag details (e.g. a reused photo's source) may name
+      // work items the caller cannot see; hide those before the summary and links are built.
+      result = await redactInvisibleKeys(result, { allow: result.issueKey ? [result.issueKey] : [] });
+    }
     return await decorate(key, result, payload ?? {}, inv);
   } catch (err) {
     console.error(`[ghostline] action ${key} failed:`, err);

@@ -26,6 +26,20 @@ export const STATUS = {
   OVERRIDDEN_FAIL: 'override_fail', // reviewer rejected
 };
 
+/**
+ * Label the post-deploy live check (tools/live-check) puts on its throwaway work items. Those items
+ * still get a baseline, a verdict and the Done gate like any other, but they are kept out of
+ * everything people browse: review queue, audits, the dashboard gadget, the recurrence photo index
+ * and links, Teamwork Graph evidence, usage numbers and calibration (see src/pipeline/livecheck.js).
+ */
+export const LIVECHECK_LABEL = 'ghostline-livecheck';
+
+/**
+ * JQL clause that drops live-check work items. `labels NOT IN (x)` alone would also drop every work
+ * item with no labels at all (Jira never matches an EMPTY multi-value field with != / NOT IN).
+ */
+export const NOT_LIVECHECK_JQL = `(labels IS EMPTY OR labels NOT IN ("${LIVECHECK_LABEL}"))`;
+
 /** Statuses that let the Done transition through the workflow validator. */
 export const GATE_ALLOWED_STATUSES = [STATUS.PASS, STATUS.OVERRIDDEN_PASS];
 

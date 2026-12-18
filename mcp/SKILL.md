@@ -70,7 +70,7 @@ Confluence publishing is not enabled on the current Jira-only install: say so, a
 - Flags show what happened, not why. Say "the after photo is reused from FAC-7", not "fraud".
 - Confidence runs from 0 to 100. The per-project pass threshold starts at 70 and adapts from reviewer decisions (55 to 90).
 - `stillBrokenPercent` is the share of judged Done work items (pass + fail + uncertain) that the audit found not fixed; `stillBrokenUpperBoundPercent` also counts uncertain ones. Always give the denominator (`run.processed` of `run.eligible`). Partial runs are partial: say so.
-- "AI analysis unavailable" in the reasons means only forensics ran. Suggest retrying later.
+- "The visual check is unavailable right now" (older verdicts: "AI analysis unavailable") in the reasons means only the photo checks ran. Suggest retrying later.
 
 ## Response style
 Lead with a one-line answer that includes the work item keys and numbers. Follow with short bullets. End with one concrete next step: re-capture with the ghost overlay, send to review, reopen, or look at root cause for recurrences.

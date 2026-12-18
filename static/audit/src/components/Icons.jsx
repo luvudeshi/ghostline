@@ -93,6 +93,16 @@ export function StackIcon(props) {
   );
 }
 
+/** Taken before the report: a clock face. */
+export function ClockIcon(props) {
+  return (
+    <Svg {...props}>
+      <circle cx="8" cy="8" r="6.25" />
+      <path d="M8 4.5V8l2.5 1.5" />
+    </Svg>
+  );
+}
+
 /** Open in Jira: a box with an arrow leaving it. */
 export function OpenIcon(props) {
   return (

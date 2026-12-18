@@ -158,3 +158,66 @@ export function bytesToBase64(bytes) {
 export function validProjectKey(key) {
   return /^[A-Z][A-Z0-9]{1,9}$/.test(String(key || ''));
 }
+
+/** EXIF wall-clock format, written in UTC without an offset tag ("2026:12:17 18:04:05"). */
+export function exifTime(date) {
+  const d = new Date(date);
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getUTCFullYear()}:${p(d.getUTCMonth() + 1)}:${p(d.getUTCDate())} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}:${p(d.getUTCSeconds())}`;
+}
+
+/** Before photo: taken a few minutes before the work item was filed. The after photo: at upload. */
+export const BEFORE_CAPTURE_LEAD_MS = 4 * 60 * 1000;
+
+/**
+ * Writes a capture time into a JPEG's existing EXIF date fields (DateTime, DateTimeOriginal,
+ * DateTimeDigitized), in place, without changing the file's length or pixels. The bundled sample
+ * photos carry these fields with an unset clock ("0000:00:00 00:00:00"), so photos stamped at
+ * install time are dated like real phone photos taken now instead of before the ticket existed.
+ * Returns a new Uint8Array; returns the input unchanged when there is no EXIF block to stamp.
+ */
+export function stampCaptureTime(bytes, date) {
+  const src = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  if (src.length < 4 || src[0] !== 0xff || src[1] !== 0xd8) return src;
+  const when = new TextEncoder().encode(exifTime(date));
+  let p = 2;
+  while (p + 4 <= src.length && src[p] === 0xff) {
+    const marker = src[p + 1];
+    const len = (src[p + 2] << 8) | src[p + 3];
+    if (marker === 0xda || len < 2) break; // start of scan: no more metadata
+    const isExif = marker === 0xe1 && len > 14 && String.fromCharCode(...src.subarray(p + 4, p + 10)) === 'Exif\0\0';
+    if (isExif) {
+      const out = new Uint8Array(src);
+      const t = p + 10; // TIFF header
+      const end = p + 2 + len;
+      const le = out[t] === 0x49;
+      const u16 = (o) => (le ? out[o] | (out[o + 1] << 8) : (out[o] << 8) | out[o + 1]);
+      const u32 = (o) => (le ? (out[o] | (out[o + 1] << 8) | (out[o + 2] << 16)) + out[o + 3] * 2 ** 24 : out[o] * 2 ** 24 + ((out[o + 1] << 16) | (out[o + 2] << 8) | out[o + 3]));
+      let stamped = 0;
+      const walk = (ifd, depth) => {
+        if (depth > 2 || t + ifd + 2 > end) return;
+        const n = u16(t + ifd);
+        for (let k = 0; k < n; k++) {
+          const e = t + ifd + 2 + k * 12;
+          if (e + 12 > end) return;
+          const tag = u16(e);
+          const type = u16(e + 2);
+          const count = u32(e + 4);
+          if ((tag === 0x0132 || tag === 0x9003 || tag === 0x9004) && type === 2 && count >= 20) {
+            const at = t + u32(e + 8);
+            if (at + 19 <= end) {
+              out.set(when, at);
+              stamped++;
+            }
+          } else if (tag === 0x8769 && depth === 0) {
+            walk(u32(e + 8), depth + 1);
+          }
+        }
+      };
+      walk(u32(t + 4), 0);
+      return stamped ? out : src;
+    }
+    p += 2 + len;
+  }
+  return src;
+}

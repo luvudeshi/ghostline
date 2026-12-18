@@ -50,7 +50,7 @@ const isHash = (h) => typeof h === 'string' && /^[0-9a-f]{16}$/i.test(h);
 
 /**
  * @param {{before: import('../contracts.js').PhotoRef|null, after: import('../contracts.js').PhotoRef,
- *          issueCreated: string, otherPhotos?: {issueKey:string, attachmentId:string, dhash:string, created?:string}[],
+ *          issueCreated: string, otherPhotos?: {issueKey:string, attachmentId:string, dhash:string, created?:string, recurrence?:boolean}[],
  *          thresholds?: Partial<typeof THRESHOLDS> & {MIN_ALIGNMENT_SCORE?: number},
  *          alignmentScore?: number|null, captureSource?: 'camera'|'file'|null}} input
  *        `alignmentScore` is the panel's ghost-overlay match for this after photo (absent for photos
@@ -94,6 +94,10 @@ export function runForensics({
       .filter((p) => p && isHash(p.dhash) && !ownIds.has(String(p.attachmentId)) && !uploadedLater(p))
       .map((p) => ({ ...p, distance: hamming(after.dhash, p.dhash) }))
       .filter((p) => p.distance <= T.DHASH_REUSED)
+      // Photos of an earlier work item this one is a recurrence of (`recurrence: true`) show the same
+      // asset from the same viewpoint on purpose: a merely similar photo there is expected and not
+      // flagged. A near-identical one is still a recycled AFTER photo (the classic ghost fix).
+      .filter((p) => !(p.recurrence === true && p.distance > Math.min(T.DHASH_IDENTICAL, T.DHASH_REUSED)))
       .sort((a, b) => a.distance - b.distance);
     if (matches.length) {
       const keys = [...new Set(matches.map((m) => m.issueKey))];

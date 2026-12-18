@@ -3,6 +3,7 @@
  * Simulates the admin resolver contract (src/resolvers/admin.js) in memory so every screen can be
  * exercised outside Jira:  http://localhost:5173/?scenario=default
  *   default | nokey | forbidden | fresh (nothing configured yet) | slow | broken (resolver errors)
+ *   | sqldown (reviewer history unreadable: each calibration row is an error, like the resolver reports it)
  */
 
 const params = new URLSearchParams(window.location.search);
@@ -70,6 +71,7 @@ function calibrationFor(key) {
   const c = CAL[key];
   const resetAt = settings.calibrationResets[key] || null;
   const passMin = settings.thresholds.passMinConfidence;
+  if (scenario === 'sqldown') return { projectKey: key, error: 'Reviewer history is unavailable right now (SQL timeout).', passMinConfidence: passMin };
   if (!c || resetAt) return { projectKey: key, threshold: passMin, agreementRate: null, total: 0, calibrated: false, resetAt, passMinConfidence: passMin };
   const counts = { decided: c.decided, uncertainReviewed: c.uncertainReviewed, uncertainApproved: c.uncertainApproved };
   if (c.total < 3) return { projectKey: key, threshold: passMin, agreementRate: c.agreementRate, total: c.total, ...counts, calibrated: false, resetAt, passMinConfidence: passMin };

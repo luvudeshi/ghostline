@@ -33,8 +33,10 @@ vi.mock('../src/pipeline/analyze.js', () => ({
 }));
 vi.mock('../src/pipeline/recurrence.js', () => ({
   findRecurrenceCandidates: vi.fn(async () => []),
-  confirmRecurrences: vi.fn(async (c) => c.filter((x) => x.distance <= 8)),
+  confirmRecurrences: vi.fn(async (c) => c.filter((x) => x.distance > 4 && x.distance <= 8)),
   modelSamePlaceConfirmer: vi.fn(() => undefined),
+  recycledBeforeMatches: vi.fn((c, ok = []) => c.filter((x) => x.distance <= 4 && !ok.some((o) => o.issueKey === x.issueKey))),
+  baselineShowsDefect: vi.fn(() => false),
 }));
 vi.mock('../src/store/kvs.js', () => ({
   indexPhoto: vi.fn(async () => {}),
@@ -184,19 +186,42 @@ describe('runBaseline', () => {
   it('records hash-level recurrences, comments and links them', async () => {
     getIssue.mockResolvedValue(mkIssue());
     findRecurrenceCandidates.mockResolvedValueOnce([
-      { issueKey: 'FAC-0', attachmentId: '5', distance: 3 },
+      { issueKey: 'FAC-0', attachmentId: '5', distance: 6 },
       { issueKey: 'FAC-9', attachmentId: '6', distance: 15 },
     ]);
     const r = await runBaseline({ issueKey: 'FAC-1' });
-    expect(r.recurrenceOf).toEqual([{ issueKey: 'FAC-0', distance: 3 }]);
-    expect(db.state.get('FAC-1').recurrenceOf).toEqual([{ issueKey: 'FAC-0', distance: 3 }]);
+    expect(r.recurrenceOf).toEqual([{ issueKey: 'FAC-0', distance: 6 }]);
+    expect(db.state.get('FAC-1').recurrenceOf).toEqual([{ issueKey: 'FAC-0', distance: 6 }]);
     expect(addComment).toHaveBeenCalledTimes(1);
+    expect(linkIssues).toHaveBeenCalledWith('FAC-1', 'FAC-0', 'Relates');
+    // The search is told when this work item was reported (no extra Jira lookup).
+    expect(findRecurrenceCandidates).toHaveBeenCalledWith(expect.objectContaining({ reportedAt: '2026-12-01T09:00:00.000Z' }));
+  });
+
+  it('a before photo that is the same picture as an earlier fix photo is a warning, never a recurrence link', async () => {
+    getIssue.mockResolvedValue(mkIssue());
+    findRecurrenceCandidates.mockResolvedValueOnce([{ issueKey: 'FAC-0', attachmentId: '5', distance: 2 }]);
+    const r = await runBaseline({ issueKey: 'FAC-1' });
+    expect(r.recurrenceOf).toEqual([]);
+    expect(linkIssues).not.toHaveBeenCalled();
+    expect(addComment).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(addComment.mock.calls[0][1])).toContain('before photo matches an earlier fix photo');
+  });
+
+  it('a forced re-baseline keeps earlier recurrences and does not announce them again', async () => {
+    getIssue.mockResolvedValue(mkIssue());
+    db.state.set('FAC-1', { status: 'baselined', baseline: { ...baselineResult }, recurrenceOf: [{ issueKey: 'FAC-7', distance: 12 }] });
+    findRecurrenceCandidates.mockResolvedValueOnce([{ issueKey: 'FAC-0', attachmentId: '5', distance: 6 }]);
+    const r = await runBaseline({ issueKey: 'FAC-1', force: true });
+    expect(r.recurrenceOf.map((x) => x.issueKey)).toEqual(['FAC-7', 'FAC-0']);
+    expect(addComment).toHaveBeenCalledTimes(1);
+    expect(linkIssues).toHaveBeenCalledTimes(1);
     expect(linkIssues).toHaveBeenCalledWith('FAC-1', 'FAC-0', 'Relates');
   });
 
   it('audit mode records recurrences silently', async () => {
     getIssue.mockResolvedValue(mkIssue());
-    findRecurrenceCandidates.mockResolvedValueOnce([{ issueKey: 'FAC-0', attachmentId: '5', distance: 3 }]);
+    findRecurrenceCandidates.mockResolvedValueOnce([{ issueKey: 'FAC-0', attachmentId: '5', distance: 6 }]);
     await runBaseline({ issueKey: 'FAC-1', mode: 'audit' });
     expect(addComment).not.toHaveBeenCalled();
   });
@@ -432,7 +457,7 @@ describe('runVerify', () => {
     expect(db.state.get('FAC-1').status).toBe('baselined');
   });
 
-  it('photos of confirmed recurrences are not used as reuse evidence', async () => {
+  it('photos of confirmed recurrences stay in the reuse check, marked so only a near-identical copy counts', async () => {
     getIssue.mockResolvedValue(mkIssue());
     db.state.set('FAC-1', { status: 'baselined', baseline: baselineResult, recurrenceOf: [{ issueKey: 'FAC-7', distance: 6 }] });
     db.index = [
@@ -440,7 +465,11 @@ describe('runVerify', () => {
       { issueKey: 'FAC-8', attachmentId: '800', role: 'after', dhash: 'c'.repeat(16) },
     ];
     await runVerify({ issueKey: 'FAC-1' });
-    expect(verifyFix.mock.calls[0][0].otherPhotos.map((p) => p.issueKey)).toEqual(['FAC-8']);
+    const others = verifyFix.mock.calls[0][0].otherPhotos;
+    expect(others.map((p) => [p.issueKey, p.recurrence === true])).toEqual([
+      ['FAC-7', true],
+      ['FAC-8', false],
+    ]);
   });
 
   it('re-derives a baseline stored while the model was unavailable once a key is set', async () => {
@@ -463,6 +492,20 @@ describe('runVerify', () => {
     const noAssignee = mkIssue({ comments: [c('Patched the hole', 'tech2', '2026-12-02T10:00Z'), c('Is this done?', 'mgr', '2026-12-02T11:00Z')] });
     noAssignee.fields.assignee = null;
     expect(pickResolutionComment(noAssignee)).toBe('Patched the hole');
+  });
+
+  it('security F5: pickResolutionComment never uses a restricted comment (role/group visibility, JSM internal note)', () => {
+    const c = (t, who, at, extra = {}) => ({ body: adf(t), author: { accountId: who }, created: at, ...extra });
+    const issue = mkIssue({
+      comments: [
+        c('Fixed the leak and resealed the valve', TECH, '2026-12-02T09:00Z'),
+        c('Fixed temporarily, mould behind panel, tenant not told', TECH, '2026-12-02T10:00Z', { visibility: { type: 'role', value: 'Administrators' } }),
+        c('Internal: parts were never ordered', TECH, '2026-12-02T11:00Z', { jsdPublic: false }),
+      ],
+    });
+    expect(pickResolutionComment(issue)).toBe('Fixed the leak and resealed the valve');
+    const onlyRestricted = mkIssue({ comments: [c('secret', TECH, '2026-12-02T10:00Z', { visibility: { type: 'group', value: 'staff' } })] });
+    expect(pickResolutionComment(onlyRestricted)).toBeNull();
   });
 
   it('no before photo at all -> uncertain for review', async () => {

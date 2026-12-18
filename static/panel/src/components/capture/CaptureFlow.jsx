@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useImage } from '../../hooks/useImage.js';
 import { api } from '../../api.js';
 import {
@@ -9,17 +9,46 @@ import {
   encodeForUpload,
   grayTemplate,
   loadImageElement,
+  newUploadId,
 } from '../../lib/capture.js';
 import { CameraStage } from './CameraStage.jsx';
 import { FilePicker } from './FilePicker.jsx';
 import { ConfirmStep } from './ConfirmStep.jsx';
 import { GhostControls } from './GhostStage.jsx';
+import { useCaptureViewport } from './useCaptureViewport.js';
+import { isNetworkError } from '../../lib/mobileCapture.js';
 import { Banner, Button, Skeleton } from '../ui.jsx';
 
 const DEFAULT_OPACITY = 0.45;
 
-function formatKb(bytes) {
-  return `${Math.round(bytes / 1024)} KB`;
+/** After this long, the upload status says the connection is slow (it is never a fake percentage). */
+const SLOW_UPLOAD_MS = 8000;
+/** The resolver answered `{ pending: true }` (the first send is still running): poll getState this long. */
+const PENDING_POLL_MS = 30000;
+const PENDING_POLL_EVERY_MS = 2000;
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function isOffline() {
+  return typeof navigator !== 'undefined' && navigator.onLine === false;
+}
+
+/** Resolves when the browser reports it is back online (or `signal.alive` turns false). */
+function waitForOnline(signal) {
+  return new Promise((resolve) => {
+    if (!isOffline()) {
+      resolve();
+      return;
+    }
+    const done = () => {
+      window.removeEventListener('online', done);
+      clearInterval(poll);
+      resolve();
+    };
+    // `online` can be missed inside iframes on iOS: poll as well.
+    const poll = setInterval(() => (!isOffline() || !signal.alive) && done(), 2000);
+    window.addEventListener('online', done);
+  });
 }
 
 /** Prepares the ghost (BEFORE image element, 64x48 grayscale template, edge overlay) from the data URL. */
@@ -69,8 +98,33 @@ export function CaptureFlow({ state, photos, onCancel, onUploaded, initialStep =
   const [opacity, setOpacity] = useState(DEFAULT_OPACITY);
   const [shot, setShot] = useState(null);
   const [busy, setBusy] = useState(false);
-  const [progress, setProgress] = useState('');
   const [uploadError, setUploadError] = useState(null);
+  const [uploadStatus, setUploadStatus] = useState(null); // { phase, bytes, startedAt }
+  const [slow, setSlow] = useState(false);
+  const viewport = useCaptureViewport();
+
+  // One upload at a time, ever: a double tap on Verify fix (or Try again while a slow request is still out)
+  // must not attach two photos. The encoded JPEG is kept so Try again resends the same bytes.
+  const uploadingRef = useRef(false);
+  const uploadedRef = useRef(false);
+  const encodedRef = useRef(null);
+  const aliveRef = useRef({ alive: true });
+  const priorCaptureRef = useRef(state?.capture?.attachmentId ?? null);
+  useEffect(() => {
+    const signal = aliveRef.current;
+    signal.alive = true;
+    return () => {
+      signal.alive = false;
+    };
+  }, []);
+  useEffect(() => {
+    if (uploadStatus?.phase !== 'uploading') {
+      setSlow(false);
+      return undefined;
+    }
+    const id = setTimeout(() => setSlow(true), SLOW_UPLOAD_MS);
+    return () => clearTimeout(id);
+  }, [uploadStatus]);
 
   const defectBox = baseline?.defectBox || null;
   const defectSpace = baseline?.before?.analysedSize || null;
@@ -81,39 +135,119 @@ export function CaptureFlow({ state, photos, onCancel, onUploaded, initialStep =
   }, []);
 
   const accept = useCallback((s) => {
-    setShot({ ...s, previewUrl: canvasPreviewUrl(s.canvas) });
+    encodedRef.current = null;
+    // One uploadId per captured photo: every send of it (and each "Try again") reuses it.
+    setShot({ ...s, previewUrl: canvasPreviewUrl(s.canvas), uploadId: newUploadId() });
     setUploadError(null);
     setStep('confirm');
   }, []);
 
   const retake = () => {
+    if (uploadingRef.current) return;
+    encodedRef.current = null;
     const back = shot?.source === 'file' || cameraReason ? 'file' : 'camera';
     setShot(null);
     setUploadError(null);
     setStep(back);
   };
 
+  /** Did an upload that reported an error actually land? (A slow link can drop the reply, not the request.) */
+  const landedAnyway = async () => {
+    try {
+      const fresh = await api.getState();
+      const id = fresh?.state?.capture?.attachmentId;
+      return id && String(id) !== String(priorCaptureRef.current ?? '') ? String(id) : null;
+    } catch {
+      return null;
+    }
+  };
+
+  /** The server is still attaching this photo from an earlier send: wait until getState shows it. */
+  const waitForPendingUpload = async (signal) => {
+    const deadline = Date.now() + PENDING_POLL_MS;
+    while (signal.alive && Date.now() < deadline) {
+      await sleep(PENDING_POLL_EVERY_MS);
+      const landed = await landedAnyway();
+      if (landed) return landed;
+    }
+    return null;
+  };
+
   const upload = async () => {
-    if (!shot) return;
+    if (!shot || uploadingRef.current || uploadedRef.current) return;
+    uploadingRef.current = true;
     setBusy(true);
     setUploadError(null);
+    const signal = aliveRef.current;
     try {
-      setProgress('Preparing photo');
-      const encoded = await encodeForUpload(shot.canvas, { capturedAt: shot.capturedAt, gps: shot.gps || null });
-      setProgress(`Uploading photo, ${formatKb(encoded.bytes)}`);
-      const res = await api.uploadAfterPhoto({
+      let encoded = encodedRef.current?.shot === shot ? encodedRef.current.encoded : null;
+      if (!encoded) {
+        setUploadStatus({ phase: 'preparing' });
+        encoded = await encodeForUpload(shot.canvas, { capturedAt: shot.capturedAt, gps: shot.gps || null });
+        encodedRef.current = { shot, encoded };
+      }
+      if (isOffline()) {
+        setUploadStatus({ phase: 'offline', bytes: encoded.bytes });
+        await waitForOnline(signal);
+        if (!signal.alive) return;
+      }
+      setUploadStatus({ phase: 'uploading', bytes: encoded.bytes, startedAt: Date.now() });
+      const payload = {
         base64: encoded.base64,
         mimeType: encoded.mimeType,
         alignmentScore: Number.isFinite(shot.alignment?.score) ? Number(shot.alignment.score.toFixed(3)) : null,
         source: shot.source,
-      });
+        uploadId: shot.uploadId,
+      };
+      let res;
+      try {
+        res = await api.uploadAfterPhoto(payload);
+      } catch (err) {
+        // Any error, not only a dropped connection: the photo may be attached even though the reply
+        // says otherwise, and "Try again" would then attach the same photo a second time.
+        if (isNetworkError(err, !isOffline())) setUploadStatus({ phase: 'checking', bytes: encoded.bytes });
+        const landed = await landedAnyway();
+        if (!landed) throw err;
+        res = { attachmentId: landed };
+      }
+      // An earlier send of this same photo (same uploadId) is still being attached: never send it as a
+      // new photo; wait for it, then ask once more (the server then answers with that send's result).
+      for (let round = 0; res?.pending && round < 2; round += 1) {
+        setUploadStatus({ phase: 'checking', bytes: encoded.bytes });
+        const landed = await waitForPendingUpload(signal);
+        if (!signal.alive) return;
+        res = landed ? { attachmentId: landed } : await api.uploadAfterPhoto(payload);
+      }
+      if (res?.pending) {
+        throw new Error('Ghostline is still receiving this photo. Wait a moment, then try again; the same photo is sent.');
+      }
       if (!res?.attachmentId) throw new Error('Jira did not return the uploaded photo.');
-      onUploaded({ attachmentId: String(res.attachmentId), previewUrl: shot.previewUrl });
+      uploadedRef.current = true;
+      let queueError = null;
+      if (res.queued === false) {
+        // Attached, but the verification was not queued: ask for it once more, never re-upload.
+        try {
+          await api.requestVerify(res.attachmentId);
+        } catch (err) {
+          queueError = err?.message || res.queueError || 'The verification could not be started.';
+        }
+      }
+      onUploaded({ attachmentId: String(res.attachmentId), previewUrl: shot.previewUrl, queueError });
     } catch (err) {
-      setUploadError(err?.message || 'Upload failed.');
+      if (!signal.alive) return;
+      const offline = isOffline();
+      setUploadError({
+        message: offline
+          ? 'Your phone lost its connection. Try again when you have signal; the same photo is sent.'
+          : err?.message || 'Upload failed.',
+        network: offline || isNetworkError(err),
+      });
     } finally {
-      setBusy(false);
-      setProgress('');
+      if (!uploadedRef.current) uploadingRef.current = false;
+      if (signal.alive) {
+        setBusy(false);
+        setUploadStatus(null);
+      }
     }
   };
 
@@ -159,6 +293,7 @@ export function CaptureFlow({ state, photos, onCancel, onUploaded, initialStep =
           setStep('file');
         }}
         controls={controls}
+        viewport={viewport}
       />
     );
   } else if (step === 'file') {
@@ -171,6 +306,7 @@ export function CaptureFlow({ state, photos, onCancel, onUploaded, initialStep =
         defectSpace={defectSpace}
         reason={cameraReason}
         onPicked={accept}
+        viewport={viewport}
         onRetryCamera={
           cameraSupported()
             ? () => {
@@ -195,7 +331,11 @@ export function CaptureFlow({ state, photos, onCancel, onUploaded, initialStep =
         onRetake={retake}
         onConfirm={upload}
         busy={busy}
-        progress={progress}
+        status={uploadStatus}
+        slow={slow}
+        viewport={viewport}
+        error={uploadError}
+        onRetry={upload}
       />
     );
   }
@@ -203,7 +343,10 @@ export function CaptureFlow({ state, photos, onCancel, onUploaded, initialStep =
   const label = baseline?.defectLabel ? `${baseline.defectLabel.charAt(0).toUpperCase()}${baseline.defectLabel.slice(1)}` : null;
 
   return (
-    <section className="gl-capture" aria-labelledby="gl-capture-title">
+    <section
+      className={`gl-capture${viewport.phone ? ' is-phone' : ''}${viewport.landscape ? ' is-landscape' : ''}`}
+      aria-labelledby="gl-capture-title"
+    >
       <div className="gl-capture-head">
         <div>
           <h2 className="gl-h2" id="gl-capture-title">
@@ -217,16 +360,11 @@ export function CaptureFlow({ state, photos, onCancel, onUploaded, initialStep =
                 : 'Frame the same spot so the ghost sits on it.'}
           </p>
         </div>
-        <Button appearance="default" onClick={onCancel} disabled={busy}>
+        <Button appearance="default" className="gl-btn-touch" onClick={onCancel} disabled={busy}>
           Close
         </Button>
       </div>
       {body}
-      {uploadError ? (
-        <Banner tone="danger" title="The photo didn’t upload">
-          {uploadError}
-        </Banner>
-      ) : null}
     </section>
   );
 }

@@ -56,7 +56,7 @@ The app must be **deployed with the graph:connector module and installed (or upg
 
 1. In Ghostline Audit, the footer strip reads **Teamwork Graph: connected**, with a "last published … (FAC-x)" timestamp.
 2. Verify a fix from the issue panel. When the verdict lands, the strip's "last published" moves to that work item.
-3. In **Rovo Search**, search for `proof-of-fix evidence FAC` (or the defect, e.g. `oil leak pump`). The results include *"Proof-of-fix evidence FAC-12 Oil leak under pump 3: Verified fix"* from the **Ghostline proof-of-fix evidence** connector. Opening the result opens FAC-12.
+3. In **Rovo Search**, search for `proof-of-fix evidence FAC` (or the defect, e.g. `oil leak pump`). The results include *"Proof-of-fix evidence FAC-12 Oil leak under pump 3: Verified"* from the **Ghostline proof-of-fix evidence** connector. Opening the result opens FAC-12.
 4. In **Rovo Chat**, ask "Which FAC repairs failed Ghostline verification, and why?". Rovo answers from the graph documents: verdicts, reasons and flags such as *after_reused_from_other_issue*.
 5. Approve an uncertain item in the review queue. The document updates to *"Fix approved by reviewer"* with the reviewer's note.
 

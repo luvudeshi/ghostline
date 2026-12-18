@@ -7,10 +7,12 @@ vi.mock('../src/pipeline/jira.js', () => ({
 vi.mock('../src/store/kvs.js', () => ({
   getJob: vi.fn(),
 }));
+vi.mock('../src/security/stateSeal.js', async (importOriginal) => ({ ...(await importOriginal()), readStateSeal: vi.fn() }));
 
 import { decideGate, doneGate, lozengeFor, statusLozenge, issueRefOf, EXEMPT_LABEL } from '../src/validator/doneGate.js';
 import { getIssue, getState } from '../src/pipeline/jira.js';
 import { getJob } from '../src/store/kvs.js';
+import { readStateSeal } from '../src/security/stateSeal.js';
 import { STATUS } from '../src/contracts.js';
 
 const VERIFYING_MSG = 'Ghostline: Done is blocked while Ghostline verifies the fix, which usually takes under a minute. Try again shortly.';
@@ -30,8 +32,16 @@ describe('decideGate', () => {
     );
   });
 
-  it('allows a reviewer override pass', () => {
-    expect(decideGate({ state: { status: STATUS.OVERRIDDEN_PASS, verdict: verdict({ verdict: 'uncertain' }) }, attachmentIds: [] }).result).toBe(true);
+  it('allows a reviewer override pass while the reviewed after photo is attached', () => {
+    expect(decideGate({ state: { status: STATUS.OVERRIDDEN_PASS, verdict: verdict({ verdict: 'uncertain' }) }, attachmentIds: ['200'] }).result).toBe(true);
+    // An override with no recorded after photo stands on its own.
+    expect(decideGate({ state: { status: STATUS.OVERRIDDEN_PASS, verdict: { verdict: 'uncertain' } }, attachmentIds: [] }).result).toBe(true);
+  });
+
+  it('security: blocks a reviewer override pass once the reviewed after photo was removed', () => {
+    const r = decideGate({ state: { status: STATUS.OVERRIDDEN_PASS, verdict: verdict({ verdict: 'fail' }) }, attachmentIds: ['100'] });
+    expect(r.result).toBe(false);
+    expect(r.errorMessage).toMatch(/after photo was removed/);
   });
 
   it('blocks with no state and explains how to add photos', () => {
@@ -123,7 +133,11 @@ describe('decideGate', () => {
 });
 
 describe('doneGate handler', () => {
-  beforeEach(() => vi.resetAllMocks());
+  beforeEach(() => {
+    vi.resetAllMocks();
+    // By default the app sealed exactly the state the property holds.
+    readStateSeal.mockImplementation(async () => ({ status: STATUS.PASS, afterId: '200' }));
+  });
 
   it('reads issue, state and job, then decides', async () => {
     getIssue.mockResolvedValue({ fields: { labels: [], attachment: [{ id: 200 }] } });
@@ -131,7 +145,7 @@ describe('doneGate handler', () => {
     getJob.mockResolvedValue(null);
     const r = await doneGate({ issue: { id: '10001', key: 'FAC-1' }, transition: { from: { id: '1' }, to: { id: '3' } } });
     expect(r).toEqual({ result: true });
-    expect(getIssue).toHaveBeenCalledWith('FAC-1', ['labels', 'attachment']);
+    expect(getIssue).toHaveBeenCalledWith('FAC-1', ['labels', 'attachment', 'assignee']);
   });
 
   it('fails closed on internal errors', async () => {
@@ -152,7 +166,26 @@ describe('doneGate handler', () => {
     expect((await doneGate({ issue: { key: 'FAC-1' } })).result).toBe(false);
   });
 
-  it('a KVS failure does not block an otherwise valid PASS', async () => {
+  it('security: a hand-written ghostline property (no app seal) does not open the gate', async () => {
+    getIssue.mockResolvedValue({ key: 'FAC-1', fields: { labels: [], attachment: [{ id: '200' }] } });
+    getJob.mockResolvedValue(null);
+    // PUT /rest/api/3/issue/FAC-1/properties/ghostline by a user with Edit Issues:
+    getState.mockResolvedValue({ status: STATUS.OVERRIDDEN_PASS });
+    readStateSeal.mockResolvedValue({ status: STATUS.FAIL, afterId: '200' });
+    let r = await doneGate({ issue: { key: 'FAC-1' } });
+    expect(r.result).toBe(false);
+    expect(r.errorMessage).toMatch(/changed outside Ghostline/);
+    getState.mockResolvedValue({ status: STATUS.PASS, verdict: verdict() });
+    readStateSeal.mockResolvedValue(null);
+    r = await doneGate({ issue: { key: 'FAC-1' } });
+    expect(r.result).toBe(false);
+    // The app's own state (seal matches) still passes.
+    readStateSeal.mockResolvedValue({ status: STATUS.PASS, afterId: '200' });
+    expect((await doneGate({ issue: { key: 'FAC-1' } })).result).toBe(true);
+    expect(readStateSeal).toHaveBeenCalledWith('FAC-1');
+  });
+
+  it('a job-record KVS failure does not block an otherwise valid PASS', async () => {
     getIssue.mockResolvedValue({ fields: { labels: [], attachment: [{ id: '200' }] } });
     getState.mockResolvedValue({ status: STATUS.PASS, verdict: verdict() });
     getJob.mockRejectedValue(new Error('kvs down'));

@@ -4,6 +4,7 @@
 import api, { route } from '@forge/api';
 import { STATUS, GATE_ALLOWED_STATUSES, THRESHOLDS } from '../contracts.js';
 import { assigneeRows } from '../confluence/report.js';
+import { VISUAL_CHECK_UNAVAILABLE, certaintyText } from '../pipeline/verdict.js';
 
 /** Assignees with fewer audited items than this are ranked after everyone else ("low sample"). */
 export const MIN_ASSIGNEE_SAMPLE = 3;
@@ -91,14 +92,14 @@ export function linksFor(base, keys, max = MAX_LINKS) {
 // ---------------------------------------------------------------------------------------------
 
 export const FLAG_TEXT = {
-  after_identical_to_before: 'the AFTER photo is the same image as the BEFORE photo (nothing was re-photographed)',
-  after_reused_from_other_issue: 'the AFTER photo matches a photo already attached to another work item',
-  after_similar_to_other_issue: 'the AFTER photo closely resembles a photo on another work item',
-  after_captured_before_ticket: 'the AFTER photo was taken before the work item was even created',
-  after_captured_before_before: 'the AFTER photo was taken before the BEFORE photo',
-  gps_mismatch: 'the two photos were taken far apart (GPS)',
-  no_exif: 'the AFTER photo has no camera metadata, so its time and place cannot be checked',
-  low_alignment: 'the AFTER capture did not line up with the ghost overlay of the BEFORE photo',
+  after_identical_to_before: 'the after photo is the same picture as the before photo (nothing new was photographed)',
+  after_reused_from_other_issue: 'the after photo matches a photo already attached to another work item',
+  after_similar_to_other_issue: 'the after photo closely resembles a photo on another work item',
+  after_captured_before_ticket: 'the after photo was taken before this work item was reported',
+  after_captured_before_before: 'the after photo was taken earlier than the before photo',
+  gps_mismatch: 'the two photos were taken far apart',
+  no_exif: "the after photo has no capture time or location, so Ghostline can't date it",
+  low_alignment: 'the after photo did not line up with the ghost of the before photo',
 };
 
 /**
@@ -118,30 +119,34 @@ export function flagText(flag) {
 const isSimilarFlag = (f) => f?.code === 'after_similar_to_other_issue';
 
 const STATUS_WORD = {
-  [STATUS.PASS]: 'PASS (verified fixed)',
-  [STATUS.FAIL]: 'FAIL (not fixed)',
-  [STATUS.UNCERTAIN]: 'UNCERTAIN (needs human review)',
-  [STATUS.OVERRIDDEN_PASS]: 'PASS by reviewer override',
-  [STATUS.OVERRIDDEN_FAIL]: 'FAIL by reviewer override',
-  [STATUS.VERIFYING]: 'VERIFYING (check in progress)',
-  [STATUS.BASELINED]: 'NOT VERIFIED (waiting for an AFTER photo)',
-  [STATUS.NONE]: 'NOT VERIFIED (no photo evidence analysed yet)',
+  [STATUS.PASS]: 'Verified',
+  [STATUS.FAIL]: 'Not fixed',
+  [STATUS.UNCERTAIN]: 'Needs review',
+  [STATUS.OVERRIDDEN_PASS]: 'Approved by a reviewer',
+  [STATUS.OVERRIDDEN_FAIL]: 'Rejected by a reviewer',
+  [STATUS.VERIFYING]: 'Verifying fix',
+  [STATUS.BASELINED]: 'Ready for after photo',
+  [STATUS.NONE]: 'Not checked yet (no before photo read)',
 };
 
+/** Verdict word from the design system glossary (Verified / Not fixed / Needs review ...). */
 export function statusWord(status) {
-  return STATUS_WORD[status] ?? String(status ?? STATUS.NONE).toUpperCase();
+  return STATUS_WORD[status] ?? String(status ?? STATUS.NONE);
 }
 
-const pctText = (n) => (n == null || !Number.isFinite(Number(n)) ? null : `${Math.round(Number(n))}%`);
+/** "sure, 95%" (design system microcopy rule 5: certainty in words first); null without a number. */
+export function certainty(n) {
+  return n == null || !Number.isFinite(Number(n)) ? null : certaintyText(Math.round(Number(n)));
+}
 
 const OVERRIDE_OR_SETTLED = new Set([STATUS.PASS, STATUS.FAIL, STATUS.UNCERTAIN, STATUS.OVERRIDDEN_PASS, STATUS.OVERRIDDEN_FAIL]);
 
-/** "FAC-12: FAIL (not fixed), 95% confidence. Defect: water leak." */
+/** "FAC-12: Not fixed (sure, 95%). Reported problem: water leak." */
 export function verdictLine(c) {
-  const conf = pctText(c?.confidence);
+  const conf = certainty(c?.confidence);
   const hasVerdict = c?.verdict || OVERRIDE_OR_SETTLED.has(c?.status);
-  const parts = [`${c.issueKey}: ${statusWord(c?.status)}${hasVerdict && conf ? `, ${conf} confidence` : ''}.`];
-  if (c?.defect?.label) parts.push(`Defect: ${c.defect.label}.`);
+  const parts = [`${c.issueKey}: ${statusWord(c?.status)}${hasVerdict && conf ? ` (${conf})` : ''}.`];
+  if (c?.defect?.label) parts.push(`Reported problem: ${c.defect.label}.`);
   return parts.join(' ');
 }
 
@@ -167,31 +172,33 @@ export function nextStep(c) {
     case STATUS.OVERRIDDEN_PASS:
       return 'Next: the work item can be closed; the annotated evidence image is attached to it.';
     case STATUS.OVERRIDDEN_FAIL:
-      return 'Next: a reviewer rejected this fix. Reopen or reassign it and capture a new AFTER photo after the real repair.';
+      return 'Next: a reviewer rejected this fix. Reopen or reassign it and capture a new after photo after the real repair.';
     case STATUS.FAIL:
       if (hard?.code === 'after_reused_from_other_issue')
-        return 'Next: ask for a new AFTER photo taken on site with the Ghostline panel, and have a manager compare it with the work item the photo came from.';
-      if (hard) return 'Next: ask for a new AFTER photo taken on site with the Ghostline panel; a manager should review the history.';
-      if (c.samePlace === 'no') return 'Next: re-capture the AFTER photo at the same spot using the ghost overlay in the Ghostline panel.';
-      return 'Next: reopen or reassign the work item, then capture a new AFTER photo once it is really fixed.';
+        return 'Next: ask for a new after photo taken on site with the Ghostline panel, and have a manager compare it with the work item the photo came from.';
+      if (hard) return 'Next: ask for a new after photo taken on site with the Ghostline panel; a manager should review the history.';
+      if (c.samePlace === 'no') return 'Next: capture the after photo again at the same spot, lined up with the ghost in the Ghostline panel.';
+      return 'Next: reopen or reassign the work item, then capture a new after photo once it is really fixed.';
     case STATUS.UNCERTAIN:
       if (flags.some(isSimilarFlag))
-        return 'Next: a reviewer should open the work item named in the photo-similarity flag, compare its photo with this AFTER photo, then decide in Ghostline Audit > Review queue.';
+        return 'Next: a reviewer should open the work item named in the reused-photo check, compare its photo with this after photo, then decide in Ghostline Audit > Review queue.';
       if (c.samePlace && c.samePlace !== 'yes')
-        return 'Next: re-capture from the same angle with the ghost overlay, or let a reviewer decide in Ghostline Audit > Review queue.';
+        return 'Next: capture again from the same angle, lined up with the ghost, or let a reviewer decide in Ghostline Audit > Review queue.';
       if (claimApplies(c) && (c.claimSupported === 'no' || c.claimSupported === 'uncertain'))
         return 'Next: ask the technician to clarify the resolution comment, or let a reviewer decide in Ghostline Audit > Review queue.';
       return 'Next: a reviewer should approve or reject it in Ghostline Audit > Review queue (use explain-verdict for what to check).';
     case STATUS.VERIFYING:
       return 'Next: the check is still running; ask again in a minute.';
     case STATUS.BASELINED:
-      return 'Next: the technician captures an AFTER photo from the Ghostline panel on the work item.';
+      return 'Next: the technician captures an after photo from the Ghostline panel on the work item.';
     default:
-      return 'Next: attach a BEFORE photo (reporter) and an AFTER photo (technician), then run verify-fix.';
+      return 'Next: attach a before photo (reporter) and an after photo (technician), then run verify-fix.';
   }
 }
 
-const ANSWER_WORD = { yes: 'yes', no: 'NO', uncertain: 'unclear' };
+const ANSWER_WORD = { yes: 'yes', no: 'no', uncertain: 'unclear' };
+/** The three questions in the glossary's words (Same place? / Fixed? / Matches the comment?). */
+const QUESTION_LABEL = { samePlace: 'same place', defectResolved: 'fixed', claimSupported: 'matches the comment' };
 /** analyze.js's claimReason when there was no resolution comment to check (kept literal: no pipeline import here). */
 const NO_RESOLUTION_COMMENT = 'no resolution comment';
 /** analyze.js marks the crop comparison and claim "Not assessed: ..." when the AFTER photo clearly shows another place. */
@@ -213,15 +220,15 @@ export function issueSummary(c, { title } = {}) {
   if (title) lines[0] = lines[0].replace(`${c.issueKey}:`, () => `${c.issueKey} (${title}):`);
   if (c?.verdict) {
     const qs = [
-      ['same place', c.samePlace],
-      ['defect gone', defectNotAssessed(c) ? null : c.defectResolved],
-      ['matches resolution comment', claimApplies(c) ? c.claimSupported : null],
+      [QUESTION_LABEL.samePlace, c.samePlace],
+      [QUESTION_LABEL.defectResolved, defectNotAssessed(c) ? null : c.defectResolved],
+      [QUESTION_LABEL.claimSupported, claimApplies(c) ? c.claimSupported : null],
     ]
       .filter(([, v]) => v)
       .map(([q, v]) => `${q}: ${ANSWER_WORD[v] ?? v}`);
     if (qs.length) lines.push(`Checks: ${qs.join('; ')}.`);
     const lead = (c.flags ?? []).find((f) => f.hard) ?? (c.flags ?? []).find(isSimilarFlag);
-    const evidence = lead ? `Forensics: ${flagText(lead)}.` : c.reasons?.[0] ? `Evidence: ${c.reasons[0]}` : null;
+    const evidence = lead ? `Photo check: ${flagText(lead)}.` : c.reasons?.[0] ? `Reason: ${c.reasons[0]}` : null;
     if (evidence) lines.push(evidence.replace(/\.?$/, '.'));
   } else if (c?.message) {
     lines.push(c.message);
@@ -328,7 +335,7 @@ export function worstOffenders(summary, items = [], max = 5) {
       title: w.summary ?? item?.summary ?? null,
       assignee: w.assignee ?? item?.assignee ?? 'Unassigned',
       confidence: w.confidence ?? null,
-      reason: hard ? `Forensics: ${flagText(hard)}` : (w.reason ?? null),
+      reason: hard ? `Photo check: ${flagText(hard)}` : (w.reason ?? null),
       flags,
     };
   });
@@ -389,8 +396,8 @@ export function auditSummaryText({ projectKey, run, summary, ranked, worst, clus
   if (top.length) lines.push(`Worst real fix rates: ${top.map((r) => `${r.name} ${r.realFixRatePercent}% (${r.verifiedFixed}/${r.audited})`).join(', ')}.`);
   if (worst.length) lines.push(`Still broken: ${worst.slice(0, 3).map((w) => `${w.issueKey} (${w.assignee}${w.reason ? `: ${truncate(w.reason, 70)}` : ''})`).join('; ')}.`);
   const extra = [];
-  if (clusters.length) extra.push(`${plural(clusters.length, 'reused-photo cluster')} (${clusters.map((c) => c.issueKeys.join('+')).slice(0, 2).join(', ')})`);
-  if (chains.length) extra.push(`${plural(chains.length, 'recurrence chain')} (${chains.map((c) => c.chain.join(' > ')).slice(0, 2).join(', ')})`);
+  if (clusters.length) extra.push(`${plural(clusters.length, 'reused photo')} (${clusters.map((c) => c.issueKeys.join('+')).slice(0, 2).join(', ')})`);
+  if (chains.length) extra.push(`${plural(chains.length, 'problem that came back', 'problems that came back')} (${chains.map((c) => c.chain.join(' > ')).slice(0, 2).join(', ')})`);
   if (extra.length) lines.push(`Patterns: ${extra.join('; ')}.`);
   lines.push(
     worst.length
@@ -431,7 +438,7 @@ export function recurrenceSummary(issueKey, recurrences) {
   const confirmed = recurrences.filter((r) => r.confirmed);
   const lines = [
     `${issueKey}: this problem has been closed as Done before: ${recurrences.slice(0, 4).map((r) => `${r.issueKey}${r.status ? ` (${r.status})` : ''}`).join(', ')}.`,
-    `${confirmed.length} confirmed at baseline time, ${recurrences.length - confirmed.length} photo-similarity candidate(s) (lower distance = more similar).`,
+    `${confirmed.length} confirmed when the before photo was read, ${recurrences.length - confirmed.length} possible match(es) by photo similarity (lower distance = more similar).`,
     `Next: run get-fix-evidence on ${recurrences[0].issueKey} to see whether that fix was ever verified (verified = root-cause problem; unverified = the fix may never have happened).`,
   ];
   return lines.join('\n');
@@ -464,9 +471,9 @@ function meters(a, b) {
 }
 
 const QUESTION_TEXT = {
-  samePlace: 'Is the AFTER photo of the same asset or spot as the BEFORE photo?',
-  defectResolved: 'Is the defect gone? (judged on zoomed crops of the defect region in both photos)',
-  claimSupported: "Does the photo evidence support the technician's resolution comment?",
+  samePlace: 'Same place? Is the after photo of the same asset or spot as the before photo?',
+  defectResolved: 'Fixed? Is the reported problem gone? (judged on close-ups of the reported area in both photos)',
+  claimSupported: "Matches the comment? Do the photos support the technician's resolution comment?",
 };
 
 /**
@@ -482,14 +489,14 @@ export function forensicChecks(verdict, capture) {
   const identical = has('after_identical_to_before');
   const dist = hamming(before?.dhash, after?.dhash);
   checks.push({
-    check: 'Same image as BEFORE (perceptual hash)',
+    check: 'Same photo as the before photo (photo fingerprint)',
     result: identical ? 'flagged' : 'passed',
-    detail: identical ? flagText(identical) : dist != null ? `hash distance ${dist} of 64 (identical is ${THRESHOLDS.DHASH_IDENTICAL} or less)` : 'the AFTER photo is a different image',
+    detail: identical ? flagText(identical) : dist != null ? `fingerprint difference ${dist} of 64 (the same photo is ${THRESHOLDS.DHASH_IDENTICAL} or less)` : 'the after photo is a different photo',
   });
   const reused = has('after_reused_from_other_issue');
   const similar = has('after_similar_to_other_issue');
   checks.push({
-    check: 'Reused from another work item (perceptual hash vs the project photo index)',
+    check: 'Reused photo (compared with photos on other work items in the project)',
     result: reused ? 'flagged' : similar ? 'flagged (soft)' : 'passed',
     detail: reused ? flagText(reused) : similar ? flagText(similar) : 'no matching photo on any other work item',
   });
@@ -497,9 +504,9 @@ export function forensicChecks(verdict, capture) {
   const order = has('after_captured_before_before');
   const noExif = has('no_exif');
   checks.push({
-    check: 'Capture time (EXIF) after the ticket and after the BEFORE photo',
+    check: 'Capture time (after the report and after the before photo)',
     result: ticket || order ? 'flagged' : noExif || !after?.capturedAt ? 'not checkable' : 'passed',
-    detail: ticket ? flagText(ticket) : order ? flagText(order) : noExif || !after?.capturedAt ? 'the AFTER photo has no capture time' : `taken ${after.capturedAt}`,
+    detail: ticket ? flagText(ticket) : order ? flagText(order) : noExif || !after?.capturedAt ? 'the after photo has no capture time' : `taken ${after.capturedAt}`,
   });
   const gps = has('gps_mismatch');
   const m = meters(before?.gps, after?.gps);
@@ -513,11 +520,19 @@ export function forensicChecks(verdict, capture) {
   const sameCapture = capture && after?.attachmentId != null && String(capture.attachmentId) === String(after.attachmentId);
   const score = sameCapture ? capture.alignmentScore : null;
   checks.push({
-    check: 'Ghost-overlay alignment of the panel capture',
+    check: 'Alignment with the ghost (panel capture)',
     result: align ? 'flagged' : Number.isFinite(Number(score)) && score != null ? 'passed' : 'not checkable',
     detail: align ? flagText(align) : score != null && Number.isFinite(Number(score)) ? `${Math.round(Number(score) * 100)}% aligned` : 'the photo was not captured through the Ghostline panel',
   });
   return checks;
+}
+
+/** Legacy (before the glossary rewrite) reason text for "the visual check could not run"; old verdicts still carry it. */
+const LEGACY_UNAVAILABLE = /AI analysis unavailable/i;
+
+/** True when the verdict's reasons say the visual check could not run (new and legacy wording). */
+export function visualCheckUnavailable(v) {
+  return (v?.reasons ?? []).some((r) => typeof r === 'string' && (r.startsWith(VISUAL_CHECK_UNAVAILABLE) || LEGACY_UNAVAILABLE.test(r)));
 }
 
 /** Which decision rule produced the verdict, in plain words. */
@@ -526,14 +541,14 @@ export function decisionRule(state) {
   const flags = v.flags ?? [];
   const threshold = v.analysis?.threshold ?? THRESHOLDS.PASS_MIN_CONFIDENCE;
   if (state?.status === STATUS.OVERRIDDEN_PASS || state?.status === STATUS.OVERRIDDEN_FAIL) {
-    return `A human reviewer ${state.status === STATUS.OVERRIDDEN_PASS ? 'approved' : 'rejected'} the fix; a reviewer decision outranks the model (the model had said ${String(v.verdict ?? 'n/a').toUpperCase()}).`;
+    return `A reviewer ${state.status === STATUS.OVERRIDDEN_PASS ? 'approved' : 'rejected'} the fix; a reviewer's decision outranks the visual check (it had said ${v.verdict ? statusWord(v.verdict) : 'nothing yet'}).`;
   }
-  if (flags.some((f) => f.hard)) return 'A hard forensic flag forces FAIL without asking the AI (rule 1).';
-  if ((v.reasons ?? []).some((r) => /AI analysis unavailable/i.test(r))) return 'The AI was unavailable, so only forensics ran and the verdict defaults to UNCERTAIN.';
-  if (v.verdict === 'fail' && v.samePlace === 'no') return 'The AI judged that the AFTER photo shows a different place, which fails the check.';
-  if (v.verdict === 'fail' && v.defectResolved === 'no') return 'The AI judged that the defect is still visible in the zoomed crops, which fails the check.';
+  if (flags.some((f) => f.hard)) return 'A photo check failed, so the result is Not fixed without running the visual check (rule 1).';
+  if (visualCheckUnavailable(v)) return 'The visual check was unavailable, so only the photo checks ran and the result defaults to Needs review.';
+  if (v.verdict === 'fail' && v.samePlace === 'no') return 'The visual check found that the after photo shows a different place, so the result is Not fixed.';
+  if (v.verdict === 'fail' && v.defectResolved === 'no') return 'The visual check found the reported problem still visible in the close-ups, so the result is Not fixed.';
   if (v.verdict === 'pass') {
-    return `All applicable questions were answered "yes" with confidence at or above the project's pass threshold (${threshold}%), with at most one soft flag.`;
+    return `All applicable questions were answered "yes" with certainty at or above the project's pass threshold (${threshold}%), with at most one minor photo-check warning.`;
   }
   if (v.verdict === 'uncertain') {
     const why = [];
@@ -541,11 +556,11 @@ export function decisionRule(state) {
     const noComment = !v.resolutionComment || v.analysis?.claimReason === 'no resolution comment';
     for (const q of ['samePlace', 'defectResolved', 'claimSupported']) {
       if (q === 'claimSupported' && noComment && v[q] !== 'no') continue;
-      if (v[q] && v[q] !== 'yes') why.push(`${q} = ${v[q]}`);
+      if (v[q] && v[q] !== 'yes') why.push(`${QUESTION_LABEL[q]}: ${ANSWER_WORD[v[q]] ?? v[q]}`);
     }
-    if (flags.filter((f) => !f.hard).length > 1) why.push('more than one soft flag');
-    if (!why.length) why.push(`confidence below the ${threshold}% pass threshold`);
-    return `Not every condition for PASS was met (${why.join(', ')}), so it went to a human reviewer instead of guessing.`;
+    if (flags.filter((f) => !f.hard).length > 1) why.push('more than one photo-check warning');
+    if (!why.length) why.push(`certainty below the ${threshold}% pass threshold`);
+    return `Not every condition for Verified was met (${why.join(', ')}), so it went to a reviewer instead of guessing.`;
   }
   return 'No verdict has been reached yet.';
 }
@@ -553,25 +568,25 @@ export function decisionRule(state) {
 /** Concrete things a human reviewer should look at for this verdict. */
 export function reviewerChecklist(state) {
   const v = state?.verdict ?? {};
-  const label = state?.baseline?.defectLabel ?? 'the defect';
+  const label = state?.baseline?.defectLabel ? `the ${state.baseline.defectLabel}` : 'the reported problem';
   const out = [];
-  if (v.evidenceAttachmentId) out.push('Open the Ghostline evidence image on the work item: red box = defect in BEFORE, green/amber box = same region in AFTER.');
-  else out.push('Open the BEFORE and AFTER photos side by side in the Ghostline panel.');
+  if (v.evidenceAttachmentId) out.push('Open the Ghostline evidence image on the work item: the red box marks the reported problem in the before photo, the green or amber box the same area in the after photo.');
+  else out.push('Open the before and after photos side by side in the Ghostline panel.');
   for (const f of v.flags ?? []) {
-    if (f.code === 'after_reused_from_other_issue') out.push(`Open the other work item named in the flag (${f.detail || 'see detail'}) and compare its photo with this AFTER photo.`);
+    if (f.code === 'after_reused_from_other_issue') out.push(`Open the other work item named in the photo check (${f.detail || 'see detail'}) and compare its photo with this after photo.`);
     else if (f.code === 'after_similar_to_other_issue') {
       const other = String(f.detail ?? '').match(/\b[A-Z][A-Z0-9_]+-\d+\b/)?.[0];
-      out.push(`Open ${other ?? 'the other work item named in the flag'} and compare its photo with this AFTER photo: the same asset photographed again for another ticket, or a recycled photo?`);
+      out.push(`Open ${other ?? 'the other work item named in the photo check'} and compare its photo with this after photo: is it the same asset photographed again for another work item, or the same photo used twice?`);
     }
-    else if (f.code === 'after_identical_to_before') out.push('Confirm the AFTER photo is just the BEFORE photo again: nothing new was photographed.');
-    else if (f.code === 'after_captured_before_ticket' || f.code === 'after_captured_before_before') out.push("Check the AFTER photo's capture time against the ticket and BEFORE photo; ask the technician where the photo came from.");
-    else if (f.code === 'gps_mismatch') out.push('Check whether the GPS difference is plausible (indoor drift) or a different site.');
-    else if (f.code === 'no_exif') out.push('Ask the technician for the original camera photo (messaging apps and screenshots strip the metadata).');
-    else if (f.code === 'low_alignment') out.push('The capture did not line up with the ghost overlay: confirm the angle shows the same spot.');
+    else if (f.code === 'after_identical_to_before') out.push('Confirm the after photo is just the before photo again: nothing new was photographed.');
+    else if (f.code === 'after_captured_before_ticket' || f.code === 'after_captured_before_before') out.push("Check the after photo's capture time against the work item and the before photo; ask the technician where the photo came from.");
+    else if (f.code === 'gps_mismatch') out.push('Check whether the distance between the two photos is plausible (indoor location drift) or a different site.');
+    else if (f.code === 'no_exif') out.push('Ask the technician for the original camera photo (messaging apps and screenshots remove the capture time and location).');
+    else if (f.code === 'low_alignment') out.push('The after photo did not line up with the ghost: confirm the angle shows the same spot.');
   }
   if (v.samePlace && v.samePlace !== 'yes') out.push('Look for fixed landmarks (labels, fixtures, wall marks) to confirm both photos show the same asset.');
-  if (v.defectResolved && v.defectResolved !== 'yes' && !defectNotAssessed(v)) out.push(`Zoom into the boxed region: is the ${label} still visible?`);
-  if (v.claimSupported && v.claimSupported !== 'yes' && v.resolutionComment && claimApplies(v)) out.push('Read the resolution comment and check each claim against the AFTER photo.');
+  if (v.defectResolved && v.defectResolved !== 'yes' && !defectNotAssessed(v)) out.push(`Zoom into the boxed area: is ${label} still visible?`);
+  if (v.claimSupported && v.claimSupported !== 'yes' && v.resolutionComment && claimApplies(v)) out.push('Read the resolution comment and check each claim against the after photo.');
   if ((v.verdict === 'pass' || state?.status === STATUS.OVERRIDDEN_PASS) && out.length === 1) out.push('Nothing stands out: a spot-check of the evidence image is enough.');
   return uniq(out).slice(0, 6);
 }
@@ -589,8 +604,8 @@ export function explainVerdict(issueKey, state, { title } = {}) {
       status === STATUS.VERIFYING
         ? 'A verification is running right now; there is nothing to explain yet.'
         : baseline
-          ? `The BEFORE photo was analysed (defect: ${baseline.defectLabel ?? 'unknown'}), but no AFTER photo has been verified yet.`
-          : 'Ghostline has not analysed any photos on this work item yet.';
+          ? `The before photo was read (reported problem: ${baseline.defectLabel ?? 'unknown'}), but no after photo has been verified yet.`
+          : 'Ghostline has not read any photos on this work item yet.';
     return { issueKey, status, verdict: null, narrative: [why], decisionRule: decisionRule(state), forensics: [], questions: [], compared: null, reviewerChecklist: [] };
   }
   const a = v.analysis ?? {};
@@ -599,7 +614,7 @@ export function explainVerdict(issueKey, state, { title } = {}) {
   const noComment = !v.resolutionComment || a.claimReason === NO_RESOLUTION_COMMENT;
   // "Same place? no" at decisive confidence: analyze.js skipped the crop comparison and the claim check.
   const elsewhere = !hardFired && defectNotAssessed(v);
-  const skipped = { answer: 'not assessed', confidence: null, reason: 'Not assessed: the AFTER photo shows a different place.', asked: false };
+  const skipped = { answer: 'not assessed', confidence: null, reason: 'Not assessed: the after photo shows a different place.', asked: false };
   const questions = [
     { key: 'samePlace', answer: v.samePlace ?? null, confidence: a.samePlaceConfidence ?? null, reason: a.samePlaceReason || null },
     elsewhere
@@ -628,29 +643,26 @@ export function explainVerdict(issueKey, state, { title } = {}) {
   const narrative = [];
   const flagged = forensics.filter((f) => f.result.startsWith('flagged'));
   const unchecked = forensics.filter((f) => f.result === 'not checkable');
-  const flagDetail = (f) => (f.result === 'flagged' ? f.detail : `${f.detail} (soft flag: lowers confidence, a reviewer should check it)`);
+  const flagDetail = (f) => (f.result === 'flagged' ? f.detail : `${f.detail} (minor warning: lowers certainty, a reviewer should check it)`);
+  const answerText = (q) => `${QUESTION_LABEL[q.key]}: ${ANSWER_WORD[q.answer] ?? q.answer ?? 'n/a'}${q.confidence != null ? ` (${certainty(q.confidence)})` : ''}`;
   narrative.push(
-    `1. Forensics first (deterministic, no AI): ${flagged.length ? `${plural(flagged.length, 'check')} flagged: ${flagged.map(flagDetail).join('; ')}.` : 'no check flagged anything.'}` +
+    `1. Photo checks first (they need no visual check): ${flagged.length ? `${plural(flagged.length, 'check')} flagged: ${flagged.map(flagDetail).join('; ')}.` : 'no check flagged anything.'}` +
       (unchecked.length ? ` Not checkable: ${unchecked.map((f) => f.check.split(' (')[0].toLowerCase()).join(', ')}.` : ''),
   );
   if (hardFired) {
-    narrative.push('2. Because a hard forensic flag fired, the AI comparison was skipped: the photo evidence cannot prove this fix.');
+    narrative.push('2. Because a photo check failed, the visual check was skipped: these photos cannot prove this fix.');
   } else if (elsewhere) {
-    narrative.push('2. Claude compared the full photos and judged that the AFTER photo shows a different place, so the defect crops and the resolution comment were not assessed.');
-    const sp = questions[0];
-    narrative.push(`3. Answers: same place: ${sp.answer ?? 'n/a'}${sp.confidence != null ? ` (${Math.round(sp.confidence)}%)` : ''}; defect gone: not assessed; claim supported: not assessed.`);
+    narrative.push('2. Claude compared the full photos and found that the after photo shows a different place, so the close-ups of the reported area and the resolution comment were not assessed.');
+    narrative.push(`3. Answers: ${answerText(questions[0])}; ${QUESTION_LABEL.defectResolved}: not assessed; ${QUESTION_LABEL.claimSupported}: not assessed.`);
   } else {
-    const def = compared.defect?.label ? `the ${compared.defect.label}` : 'the defect';
+    const def = compared.defect?.label ? `the ${compared.defect.label}` : 'the reported problem';
     narrative.push(
-      `2. Claude located ${def} in the BEFORE photo${compared.defect?.located ? ' (boxed)' : ''}, found the same spot in the AFTER photo, ` +
-        `${compared.zoomedCrops ? 'and compared zoomed crops of that region' : 'and compared the two photos'}.`,
+      `2. Claude located ${def} in the before photo${compared.defect?.located ? ' (boxed)' : ''}, found the same spot in the after photo, ` +
+        `${compared.zoomedCrops ? 'and compared close-ups of that area' : 'and compared the two photos'}.`,
     );
-    const qline = questions
-      .map((q) => `${q.key === 'samePlace' ? 'same place' : q.key === 'defectResolved' ? 'defect gone' : 'claim supported'}: ${q.answer ?? 'n/a'}${q.confidence != null ? ` (${Math.round(q.confidence)}%)` : ''}`)
-      .join('; ');
-    narrative.push(`3. Answers: ${qline}.`);
+    narrative.push(`3. Answers: ${questions.map(answerText).join('; ')}.`);
   }
-  narrative.push(`${hardFired ? 3 : 4}. Decision: ${decisionRule(state)} Final: ${statusWord(status)}${v.confidence != null ? `, ${Math.round(v.confidence)}% confidence` : ''}.`);
+  narrative.push(`${hardFired ? 3 : 4}. Decision: ${decisionRule(state)} Final: ${statusWord(status)}${v.confidence != null ? ` (${certainty(v.confidence)})` : ''}.`);
   if (state?.review?.decision && (status === STATUS.OVERRIDDEN_PASS || status === STATUS.OVERRIDDEN_FAIL)) {
     narrative.push(`Reviewer note: ${state.review.note ? `"${String(state.review.note).slice(0, 200)}"` : '(none)'}.`);
   }

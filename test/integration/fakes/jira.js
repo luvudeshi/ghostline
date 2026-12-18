@@ -7,6 +7,7 @@
  *   PUT  /rest/api/3/issue/{key}[?notifyUsers=false]       (update.labels add/remove, fields.labels)
  *   GET  /rest/api/3/issue/{key}/properties/{prop}
  *   PUT  /rest/api/3/issue/{key}/properties/{prop}         (32 KB limit, like Jira)
+ *   GET  /rest/api/3/issue/{key}/changelog                 (who changed what; recorded from emitted update events)
  *   POST /rest/api/3/issue/{key}/comment
  *   POST /rest/api/3/issue/{key}/attachments               (multipart/form-data, X-Atlassian-Token)
  *   GET  /rest/api/3/attachment/content/{id}               (bytes)
@@ -19,10 +20,12 @@
  *   GET  /rest/api/3/mypermissions
  *   GET  /rest/api/3/project/search
  *   GET  /rest/api/3/serverInfo, /rest/api/3/myself
+ *   GET  /rest/api/3/status/{id|name}
  *   GET  /rest/api/3/project/{key|id}                      (permission-aware, 404 when unknown)
  *   POST /rest/api/3/project                               (global ADMINISTER, template availability)
  *   GET  /rest/api/3/issue/createmeta/{project}/issuetypes
  *   POST /rest/api/3/issue                                 (CREATE_ISSUES, labels-on-screen check)
+ *   POST /rest/api/3/issue/bulkfetch                       (asUser: issues the caller can see + issueErrors)
  *   GET  /rest/api/3/workflow/rule/config?types=validator  (validators configured by the test)
  *
  * Transitions: GET ?expand=transitions.fields adds the Done screen's `resolution` field (allowed
@@ -31,7 +34,7 @@
  * transition sends a resolution.
  *
  * Supported JQL (the shapes src/ builds): project = X, statusCategory = Done, resolved >= -Nd,
- * created >= -Nd, labels = x / labels in (..), ghostlineStatus = x / in (..) (entity property
+ * created >= -Nd, labels = x / in (..) / != / NOT IN (..) / IS [NOT] EMPTY, ghostlineStatus = x / in (..) (entity property
  * alias from manifest.yml), ghostlineConfidence (number), key in (..), key = X, parenthesised OR
  * groups, ORDER BY resolved|updated|created|key ASC|DESC.
  *
@@ -321,6 +324,12 @@ export class FakeJira {
 
   emit(type, actorAccountId, payload) {
     this.events.push({ eventType: type, atlassianId: actorAccountId, selfGenerated: actorAccountId === APP_ACCOUNT_ID, ...clone(payload) });
+    // Issue history (GET /issue/{key}/changelog): who changed which field, oldest first.
+    const issue = payload?.issue?.key ? this.issue(payload.issue.key) : null;
+    if (issue && payload.changelog?.items?.length) {
+      if (!issue.changelog) issue.changelog = [];
+      issue.changelog.push({ id: String(issue.changelog.length + 1), author: this.userRef(actorAccountId), created: new Date().toISOString(), items: clone(payload.changelog.items) });
+    }
   }
 
   eventIssue(issue) {
@@ -350,7 +359,13 @@ export class FakeJira {
   }
 
   canBrowse(accountId, issue) {
+    if (accountId !== APP_ACCOUNT_ID && issue.restrictedTo && !issue.restrictedTo.has(accountId)) return false; // issue security level
     return this.hasPermission(accountId, 'BROWSE_PROJECTS', issue.fields.project.key);
+  }
+
+  /** Issue security level: only these users (and the app) can see the work item. */
+  restrictIssue(issueKey, accountIds) {
+    this.mustIssue(issueKey).restrictedTo = new Set(accountIds);
   }
 
   /** Issue JSON as Jira returns it for a `fields` list. */
@@ -460,6 +475,15 @@ export class FakeJira {
     }
 
     // ---- comments ----
+    if ((m = p.match(/^\/rest\/api\/3\/issue\/([^/]+)\/changelog$/)) && method === 'GET') {
+      const issue = this.issue(decodeURIComponent(m[1]));
+      if (!issue || (principal === 'user' && !this.canBrowse(actor, issue))) return jiraError(404, 'Issue does not exist or you do not have permission to see it.');
+      const all = issue.changelog || [];
+      const startAt = Number(q.get('startAt') || 0);
+      const maxResults = Number(q.get('maxResults') || 100);
+      const values = clone(all.slice(startAt, startAt + maxResults));
+      return json(200, { startAt, maxResults, total: all.length, isLast: startAt + values.length >= all.length, values });
+    }
     if ((m = p.match(/^\/rest\/api\/3\/issue\/([^/]+)\/comment$/)) && method === 'POST') {
       const issue = this.issue(decodeURIComponent(m[1]));
       if (!issue) return jiraError(404, 'Issue does not exist.');
@@ -611,7 +635,7 @@ export class FakeJira {
       const issueKey = q.get('issueKey');
       if (issueKey) {
         const issue = this.issue(issueKey);
-        if (!issue) return jiraError(404, 'Issue does not exist.');
+        if (!issue || (principal === 'user' && !this.canBrowse(actor, issue))) return jiraError(404, 'Issue does not exist.');
         projectKey = issue.fields.project.key;
       }
       if (projectKey && !this.projects.has(projectKey)) return jiraError(404, `No project could be found with key '${projectKey}'.`);
@@ -623,6 +647,11 @@ export class FakeJira {
     }
 
     // ---- site info ----
+    if (p.startsWith('/rest/api/3/status/') && method === 'GET') {
+      const id = decodeURIComponent(p.slice('/rest/api/3/status/'.length));
+      const st = Object.values(STATUSES).find((x) => x.id === id || x.name === id);
+      return st ? json(200, clone(st)) : jiraError(404, `The status with id '${id}' does not exist.`);
+    }
     if (p === '/rest/api/3/serverInfo' && method === 'GET') {
       return json(200, { baseUrl: BASE, version: '1001.0.0', deploymentType: 'Cloud', serverTitle: 'Fake Jira' });
     }
@@ -692,6 +721,19 @@ export class FakeJira {
       }
       const issueTypes = ISSUE_TYPES.map((t) => ({ self: `${BASE}/rest/api/3/issuetype/${t.id}`, ...clone(t) }));
       return json(200, { startAt: 0, maxResults: Number(q.get('maxResults') || 50), total: issueTypes.length, issueTypes });
+    }
+    if (p === '/rest/api/3/issue/bulkfetch' && method === 'POST') {
+      const b = body();
+      const ids = b.issueIdsOrKeys || [];
+      if (!Array.isArray(ids) || ids.length > 100) return jiraError(400, 'issueIdsOrKeys must list 1-100 issues.');
+      const issues = [];
+      const issueErrors = [];
+      for (const k of ids) {
+        const issue = this.issue(String(k));
+        if (issue && (principal === 'app' || this.canBrowse(actor, issue))) issues.push(this.render(issue, (b.fields || []).join(',')));
+        else issueErrors.push(`Issue ${k} does not exist or you do not have permission to see it.`);
+      }
+      return json(200, { expand: '', issues, issueErrors });
     }
     if (p === '/rest/api/3/issue' && method === 'POST') {
       const b = body();
@@ -991,9 +1033,10 @@ function buildPredicate(field, op, rhs, fail) {
     case 'labels': {
       const has = (i, l) => i.fields.labels.map(ci).includes(ci(l));
       if (op === '=') return (i) => has(i, rhs);
-      if (op === '!=') return (i) => !has(i, rhs);
+      // Like Jira: != / NOT IN never match a work item with no labels (hence `labels IS EMPTY OR ...`).
+      if (op === '!=') return (i) => i.fields.labels.length > 0 && !has(i, rhs);
       if (op === 'in') return (i) => rhs.some((l) => has(i, l));
-      if (op === 'not in') return (i) => !rhs.some((l) => has(i, l));
+      if (op === 'not in') return (i) => i.fields.labels.length > 0 && !rhs.some((l) => has(i, l));
       if (op === 'is empty') return (i) => i.fields.labels.length === 0;
       if (op === 'is not empty') return (i) => i.fields.labels.length > 0;
       return fail(`operator ${op} not supported for labels`);

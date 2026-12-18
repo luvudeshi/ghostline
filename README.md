@@ -1,31 +1,127 @@
-# Ghostline — Proof of Fix for Jira
+# Ghostline: proof of fix for Jira
 
-> "Done" should mean fixed — not "someone said it's fixed."
+> "Done" should mean fixed, not "someone said it's fixed."
 
-Ghostline is an Atlassian Forge app for facilities, fleet, field-service, construction and manufacturing teams. The reporter's photo becomes the baseline. When a work item moves to **Done**, Ghostline requires an **after** photo, captured with a translucent "ghost" of the before photo so the angle lines up. It then checks three things:
+Ghostline is an Atlassian Forge app for facilities, fleet, field-service, construction and manufacturing teams.
+- **Baseline:** the reporter's photo becomes the baseline.
+- **Done gate:** before a work item can move to **Done**, Ghostline requires an **after** photo. It is taken with a translucent "ghost" of the before photo, so the angle lines up.
+- **Checks:** Ghostline then checks three things:
+  1. **Same place?** Is this the same asset or location? Photo checks (capture time, GPS, image fingerprints) run first.
+  2. **Fixed?** Is the problem gone? Claude vision finds the problem in the before photo, finds the same region in the after photo, and compares close-up crops of both.
+  3. **Matches the comment?** Does the photo support the resolution comment?
 
-1. **Same place?** Is this the same asset or location?
-2. **Fixed?** Is the defect gone, judged on aligned crops of both photos?
-3. **Matches the claim?** Does the photo support the resolution comment?
+The result is **Verified**, **Not fixed** or **Needs review**:
+- **Verified:** the work item can close, and gets an evidence image and comment.
+- **Not fixed:** Done is blocked, and the problem that is still visible is marked.
+- **Needs review:** the work item goes to a reviewer queue. Reviewer decisions tune each project's pass bar.
 
-The result is **Pass**, **Fail**, or **Uncertain**:
-- **Pass:** the work item closes with a verified badge and an evidence report.
-- **Fail:** the transition is blocked, and the remaining defect is highlighted.
-- **Uncertain:** the work item goes to a human reviewer. Reviewer decisions tune the system.
+A **retroactive audit** answers "how many of last quarter's Done tickets still show the problem, and which ones came back?"
 
-A **retroactive audit** tells you how many past "Done" tickets still show the problem.
+Built for **Codegeist 2026**:
+- **Category:** Apps for Specialized Industries.
+- **Bonus:** Atlassian MCP (`rovo:mcp`), plus a Rovo agent.
 
-Built for Codegeist 2026 · Category: Apps for Specialized Industries · Bonus: Atlassian MCP (`rovo:mcp`) + Rovo agent.
+---
 
-**Contributors and agents:** read [AGENTS.md](AGENTS.md) first.
+## Live demo
 
-**Privacy note:** Ghostline sends work item photos and text to the Anthropic API (`api.anthropic.com`) for vision analysis. Nothing else leaves Atlassian.
+| | |
+|---|---|
+| **Demo site** | https://one-atlas-l1q1g.atlassian.net |
+| **Ghostline Audit page** | [Open in Jira](https://one-atlas-l1q1g.atlassian.net/jira/apps/48cba205-2753-4edb-90e6-8dad3a7321b4/7123f02c-1128-4e97-9654-baecd40b2acf) |
+| **Demo project** | `FAC`. Open any work item and find the **Ghostline** panel. The Done gate is on the company-managed workflow. |
+| **Deployed** | Ghostline `3.3.0` (development), from [`9504f02`](https://github.com/luvudeshi/ghostline/commit/9504f020b8bfd43fc83e6313500ff47c62b70aeb) |
+| **Sample data** | Audit page, then **Sample data**. One click creates a `GHST` project with 24 work items covering every scenario. |
 
-## Publishing audits to Confluence (optional)
+The site is a private Atlassian site: ask in [#28](https://github.com/luvudeshi/ghostline/issues/28) for an invite. Judges get their own install link; see [docs/JUDGES.md](docs/JUDGES.md).
 
-The Audit page's **Publish to Confluence** button and the `publish-audit-report` Rovo/MCP action write a "Fix Quality Report" page into a Confluence space **the user picks** (Ghostline never chooses a space: everyone who can view it sees ticket summaries and assignee names). Setup:
+---
 
-1. The manifest declares Jira as required and Confluence as optional (`app.compatibility`). Deploying the Confluence scopes (`read:space:confluence`, `read:page:confluence`, `write:page:confluence`) together with this is **one major version**: after `forge deploy`, run `forge install --upgrade` (or have a site admin approve the update under *Atlassian Administration → Apps*) so the new scopes are consented once. Until then every install keeps running the previous version.
-2. A site admin connects Ghostline to Confluence on the site (*Atlassian Administration → Apps → Ghostline*). Until then the button and action return a clear error and nothing else is affected.
+## What's in the app
 
-Page dates follow the publisher's browser time zone (Rovo/MCP calls use UTC); publishing again on the same day updates the same page.
+| Surface | Forge module | What it does |
+|---|---|---|
+| **Issue panel** | `jira:issuePanel` | Shows the before photo with the reported problem marked. **Capture after photo** opens a live camera with the ghost overlay and an alignment meter (file upload as fallback). After the check you get the verdict, the three answers, **Wipe** and **Ghost** compare views, and the close-up crops Ghostline compared. |
+| **Status lozenge** | `jira:issueContext` | Verified / Not fixed / Needs review, on every work item. |
+| **Done gate** | `jira:workflowValidator` | Blocks Done until the after photo passes, or a reviewer approves it. The `ghostline-exempt` label bypasses it in an emergency. |
+| **JQL** | `jira:entityProperty` | `ghostlineStatus = fail` and so on, for filters and dashboards. |
+| **Audit page** | `jira:globalPage` | Retroactive audit with a sentence headline, reported-vs-verified bars, a breakdown by person, a "came back" timeline, reused-photo clusters, a photo wall, an evidence view, the review queue and calibration. |
+| **Dashboard gadget** | `jira:dashboardGadget` | "Real fix rate" with the drop from reported to verified, and the 3 worst still-broken photos. Clicks deep-link into the audit. |
+| **Admin page** | `jira:adminPage` | Setup checklist, API connection test, which projects the Done gate applies to, the pass bar (a drag ruler that shows what would pass), photo-check thresholds, model choice and usage. |
+| **Rovo agent "Fix Auditor"** | `rovo:agent` and `action` ×8 | Verify a fix, explain a verdict, run or read an audit, list the review queue, find recurrences, publish a report. |
+| **MCP server** | `rovo:mcp` | The same actions for Claude Code and other MCP clients. See [docs/BONUS_MCP.md](docs/BONUS_MCP.md). |
+| **Teamwork Graph** | `graph:connector` | Publishes each verdict as evidence linked to its work item. See [docs/BONUS_TWG.md](docs/BONUS_TWG.md). |
+| **Background jobs** | `trigger` and `consumer` | Baseline on create, verify on new after photo, audit batches, recurrence sweep. |
+
+Storage is split three ways:
+- **Issue properties:** per-ticket state.
+- **KVS:** settings and the photo index.
+- **Forge SQL:** audit runs, evidence and reviewer decisions.
+
+Vision runs on the Anthropic API: `claude-opus-5-5` for live checks and `claude-sonnet-5-5` for bulk audits. The key is an encrypted Forge variable, so judges need no key.
+
+**Privacy:** Ghostline sends work item photos and text to `api.anthropic.com` for analysis. Nothing else leaves Atlassian.
+
+---
+
+## Repo map
+
+```
+manifest.yml            Forge modules, scopes, egress
+src/                    backend (Forge functions)
+  pipeline/             photo IO, EXIF, hashes, forensics, Claude client, prompts, verdict, recurrence
+  jobs/                 baseline / verify / audit consumers, verdict effects (comment, evidence card)
+  resolvers/            Custom UI backends: panel, audit, gadget, admin, sample data, confluence
+  validator/            Done gate
+  rovo/                 Rovo / MCP actions
+  graph/                Teamwork Graph connector
+  store/                KVS + Forge SQL
+static/                 Custom UI apps (Vite + React): panel, audit, gadget, admin
+  shared/               design tokens + shared libs (synced into each app)
+test/                   vitest unit + integration (fake Jira / Forge / SQL / Claude)
+tools/                  local verifier, eval, sample photos, UI smoke harness
+scripts/                seed-demo, manifest checks, commit helper
+docs/                   PROJECT_BRIEF, ARCHITECTURE, INTERNAL_API, JUDGES, BONUS_*, design/
+```
+
+## Develop
+
+```bash
+npm ci
+npm test                                   # vitest: unit + end-to-end against fake Jira/Forge/Claude
+npm run lint:manifest                      # Ghostline manifest checks
+npm run validate:manifest -- --strict-build  # Forge's own manifest validators, offline
+npm run build:ui                           # build all 4 Custom UI apps
+npm run smoke:ui                           # headless smoke test of every UI scenario (light/dark, 1280/375, axe)
+```
+
+Each UI runs on its own with mock data, so no Jira is needed:
+
+```bash
+npm --prefix static/panel run dev:mock    # ?scenario=empty|needs-baseline|baselined|verifying|pass|fail|uncertain|override_pass|nokey|context
+npm --prefix static/audit run dev:mock    # ?scenario=empty|running|done|review
+npm --prefix static/gadget run dev:mock   # ?scenario=demo|empty|noconfig|error|slow  (&mode=edit)
+npm --prefix static/admin run dev:mock    # ?scenario=default|fresh|nokey|forbidden|slow|broken
+```
+
+## Deploy
+
+```bash
+git checkout main && git pull
+npm ci && npm run build:ui && npm run validate:manifest -- --strict-build
+forge variables set --encrypt -e development ANTHROPIC_API_KEY <key>   # once
+forge deploy -e development
+forge install --upgrade -e development    # needed whenever scopes change
+```
+
+`main` is only updated when the full gate is green: tests, Forge manifest validation and every UI build. Any `main` commit is safe to deploy.
+
+## Team workflow
+
+Humans and coding agents coordinate through the [project board](https://github.com/users/luvudeshi/projects/3), issues and PRs. **Read [AGENTS.md](AGENTS.md) first.**
+- **Onboarding:** [#23](https://github.com/luvudeshi/ghostline/issues/23) is the onboarding and coordination thread.
+- **Deploys:** [#28](https://github.com/luvudeshi/ghostline/issues/28) tracks the current deploy.
+
+## Optional: Publish to Confluence
+
+The **Publish to Confluence** code (`src/confluence/`) is in the repo but switched off. Confluence would have to be an optional second product, and that is hard to undo once the app is installed and changes how judges install it. Until it's enabled, the button and the `publish-audit-report` action return a clear error.

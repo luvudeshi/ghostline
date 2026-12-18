@@ -3,6 +3,7 @@ import { invoke } from '@forge/bridge';
 import { api, openIssue } from '../lib/api.js';
 import {
   AFTER_WAIT_MS,
+  BEFORE_CAPTURE_LEAD_MS,
   DEFAULT_CONCURRENCY,
   MAX_SEND_BYTES,
   SAMPLE_MANIFEST_URL,
@@ -17,6 +18,7 @@ import {
   sampleFilename,
   scenarioMeta,
   sleep,
+  stampCaptureTime,
   validProjectKey,
   withRetry,
 } from '../lib/samplePlan.js';
@@ -67,7 +69,7 @@ function loadPhoto(path) {
         blob = await shrink(blob);
         mimeType = 'image/jpeg';
       }
-      return { base64: bytesToBase64(new Uint8Array(await blob.arrayBuffer())), mimeType };
+      return { bytes: new Uint8Array(await blob.arrayBuffer()), mimeType };
     })();
     p.catch(() => photoCache.delete(path));
     photoCache.set(path, p);
@@ -75,51 +77,24 @@ function loadPhoto(path) {
   return photoCache.get(path);
 }
 
-/* ---------- CTA shown on the Audit tab when there is nothing to audit yet ---------- */
-export function SampleDataCta({ projectKey, projects, onOpen }) {
-  const [hasRun, setHasRun] = useState(null);
-  const [dismissed, setDismissed] = useState(false);
-
-  useEffect(() => {
-    let live = true;
-    setHasRun(null);
-    if (!projectKey) {
-      setHasRun(false);
-      return undefined;
-    }
-    api
-      .getAuditReport(projectKey)
-      .then((r) => live && setHasRun(Boolean(r?.run)))
-      .catch(() => live && setHasRun(false));
-    return () => {
-      live = false;
-    };
-  }, [projectKey]);
-
-  if (dismissed || projects === null || hasRun !== false) return null;
-  return (
-    <section className="sample-cta card" aria-label="Load sample data">
-      <div className="sample-cta__art" aria-hidden="true">
-        <GhostMark size={40} />
-      </div>
-      <div className="sample-cta__body">
-        <h2>No photos yet? Load the sample data set</h2>
-        <p className="muted">
-          One click creates 16 closed maintenance tickets with before and after photos (repaired, still broken, reused, wrong place, unclear) plus 8
-          open ones you can verify live. Then run an audit and see every Ghostline feature in about 3 minutes.
-        </p>
-      </div>
-      <div className="sample-cta__actions">
-        <button type="button" className="btn btn--primary" onClick={onOpen}>
-          Load sample data
-        </button>
-        <button type="button" className="btn btn--subtle btn--sm" onClick={() => setDismissed(true)}>
-          Not now
-        </button>
-      </div>
-    </section>
-  );
+/*
+ * Capture time: the bundled photos carry EXIF with an unset clock; each distinct photo is dated
+ * when it is first uploaded (a before photo a few minutes earlier, as if taken just before the
+ * ticket was filed), so Ghostline's photo-date checks see real phone photos taken now. Stamped once
+ * per photo content, so the reused and same-photo-twice cases stay byte-identical copies.
+ */
+const stampCache = new Map();
+async function uploadablePhoto(path, which) {
+  const photo = await loadPhoto(path);
+  const key = bytesToBase64(photo.bytes);
+  if (!stampCache.has(key)) {
+    const at = Date.now() - (which === 'before' ? BEFORE_CAPTURE_LEAD_MS : 0);
+    stampCache.set(key, { base64: bytesToBase64(stampCaptureTime(photo.bytes, at)), mimeType: photo.mimeType });
+  }
+  return stampCache.get(key);
 }
+
+/* The Audit tab's first-run path (load, audit, verify live) is FirstRunGuide.jsx; it opens this installer. */
 
 /* ---------- the installer ---------- */
 export function SampleDataInstaller({ projects = [], currentProjectKey, onClose, onProjectReady, onAuditStarted, toast }) {
@@ -218,7 +193,7 @@ export function SampleDataInstaller({ projects = [], currentProjectKey, onClose,
         patchRow(row.id, { issueKey });
       } else if (step === 'before' || step === 'after') {
         const path = step === 'before' ? c.before : c.after;
-        const photo = await loadPhoto(path);
+        const photo = await uploadablePhoto(path, step);
         await retry(() =>
           call('sampleAttach', {
             issueKey,
@@ -323,7 +298,7 @@ export function SampleDataInstaller({ projects = [], currentProjectKey, onClose,
   async function attachSampleAfter(row) {
     setAfterBusy((b) => ({ ...b, [row.id]: 'busy' }));
     try {
-      const photo = await loadPhoto(row.case.after);
+      const photo = await uploadablePhoto(row.case.after, 'after');
       await withRetry(() =>
         call('sampleAttach', {
           issueKey: row.issueKey,

@@ -1,0 +1,224 @@
+// What the smoke harness loads: each Custom UI app, its mock-bridge scenarios (src/dev/mockBridge.js),
+// and the key interactions to exercise. Keep the scenario lists in step with the mock bridges.
+
+export const APPS = {
+  panel: {
+    port: 6173,
+    scenarios: ['empty', 'needs-baseline', 'baselined', 'verifying', 'pass', 'fail', 'uncertain', 'override_pass', 'nokey', 'context', 'sample'],
+  },
+  audit: {
+    port: 6174,
+    scenarios: ['empty', 'running', 'done', 'review', 'fresh', 'fresh-loaded', 'fresh-audited'],
+  },
+  gadget: {
+    port: 6175,
+    // `edit` is the ?mode=edit entry point (config form), not a mock scenario.
+    scenarios: ['demo', 'empty', 'noconfig', 'error', 'slow', 'edit'],
+    query: (s) => (s === 'edit' ? 'mode=edit' : `scenario=${s}`),
+  },
+  admin: {
+    port: 6176,
+    scenarios: ['default', 'fresh', 'nokey', 'forbidden', 'slow', 'broken'],
+  },
+};
+
+/** Extra settle time (ms) for scenarios whose mock deliberately answers slowly. */
+export const SETTLE = { 'gadget:slow': 3200, 'admin:slow': 2400, default: 900 };
+
+/**
+ * Console errors a scenario is expected to produce (the mock simulates a failure on purpose).
+ * Anything else logged at error level fails the run.
+ */
+export const EXPECTED_CONSOLE = {
+  'admin:broken': [/Mock failure/i],
+  'admin:forbidden': [/administrators/i, /forbidden/i],
+  'gadget:error': [/not found or you do not have access/i],
+};
+
+/** A tiny synthetic "after" photo (PNG) drawn in the page, so no binary fixture is committed. */
+export async function fixturePng(page) {
+  const b64 = await page.evaluate(() => {
+    const c = document.createElement('canvas');
+    c.width = 1024;
+    c.height = 768;
+    const g = c.getContext('2d');
+    const wall = g.createLinearGradient(0, 0, 0, 768);
+    wall.addColorStop(0, '#c9c3b6');
+    wall.addColorStop(0.62, '#b4ad9f');
+    wall.addColorStop(0.62, '#6f6a62');
+    wall.addColorStop(1, '#55514b');
+    g.fillStyle = wall;
+    g.fillRect(0, 0, 1024, 768);
+    g.fillStyle = '#2f4a5c';
+    g.fillRect(520, 300, 260, 200);
+    g.fillStyle = '#8a8f93';
+    g.fillRect(600, 500, 40, 120);
+    return c.toDataURL('image/png').split(',')[1];
+  });
+  return { name: 'after-fixture.png', mimeType: 'image/png', buffer: Buffer.from(b64, 'base64') };
+}
+
+/**
+ * Key interactions. Each gets a fresh page at 1280px light (same console/network/a11y checks as the
+ * scenario sweep) and throws on failure. `t.step(label)` records progress; `t.shot(name)` saves a screenshot.
+ */
+export const INTERACTIONS = [
+  {
+    app: 'panel',
+    name: 'wipe slider keyboard',
+    url: 'scenario=pass',
+    async run(page, t) {
+      // The compare stage opens on the after photo; switch to the wipe (a visually hidden radio in a label).
+      await page.locator('label', { has: page.locator('input[name="gl-compare-mode"]') }).filter({ hasText: /^\s*Wipe\s*$/ }).click();
+      const slider = page.locator('[role=slider][aria-valuenow]').first();
+      await slider.waitFor({ state: 'visible', timeout: 8000 });
+      const v0 = Number(await slider.getAttribute('aria-valuenow'));
+      await slider.focus();
+      await page.keyboard.press('ArrowRight');
+      const v1 = Number(await slider.getAttribute('aria-valuenow'));
+      if (!(v1 > v0)) throw new Error(`ArrowRight did not move the wipe (${v0} -> ${v1})`);
+      await page.keyboard.press('Home');
+      if (Number(await slider.getAttribute('aria-valuenow')) !== 0) throw new Error('Home did not move the wipe to 0');
+      await page.keyboard.press('End');
+      if (Number(await slider.getAttribute('aria-valuenow')) !== 100) throw new Error('End did not move the wipe to 100');
+      t.step(`wipe ${v0} -> ${v1}, Home 0, End 100`);
+      await t.shot('wipe-end');
+    },
+  },
+  {
+    app: 'panel',
+    name: 'capture with fake camera',
+    url: 'scenario=baselined',
+    async run(page, t) {
+      await page.getByRole('button', { name: 'Capture after photo' }).click();
+      const take = page.getByRole('button', { name: /take photo/i });
+      await take.waitFor({ state: 'visible', timeout: 8000 });
+      await page.waitForFunction(() => document.querySelector('video')?.readyState >= 2, null, { timeout: 8000 });
+      await t.shot('camera-live');
+      await take.click();
+      const verify = page.getByRole('button', { name: /verify fix/i });
+      await verify.waitFor({ state: 'visible', timeout: 8000 });
+      t.step('camera frame captured');
+      await verify.click();
+      await page.getByText(/verifying fix|checking|comparing/i).first().waitFor({ timeout: 8000 });
+      t.step('verification started');
+      await t.shot('camera-verifying');
+    },
+  },
+  {
+    app: 'panel',
+    name: 'upload after photo',
+    url: 'scenario=baselined',
+    async run(page, t) {
+      await page.getByRole('button', { name: 'Upload a photo instead' }).click();
+      const input = page.locator('input[type=file]');
+      await input.waitFor({ state: 'attached', timeout: 8000 });
+      await input.setInputFiles(await fixturePng(page));
+      const verify = page.getByRole('button', { name: /verify fix/i });
+      await verify.waitFor({ state: 'visible', timeout: 8000 });
+      t.step('fixture photo accepted');
+      await t.shot('upload-check');
+      await verify.click();
+      await page.getByText(/verifying fix|checking|comparing/i).first().waitFor({ timeout: 8000 });
+      t.step('verification started');
+    },
+  },
+  {
+    app: 'audit',
+    name: 'tabs + sample data card',
+    url: 'scenario=done',
+    async run(page, t) {
+      for (const [tab, panel] of [
+        ['Review queue', '#panel-review'],
+        ['Calibration', '#panel-calibration'],
+        ['Audit', '#panel-audit'],
+      ]) {
+        const btn = page.getByRole('tab', { name: new RegExp(`^${tab}`) });
+        await btn.click();
+        if ((await btn.getAttribute('aria-selected')) !== 'true') throw new Error(`${tab} tab not selected after click`);
+        const p = page.locator(panel);
+        await p.waitFor({ state: 'visible', timeout: 5000 });
+        const txt = (await p.innerText()).trim();
+        if (!txt) throw new Error(`${tab} panel is empty`);
+        await t.a11y(`tab-${tab}`);
+        await t.shot(`tab-${tab.replace(/\s+/g, '-').toLowerCase()}`);
+      }
+      t.step('3 tabs switch and render');
+      // Keyboard: ArrowRight from the Audit tab moves to Review queue.
+      await page.getByRole('tab', { name: /^Audit/ }).focus();
+      await page.keyboard.press('ArrowRight');
+      const sel = await page.getByRole('tab', { selected: true }).innerText();
+      if (!/Review queue/.test(sel)) throw new Error(`ArrowRight on tablist selected "${sel}"`);
+      t.step('tablist arrow keys');
+      await page.getByRole('button', { name: 'Load sample data' }).first().click();
+      const card = page.locator('section[aria-label="Sample data installer"]');
+      await card.waitFor({ state: 'visible', timeout: 5000 });
+      await t.a11y('sample-data');
+      await t.shot('sample-data');
+      await card.getByRole('button', { name: 'Close' }).click();
+      await card.waitFor({ state: 'detached', timeout: 5000 });
+      t.step('sample data card opens and closes');
+    },
+  },
+  {
+    app: 'audit',
+    name: 'review approve',
+    url: 'scenario=review',
+    async run(page, t) {
+      const tab = page.getByRole('tab', { name: /^Review queue/ });
+      await tab.waitFor({ timeout: 8000 });
+      const before = await tab.innerText();
+      const approve = page.getByRole('button', { name: 'Approve fix' });
+      await approve.waitFor({ state: 'visible', timeout: 8000 });
+      await approve.click();
+      await page.getByText(/Fix approved\./).first().waitFor({ timeout: 8000 });
+      await page.waitForTimeout(400);
+      const after = await tab.innerText();
+      const n = (s) => Number((s.match(/(\d+)/) || [])[1] || 0);
+      if (!(n(after) < n(before))) throw new Error(`queue count did not drop (${before.trim()} -> ${after.trim()})`);
+      t.step(`approved; queue ${n(before)} -> ${n(after)}`);
+      await t.shot('review-approved');
+    },
+  },
+  {
+    app: 'admin',
+    name: 'save with invalid value',
+    url: 'scenario=default',
+    async run(page, t) {
+      const input = page.locator('#passMinNum');
+      await input.waitFor({ state: 'visible', timeout: 8000 });
+      await input.fill('150');
+      const save = page.getByRole('button', { name: /^Save/ }).first();
+      await save.waitFor({ state: 'visible', timeout: 5000 });
+      await save.click();
+      await page.waitForSelector('#passMinNum[aria-invalid="true"]', { timeout: 5000 });
+      await page.getByText(/Enter a whole number from/).first().waitFor({ timeout: 5000 });
+      if (await page.getByText('Changes saved').count()) throw new Error('invalid value was saved');
+      const focused = await page.evaluate(() => document.activeElement?.id || document.activeElement?.tagName);
+      t.step(`inline error shown, not saved, focus on ${focused}`);
+      await t.a11y('invalid-save');
+      await t.shot('invalid-save');
+    },
+  },
+  {
+    app: 'gadget',
+    name: 'edit mode save',
+    url: 'mode=edit',
+    async run(page, t) {
+      const form = page.locator('form.config');
+      await form.waitFor({ state: 'visible', timeout: 8000 });
+      const select = form.locator('select').first();
+      const opts = await select.locator('option').evaluateAll((os) => os.map((o) => o.value).filter(Boolean));
+      const pick = opts.find((v) => v !== 'FAC') || opts[0];
+      await select.selectOption(pick);
+      const periods = form.locator('label:has(input[type=radio])');
+      if (await periods.count()) await periods.last().click();
+      await form.getByRole('button', { name: 'Save' }).click();
+      await page.waitForURL((u) => !u.searchParams.has('mode') && u.searchParams.get('project') === pick, { timeout: 8000 });
+      await page.locator('form.config').waitFor({ state: 'detached', timeout: 8000 });
+      await page.getByRole('button', { name: 'Refresh' }).waitFor({ timeout: 8000 });
+      t.step(`saved project ${pick}; back in view mode`);
+      await t.shot('edit-saved');
+    },
+  },
+];

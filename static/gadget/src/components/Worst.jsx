@@ -5,7 +5,7 @@ import { openAudit, openIssue } from '../nav.js';
 /**
  * Still broken: the worst Done work items as small after-photo crops with the problem marked (DESIGN_SYSTEM 10c,
  * "worst tiles", 360px and wider). Each tile opens its work item; "See all in the audit" opens the audit filtered
- * to still-broken items. The strip is static: it fades in once the drop has finished, and the crops fill in as
+ * to still-broken items. The prints sit on a small lightbox plate (BLUELINE_V2 4c.6). The strip is static and the crops fill in as
  * they arrive (one resolver call per tile, so the numbers never wait on photos).
  */
 export function Worst({ items, projectKey }) {
@@ -75,32 +75,69 @@ function doneAgo(days) {
 
 function Tile({ item, thumb }) {
   const when = doneAgo(item.doneDaysAgo);
-  const label = [`${item.issueKey}${item.summary ? `, ${item.summary}` : ''}`, item.detail || item.reason, when].filter(Boolean).join('. ');
+  const extra = item.detail && item.detail !== item.reason ? item.detail : null;
+  // The accessible name is the visible caption plus hidden context, so it always contains what is on screen.
   return (
-    <button type="button" className="worst__tile" onClick={() => openIssue(item.issueKey)} aria-label={`${label}. Open work item`} title={item.summary || undefined}>
+    <button type="button" className="worst__tile" onClick={() => openIssue(item.issueKey)} title={item.summary || undefined}>
       <span className={`worst__photo ${thumb?.state === 'none' ? 'is-empty' : ''}`} aria-hidden="true">
         {thumb?.state === 'ok' && (
           <>
             <img src={thumb.dataUrl} width={thumb.width} height={thumb.height} alt="" draggable="false" />
             {thumb.box && <Brackets box={thumb.box} width={thumb.width} height={thumb.height} tone={thumb.mark === 'still-visible' ? 'fail' : 'ghost'} />}
+            <ReasonTag reason={item.reason} />
           </>
         )}
         {thumb?.state === 'none' && <span className="worst__nophoto">No after photo</span>}
       </span>
       <span className="worst__key">{item.issueKey}</span>
-      <span className="worst__reason">{item.reason}</span>
+      {item.summary && <span className="sr-only">, {item.summary}.</span>}{' '}
+      {/* "Problem still visible" repeats the section title and the brackets on the print: keep it for screen readers
+          only, so the caption follows the audit wall's grammar (key, then when). Other reasons stay visible. */}
+      <span className={/^problem still visible\.?$/i.test(String(item.reason || '').trim()) ? 'sr-only' : 'worst__reason'}>{item.reason}</span>
+      {extra && <span className="sr-only">: {extra}</span>}{' '}
       {when && <span className="worst__when">{when}</span>}
+      <span className="sr-only">. Open work item</span>
     </button>
   );
 }
 
 /**
+ * Callout tag for reasons the brackets can't show (BLUELINE_V2 2.2): a reused photo or a photo taken before the
+ * report. Top-left, never over the bottom 12% where cameras burn in their timestamp. "Problem still visible" has no
+ * tag: the brackets already say it. Hidden on tiles under 160px.
+ */
+function ReasonTag({ reason }) {
+  const text = String(reason || '');
+  const kind = /reused/i.test(text) ? 'reused' : /before the report|capture time|clock/i.test(text) ? 'time' : null;
+  if (!kind) return null;
+  return (
+    <span className="tag">
+      <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="square" strokeLinejoin="miter" aria-hidden="true">
+        {kind === 'reused' ? (
+          <>
+            <rect x="4.25" y="1.75" width="10" height="8" />
+            <path d="M1.75 5.25v9h10" />
+          </>
+        ) : (
+          <>
+            <circle cx="8" cy="8" r="6.25" />
+            <path d="M8 4.5V8l2.5 1.5" />
+          </>
+        )}
+      </svg>
+      {kind === 'reused' ? 'Reused photo' : 'Taken before the report'}
+    </span>
+  );
+}
+
+/**
  * Four corner brackets around the region (DESIGN_SYSTEM 7: drafted marks, never a filled box). viewBox is the
- * thumbnail's pixel space; strokes don't scale, so they stay 2px over a 4px halo at any tile width.
+ * thumbnail's pixel space; strokes don't scale. Their weight follows the rendered tile (BLUELINE_V2 2.2, set in CSS):
+ * 2px over a 4px halo from 160px wide, 1.5px over 3px below that.
  */
 function Brackets({ box, width, height, tone }) {
   // Keep the strokes inside the photo when the region touches its edge.
-  const e = 2;
+  const e = 4;
   const x1 = Math.max(e, box.x1 * width);
   const y1 = Math.max(e, box.y1 * height);
   const x2 = Math.min(width - e, box.x2 * width);

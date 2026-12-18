@@ -1,0 +1,86 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+
+const m = vi.hoisted(() => ({ requestJira: vi.fn() }));
+vi.mock('@forge/api', () => {
+  const route = (strings, ...vals) => ({
+    value: strings.reduce((acc, s, i) => acc + s + (i < vals.length ? (vals[i] instanceof URLSearchParams ? vals[i].toString() : encodeURIComponent(vals[i])) : ''), ''),
+  });
+  const api = { asUser: () => ({ requestJira: m.requestJira }), asApp: () => ({ requestJira: m.requestJira }) };
+  return { default: api, route };
+});
+
+const { visibleIssueKeys, redactInvisibleKeys, canReview, createAccessCache, userPermissions } = await import('../src/security/access.js');
+const jsonRes = (body, status = 200) => ({ ok: status < 300, status, json: async () => body });
+
+/** The caller can see FAC-1 and FAC-3 only; holds the permissions in `held`. */
+function jira({ bulkOk = true, held = ['BROWSE_PROJECTS'] } = {}) {
+  const visible = new Set(['FAC-1', 'FAC-3']);
+  m.requestJira.mockImplementation(async (r, init) => {
+    if (r.value === '/rest/api/3/issue/bulkfetch') {
+      if (!bulkOk) return jsonRes({}, 500);
+      const keys = JSON.parse(init.body).issueIdsOrKeys;
+      return jsonRes({ issues: keys.filter((k) => visible.has(k)).map((key) => ({ key })), issueErrors: [] });
+    }
+    if (r.value.startsWith('/rest/api/3/mypermissions')) {
+      const q = new URLSearchParams(r.value.split('?')[1]);
+      const issueKey = q.get('issueKey');
+      if (issueKey && !visible.has(issueKey)) return jsonRes({}, 404);
+      return jsonRes({ permissions: Object.fromEntries(q.get('permissions').split(',').map((p) => [p, { havePermission: held.includes(p) }])) });
+    }
+    return jsonRes({}, 404);
+  });
+}
+
+beforeEach(() => vi.clearAllMocks());
+
+describe('security/access', () => {
+  it('visibleIssueKeys uses one asUser bulk fetch and caches per invocation', async () => {
+    jira();
+    const cache = createAccessCache();
+    expect([...(await visibleIssueKeys(['FAC-1', 'FAC-2', 'fac-3', 'bogus'], cache))].sort()).toEqual(['FAC-1', 'FAC-3']);
+    expect(m.requestJira).toHaveBeenCalledTimes(1);
+    await visibleIssueKeys(['FAC-1', 'FAC-2'], cache);
+    expect(m.requestJira).toHaveBeenCalledTimes(1);
+  });
+
+  it('visibleIssueKeys falls back to per-issue /mypermissions and fails closed', async () => {
+    jira({ bulkOk: false });
+    expect([...(await visibleIssueKeys(['FAC-1', 'FAC-2']))]).toEqual(['FAC-1']);
+    m.requestJira.mockRejectedValue(new Error('no user context'));
+    expect([...(await visibleIssueKeys(['FAC-1']))]).toEqual([]);
+  });
+
+  it('redactInvisibleKeys hides keys the caller cannot see, keeps allowed ones and prose look-alikes', async () => {
+    jira();
+    const out = await redactInvisibleKeys(
+      { issueKey: 'FAC-9', recurrenceOf: ['FAC-2', 'FAC-1'], flags: [{ detail: 'Same photo as FAC-2 (UTF-8 name, ISO-8601 date)' }] },
+      { allow: ['FAC-9'] },
+    );
+    expect(out).toEqual({ issueKey: 'FAC-9', recurrenceOf: ['FAC-1'], flags: [{ detail: 'Same photo as another work item (UTF-8 name, ISO-8601 date)' }] });
+  });
+
+  it('canReview needs Administer Projects (or Jira admin), not just edit rights', async () => {
+    jira({ held: ['BROWSE_PROJECTS', 'EDIT_ISSUES'] });
+    expect(await canReview({ issueKey: 'FAC-1' })).toBe(false);
+    jira({ held: ['BROWSE_PROJECTS', 'ADMINISTER_PROJECTS'] });
+    expect(await canReview({ issueKey: 'FAC-1' })).toBe(true);
+    jira({ held: ['BROWSE_PROJECTS', 'ADMINISTER'] });
+    expect(await canReview({ projectKey: 'FAC' })).toBe(true);
+    // A work item the caller cannot see never grants review rights.
+    jira({ held: ['BROWSE_PROJECTS', 'ADMINISTER_PROJECTS'] });
+    expect(await canReview({ issueKey: 'FAC-2' })).toBe(false);
+    expect(await userPermissions({ issueKey: 'FAC-2' }, ['BROWSE_PROJECTS'])).toEqual({ BROWSE_PROJECTS: false });
+  });
+});
+
+describe('audit run lock', () => {
+  it('activeRun / snapAuditDays (pure)', async () => {
+    const { activeRun, snapAuditDays } = await import('../src/resolvers/audit.js');
+    const now = Date.now();
+    expect(activeRun({ state: 'running', startedAt: new Date(now - 60e3).toISOString() }, now)).toBe(true);
+    expect(activeRun({ state: 'queued', startedAt: new Date(now - 60e3).toISOString() }, now)).toBe(true);
+    expect(activeRun({ state: 'done', startedAt: new Date(now - 60e3).toISOString() }, now)).toBe(false);
+    expect(activeRun({ state: 'running', startedAt: new Date(now - 3 * 3600e3).toISOString() }, now)).toBe(false);
+    expect([1, 30, 31, 180, 181, 3650].map(snapAuditDays)).toEqual([30, 30, 90, 180, 365, 365]);
+  });
+});

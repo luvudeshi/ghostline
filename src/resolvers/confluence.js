@@ -1,7 +1,7 @@
 // Audit page resolver functions for publishing the audit to Confluence. Registered onto the audit
 // resolver by src/resolvers/audit.js via registerConfluence(resolver). Errors become `{ error }`.
 import { safe } from './panel.js';
-import { listSpaces, publishReport } from '../confluence/publish.js';
+import { confluenceStatus, listSpaces, publishReport } from '../confluence/publish.js';
 
 export async function handleListConfluenceSpaces() {
   const { spaces, base, truncated } = await listSpaces();
@@ -17,14 +17,20 @@ export async function handleListConfluenceSpaces() {
   };
 }
 
+/** `{ enabled, reason? }`: whether the audit page should offer "Publish to Confluence" at all. */
+export async function handleGetConfluenceStatus() {
+  return confluenceStatus();
+}
+
 export async function handlePublishReport(req) {
   const { projectKey, spaceKey, parentId, timeZone } = req?.payload ?? {};
   return publishReport({ projectKey, spaceKey: spaceKey || null, parentId: parentId || null, timeZone: timeZone || null });
 }
 
-/** Adds `listConfluenceSpaces` and `publishReport` to a @forge/resolver instance. */
+/** Adds `listConfluenceSpaces`, `publishReport` and `getConfluenceStatus` to a @forge/resolver instance. */
 export function registerConfluence(resolver) {
   resolver.define('listConfluenceSpaces', safe('listConfluenceSpaces', handleListConfluenceSpaces));
   resolver.define('publishReport', safe('publishReport', handlePublishReport));
+  resolver.define('getConfluenceStatus', safe('getConfluenceStatus', handleGetConfluenceStatus));
   return resolver;
 }

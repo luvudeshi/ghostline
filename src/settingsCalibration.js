@@ -20,7 +20,9 @@ export function decisionsSince(decisions, resetAt) {
 
 /**
  * @returns {Promise<{threshold:number, agreementRate:number|null, total:number, calibrated:boolean,
- *   resetAt:string|null, exemplars:object[], passMinConfidence:number}>}
+ *   resetAt:string|null, exemplars:object[], passMinConfidence:number, decisions:object[],
+ *   unavailable?:true, error?:string}>} `unavailable`/`error` when the reviewer history could not be read
+ *   (the numbers are then the defaults, not "no decisions yet").
  */
 export async function effectiveCalibration(projectKey, { settings = null } = {}) {
   const s = settings || (await getSettings());
@@ -28,10 +30,14 @@ export async function effectiveCalibration(projectKey, { settings = null } = {})
   const resetAt = (await getCalibrationReset(projectKey, s)) || null;
   const passMin = Number(s?.thresholds?.passMinConfidence) || THRESHOLDS.PASS_MIN_CONFIDENCE;
   let decisions = [];
+  let unavailable = null;
   try {
     decisions = decisionsSince((await recentReviews(projectKey, WINDOW)) || [], resetAt);
   } catch (e) {
     console.warn(`[ghostline] calibration unavailable for ${projectKey}: ${e?.message || e}`);
+    // The verify job keeps going on the defaults; screens that show reviewer history say it is missing
+    // instead of "no decisions yet".
+    unavailable = `Reviewer history is unavailable right now (${e?.message || 'storage error'}).`;
   }
   const cal = applyThresholdSettings(computeCalibration(decisions), s);
   return {
@@ -44,6 +50,9 @@ export async function effectiveCalibration(projectKey, { settings = null } = {})
     calibrated: Boolean(cal.calibrated),
     resetAt,
     passMinConfidence: passMin,
+    // Decisions that count (after any reset), newest first; screens show these, not older ones.
+    decisions,
+    ...(unavailable ? { unavailable: true, error: unavailable } : {}),
     exemplars: decisions.slice(0, 6).map((r) => ({
       defectLabel: r.defectLabel || '',
       modelVerdict: r.modelVerdict,

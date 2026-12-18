@@ -1,9 +1,10 @@
 /*
- * Ghostline dashboard gadget: "Reported vs verified" (docs/design/DESIGN_SYSTEM.md, sections 8 and 10c).
- * Tokens come from ./styles/ghostline-tokens.css (generated from static/shared). No raw hex values here.
+ * Ghostline dashboard gadget, Blueline v2 (docs/design/BLUELINE_V2.md 4c; DESIGN_SYSTEM.md 8 and 10c still apply
+ * where v2 is silent). Tokens come from ./styles/ghostline-tokens.css (generated from static/shared). No raw hex here.
  *
- * The one bold thing is the paired bars and "the drop": the verified bar starts level with Jira's reported bar,
- * then retracts to its true length and uncovers the redline hatch of the gap. Everything else stays quiet.
+ * The one bold thing is the hero pair and "the drop": the verified fill starts level with Jira's reported bar,
+ * retracts to its true length and uncovers the gap, then a drafted dimension line measures that gap in points.
+ * Everything else (header, months, people, the still-broken plate) stays quiet and Jira-native.
  */
 
 html,
@@ -26,11 +27,22 @@ ul {
 
 .gadget {
   container: gadget / inline-size;
-  padding: var(--gl-space-3) var(--gl-space-4) var(--gl-space-3);
+  padding: var(--gl-space-2) var(--gl-space-4) var(--gl-space-3);
   min-width: 300px;
 }
 
 /* ---------- shared bits ---------- */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
 .sub {
   font: var(--gl-font-body-strong);
   color: var(--gl-text);
@@ -51,6 +63,14 @@ ul {
 }
 .link:hover {
   text-decoration-color: currentColor;
+}
+.link:focus-visible,
+.icon-btn:focus-visible,
+.btn:focus-visible,
+.off__row:focus-visible,
+.month:focus-visible {
+  outline: var(--gl-focus-ring);
+  outline-offset: var(--gl-focus-offset);
 }
 .icon-btn {
   display: inline-grid;
@@ -74,6 +94,7 @@ ul {
   color: var(--gl-text-disabled);
 }
 
+/* buttons (BLUELINE_V2 3.6): secondary is a 32px neutral fill, primary is ink at 40px, one per view */
 .btn {
   display: inline-flex;
   align-items: center;
@@ -96,6 +117,8 @@ ul {
   opacity: 0.55;
 }
 .btn--primary {
+  height: 40px;
+  padding: 0 var(--gl-space-4);
   background: var(--gl-ink-fill);
   color: var(--gl-on-ink);
 }
@@ -106,25 +129,16 @@ ul {
   background: var(--gl-ink-fill-pressed);
 }
 
-/* ---------- ghost glyph: two offset rectangles, the back one blueline ---------- */
+/* ---------- wordmark glyph (BLUELINE_V2 3.2): two offset frames, the back one in blueline ---------- */
 .ghost-mark {
   flex: none;
   display: block;
 }
 .ghost-mark__before {
-  fill: none;
   stroke: var(--gl-blueline-ink);
-  stroke-width: 2;
-  stroke-dasharray: 3 2.5;
 }
 .ghost-mark__after {
-  fill: var(--gl-ink-fill);
-}
-.ghost-mark__tick {
-  fill: none;
-  stroke: var(--gl-on-ink);
-  stroke-width: 2.6;
-  stroke-linecap: square;
+  stroke: currentColor;
 }
 
 /* ---------- view frame ---------- */
@@ -132,19 +146,23 @@ ul {
   display: grid;
   gap: var(--gl-space-4);
 }
+/* header (BLUELINE_V2 3.1): scope sentence left, refresh right, a 1px rule under */
 .fr__head {
   display: flex;
   align-items: center;
   gap: var(--gl-space-2);
-  margin: calc(var(--gl-space-1) * -1) calc(var(--gl-space-2) * -1) 0 0;
+  min-height: 40px;
+  margin-right: calc(var(--gl-space-1) * -1);
+  border-bottom: 1px solid var(--gl-border);
 }
 .fr__scope {
   margin-right: auto;
   font: var(--gl-font-body-strong);
-  color: var(--gl-text-subtle);
+  color: var(--gl-text);
 }
 .fr__body {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--gl-space-5);
   transition: opacity var(--gl-dur-state) var(--gl-ease-out);
 }
@@ -172,8 +190,7 @@ ul {
 }
 .fr__coverage {
   font: var(--gl-font-caption);
-  font-weight: var(--gl-weight-regular);
-  color: var(--gl-text-subtlest);
+  color: var(--gl-text-subtle);
   font-variant-numeric: tabular-nums;
 }
 .wordmark {
@@ -202,8 +219,18 @@ ul {
   }
 }
 
-/* ---------- paired bars: reported vs verified ---------- */
+/* =====================================================================================================
+ * The hero pair: labels above 20px bars, values at the bar ends, the dimension line, the shared ruler.
+ * One grid: column 1 is the measuring track (bars, dimension, ruler share its 0 to 100), column 2 the values.
+ * ===================================================================================================== */
 .pair {
+  --bar-h: var(--gl-viz-bar-hero);
+  --lbl-gap: var(--gl-space-1);
+  --row-gap: var(--gl-space-4);
+  /* timeline of the one moment: hold level with reported, drop, then draw the dimension, then its label */
+  --t-hold: calc(var(--gl-dur-drop) * 0.45);
+  --t-land: calc(var(--t-hold) + var(--gl-dur-drop));
+  --t-label: calc(var(--t-land) + var(--gl-dur-state));
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   column-gap: var(--gl-space-3);
@@ -213,84 +240,47 @@ ul {
   display: contents;
 }
 .pair__label {
-  grid-column: 1;
-  align-self: end;
+  grid-column: 1 / -1;
+  margin-bottom: var(--lbl-gap);
   font: var(--gl-font-body-strong);
   color: var(--gl-text);
 }
+.pair__row--reported > .pair__label {
+  grid-row: 1;
+}
+.pair__row--reported > .pair__track,
+.pair__row--reported > .pair__value {
+  grid-row: 2;
+}
+.pair__row--verified > .pair__label {
+  grid-row: 3;
+  margin-top: var(--row-gap);
+}
+.pair__row--verified > .pair__track,
+.pair__row--verified > .pair__value {
+  grid-row: 4;
+}
+.pair__track {
+  grid-column: 1;
+  position: relative;
+  display: block;
+  height: var(--bar-h);
+}
 .pair__value {
   grid-column: 2;
-  justify-self: end;
-  font-family: var(--gl-family-display);
-  font-weight: var(--gl-weight-semibold);
-  font-size: var(--gl-size-28);
-  line-height: var(--gl-leading-28);
-  letter-spacing: -0.01em;
+  align-self: center;
+  min-width: 2.6em;
+  font: var(--gl-font-figure);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: var(--gl-tracking-display);
   color: var(--gl-text-subtle);
 }
 .pair__value--verified {
   color: var(--gl-text);
 }
 .pair__value--none {
-  align-self: end;
-  font: var(--gl-font-body);
-  color: var(--gl-text-subtlest);
-}
-.pair__track {
-  grid-column: 1 / -1;
-  position: relative;
-  display: block;
-  height: 12px;
-  margin: var(--gl-space-1) 0 var(--gl-space-4);
-}
-.pair__row:nth-child(2) .pair__track {
-  margin-bottom: var(--gl-space-2);
-}
-.pair__row:nth-child(1) > :not(.pair__track) {
-  grid-row: 1;
-}
-.pair__row:nth-child(1) > .pair__track {
-  grid-row: 2;
-}
-.pair__row:nth-child(2) > :not(.pair__track) {
-  grid-row: 3;
-}
-.pair__row:nth-child(2) > .pair__track {
-  grid-row: 4;
-}
-.ruler {
-  grid-column: 1 / -1;
-  grid-row: 5;
-}
-
-/* mid width: label | bar | value on one line, ruler under the bar column only */
-@container gadget (min-width: 440px) and (max-width: 599px) {
-  .pair {
-    grid-template-columns: max-content minmax(0, 1fr) 4.2ch;
-    row-gap: var(--gl-space-2);
-    align-items: center;
-  }
-  .pair__label {
-    align-self: center;
-  }
-  .pair__track,
-  .pair__row:nth-child(2) .pair__track {
-    grid-column: 2;
-    margin: 0;
-  }
-  .pair__value {
-    grid-column: 3;
-  }
-  .pair .pair__row:nth-child(1) > * {
-    grid-row: 1;
-  }
-  .pair .pair__row:nth-child(2) > * {
-    grid-row: 2;
-  }
-  .ruler {
-    grid-column: 2;
-    grid-row: 3;
-  }
+  font: var(--gl-font-caption);
+  color: var(--gl-text-subtle);
 }
 
 .bar {
@@ -304,10 +294,17 @@ ul {
   width: calc(var(--r) * 100%);
   background: var(--gl-viz-reported);
 }
-/* the hatch runs 0 to reported, under the verified fill; only the gap stays visible */
-.bar--gap {
-  width: calc(var(--r) * 100%);
-  background: var(--gl-hatch-broken);
+/* the gap, good to bad: Needs review (stipple), then Still broken (hatch), each with a 1px inset outline in its ink */
+.bar--review {
+  left: calc(var(--v) * 100%);
+  width: calc(var(--rv) * 100%);
+  background: var(--gl-viz-review-pattern);
+  box-shadow: inset 0 0 0 1px var(--gl-viz-review);
+}
+.bar--broken {
+  left: calc((var(--v) + var(--rv)) * 100%);
+  width: calc((var(--r) - var(--v) - var(--rv)) * 100%);
+  background: var(--gl-viz-broken-pattern);
   box-shadow: inset 0 0 0 1px var(--gl-viz-broken);
 }
 .bar--verified {
@@ -321,12 +318,12 @@ ul {
 
 /* the drop: the one orchestrated moment. Starts level with reported, holds, then retracts to the truth. */
 .bar--verified {
-  animation: drop var(--gl-dur-moment) var(--gl-ease-in-out) calc(var(--gl-dur-moment) * 1.6) both;
+  animation: gl-drop var(--gl-dur-drop) var(--gl-ease-drop) var(--t-hold) both;
 }
 .pair__value--verified {
-  animation: settle var(--gl-dur-quick) var(--gl-ease-out) calc(var(--gl-dur-moment) * 2.6) both;
+  animation: gl-fade var(--gl-dur-quick) var(--gl-ease-out) var(--t-land) both;
 }
-@keyframes drop {
+@keyframes gl-drop {
   from {
     transform: scaleX(var(--drop));
   }
@@ -334,7 +331,7 @@ ul {
     transform: scaleX(1);
   }
 }
-@keyframes settle {
+@keyframes gl-fade {
   from {
     opacity: 0;
   }
@@ -342,34 +339,127 @@ ul {
     opacity: 1;
   }
 }
+@keyframes gl-draw-x {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+@keyframes gl-draw-y {
+  from {
+    transform: scaleY(0);
+  }
+  to {
+    transform: scaleY(1);
+  }
+}
 
-/* ruler: minor ticks every 10, a longer tick at 50, labels at 0, 50 and 100 */
-.ruler {
+/* ---------- the dimension line (BLUELINE_V2 2.4): measures verified end to reported end ---------- */
+/* The layer spans the reported bar down to the verified bar, so 100% is the verified bar's bottom edge and 0 is the
+   reported bar's top: the reported-end extension line can rise to the bar it measures from. */
+.dim {
+  /* y of the dimension line: the offset below the verified bar */
+  --y: calc(100% + var(--gl-dim-offset));
+  grid-column: 1;
+  grid-row: 2 / 5;
   position: relative;
-  height: 22px;
+  z-index: 1;
+  pointer-events: none;
+}
+.dim__line,
+.dim__ext,
+.dim__tick {
+  position: absolute;
+  display: block;
+  background: var(--gl-dim-line);
+}
+.dim__line {
+  top: var(--y);
+  left: calc(var(--v) * 100%);
+  width: calc((var(--r) - var(--v)) * 100%);
+  height: var(--gl-dim-stroke);
+  transform-origin: right center;
+  animation: gl-draw-x var(--gl-dur-state) var(--gl-ease-out) var(--t-land) both;
+}
+/* extension lines: 2px clear of the bar they come from, 3px past the dimension line */
+.dim__ext {
+  width: var(--gl-dim-stroke);
+  transform-origin: center bottom;
+  animation: gl-draw-y var(--gl-dur-state) var(--gl-ease-out) var(--t-land) both;
+}
+.dim__ext--from {
+  left: calc(var(--v) * 100% - 1px);
+  top: calc(100% + 2px);
+  height: calc(var(--gl-dim-offset) + 1px);
+}
+.dim__ext--to {
+  left: calc(var(--r) * 100%);
+  top: 0;
+  height: calc(100% + var(--gl-dim-offset) + 3px);
+}
+/* architectural slash ticks: 45 degrees, --gl-dim-tick across, a little heavier than the line */
+.dim__tick {
+  top: calc(var(--y) - var(--gl-dim-tick) * 0.7 + 0.5px);
+  width: 1.5px;
+  height: calc(var(--gl-dim-tick) * 1.414);
+  transform: rotate(45deg);
+  animation: gl-fade var(--gl-dur-quick) var(--gl-ease-out) var(--t-land) both;
+}
+.dim__tick--from {
+  left: calc(var(--v) * 100% - 1px);
+}
+.dim__tick--to {
+  left: calc(var(--r) * 100% - 0.25px);
+}
+.dim__label {
+  position: absolute;
+  top: calc(var(--y) - 6px);
+  left: calc((var(--v) + var(--r)) * 50%);
+  transform: translateX(-50%);
+  padding: 0 var(--gl-space-1);
+  background: var(--gl-surface);
+  font: var(--gl-weight-semibold) var(--gl-size-12) / 12px var(--gl-family-body);
+  font-variant-numeric: tabular-nums;
+  color: var(--gl-text);
+  white-space: nowrap;
+  animation: gl-fade var(--gl-dur-quick) var(--gl-ease-out) var(--t-label) both;
+}
+/* a gap under 56px: the measurement moves to the right of the reported end, the line stays whole */
+.dim--narrow .dim__label {
+  left: calc(var(--r) * 100% + var(--gl-space-1));
+  transform: none;
+  background: none;
+}
+
+/* ---------- the shared ruler (BLUELINE_V2 3.4) ---------- */
+.ruler {
+  grid-column: 1;
+  grid-row: 5;
+  position: relative;
+  height: calc(var(--gl-ruler-tick-major) + 4px + var(--gl-leading-12));
+  margin-top: var(--gl-space-2);
+}
+/* room for the dimension line and its label under the verified bar */
+.pair:has(> .dim) .ruler {
+  margin-top: calc(var(--gl-dim-offset) + 6px + var(--gl-space-2));
 }
 .ruler__ticks {
   position: absolute;
   inset: 0 0 auto;
-  height: 5px;
+  height: var(--gl-ruler-tick-major);
   border-top: 1px solid var(--gl-viz-grid);
-  border-right: 1px solid var(--gl-viz-grid);
-  background: repeating-linear-gradient(90deg, var(--gl-viz-grid) 0 1px, transparent 1px 10%);
-}
-.ruler__ticks::after {
-  content: '';
-  position: absolute;
-  left: 50%;
-  top: 0;
-  width: 1px;
-  height: 8px;
-  background: var(--gl-border-bold);
+  background:
+    linear-gradient(var(--gl-border-bold), var(--gl-border-bold)) 0 0 / 1px 100% no-repeat,
+    linear-gradient(var(--gl-border-bold), var(--gl-border-bold)) 50% 0 / 1px 100% no-repeat,
+    linear-gradient(var(--gl-border-bold), var(--gl-border-bold)) 100% 0 / 1px 100% no-repeat,
+    repeating-linear-gradient(90deg, var(--gl-viz-grid) 0 1px, transparent 1px 10%) 0 0 / 100% var(--gl-ruler-tick-minor) no-repeat;
 }
 .ruler__lbl {
   position: absolute;
-  top: 7px;
+  top: calc(var(--gl-ruler-tick-major) + 4px);
   font: var(--gl-font-caption);
-  line-height: 1;
   color: var(--gl-viz-label);
   font-variant-numeric: tabular-nums;
 }
@@ -380,9 +470,9 @@ ul {
   transform: translateX(-100%);
 }
 
-/* the sentence under the bars */
+/* the sentence under the bars: the claim in 16/600, the rest 14/400 subtle, at most 52ch */
 .claim {
-  max-width: var(--gl-measure);
+  max-width: 52ch;
   font: var(--gl-font-body);
   color: var(--gl-text-subtle);
   text-wrap: pretty;
@@ -392,7 +482,7 @@ ul {
   color: var(--gl-text);
 }
 
-/* ---------- by month ---------- */
+/* ---------- by month: 24px columns, v2 order bottom to top, 1px baseline ---------- */
 .trend {
   display: grid;
   gap: var(--gl-space-2);
@@ -409,11 +499,10 @@ ul {
 .trend__detail {
   display: block;
   font: var(--gl-font-caption);
-  font-weight: var(--gl-weight-regular);
-  color: var(--gl-text-subtlest);
+  color: var(--gl-text-subtle);
 }
 .months {
-  --col-h: 64px;
+  --col-h: 72px;
   display: grid;
   grid-template-columns: repeat(var(--n), minmax(0, 1fr));
 }
@@ -426,7 +515,7 @@ ul {
   border-radius: var(--gl-radius-control);
   background-color: transparent;
   /* shared baseline under every column */
-  background-image: linear-gradient(var(--gl-viz-grid), var(--gl-viz-grid));
+  background-image: linear-gradient(var(--gl-border-bold), var(--gl-border-bold));
   background-repeat: no-repeat;
   background-size: 100% 1px;
   background-position: 0 calc(var(--gl-space-2) + var(--col-h));
@@ -434,26 +523,32 @@ ul {
   transition: background-color var(--gl-dur-quick) var(--gl-ease-out);
 }
 .month.is-on {
-  background-color: var(--gl-hover);
+  background-color: var(--gl-neutral-fill);
 }
 .month__col {
-  position: relative;
-  display: block;
-  width: min(24px, 56%);
+  display: flex;
+  flex-direction: column-reverse;
+  width: 24px;
+  max-width: 60%;
   height: var(--col-h);
 }
 .month__col > span {
-  position: absolute;
-  inset: auto 0 0;
-}
-.month__gap {
-  height: calc(var(--r) * 100%);
-  background: var(--gl-hatch-broken);
-  box-shadow: inset 0 0 0 1px var(--gl-viz-broken);
+  display: block;
+  flex: none;
 }
 .month__fill {
   height: calc(var(--v) * 100%);
   background: var(--gl-viz-verified);
+}
+.month__review {
+  height: calc(var(--mr) * 100%);
+  background: var(--gl-viz-review-pattern);
+  box-shadow: inset 0 0 0 1px var(--gl-viz-review);
+}
+.month__broken {
+  height: calc(var(--mb) * 100%);
+  background: var(--gl-viz-broken-pattern);
+  box-shadow: inset 0 0 0 1px var(--gl-viz-broken);
 }
 .month__none {
   height: calc(var(--r) * 100%);
@@ -461,15 +556,14 @@ ul {
 }
 .month__label {
   font: var(--gl-font-caption);
-  font-weight: var(--gl-weight-regular);
-  color: var(--gl-text-subtlest);
+  color: var(--gl-text-subtle);
 }
 .month.is-on .month__label {
   font-weight: var(--gl-weight-semibold);
   color: var(--gl-text);
 }
 
-/* ---------- where the gap is ---------- */
+/* ---------- where the gap is: per-person 12px bars in v2 order ---------- */
 .off {
   display: grid;
   gap: var(--gl-space-1);
@@ -484,6 +578,7 @@ ul {
   border-top: 1px solid var(--gl-rule);
 }
 .off__row {
+  position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   grid-template-areas:
@@ -511,7 +606,7 @@ ul {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font: var(--gl-font-body);
+  font: var(--gl-font-body-strong);
   color: var(--gl-link);
   text-decoration: underline;
   text-decoration-thickness: 1px;
@@ -524,13 +619,13 @@ ul {
 .off__count {
   grid-area: count;
   font: var(--gl-font-caption);
-  font-weight: var(--gl-weight-regular);
   color: var(--gl-text-subtle);
+  font-variant-numeric: tabular-nums;
 }
 .off__bar {
   grid-area: bar;
   display: flex;
-  height: 12px;
+  height: var(--gl-viz-bar);
   box-shadow: inset 0 0 0 1px var(--gl-viz-unchecked);
 }
 .seg {
@@ -540,29 +635,27 @@ ul {
 .seg--verified {
   background: var(--gl-viz-verified);
 }
-.seg--broken {
-  background: var(--gl-hatch-broken);
-  box-shadow: inset 0 0 0 1px var(--gl-viz-broken);
-}
 .seg--review {
-  background: var(--gl-stipple-review);
+  background: var(--gl-viz-review-pattern);
   box-shadow: inset 0 0 0 1px var(--gl-viz-review);
 }
+.seg--broken {
+  background: var(--gl-viz-broken-pattern);
+  box-shadow: inset 0 0 0 1px var(--gl-viz-broken);
+}
 
-/* ---------- still broken: the worst items as after-photo crops (360px and wider) ---------- */
+/* =====================================================================================================
+ * Still broken (360px and wider): after-photo prints on a small lightbox plate, captions in plate text.
+ * ===================================================================================================== */
 .fr__side {
   order: 2;
 }
 .worst {
   order: 1;
   display: none;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--gl-space-2);
   min-width: 0;
-  /* quiet: it fades in once the drop and the verified value have settled, no movement */
-  animation: settle var(--gl-dur-state) var(--gl-ease-out) calc(var(--gl-dur-moment) * 2.6 + var(--gl-dur-quick)) both;
-}
-.fr__body:not(:has(> .fr__side)) .worst {
-  max-width: 560px;
 }
 @container gadget (min-width: 360px) {
   .worst {
@@ -570,15 +663,16 @@ ul {
   }
 }
 @container gadget (min-width: 600px) {
-  /* two columns: bars | trend and offenders, the strip across both underneath */
+  /* two columns: the measured gap with its evidence under it | months and people */
   .fr__body:has(> .fr__side) > .fr__lead {
     grid-area: 1 / 1;
   }
-  .fr__body:has(> .fr__side) > .fr__side {
-    grid-area: 1 / 2;
-  }
   .fr__body:has(> .fr__side) > .worst {
-    grid-area: 2 / 1 / 3 / -1;
+    grid-area: 2 / 1;
+    align-self: start;
+  }
+  .fr__body:has(> .fr__side) > .fr__side {
+    grid-area: 1 / 2 / 3 / 3;
   }
 }
 .worst__head {
@@ -591,15 +685,26 @@ ul {
 .worst__all {
   font: var(--gl-font-caption);
 }
+/* the plate: graphite-blue light table with its measuring grid, 12px in, 8px between prints */
 .worst__list {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 200px));
-  gap: var(--gl-space-3);
-  padding: 0;
-  margin: 0 calc(var(--gl-space-1) * -1);
+  grid-template-columns: repeat(3, minmax(0, 216px));
+  gap: var(--gl-space-2);
+  width: max-content;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: var(--gl-space-3);
+  margin: 0;
   list-style: none;
+  border-radius: var(--gl-radius-container);
+  background: var(--gl-plate-grid), var(--gl-plate);
+  box-shadow: inset 0 0 0 1px var(--gl-plate-edge);
+}
+.worst__list > li {
+  min-width: 0;
 }
 .worst__tile {
+  position: relative;
   display: grid;
   align-content: start;
   gap: 2px;
@@ -608,22 +713,21 @@ ul {
   border: 0;
   border-radius: var(--gl-radius-control);
   background: none;
+  color: var(--gl-plate-text);
   text-align: left;
   cursor: pointer;
   transition: background-color var(--gl-dur-quick) var(--gl-ease-out);
 }
 .worst__tile:hover {
-  background: var(--gl-hover);
-}
-.worst__tile:active {
-  background: var(--gl-pressed);
+  background: var(--gl-plate-raised);
 }
 .worst__tile:focus-visible {
-  outline: var(--gl-focus-ring);
-  outline-offset: var(--gl-focus-offset);
+  outline: 2px solid var(--gl-plate-focus);
+  outline-offset: 0;
 }
-/* the after photo: Vellum mat, a 2px rule in the verdict color along its top edge, never tinted */
+/* the print: 4:3, a 1px plate keyline, a 3px rule in the verdict mark color along the top, never tinted */
 .worst__photo {
+  container-type: inline-size;
   position: relative;
   display: grid;
   place-items: center;
@@ -631,15 +735,24 @@ ul {
   margin-bottom: var(--gl-space-1);
   overflow: hidden;
   border-radius: var(--gl-radius-photo);
-  background: var(--gl-mat);
+  background: var(--gl-plate-raised);
 }
-.worst__photo::before {
+.worst__photo::before,
+.worst__photo::after {
   content: '';
   position: absolute;
+  z-index: 2;
+  pointer-events: none;
+}
+.worst__photo::before {
   inset: 0 0 auto;
-  z-index: 1;
-  height: 2px;
-  background: var(--gl-fail);
+  height: var(--gl-role-rule);
+  background: var(--gl-mark-fail);
+}
+.worst__photo::after {
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px var(--gl-photo-keyline-plate);
 }
 .worst__photo img {
   position: absolute;
@@ -650,16 +763,28 @@ ul {
 }
 .worst__nophoto {
   font: var(--gl-font-caption);
-  font-weight: var(--gl-weight-regular);
-  color: var(--gl-text-subtlest);
+  color: var(--gl-plate-text-subtle);
 }
+/* marks v2: stroke follows the rendered print (2px from 160px wide, 1.5px under) */
 .worst__marks {
+  --mk: var(--gl-mark-stroke);
+  --mk-halo: var(--gl-mark-halo-stroke);
   position: absolute;
   inset: 0;
+  z-index: 1;
   width: 100%;
   height: 100%;
   overflow: visible;
   pointer-events: none;
+}
+@container (max-width: 159px) {
+  .worst__marks {
+    --mk: var(--gl-mark-stroke-thumb);
+    --mk-halo: var(--gl-mark-halo-stroke-thumb);
+  }
+  .tag {
+    display: none;
+  }
 }
 .worst__marks path {
   fill: none;
@@ -669,10 +794,10 @@ ul {
 }
 .worst__halo {
   stroke: var(--gl-mark-halo);
-  stroke-width: 4;
+  stroke-width: var(--mk-halo);
 }
 .worst__ink {
-  stroke-width: 2;
+  stroke-width: var(--mk);
 }
 .worst__marks--fail .worst__ink {
   stroke: var(--gl-mark-fail);
@@ -680,9 +805,32 @@ ul {
 .worst__marks--ghost .worst__ink {
   stroke: var(--gl-mark-ghost);
 }
+/* callout tag for non-visual reasons: top-left, under the role rule, never near the burned-in timestamp */
+.tag {
+  position: absolute;
+  top: calc(var(--gl-role-rule) + 6px);
+  left: 6px;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: calc(100% - 12px);
+  padding: var(--gl-mark-tag-pad);
+  border-radius: var(--gl-mark-tag-radius);
+  background: var(--gl-mark-fail);
+  box-shadow: var(--gl-mark-tag-keyline);
+  color: var(--gl-mark-label-text);
+  font: var(--gl-weight-semibold) var(--gl-size-12) / var(--gl-leading-12) var(--gl-family-body);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tag svg {
+  flex: none;
+}
 .worst__key {
-  font: var(--gl-font-body-strong);
-  color: var(--gl-link);
+  font: var(--gl-weight-semibold) var(--gl-size-12) / var(--gl-leading-12) var(--gl-family-body);
+  color: var(--gl-plate-text);
   font-variant-numeric: tabular-nums;
 }
 .worst__reason {
@@ -691,13 +839,11 @@ ul {
   -webkit-line-clamp: 2;
   overflow: hidden;
   font: var(--gl-font-caption);
-  font-weight: var(--gl-weight-regular);
-  color: var(--gl-text);
+  color: var(--gl-plate-text);
 }
 .worst__when {
   font: var(--gl-font-caption);
-  font-weight: var(--gl-weight-regular);
-  color: var(--gl-text-subtlest);
+  color: var(--gl-plate-text-subtle);
   font-variant-numeric: tabular-nums;
 }
 
@@ -707,11 +853,12 @@ ul {
   justify-items: start;
   gap: var(--gl-space-2);
   max-width: 52ch;
-  padding: var(--gl-space-1) 0 var(--gl-space-2);
+  padding: var(--gl-space-2) 0;
 }
 .state h2 {
   font: var(--gl-font-h2);
   color: var(--gl-text);
+  text-wrap: balance;
 }
 .state p {
   color: var(--gl-text-subtle);
@@ -721,7 +868,7 @@ ul {
   margin-top: var(--gl-space-1);
 }
 
-/* loading: two ruler outlines, no fill, no shimmer */
+/* loading: the header rule, then two ruler outlines at the hero bar height. No fill, no shimmer, no dimension. */
 .skeleton {
   display: grid;
   gap: var(--gl-space-4);
@@ -731,23 +878,26 @@ ul {
   display: block;
   box-shadow: inset 0 0 0 1px var(--gl-border);
 }
+/* the header row: a scope-sentence placeholder, then the same 1px rule the loaded header has */
 .sk--line {
-  width: 128px;
-  height: 12px;
+  height: 40px;
+  box-shadow: none;
+  border-bottom: 1px solid var(--gl-border);
+  background: linear-gradient(var(--gl-neutral-fill), var(--gl-neutral-fill)) 0 50% / 128px 12px no-repeat;
 }
 .sk-pair {
   display: grid;
-  gap: var(--gl-space-2);
+  gap: var(--gl-space-1);
 }
 .sk-label {
   display: block;
   width: 96px;
   height: 12px;
-  margin-top: var(--gl-space-2);
+  margin-top: var(--gl-space-3);
   background: var(--gl-neutral-fill);
 }
 .sk--bar {
-  height: 12px;
+  height: var(--gl-viz-bar-hero);
 }
 
 /* ---------- edit mode ---------- */
@@ -760,17 +910,22 @@ ul {
   display: flex;
   align-items: flex-start;
   gap: var(--gl-space-2);
+  padding-bottom: var(--gl-space-3);
+  border-bottom: 1px solid var(--gl-border);
 }
 .config__head .ghost-mark {
-  margin-top: 1px;
+  margin-top: 2px;
+  color: var(--gl-text);
 }
 .config__head h2 {
-  font: var(--gl-font-h3);
+  font: var(--gl-font-h2);
+  color: var(--gl-text);
 }
 .config__head p {
+  max-width: 48ch;
   font: var(--gl-font-caption);
-  font-weight: var(--gl-weight-regular);
-  color: var(--gl-text-subtlest);
+  color: var(--gl-text-subtle);
+  text-wrap: pretty;
 }
 .field {
   display: grid;
@@ -782,8 +937,8 @@ ul {
 }
 .field__label {
   padding: 0;
-  font: var(--gl-font-caption);
-  color: var(--gl-text-subtle);
+  font: var(--gl-font-body-strong);
+  color: var(--gl-text);
 }
 .field__error {
   font: var(--gl-font-caption);
@@ -796,22 +951,37 @@ select {
   border-radius: var(--gl-radius-control);
   background: var(--gl-surface);
 }
+select:focus-visible {
+  outline: var(--gl-focus-ring);
+  outline-offset: 1px;
+}
+/* segmented control (BLUELINE_V2 3.6): 32px track, 2px in, the chosen segment on the surface with a 1px edge */
 .seg-ctl {
   display: inline-flex;
   gap: 2px;
+  height: var(--gl-target-min);
+  box-sizing: border-box;
   padding: 2px;
   border-radius: var(--gl-radius-control);
   background: var(--gl-neutral-fill);
   width: max-content;
+  max-width: 100%;
 }
 .seg-ctl__opt {
   position: relative;
-  padding: var(--gl-space-1) var(--gl-space-3);
+  display: inline-flex;
+  align-items: center;
+  padding: 0 var(--gl-space-3);
   border-radius: calc(var(--gl-radius-control) - 1px);
   cursor: pointer;
+  font: var(--gl-font-body);
   font-weight: var(--gl-weight-medium);
   color: var(--gl-text-subtle);
+  white-space: nowrap;
   transition: background-color var(--gl-dur-quick) var(--gl-ease-out);
+}
+.seg-ctl__opt:hover:not(.is-on) {
+  background: var(--gl-hover);
 }
 .seg-ctl__opt input {
   position: absolute;
@@ -826,9 +996,37 @@ select {
   background: var(--gl-surface);
   color: var(--gl-text);
   font-weight: var(--gl-weight-semibold);
-  box-shadow: 0 0 0 1px var(--gl-border);
+  box-shadow: inset 0 0 0 1px var(--gl-border-bold);
 }
 .config__actions {
   display: flex;
+  align-items: center;
   gap: var(--gl-space-2);
+  padding-top: var(--gl-space-1);
+}
+/* Cancel sits beside the 40px Save: same height, so the pair reads as one row of actions (as the audit's decision row does). */
+.config__actions .btn {
+  height: 40px;
+}
+
+/* reduced motion: every moment renders in its final state */
+@media (prefers-reduced-motion: reduce) {
+  .bar--verified,
+  .pair__value--verified,
+  .dim__line,
+  .dim__ext,
+  .dim__tick,
+  .dim__label {
+    animation: none;
+  }
+}
+@media (forced-colors: active) {
+  .dim__line,
+  .dim__ext,
+  .dim__tick {
+    background: CanvasText;
+  }
+  .dim__label {
+    background: Canvas;
+  }
 }

@@ -8,22 +8,28 @@ import {
   listImageAttachments,
   classifyPhotos,
   uploadAttachment,
+  downloadAttachmentThumbnail,
+  AFTER_PREFIX,
 } from '../pipeline/attachments.js';
 import { downloadAttachmentDecodable } from '../pipeline/photoSource.js';
 import { normalize, toDataUrl } from '../pipeline/image.js';
 import { getJob } from '../store/kvs.js';
 import { getCrops as readCrops } from '../store/crops.js';
+import { getUploadRecord, putUploadRecord, deleteUploadRecord, UPLOAD_ID_RE, UPLOAD_PENDING_MS } from '../store/uploads.js';
 import { enqueueBaseline, enqueueVerify } from '../jobs/enqueue.js';
 import { settledStatus, OVERRIDE_STATUSES } from '../jobs/status.js';
+import { canReview } from '../security/access.js';
 
 /** Max decoded size of an after photo sent from the browser (invoke payload limit is 500 KB). */
 export const MAX_UPLOAD_BYTES = 500 * 1024;
+/** getImage requests at or below this edge use Jira's rendered thumbnail (falls back to the original). */
+export const FAST_THUMB_EDGE = 400;
 /** Resolver responses are capped at 5 MB; stay well below it. */
 export const MAX_DATA_URL_CHARS = 4.5 * 1024 * 1024;
 /** A queued/running job younger than this is treated as in flight (prevents double-enqueue). */
 export const JOB_IN_FLIGHT_MS = 10 * 60 * 1000;
 
-const PHOTO_FIELDS = ['summary', 'reporter', 'created', 'attachment', 'project', 'status'];
+const PHOTO_FIELDS = ['summary', 'reporter', 'created', 'attachment', 'project', 'status', 'labels'];
 const ATTACHMENT_ID_RE = /^\d{1,20}$/;
 const ISSUE_KEY_RE = /^[A-Za-z][A-Za-z0-9_]*-\d+$/;
 
@@ -78,6 +84,18 @@ export async function loadImageDataUrl(attachmentId, maxEdge = 1024) {
   if (!ATTACHMENT_ID_RE.test(id)) throw new UserError('Invalid attachmentId.');
   if (!(await userCanSeeAttachment(id))) throw new UserError('Attachment not found or you do not have access to it.');
   let edge = Math.max(64, Math.min(Number(maxEdge) || 1024, THRESHOLDS.MAX_IMAGE_EDGE));
+  // List thumbnails (audit rows, wall tiles, queue rows ask for ~360 px, dozens at once): Jira's own
+  // rendered thumbnail is a few KB, not a multi-MB phone original decoded in pure JS per call.
+  if (edge <= FAST_THUMB_EDGE) {
+    try {
+      const thumb = await downloadAttachmentThumbnail(id, { width: edge, height: edge });
+      const img = await normalize(thumb.buffer, { maxEdge: edge });
+      const dataUrl = toDataUrl(img.buffer, img.mimeType || 'image/jpeg');
+      if (dataUrl.length <= MAX_DATA_URL_CHARS) return { dataUrl, width: img.width, height: img.height };
+    } catch (err) {
+      console.warn(`[ghostline] thumbnail of ${id} unavailable, using the original: ${err?.message || err}`);
+    }
+  }
   // The full-size original (often a 12+ MP phone photo) is decoded exactly once; any further
   // shrinking works from the already-downscaled image so the 25s resolver budget holds.
   // HEIC/WebP or oversized originals are swapped for Jira's rendered thumbnail (photoSource.js).
@@ -102,6 +120,18 @@ export function photosForIssue(issue, preferredAfterId) {
     issueCreated: issue.fields?.created ?? null,
     preferredAfterId: preferredAfterId || undefined,
   });
+}
+
+/**
+ * The open ("live") sample case on a work item from "Load sample data" (e.g. 'live-02'), else null. Only a
+ * hint for the panel (labels are user-editable): sampleUseAfterPhoto (src/resolvers/panelSample.js) re-checks
+ * the installer's own record. Same labels as sampleData.js SAMPLE_LABEL / caseIdFromLabels, which imports this file.
+ */
+export function liveSampleCaseOf(labels) {
+  const list = Array.isArray(labels) ? labels : [];
+  if (!list.includes('ghostline-sample')) return null;
+  const hit = list.find((l) => typeof l === 'string' && /^ghostline-sample-live-\d{1,3}$/.test(l));
+  return hit ? hit.slice('ghostline-sample-'.length) : null;
 }
 
 export function jobInFlight(job, now = Date.now()) {
@@ -167,6 +197,48 @@ export function reviewerDecided(state, afterId) {
   );
 }
 
+/** Statuses that hold a model's final answer for the AFTER photo they judged. */
+const JUDGED_STATUSES = new Set([STATUS.PASS, STATUS.FAIL, STATUS.UNCERTAIN]);
+
+/** True when the model already judged exactly this AFTER photo (a re-run would only re-roll it). */
+export function modelJudged(state, afterId) {
+  const v = state?.verdict;
+  return (
+    JUDGED_STATUSES.has(settledStatus(state)) &&
+    afterId != null &&
+    Boolean(v?.model) &&
+    v.model !== 'none' &&
+    String(v?.after?.attachmentId ?? '') === String(afterId)
+  );
+}
+
+/**
+ * Who may (re-)run a verification (security review): the caller must be able to edit the work item;
+ * re-judging a photo the model already judged, or picking an older AFTER photo than the newest, is a
+ * reviewer's call (project admin / Jira admin), so nobody can re-roll a FAIL or UNCERTAIN into a PASS
+ * or flip someone else's PASS. Throws a UserError when refused.
+ */
+export async function assertMayVerify(issueKey, { state, after, newestAfterId }) {
+  if (!(await userHasPermissions({ issueKey }, ['BROWSE_PROJECTS', 'EDIT_ISSUES']))) {
+    throw new UserError('You do not have permission to verify this work item (Edit work items is required).');
+  }
+  const rejudge = modelJudged(state, after?.id);
+  const older = newestAfterId != null && after?.id != null && String(after.id) !== String(newestAfterId);
+  // Reopened after Done: a photo taken before the reopen cannot prove the new round of work.
+  const reopened = Date.parse(state?.reopenedAt ?? '');
+  const taken = Date.parse(after?.created ?? '');
+  const stale = Number.isFinite(reopened) && (!Number.isFinite(taken) || taken < reopened);
+  if ((rejudge || older || stale) && !(await canReview({ issueKey }))) {
+    throw new UserError(
+      rejudge
+        ? 'Ghostline already checked this after photo. Capture a new after photo to verify the fix again, or ask a reviewer.'
+        : stale
+          ? 'This work item was reopened after Done. Capture a new after photo of the repair to verify it again.'
+          : 'Only the newest after photo can be verified. Capture a new after photo, or ask a reviewer.',
+    );
+  }
+}
+
 // ---------------------------------------------------------------------------------------------
 // Handlers (exported individually for tests)
 // ---------------------------------------------------------------------------------------------
@@ -183,6 +255,7 @@ export async function handleGetState(req) {
     job: job ?? null,
     hasApiKey: Boolean(process.env.ANTHROPIC_API_KEY),
     issueStatusCategory: issue.fields?.status?.statusCategory?.key ?? null,
+    sampleCase: liveSampleCaseOf(issue.fields?.labels),
   };
 }
 
@@ -226,6 +299,10 @@ export async function handleGetCrops(req) {
   if (sameVerdict && verdict?.analysis && typeof verdict.analysis === 'object' && !verdict.analysis.afterCropRegion) {
     return { crops: null };
   }
+  // The job's own failure verdict (model 'none', often no `after` yet) or an unreadable photo
+  // (analysis null) compared nothing: stored crops for that photo are from an earlier run.
+  const failedRun = verdict && (verdict.model === 'none' || verdict.analysis === null);
+  if (failedRun && (sameVerdict || !verdict.after?.attachmentId)) return { crops: null };
   // "What is still wrong" only on a settled fail; a reviewer approval or an uncertain verdict never
   // shows a red fail mark.
   const failed = [STATUS.FAIL, STATUS.OVERRIDDEN_FAIL].includes(settledStatus(state));
@@ -248,37 +325,144 @@ export async function handleRequestBaseline(req) {
   const [issue, job] = await Promise.all([getIssue(issueKey, PHOTO_FIELDS), getJob(issueKey)]);
   if (!issue) throw new UserError(`Work item ${issueKey} was not found.`);
   const { before } = photosForIssue(issue);
-  if (!before) throw new UserError('Attach a BEFORE photo of the problem first.');
+  if (!before) throw new UserError('Attach a before photo of the problem first.');
+  if (!(await userHasPermissions({ issueKey }, ['BROWSE_PROJECTS', 'EDIT_ISSUES']))) {
+    throw new UserError('You do not have permission to analyse this work item (Edit work items is required).');
+  }
   if (jobInFlight(job)) return { queued: true, alreadyQueued: true };
   await enqueueBaseline(issueKey);
   return { queued: true };
 }
 
+/** Queues verify for a freshly attached after photo. A queue failure is reported, never thrown. */
+async function queueAfterPhotoVerify(issueKey, attachmentId, { alignmentScore, captureSource }) {
+  // The capture record lets a later re-run (or an audit) still apply the LOW_ALIGNMENT check.
+  const capture = { attachmentId, alignmentScore, source: captureSource, at: new Date().toISOString() };
+  try {
+    await queueVerify(
+      issueKey,
+      {
+        afterAttachmentId: attachmentId,
+        ...(alignmentScore != null ? { alignmentScore } : {}),
+        ...(captureSource ? { captureSource } : {}),
+      },
+      { capture },
+    );
+  } catch (err) {
+    // The photo is already attached: report it (not `{ error }`, which the panel would answer by
+    // uploading the same bytes again) and let the panel ask for the verification separately.
+    console.error(`[ghostline] after photo ${attachmentId} on ${issueKey} uploaded but not queued:`, err);
+    return {
+      attachmentId,
+      queued: false,
+      queueError: err?.message ? String(err.message) : 'The verification could not be queued.',
+    };
+  }
+  return { attachmentId, queued: true };
+}
+
+/** Idempotency bookkeeping must never fail the upload itself: KVS trouble only loses the dedupe. */
+async function uploadBookkeeping(what, fn) {
+  try {
+    return await fn();
+  } catch (err) {
+    console.error(`[ghostline] uploadAfterPhoto ${what} failed (continuing without dedupe):`, err);
+    return null;
+  }
+}
+
+/**
+ * An earlier call with this uploadId attached the photo (its filename embeds the id) but left no
+ * finished record, e.g. it ran out of time. Queue verify for it unless that call already did.
+ */
+async function finishLandedUpload(issueKey, attachmentId, capture) {
+  const [state, job] = await Promise.all([readState(issueKey).catch(() => null), getJob(issueKey).catch(() => null)]);
+  const captured = state?.capture?.attachmentId != null && String(state.capture.attachmentId) === attachmentId;
+  const capturedAt = Date.parse(state?.capture?.at ?? '');
+  const jobAt = Date.parse(job?.at ?? '');
+  const queuedAlready =
+    captured &&
+    job?.kind === 'verify' &&
+    job.state !== 'error' &&
+    Number.isFinite(jobAt) &&
+    (!Number.isFinite(capturedAt) || jobAt >= capturedAt - 1000);
+  if (queuedAlready) return { attachmentId, queued: true };
+  return queueAfterPhotoVerify(issueKey, attachmentId, capture);
+}
+
+/**
+ * Attaches the panel's after photo and queues verify. Idempotent per `uploadId` (one per captured
+ * photo, reused by the panel's "Try again"): a repeat returns the stored result, a repeat while the
+ * first call is still running returns `{ pending: true }` (the panel then polls getState), and a
+ * photo whose filename already embeds the id is never attached again.
+ */
 export async function handleUploadAfterPhoto(req) {
   const issueKey = issueKeyFromContext(req);
-  const { base64, mimeType, alignmentScore, source } = req.payload ?? {};
+  const { base64, mimeType, alignmentScore, source, uploadId: rawUploadId } = req.payload ?? {};
+  const uploadId = rawUploadId == null || rawUploadId === '' ? null : String(rawUploadId).toLowerCase();
+  if (uploadId != null && !UPLOAD_ID_RE.test(uploadId)) throw new UserError('Invalid uploadId.');
   const buffer = decodeUpload(base64, mimeType);
   if (!(await userHasPermissions({ issueKey }, ['CREATE_ATTACHMENTS']))) {
     throw new UserError('You do not have permission to add attachments to this work item.');
   }
-  const filename = `ghostline-after-${Date.now()}.${extensionFor(mimeType)}`;
-  const meta = await uploadAttachment(issueKey, filename, buffer, mimeType.toLowerCase());
-  if (!meta?.id) throw new UserError('Jira did not accept the photo upload.');
   const score = alignmentScore == null || alignmentScore === '' ? NaN : Number(alignmentScore);
   const clamped = Number.isFinite(score) ? Math.max(0, Math.min(1, score)) : null;
   const captureSource = source === 'camera' || source === 'file' ? source : null;
-  // The capture record lets a later re-run (or an audit) still apply the LOW_ALIGNMENT check.
-  const capture = { attachmentId: String(meta.id), alignmentScore: clamped, source: captureSource, at: new Date().toISOString() };
-  await queueVerify(
-    issueKey,
-    {
-      afterAttachmentId: String(meta.id),
-      ...(clamped != null ? { alignmentScore: clamped } : {}),
-      ...(captureSource ? { captureSource } : {}),
-    },
-    { capture },
-  );
-  return { attachmentId: String(meta.id), queued: true };
+  const capture = { alignmentScore: clamped, captureSource };
+
+  let token = null;
+  if (uploadId) {
+    const prior = await uploadBookkeeping('read', () => getUploadRecord(issueKey, uploadId));
+    if (prior?.state === 'done' && prior.attachmentId) {
+      return {
+        attachmentId: String(prior.attachmentId),
+        queued: prior.queued !== false,
+        ...(prior.queued === false && prior.queueError ? { queueError: prior.queueError } : {}),
+        uploadId,
+        duplicate: true,
+      };
+    }
+    if (prior?.state === 'pending') return { pending: true, uploadId, retryAfterMs: UPLOAD_PENDING_MS };
+    // No (live) record: the photo may still have landed, e.g. the first call ran out of time.
+    const issue = await getIssue(issueKey, ['attachment']);
+    const landed = (issue?.fields?.attachment ?? []).find((a) =>
+      String(a?.filename ?? '').toLowerCase().startsWith(AFTER_PREFIX) && String(a.filename).toLowerCase().includes(uploadId),
+    );
+    if (landed?.id != null) {
+      const result = await finishLandedUpload(issueKey, String(landed.id), capture);
+      await uploadBookkeeping('record', () => putUploadRecord(issueKey, uploadId, { state: 'done', ...result }));
+      return { ...result, uploadId, duplicate: true };
+    }
+    token = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+    await uploadBookkeeping('claim', () => putUploadRecord(issueKey, uploadId, { state: 'pending', token }));
+    // Two calls that both found no record: the last writer owns the upload, the other one waits.
+    const owner = await uploadBookkeeping('claim check', () => getUploadRecord(issueKey, uploadId));
+    if (owner?.state === 'done' && owner.attachmentId) {
+      return { attachmentId: String(owner.attachmentId), queued: owner.queued !== false, uploadId, duplicate: true };
+    }
+    if (owner?.state === 'pending' && owner.token && owner.token !== token) {
+      return { pending: true, uploadId, retryAfterMs: UPLOAD_PENDING_MS };
+    }
+  }
+
+  // The uploadId in the filename lets a retry find this photo even if no record survives.
+  const filename = `ghostline-after-${Date.now()}${uploadId ? `-${uploadId}` : ''}.${extensionFor(mimeType)}`;
+  let meta;
+  try {
+    meta = await uploadAttachment(issueKey, filename, buffer, mimeType.toLowerCase());
+    if (!meta?.id) throw new UserError('Jira did not accept the photo upload.');
+  } catch (err) {
+    // Let the panel's "Try again" start at once (the filename check still catches a photo that landed).
+    if (uploadId) await uploadBookkeeping('release', () => deleteUploadRecord(issueKey, uploadId));
+    throw err;
+  }
+  const result = await queueAfterPhotoVerify(issueKey, String(meta.id), capture);
+  if (uploadId) {
+    // Recorded BEFORE replying: if this reply is lost, the retry gets exactly this result.
+    await uploadBookkeeping('record', () => putUploadRecord(issueKey, uploadId, { state: 'done', ...result }));
+    return { ...result, uploadId };
+  }
+  return result;
 }
 
 export async function handleRequestVerify(req) {
@@ -290,16 +474,17 @@ export async function handleRequestVerify(req) {
   const [issue, job] = await Promise.all([getIssue(issueKey, PHOTO_FIELDS), getJob(issueKey)]);
   if (!issue) throw new UserError(`Work item ${issueKey} was not found.`);
   const { before, after } = photosForIssue(issue, afterAttachmentId ? String(afterAttachmentId) : undefined);
-  if (!before) throw new UserError('No BEFORE photo found on this work item.');
-  if (!after) throw new UserError('No AFTER photo found. Capture one with the ghost overlay first.');
+  if (!before) throw new UserError('This work item has no before photo yet. Attach a photo of the problem first.');
+  if (!after) throw new UserError('There is no after photo yet. Select Capture after photo first.');
   if (afterAttachmentId && String(after.id) !== String(afterAttachmentId)) {
     throw new UserError('That attachment is not an image on this work item.');
   }
   if (jobInFlight(job) && job.kind === 'verify') return { queued: true, alreadyQueued: true };
   const state = await readState(issueKey);
   if (reviewerDecided(state, after.id)) {
-    throw new UserError('A reviewer already decided on this AFTER photo. Capture a new AFTER photo to verify the fix again.');
+    throw new UserError('A reviewer already decided on this after photo. Capture a new after photo to verify the fix again.');
   }
+  await assertMayVerify(issueKey, { state, after, newestAfterId: photosForIssue(issue).after?.id ?? null });
   await queueVerify(issueKey, { afterAttachmentId: String(after.id) });
   return { queued: true };
 }
@@ -327,5 +512,13 @@ resolver.define('requestBaseline', safe('requestBaseline', handleRequestBaseline
 resolver.define('uploadAfterPhoto', safe('uploadAfterPhoto', handleUploadAfterPhoto));
 resolver.define('requestVerify', safe('requestVerify', handleRequestVerify));
 resolver.define('closeAsVerified', safe('closeAsVerified', handleCloseAsVerified));
+
+/**
+ * Adds a resolver to this panel from a module this file can't import because it imports this file
+ * (src/resolvers/panelSample.js, registered from src/index.js). Dispatch looks the name up per call.
+ */
+export function definePanelResolver(name, fn) {
+  resolver.define(name, safe(name, fn));
+}
 
 export const panelResolver = resolver.getDefinitions();

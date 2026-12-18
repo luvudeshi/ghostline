@@ -98,6 +98,17 @@ describe('onIssueUpdated', () => {
     expect(indexClosedIssueWithin).toHaveBeenCalledTimes(2);
   });
 
+  it('indexes a Done work item that has only an AFTER photo (no pair to verify, still a recurrence source)', async () => {
+    const onlyAfter = issue([att(2, 'ghostline-after-1.jpg', '2026-12-03T09:00:00Z', 'tech')], 'done');
+    getIssue.mockResolvedValue(onlyAfter);
+    getState.mockResolvedValueOnce(null);
+    const r = await onIssueUpdated(doneEvent);
+    expect(r).toMatchObject({ enqueued: false, reason: 'no-photo-pair', index: { issueKey: 'FAC-1' } });
+    expect(indexClosedIssueWithin).toHaveBeenCalledTimes(1);
+    expect(indexClosedIssueWithin.mock.calls[0][0]).toBeLessThanOrEqual(20000);
+    expect(enqueueVerify).not.toHaveBeenCalled();
+  });
+
   it('a failing index never fails the trigger', async () => {
     getIssue.mockResolvedValue(issue(pair, 'done'));
     getState.mockResolvedValueOnce({ status: 'pass' });

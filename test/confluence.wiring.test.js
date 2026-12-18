@@ -73,5 +73,6 @@ describe('manifest.yml against the Forge schema', () => {
     expect(action.description.length).toBeLessThanOrEqual(255);
     // Multi-product (Confluence optional) is intentionally disabled — see manifest.yml comment / issue #23.
     expect(app.compatibility).toBeUndefined();
-  }, 30000);
+    // CPU-bound, no network (~2-7s alone); timed out at 30s twice while 8 agents + 2 gates ran (load avg ~40).
+  }, 120000);
 });

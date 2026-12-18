@@ -1,0 +1,90 @@
+/* Automatic registration in the compare views (ImagePair): the after photo moved onto the before photo. */
+
+.compare__reg {
+  position: absolute;
+  inset: 0;
+  transform-origin: 50% 50%;
+  pointer-events: none;
+  transition: transform var(--gl-dur-quick) var(--gl-ease-out);
+}
+
+/* The one motion moment of the compare: the after photo slides into place the first time it is lined up. */
+.compare__reg.is-first {
+  transition-duration: var(--gl-dur-moment);
+}
+
+.compare__reg--marks {
+  z-index: var(--gl-z-photo-marks);
+}
+
+/* Wipe: the cut line clips in stage coordinates, so the clip sits outside the moving photo. */
+.compare__after-clip {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  clip-path: inset(0 0 0 var(--wipe));
+}
+
+.compare__after-clip--marks {
+  z-index: var(--gl-z-photo-marks);
+}
+
+/* The marks layer brings its own wipe clip; inside the moved wrapper the outer clip already does that job. */
+.compare__stage .compare__reg .compare__layer--after {
+  clip-path: none;
+}
+
+.lineup {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--gl-space-1);
+  font: var(--gl-font-body-strong);
+  color: var(--gl-text);
+  cursor: pointer;
+  user-select: none;
+}
+
+.lineup input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--gl-blueline-ink);
+  cursor: pointer;
+}
+
+/* Registered framing (issue #32): every view of a lined-up pair shows the same shared crop of both photos. The
+   wrapper fills the frame and is zoomed from its top-left corner, so the crop fills the stage or print. */
+.compare__view {
+  position: absolute;
+  inset: 0;
+  transform-origin: 0 0;
+  pointer-events: none;
+  transition: transform var(--gl-dur-quick) var(--gl-ease-out);
+}
+
+/* Wipe with a shared crop: the before marks clip on the stage's cut line too, outside the zoomed wrapper. */
+.compare__before-clip {
+  position: absolute;
+  inset: 0;
+  z-index: var(--gl-z-photo-marks);
+  pointer-events: none;
+  clip-path: inset(0 calc(100% - var(--wipe)) 0 0);
+}
+
+.compare__stage .compare__view .compare__layer--before,
+.compare__stage .compare__view .compare__layer--after {
+  clip-path: none;
+}
+
+/* Wipe and Ghost: the marks layers inside the zoomed wrapper still sit above the photos. */
+.compare__view > .compare__layer,
+.compare__view > .compare__reg--marks {
+  z-index: var(--gl-z-photo-marks);
+}
+
+/* The photos could not be lined up reliably: one plain caption under the controls. */
+.compare__note {
+  margin: var(--gl-space-2) 0 0;
+  font: var(--gl-font-caption);
+  color: var(--gl-plate-text-subtle);
+}

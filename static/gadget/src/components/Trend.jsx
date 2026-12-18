@@ -5,7 +5,8 @@ const plural = (n, one, many) => (n === 1 ? one : many);
 
 /**
  * By month, in the same encoding as the paired bars, stood upright: solid viridian up to the month's verified
- * rate, redline hatch from there up to the reported rate. Months with nothing checked are an empty outline.
+ * rate, then Needs review (stipple) and Still broken (hatch) up to the reported rate, in the v2 good-to-bad order.
+ * Months with nothing checked are an empty outline.
  * Hover a month, or focus it (arrow keys move between months), to read its counts above the columns.
  */
 export function Trend({ trend, reportedRate }) {
@@ -53,13 +54,18 @@ export function Trend({ trend, reportedRate }) {
       <div className="months" style={{ '--n': n, '--r': r }} onMouseLeave={() => setActive(null)}>
         {trend.map((m, i) => {
           const v = m.verifiedRate != null ? Math.min(1, Math.max(0, m.verifiedRate)) : null;
+          // v2 order, bottom to top: Verified, Needs review, Still broken, together reaching the reported rate.
+          const rest = Math.max(0, r - (v ?? 0));
+          const bad = (m.review || 0) + (m.broken || 0);
+          const mr = bad > 0 ? (rest * (m.review || 0)) / bad : 0;
+          const mb = bad > 0 ? rest - mr : rest;
           return (
             <button
               key={m.month}
               ref={(el) => (btnRefs.current[i] = el)}
               type="button"
               className={`month ${i === shown ? 'is-on' : ''}`}
-              style={{ '--v': v ?? 0 }}
+              style={{ '--v': v ?? 0, '--mr': mr, '--mb': mb }}
               onFocus={() => setActive(i)}
               onMouseEnter={() => setActive(i)}
               onKeyDown={(e) => onKey(e, i)}
@@ -69,8 +75,9 @@ export function Trend({ trend, reportedRate }) {
               <span className="month__col" aria-hidden="true">
                 {v != null ? (
                   <>
-                    <span className="month__gap" />
                     <span className="month__fill" />
+                    {mr > 0 && <span className="month__review" />}
+                    {mb > 0 && <span className="month__broken" />}
                   </>
                 ) : (
                   <span className="month__none" />

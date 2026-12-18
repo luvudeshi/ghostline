@@ -1,7 +1,7 @@
 // Audit page resolver (global page): retroactive audit, human review queue and calibration.
 import ResolverModule from '@forge/resolver';
 import api, { route } from '@forge/api';
-import { STATUS, VERDICT } from '../contracts.js';
+import { STATUS, VERDICT, THRESHOLDS } from '../contracts.js';
 import { searchJql, getIssue, getState, setState, addComment, addLabels, removeLabels, adfText } from '../pipeline/jira.js';
 import {
   ensureSchema,
@@ -12,14 +12,19 @@ import {
   getAuditRun,
   listAuditItems,
   getAuditItem,
+  setAuditItemReview,
+  recountAuditRun,
 } from '../store/sql.js';
 import { updateIssuePhotoStatus, getJob, listRecurrenceLinks } from '../store/kvs.js';
 import { isStaleVerifying, settledStatus, OVERRIDE_STATUSES } from '../jobs/status.js';
-import { createAccessCache, userPermissions, isJiraAdmin, REVIEWER_PERMISSION } from '../security/access.js';
+import { createAccessCache, userPermissions, isJiraAdmin, canBrowseIssue, canReview, visibleIssueKeys, redactInvisibleKeys, REVIEWER_PERMISSION } from '../security/access.js';
 import { publishEvidence } from '../graph/publish.js';
+import { certaintyText } from '../pipeline/verdict.js';
 import { handleGetGraphStatus, handlePublishEvidenceToGraph } from '../graph/backfill.js';
 import {
   startAudit,
+  RUN_REUSE_MS,
+  QUEUED_REUSE_MS,
   assertProjectKey,
   normalizeDays,
   dedupeItems,
@@ -30,9 +35,10 @@ import {
   recurrenceKeys,
 } from '../jobs/audit.js';
 import { safe, UserError, userHasPermissions, loadImageDataUrl } from './panel.js';
-import { effectiveCalibration } from '../settingsCalibration.js';
+import { effectiveCalibration, decisionsSince } from '../settingsCalibration.js';
 import { SAMPLE_RESOLVERS } from './sampleData.js';
 import { registerConfluence } from './confluence.js';
+import { excludeLivecheck, isLivecheckIssue } from '../pipeline/livecheck.js';
 
 export const REVIEW_QUEUE_LIMIT = 50;
 export const REVIEW_LABEL = 'ghostline-review';
@@ -193,29 +199,104 @@ async function recordedRecurrenceLinks(projectKey) {
   }
 }
 
-export async function buildAuditReport(projectKey) {
+/**
+ * Security review: audit rows were collected as the app, so they can include work items hidden from
+ * the caller by an issue security level. Keeps only the items the calling user can see, clears
+ * references (recurrence, reused-photo sources in flag details) to items they cannot, and drops
+ * recurrence links touching hidden items. Aggregates are then computed over the visible items only.
+ */
+export async function visibleAuditView(items, links = [], cache = createAccessCache()) {
+  const refs = new Set();
+  for (const i of items) {
+    refs.add(i.issueKey);
+    for (const k of reusedFromKeys(i)) refs.add(k);
+    for (const k of recurrenceKeys(i)) refs.add(k);
+  }
+  for (const l of links || []) {
+    if (l?.issueKey) refs.add(l.issueKey);
+    if (l?.of) refs.add(l.of);
+  }
+  const visible = await visibleIssueKeys([...refs], cache);
+  const can = (k) => visible.has(String(k ?? '').toUpperCase());
+  const kept = items
+    .filter((i) => can(i.issueKey))
+    .map((i) => ({ ...i, recurrenceOf: i.recurrenceOf && can(i.recurrenceOf) ? i.recurrenceOf : null }));
+  const flags = await redactInvisibleKeys(kept.map((i) => i.flags ?? []), { cache });
+  return {
+    items: kept.map((i, n) => ({ ...i, flags: flags[n] })),
+    links: (links || []).filter((l) => can(l?.issueKey) && can(l?.of)),
+  };
+}
+
+export async function buildAuditReport(projectKey, { cache = createAccessCache() } = {}) {
   await ensureSchema();
   const run = await getLatestAuditRun(projectKey);
   if (!run) return { run: null, items: [], summary: summarizeAudit([]) };
-  const [rows, links] = await Promise.all([listAuditItems(run.id), recordedRecurrenceLinks(projectKey)]);
-  const items = dedupeItems(rows).map(normalizeItem);
+  const [rows, allLinks] = await Promise.all([listAuditItems(run.id), recordedRecurrenceLinks(projectKey)]);
+  const { items, links } = await visibleAuditView(dedupeItems(rows).map(normalizeItem), allLinks, cache);
   const summary = summarizeAudit(items);
-  return { run, items, summary: { ...summary, recurrences: mergeRecurrences(summary.recurrences, links) } };
+  const recurrences = await withRecurrenceStubs(mergeRecurrences(summary.recurrences, links), items);
+  return { run, items, summary: { ...summary, recurrences } };
+}
+
+/** Most work items outside the audit a report describes for "Came back" (one getIssue + getState each). */
+export const MAX_RECURRENCE_STUBS = 20;
+
+/**
+ * Sweep links usually name OPEN work items (a new report of an old problem), which are not audit items,
+ * so the page has nothing to draw for them. Adds `issue` (the newer key) / `ofIssue` (the older key)
+ * with just enough to show and open them: summary, before/after photo ids, Ghostline status, open/done.
+ * The links were already filtered to work items the caller can see (visibleAuditView).
+ */
+export async function withRecurrenceStubs(recurrences = [], items = []) {
+  const known = new Set(items.map((i) => i.issueKey));
+  const keys = [
+    ...new Set(
+      recurrences
+        .filter((r) => r?.source === 'sweep')
+        .flatMap((r) => [r.issueKey, r.of])
+        .filter((k) => typeof k === 'string' && !known.has(k)),
+    ),
+  ].slice(0, MAX_RECURRENCE_STUBS);
+  if (!keys.length) return recurrences;
+  const stubs = new Map();
+  await mapLimit(keys, 5, async (key) => {
+    const [issue, state] = await Promise.all([
+      Promise.resolve().then(() => getIssue(key, ['summary', 'status'])).catch(() => null),
+      Promise.resolve().then(() => getState(key)).catch(() => null),
+    ]);
+    if (!issue && !state) return;
+    stubs.set(key, {
+      issueKey: key,
+      summary: issue?.fields?.summary ?? '',
+      beforeId: state?.baseline?.before?.attachmentId ?? null,
+      afterId: state?.verdict?.after?.attachmentId ?? null,
+      status: state?.status ?? null,
+      open: issue ? issue.fields?.status?.statusCategory?.key !== 'done' : null,
+    });
+  });
+  return recurrences.map((r) =>
+    r?.source !== 'sweep'
+      ? r
+      : { ...r, ...(stubs.has(r.issueKey) ? { issue: stubs.get(r.issueKey) } : {}), ...(stubs.has(r.of) ? { ofIssue: stubs.get(r.of) } : {}) },
+  );
 }
 
 // ---------------------------------------------------------------------------------------------
 // Review queue
 // ---------------------------------------------------------------------------------------------
 
+/** Uncertain verdicts to review; live-check items (tools/live-check) never reach a reviewer. */
 export function reviewQueueJql(projectKey) {
   const scope = projectKey ? ` AND project = "${assertProjectKey(projectKey)}"` : '';
-  return `ghostlineStatus = ${STATUS.UNCERTAIN}${scope} ORDER BY updated DESC`;
+  return excludeLivecheck(`ghostlineStatus = ${STATUS.UNCERTAIN}${scope} ORDER BY updated DESC`);
 }
 
 /** Uncertain verdicts awaiting a reviewer, limited to projects the calling user can browse. */
 export async function fetchReviewQueue(projectKey) {
   const key = projectKey ? await assertProjectAccess(projectKey) : null;
-  const issues = (await searchJql(reviewQueueJql(key), ['summary', 'project'], REVIEW_QUEUE_LIMIT)) ?? [];
+  // `labels` too: a lagging JQL index can still return a live-check item.
+  const issues = ((await searchJql(reviewQueueJql(key), ['summary', 'project', 'labels'], REVIEW_QUEUE_LIMIT)) ?? []).filter((i) => !isLivecheckIssue(i));
   const access = new Map();
   if (key) access.set(key, true);
   const projectKeys = [...new Set(issues.map((i) => i.fields?.project?.key ?? i.key.split('-')[0]))];
@@ -224,9 +305,11 @@ export async function fetchReviewQueue(projectKey) {
     5,
     async (p) => access.set(p, await userHasPermissions({ projectKey: p }, ['BROWSE_PROJECTS']).catch(() => false)),
   );
-  const visible = issues
-    .filter((i) => access.get(i.fields?.project?.key ?? i.key.split('-')[0]))
-    .slice(0, REVIEW_QUEUE_LIMIT);
+  const inProjects = issues.filter((i) => access.get(i.fields?.project?.key ?? i.key.split('-')[0]));
+  // The search ran as the app: also apply issue-level security for the caller (security review).
+  const cache = createAccessCache();
+  const seen = await visibleIssueKeys(inProjects.map((i) => i.key), cache);
+  const visible = inProjects.filter((i) => seen.has(String(i.key).toUpperCase())).slice(0, REVIEW_QUEUE_LIMIT);
   const rows = await mapLimit(visible, 10, async (issue) => {
     const state = await getState(issue.key).catch(() => null);
     // The JQL index can lag behind the property: drop items that were already reviewed.
@@ -256,7 +339,21 @@ export async function fetchReviewQueue(projectKey) {
       updatedAt: state?.updatedAt ?? null,
     };
   });
-  return rows.filter(Boolean);
+  // Flag details can name other work items (e.g. the source of a reused photo): hide the ones the caller cannot see.
+  return redactInvisibleKeys(rows.filter(Boolean), { cache, allow: rows.filter(Boolean).map((r) => r.issueKey) });
+}
+
+/** Marks the work item's row in the project's latest audit as reviewed (override_pass / override_fail). */
+export async function recordReviewOnAudit(projectKey, issueKey, status, review) {
+  const run = await getLatestAuditRun(projectKey);
+  if (!run?.id) return false;
+  const item = await getAuditItem(run.id, issueKey);
+  if (!item) return false;
+  const note = `Reviewer ${status === STATUS.OVERRIDDEN_PASS ? 'approved' : 'rejected'} this fix${review?.note ? `: "${review.note}"` : '.'}`;
+  const reasons = [note, ...(item.reasons ?? []).filter((r) => !/^Reviewer (approved|rejected) this fix/.test(String(r)))];
+  await setAuditItemReview(run.id, issueKey, status, reasons);
+  await recountAuditRun(run.id);
+  return true;
 }
 
 /** Applies a reviewer decision: issue property, SQL calibration row, comment, labels, photo index. */
@@ -275,7 +372,7 @@ export async function applyReview({ issueKey, decision, note, reviewerAccountId 
   const [state, job, issue] = await Promise.all([
     getState(issueKey),
     Promise.resolve().then(() => getJob(issueKey)).catch(() => null),
-    Promise.resolve().then(() => getIssue(issueKey, ['assignee', 'attachment'])).catch(() => null),
+    Promise.resolve().then(() => getIssue(issueKey, ['assignee', 'attachment', 'labels'])).catch(() => null),
   ]);
   if (!state?.verdict) throw new UserError('There is no Ghostline verdict on this work item to review.');
   // A verification that died (consumer killed, push failed) must not lock the item out of review.
@@ -285,7 +382,7 @@ export async function applyReview({ issueKey, decision, note, reviewerAccountId 
   const current = settledStatus(state);
   if (OVERRIDE_STATUSES.has(current)) {
     // One decision per AFTER photo: only a Jira admin may overturn an existing reviewer decision.
-    if (!jiraAdmin) throw new UserError('A reviewer already decided on this AFTER photo. Only a Jira admin can change that decision.');
+    if (!jiraAdmin) throw new UserError('A reviewer already decided on this after photo. Only a Jira admin can change that decision.');
   } else if (![STATUS.UNCERTAIN, STATUS.FAIL, STATUS.PASS].includes(current)) {
     throw new UserError('This work item has no current Ghostline verdict to review.');
   }
@@ -294,7 +391,7 @@ export async function applyReview({ issueKey, decision, note, reviewerAccountId 
   const uploader = afterId ? (issue?.fields?.attachment ?? []).find((a) => String(a?.id) === afterId)?.author?.accountId : null;
   const assignee = issue?.fields?.assignee?.accountId ?? null;
   if (reviewerAccountId && !jiraAdmin && (reviewerAccountId === assignee || reviewerAccountId === uploader)) {
-    throw new UserError('You cannot review your own fix: ask another reviewer (the assignee and the AFTER photo author cannot approve it).');
+    throw new UserError("You can't review your own fix. Ask another reviewer: the assignee and whoever took the after photo can't approve it.");
   }
 
   const at = new Date().toISOString();
@@ -305,25 +402,31 @@ export async function applyReview({ issueKey, decision, note, reviewerAccountId 
   // so a retry never records a duplicate decision or leaves the issue and the history disagreeing.
   const projectKey = issueKey.split('-')[0].toUpperCase();
   const model = state.verdict;
+  // A live-check work item (tools/live-check) is a deployment test: its review never calibrates the model.
+  const livecheck = isLivecheckIssue(issue);
   await ensureSchema();
-  await recordReview({
-    issueKey,
-    projectKey,
-    modelVerdict: model.verdict,
-    modelConfidence: Number(model.confidence) || 0,
-    decision,
-    note: cleanNote,
-    defectLabel: state.baseline?.defectLabel ?? '',
-    reviewerAccountId: reviewerAccountId ?? null,
-    at,
-  });
+  if (!livecheck) {
+    await recordReview({
+      issueKey,
+      projectKey,
+      modelVerdict: model.verdict,
+      modelConfidence: Number(model.confidence) || 0,
+      decision,
+      note: cleanNote,
+      defectLabel: state.baseline?.defectLabel ?? '',
+      reviewerAccountId: reviewerAccountId ?? null,
+      at,
+    });
+  }
   await setState(issueKey, { status, review, priorStatus: null });
 
   // Side effects are best-effort: the decision itself is already stored.
-  const outcome = decision === 'approve' ? 'approved: the fix is accepted' : 'rejected: the fix is NOT accepted';
+  const outcome = decision === 'approve' ? 'Fix approved. Done is allowed.' : 'Fix rejected. Done stays blocked until a new after photo shows the fix.';
+  const verdictWord = { [VERDICT.PASS]: 'Verified', [VERDICT.FAIL]: 'Not fixed', [VERDICT.UNCERTAIN]: 'Needs review' }[model.verdict] || 'Needs review';
+  const pct = Number(model.confidence);
   const paragraphs = [
-    [{ text: 'Ghostline review: ', bold: true }, `a reviewer ${outcome}.`],
-    `Model verdict was ${model.verdict}${model.confidence != null ? ` (${model.confidence}% confidence)` : ''}.`,
+    [{ text: 'Ghostline review: ', bold: true }, outcome],
+    `Before the review, Ghostline's verdict was ${verdictWord}${model.confidence != null && Number.isFinite(pct) ? ` (${certaintyText(Math.round(pct))})` : ''}.`,
     cleanNote ? `Reviewer note: ${cleanNote}` : null,
   ];
   const effects = [
@@ -331,7 +434,10 @@ export async function applyReview({ issueKey, decision, note, reviewerAccountId 
     removeLabels(issueKey, decision === 'approve' ? [REVIEW_LABEL, FAIL_LABEL] : [REVIEW_LABEL]),
     decision === 'reject' ? addLabels(issueKey, [FAIL_LABEL]) : null,
     updateIssuePhotoStatus(issueKey, status, { role: 'after' }),
-    // Capped so the review resolver always answers inside the 25s platform limit.
+    // The latest audit shows the decision now, not only after the next audit run.
+    recordReviewOnAudit(projectKey, issueKey, status, review),
+    // Capped so the review resolver always answers inside the 25s platform limit (publishEvidence
+    // itself skips live-check items).
     publishEvidence(issueKey, { ...state, status, review }, { timeoutMs: 8000 }),
   ].filter(Boolean);
   const settled = await Promise.allSettled(effects);
@@ -363,10 +469,38 @@ export async function handleListProjects() {
   return projects;
 }
 
+/** Audit windows the UI offers; any other request is snapped up to the next one (security review). */
+export const AUDIT_WINDOWS = [30, 90, 180, 365];
+export const snapAuditDays = (days) => AUDIT_WINDOWS.find((w) => w >= normalizeDays(days)) ?? AUDIT_WINDOWS.at(-1);
+
+/** True while a run is still queued or scanning/verifying (same freshness rule as jobs/audit.js reusableRun). */
+export function activeRun(run, now = Date.now()) {
+  if (!run) return false;
+  const age = now - Date.parse(run.startedAt ?? '');
+  if (!Number.isFinite(age)) return false;
+  return (run.state === 'running' && age < RUN_REUSE_MS) || (run.state === 'queued' && age < QUEUED_REUSE_MS);
+}
+
+/**
+ * Starts an audit for the calling user (security review): each run spends model calls on every Done
+ * item and replaces the report everyone sees, so it needs reviewer authority (project admin or Jira
+ * admin), `days` is snapped to the UI's windows, and a project has at most one active run (an active
+ * run is returned instead of starting a parallel one).
+ */
+export async function startAuditAuthorized(projectKey, days) {
+  const key = await assertProjectAccess(projectKey);
+  if (!(await canReview({ projectKey: key }))) {
+    throw new UserError(`Starting an audit needs the Administer Projects permission on ${key}. Ask a project admin to run it; you can still read the latest report.`);
+  }
+  await ensureSchema();
+  const latest = await getLatestAuditRun(key).catch(() => null);
+  if (activeRun(latest)) return { projectKey: key, run: latest };
+  return { projectKey: key, run: await startAudit({ projectKey: key, days: snapAuditDays(days) }) };
+}
+
 export async function handleStartAudit(req) {
   const { projectKey, days = 180 } = req.payload ?? {};
-  const key = await assertProjectAccess(projectKey);
-  const run = await startAudit({ projectKey: key, days: normalizeDays(days) });
+  const { run } = await startAuditAuthorized(projectKey, days);
   return { run };
 }
 
@@ -432,8 +566,13 @@ export async function handleGetAuditItem(req) {
   await ensureSchema();
   const run = runId ? await getAuditRun(String(runId)) : await getLatestAuditRun(key);
   if (!run || run.projectKey !== key) return { run: null, item: null };
+  // Issue security: the project check above does not cover a restricted work item (security review).
+  const cache = createAccessCache();
+  if (!(await canBrowseIssue(issueKey, cache))) return { run, item: null };
   const item = await getAuditItem(run.id, issueKey);
-  return { run, item: item ? normalizeItem(item) : null };
+  if (!item) return { run, item: null };
+  const { items } = await visibleAuditView([normalizeItem(item)], [], cache);
+  return { run, item: items[0] ?? null };
 }
 
 export async function handleListReviewQueue(req) {
@@ -450,14 +589,22 @@ export async function handleGetCalibration(req) {
   await ensureSchema();
   // Same threshold the verify job uses (admin PASS minimum + calibration resets); plain SQL as fallback.
   const [cal, recent] = await Promise.all([effectiveCalibration(key).catch(() => calibration(key)), recentReviews(key, 6)]);
+  if (cal?.unavailable) throw new Error(cal.error);
+  const resetAt = cal?.resetAt ?? null;
   return {
-    threshold: cal?.threshold ?? 70,
+    threshold: cal?.threshold ?? THRESHOLDS.PASS_MIN_CONFIDENCE,
     agreementRate: cal?.agreementRate ?? null,
     total: cal?.total ?? 0,
     decided: cal?.decided ?? 0,
     uncertainReviewed: cal?.uncertainReviewed ?? 0,
     uncertainApproved: cal?.uncertainApproved ?? 0,
-    recent: recent ?? [],
+    // The admin "PASS minimum" the threshold starts from (calibration shifts it), whether reviewer
+    // decisions move it yet, and when an admin last reset calibration.
+    passMinConfidence: cal?.passMinConfidence ?? THRESHOLDS.PASS_MIN_CONFIDENCE,
+    calibrated: Boolean(cal?.calibrated),
+    resetAt,
+    // Only decisions that still count (made after a reset).
+    recent: decisionsSince(recent ?? [], resetAt),
   };
 }
 

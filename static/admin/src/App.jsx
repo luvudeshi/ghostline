@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { showFlag } from '@forge/bridge';
 import { api } from './api.js';
 import { ErrorBanner, GhostMark, LoadingBlock, Spinner, Toasts, fmtWhen } from './components/ui.jsx';
+import { Glyph } from './components/Icons.jsx';
 import { TitleBlock } from './components/TitleBlock.jsx';
 import { EnforcementSection, ForensicsSection, ModelsSection, SetupSection, ThresholdsSection, UsageSection } from './components/sections.jsx';
 
@@ -326,7 +327,7 @@ export default function App() {
     return (
       <div className="app app--narrow">
         <div className="empty">
-          <GhostMark size={40} />
+          <GhostMark size={32} />
           <h1 className="empty__title">Ghostline settings are for Jira admins</h1>
           <p className="empty__body">
             Ask a Jira administrator to change where Ghostline blocks Done. You can still verify fixes in the Ghostline panel on work items and see results on the Ghostline
@@ -340,14 +341,13 @@ export default function App() {
   return (
     <div className="app">
       <header className="masthead">
-        <div className="masthead__titles">
-          <h1>Ghostline settings</h1>
-          <p className="masthead__lede">
-            Set where Ghostline blocks Done, how sure it must be before it passes a fix on its own, and which Claude model checks the photos.
-          </p>
-        </div>
+        <h1 className="masthead__title">Ghostline settings</h1>
+        <p className="masthead__lede">
+          Set where Ghostline blocks Done, how sure it must be before it passes a fix on its own, and which Claude model checks the photos.
+        </p>
         {dirty ? (
           <div className="savebar" role="region" aria-label="Unsaved changes" aria-live="polite">
+            <Glyph tone="review" />
             <p className="savebar__msg">
               <strong>Unsaved changes</strong>
               {dirtyLabels && <span> in {dirtyLabels}.</span>}
@@ -365,6 +365,7 @@ export default function App() {
 
       {conflict && (
         <div className="notice notice--review" role="alert">
+          <Glyph tone="review" />
           <p className="notice__text">
             <strong>Settings changed elsewhere.</strong> {conflict}
           </p>
@@ -429,7 +430,11 @@ export default function App() {
               <ModelsSection draft={draft} setDraft={editDraft} data={data} aside={sectionSave('models')} />
               <UsageSection usage={usage} usageError={usageError} onReload={loadUsage} modelOptions={data.modelOptions} />
               <p className="foot">
-                Settings apply to new verifications and workflow checks within about a minute. Verdicts already on work items don’t change.
+                <span className="foot__mark">
+                  <GhostMark size={16} />
+                  Ghostline
+                </span>
+                <span>Settings apply to new verifications and workflow checks within about a minute. Verdicts already on work items don’t change.</span>
               </p>
             </main>
           </div>

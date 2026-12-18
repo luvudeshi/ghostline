@@ -61,9 +61,9 @@ describe('Admin settings e2e', () => {
     // Only the permission check reached Jira, always as the calling user.
     const paths = world.jira.requests.map((r) => `${r.principal} ${r.path.split('?')[0]}`);
     expect(new Set(paths)).toEqual(new Set(['user /rest/api/3/mypermissions']));
-    // An unauthenticated call (no user principal) fails closed too.
-    const anon = await h.withNoUser(() => app_adminCall('getSettings'));
-    expect(anon.code).toBe('forbidden');
+    // An unauthenticated call (no user consent yet) fails closed too: the consent error propagates, so Forge
+    // shows its "Allow access" screen instead of a forbidden page a real admin could never get past.
+    await expect(h.withNoUser(() => app_adminCall('getSettings'))).rejects.toMatchObject({ name: 'NeedsAuthenticationError' });
   });
 
   it('A2. getSettings defaults; saveSettings validates every field, rejects stale saves, persists only valid settings', async () => {
@@ -152,8 +152,9 @@ describe('Admin settings e2e', () => {
     expect(await gate(custom.key)).toEqual({ result: true });
     expect(await gate(builtin.key)).toEqual({ result: true }); // the documented default keeps working
     expect((await gate(other.key)).result).toBe(false);
-    // Added later in the UI: the next transition goes through.
-    world.jira.setLabelsAs(TECH, other.key, ['no-photo-needed']);
+    // Added later in the UI by a reviewer: the next transition goes through. (The assignee adding it
+    // themselves is refused, see test/integration/security.e2e.test.js SEC-3.)
+    world.jira.setLabelsAs(REVIEWER, other.key, ['no-photo-needed']);
     expect((await world.jira.transitionAs(TECH, other.key, 'done')).status).toBe(204);
     await drain();
   });

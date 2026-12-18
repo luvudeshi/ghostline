@@ -1,0 +1,40 @@
+/* Sample data paths in the panel (EmptyState.jsx, SampleAfterOffer.jsx). Ruled rows, not cards: they sit
+   under the main content as the next thing to do, in the same quiet voice as "An after photo is already attached". */
+
+.gl-sample-next,
+.gl-sample-offer {
+  display: grid;
+  justify-items: start;
+  gap: var(--gl-space-2);
+  margin: 0;
+  padding-top: var(--gl-space-3);
+  border-top: 1px solid var(--gl-rule);
+}
+
+.gl-sample-next p {
+  max-width: var(--gl-measure);
+  margin: 0;
+  color: var(--gl-text-subtle);
+}
+
+.gl-sample-next strong {
+  font: var(--gl-font-body-strong);
+  color: var(--gl-text);
+}
+
+.gl-sample-next .gl-btn-link {
+  padding-left: 0;
+  padding-right: 0;
+}
+
+.gl-sample-offer-text {
+  display: grid;
+  gap: var(--gl-space-0-5);
+  max-width: var(--gl-measure);
+}
+
+.gl-sample-offer-title {
+  margin: 0;
+  font: var(--gl-font-body-strong);
+  color: var(--gl-text);
+}

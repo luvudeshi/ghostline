@@ -2,6 +2,7 @@
 // storage-format (XHTML) page body. Pure: no I/O, so it is fully unit tested and reused by the audit
 // page resolver and the `publish-audit-report` Rovo/MCP action.
 import { VERDICT } from '../contracts.js';
+import { certaintyText } from '../pipeline/verdict.js';
 
 export const MAX_BROKEN_ROWS = 100;
 export const MAX_UNCERTAIN_ROWS = 25;
@@ -11,13 +12,14 @@ export const MAX_RECURRENCES = 50;
 export const WARN_RATE = 0.1;
 
 const FLAG_COPY = {
-  after_identical_to_before: ['After photo identical to before', 'The "after" photo is the same image as the "before" photo.'],
-  after_reused_from_other_issue: ['Photo reused from another ticket', 'The "after" photo matches a photo attached to a different work item.'],
-  after_captured_before_ticket: ['Photo taken before the ticket existed', 'EXIF capture time is earlier than the work item was created.'],
-  after_captured_before_before: ['After photo older than before photo', 'EXIF capture time of the "after" photo is earlier than the "before" photo.'],
-  gps_mismatch: ['GPS location mismatch', 'Before and after photos were taken far apart.'],
-  no_exif: ['No camera metadata', 'The after photo has no EXIF capture data (screenshot, edited or stripped).'],
-  low_alignment: ['Poor angle match', 'The after photo was not lined up with the ghost of the before photo.'],
+  after_identical_to_before: ['After photo same as before photo', 'The after photo is the same picture as the before photo.'],
+  after_reused_from_other_issue: ['Reused photo', 'The after photo is already attached to another work item.'],
+  after_similar_to_other_issue: ['Looks like a photo on another work item', 'The after photo closely resembles a photo on another work item.'],
+  after_captured_before_ticket: ['Taken before the report', 'The after photo was taken before this work item was reported.'],
+  after_captured_before_before: ['After photo older than before photo', 'The after photo was taken earlier than the before photo.'],
+  gps_mismatch: ['Taken far apart', 'The before and after photos were taken far apart.'],
+  no_exif: ['No capture time or location', "The after photo has no capture time or location (a screenshot, an edited photo, or one sent through a messaging app), so Ghostline can't date it."],
+  low_alignment: ['Different angle', 'The after photo was not lined up with the ghost of the before photo.'],
 };
 
 /** Escapes text for XHTML element content and attribute values. Strips XML-illegal control characters. */
@@ -142,7 +144,7 @@ export function panel(kind, title, innerXhtml) {
 }
 
 const STATUS_COLOUR = { pass: 'Green', fail: 'Red', uncertain: 'Yellow', skipped: 'Grey' };
-const STATUS_TITLE = { pass: 'VERIFIED', fail: 'STILL BROKEN', uncertain: 'NEEDS REVIEW', skipped: 'SKIPPED' };
+const STATUS_TITLE = { pass: 'Verified', fail: 'Still broken', uncertain: 'Needs review', skipped: 'Skipped' };
 
 /** Status lozenge macro for a verdict. */
 export function lozenge(verdict) {
@@ -232,23 +234,23 @@ function headlineSection(run, h, projectKey) {
       'No audited work items yet',
       `<p>The latest audit of ${esc(projectKey)} found ${esc(run?.total ?? 0)} Done work items, ` +
         `${esc(run?.eligible ?? 0)} of which had a before and after photo to check. ` +
-        (active ? 'It is still running; publish again when it finishes.' : 'Attach before/after photos to Done tickets and run a new audit.') +
+        (active ? 'It is still running; publish again when it finishes.' : 'Attach a before photo and an after photo to Done work items, then run a new audit.') +
         '</p>',
     );
   }
   const kind = h.rate >= WARN_RATE ? 'warning' : 'info';
-  const title = `${pct(h.rate)} of Done tickets still show the problem`;
+  const title = `${pct(h.rate)} of Done work items still show the problem`;
   const lines = [
     `<p><strong>${esc(h.counts.fail)} of ${esc(h.judged)}</strong> audited Done work items in <strong>${esc(projectKey)}</strong> ` +
-      `still visibly show the reported problem in their own "after" photo.</p>`,
+      'still show the reported problem in their own after photo.</p>',
   ];
   if (h.counts.uncertain) {
     lines.push(
-      `<p>Up to <strong>${esc(pct(h.upper))}</strong> if the ${esc(h.counts.uncertain)} work item(s) the model was not sure about ` +
-        'turn out to be broken too. Those are waiting in the Ghostline review queue.</p>',
+      `<p>Up to <strong>${esc(pct(h.upper))}</strong> if the ${esc(h.counts.uncertain)} work item(s) that need review ` +
+        'turn out to be broken too. They are waiting in the Ghostline review queue.</p>',
     );
   }
-  lines.push(`<p>Only ${esc(pct(h.judged ? h.counts.pass / h.judged : 0))} were verified as really fixed.</p>`);
+  lines.push(`<p>Only ${esc(pct(h.judged ? h.counts.pass / h.judged : 0))} were verified as fixed.</p>`);
   if (active) lines.push('<p><em>Partial results: the audit was still running when this page was published.</em></p>');
   if (run?.state === 'error') lines.push('<p><em>The audit stopped early; these are partial results.</em></p>');
   return panel(kind, title, lines.join(''));
@@ -258,14 +260,14 @@ function statsSection(run, h, summary, timeZone) {
   const rows = [
     ['Look-back window', `${esc(run?.days ?? '?')} days`],
     ['Done work items found', esc(run?.total ?? 0)],
-    ['With a before + after photo pair', esc(run?.eligible ?? 0)],
-    ['Audited (judged)', esc(h.judged)],
-    [`${lozenge('pass')} Verified fixed`, esc(h.counts.pass)],
+    ['With a before and an after photo', esc(run?.eligible ?? 0)],
+    ['Audited', esc(h.judged)],
+    [`${lozenge('pass')} Verified`, esc(h.counts.pass)],
     [`${lozenge('fail')} Still broken`, esc(h.counts.fail)],
-    [`${lozenge('uncertain')} Needs human review`, esc(h.counts.uncertain)],
+    [`${lozenge('uncertain')} Needs review`, esc(h.counts.uncertain)],
     [`${lozenge('skipped')} Skipped (unusable photos)`, esc(h.counts.skipped)],
-    ['Reused / duplicate photos', esc(summary.reusedPhotos ?? run?.reusedPhotos ?? 0)],
-    ['Problems that came back (recurrences)', esc((summary.recurrences ?? []).length || run?.recurrences || 0)],
+    ['Reused photos', esc(summary.reusedPhotos ?? run?.reusedPhotos ?? 0)],
+    ['Problems that came back', esc((summary.recurrences ?? []).length || run?.recurrences || 0)],
     ['Audit started', esc(isoMinute(run?.startedAt, timeZone))],
     ['Audit finished', esc(run?.finishedAt ? isoMinute(run.finishedAt, timeZone) : run?.state ?? '')],
   ];
@@ -283,10 +285,10 @@ function assigneeSection(rows) {
     `<strong>${esc(pct(r.realFixRate))}</strong>`,
   ]);
   return (
-    '<h2>Real fix rate by assignee / contractor</h2>' +
+    '<h2>Real fix rate by assignee</h2>' +
     '<p>Real fix rate = work items whose after photo proves the fix ÷ audited work items. ' +
     'Sorted worst first. Every row was closed as Done, so the reported fix rate for each of them is 100%.</p>' +
-    table(['Assignee / contractor', 'Audited', 'Verified fixed', 'Still broken', 'Needs review', 'Real fix rate'], body)
+    table(['Assignee', 'Audited', 'Verified', 'Still broken', 'Needs review', 'Real fix rate'], body)
   );
 }
 
@@ -298,8 +300,8 @@ function itemRows(list, site) {
       issueLink(it.issueKey, site),
       esc(truncate(it.summary, 120)),
       esc(it.assignee || 'Unassigned'),
-      it.confidence == null ? '' : esc(`${Math.round(Number(it.confidence))}%`),
-      esc(truncate(reason, 220)) + (flags.length ? `<br/><em>${esc(flags.map(flagLabel).join(' · '))}</em>` : ''),
+      it.confidence == null || !Number.isFinite(Number(it.confidence)) ? '' : esc(certaintyText(Math.round(Number(it.confidence)))),
+      esc(truncate(reason, 220)) + (flags.length ? `<br/><em>${esc(flags.map(flagLabel).join(', '))}</em>` : ''),
     ];
   });
 }
@@ -319,9 +321,9 @@ function brokenSection(items, site) {
   const more = broken.length - shown.length;
   return (
     `<h2>Still broken (${esc(broken.length)})</h2>` +
-    '<p>Closed as Done, but the after photo still shows the defect from the before photo, or the photo evidence is forged. ' +
-    'Highest-confidence first. Consider reopening these.</p>' +
-    table(['Work item', 'Summary', 'Assignee', 'Confidence', 'Why'], itemRows(shown, site)) +
+    '<p>Closed as Done, but the after photo still shows the reported problem, or a photo check failed (for example, a reused photo). ' +
+    'Most certain first. Consider reopening these.</p>' +
+    table(['Work item', 'Summary', 'Assignee', 'Certainty', 'Why'], itemRows(shown, site)) +
     (more > 0 ? `<p><em>…and ${esc(more)} more. See the Ghostline Audit page in Jira for the full list.</em></p>` : '')
   );
 }
@@ -331,9 +333,9 @@ function uncertainSection(items, site) {
   if (!list.length) return '';
   const shown = list.slice(0, MAX_UNCERTAIN_ROWS);
   return (
-    `<h2>Waiting for human review (${esc(list.length)})</h2>` +
-    '<p>The evidence was not conclusive. A reviewer decides in the Ghostline review queue; every decision recalibrates the model.</p>' +
-    table(['Work item', 'Summary', 'Assignee', 'Confidence', 'Why'], itemRows(shown, site)) +
+    `<h2>Waiting for review (${esc(list.length)})</h2>` +
+    '<p>The photos did not settle it. A reviewer decides in the Ghostline review queue; every decision tunes the pass threshold.</p>' +
+    table(['Work item', 'Summary', 'Assignee', 'Certainty', 'Why'], itemRows(shown, site)) +
     (list.length > shown.length ? `<p><em>…and ${esc(list.length - shown.length)} more in the review queue.</em></p>` : '')
   );
 }
@@ -343,10 +345,10 @@ function clustersSection(clusters, site) {
   if (!list.length) return '';
   const rows = list.slice(0, MAX_CLUSTERS).map((c, i) => [esc(i + 1), esc(c.length), c.map((k) => issueLink(k, site)).join(', ')]);
   return (
-    `<h2>Reused photo clusters (${esc(list.length)})</h2>` +
-    '<p>Groups of work items whose "after" photos are the same picture (perceptual-hash match). ' +
-    'One photo cannot prove several different repairs. No AI involved: this is deterministic forensics.</p>' +
-    table(['Cluster', 'Work items', 'Keys'], rows)
+    `<h2>Reused photos (${esc(list.length)})</h2>` +
+    '<p>Groups of work items whose after photos are the same picture. ' +
+    'One photo cannot prove several different repairs. This comes from the photo checks, which compare photo fingerprints and need no visual check.</p>' +
+    table(['Group', 'Work items', 'Keys'], rows)
   );
 }
 
@@ -362,7 +364,7 @@ function recurrencesSection(recurrences, items, site) {
   ]);
   return (
     `<h2>Problems that came back (${esc(list.length)})</h2>` +
-    '<p>A newer ticket\'s "before" photo matches an older ticket\'s "fixed" photo: the same broken thing was reported again.</p>' +
+    '<p>A newer work item\'s before photo matches an older work item\'s after photo: the same broken thing was reported again.</p>' +
     table(['Closed as fixed', 'Summary', 'Came back as', 'Summary'], rows)
   );
 }
@@ -371,7 +373,7 @@ function flagsSection(flagCounts) {
   const entries = Object.entries(flagCounts ?? {}).filter(([, n]) => Number(n) > 0).sort((a, b) => b[1] - a[1]);
   if (!entries.length) return '';
   return (
-    '<h2>Forensic findings</h2>' +
+    '<h2>Photo check findings</h2>' +
     table(
       ['Finding', 'Work items', 'What it means'],
       entries.map(([code, n]) => [esc(flagLabel(code)), esc(n), esc(FLAG_COPY[code]?.[1] ?? '')]),
@@ -381,19 +383,19 @@ function flagsSection(flagCounts) {
 
 function methodologySection() {
   return (
-    '<h2>How Ghostline checked each ticket</h2>' +
+    '<h2>How Ghostline checked each work item</h2>' +
     '<ol>' +
-    '<li><p><strong>Deterministic forensics first.</strong> EXIF capture time against the ticket and the before photo, GPS distance, and a ' +
-    'perceptual hash (dHash) of every photo to catch an "after" identical to the "before" or reused from another ticket. These checks cannot hallucinate.</p></li>' +
-    '<li><p><strong>Same place?</strong> Claude vision compares the full before/after pair to confirm it shows the same asset and location.</p></li>' +
-    '<li><p><strong>Fixed? Localize → crop → compare.</strong> Claude first finds the defect in the before photo using the ticket\'s own wording, ' +
-    'locates the same region in the after photo, crops and zooms both, and judges on the crops. Whole-image comparison misses most fine-grained changes; cropping does not.</p></li>' +
-    '<li><p><strong>Matches the claim?</strong> The evidence is checked against the technician\'s resolution comment.</p></li>' +
-    '<li><p><strong>Human review calibration.</strong> Low-confidence verdicts go to a human review queue. Reviewer decisions become few-shot examples and ' +
-    'adjust the per-project confidence threshold, so the audit gets more accurate the more it is used.</p></li>' +
+    '<li><p><strong>Photo checks first.</strong> Capture time against the work item and the before photo, the distance between where the two photos were taken, ' +
+    'and a fingerprint of every photo to catch an after photo that is the same as the before photo or reused from another work item. These checks are fixed rules, not judgment calls.</p></li>' +
+    '<li><p><strong>Same place?</strong> Claude vision compares the full before and after photos to confirm they show the same asset and location.</p></li>' +
+    '<li><p><strong>Fixed?</strong> Ghostline first finds the reported problem in the before photo using the work item\'s own wording, ' +
+    'finds the same area in the after photo, and compares close-ups of both. Comparing whole photos misses most small changes; close-ups do not.</p></li>' +
+    '<li><p><strong>Matches the comment?</strong> The after photo is checked against the technician\'s resolution comment.</p></li>' +
+    '<li><p><strong>Review and calibration.</strong> Results Ghostline is unsure about go to the review queue. Reviewer decisions become worked examples and ' +
+    'adjust the project\'s pass threshold, so the audit gets more accurate the more it is used.</p></li>' +
     '</ol>' +
-    '<p>Still-broken rate = still broken ÷ audited (verified fixed + still broken + needs review). The upper bound also counts the uncertain ones. ' +
-    'Work items without a usable before/after pair are skipped and not counted.</p>'
+    '<p>Still-broken rate = still broken ÷ audited (verified + still broken + needs review). The upper bound also counts the ones that need review. ' +
+    'Work items without a usable before and after photo are skipped and not counted.</p>'
   );
 }
 

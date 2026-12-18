@@ -91,6 +91,57 @@ export function answerMeta(answer) {
   return { tone: 'neutral', text: 'Not checked' };
 }
 
+/** Row text for a question the model never answered (verdict.analysis.unanswered[key]). */
+export const NOT_ASKED_TEXT = {
+  'photo-check-failed': 'Not needed: a photo check failed',
+  'different-place': 'Not needed: a different place',
+  'no-comment': 'No resolution comment to check',
+  'model-unavailable': 'Not checked',
+  'check-failed': 'Not checked: the check did not finish',
+};
+
+/** Hard forensic flags on a verdict (any one decides it before the visual check runs). */
+export function hardFlagsOf(verdict) {
+  return Array.isArray(verdict?.flags) ? verdict.flags.filter((f) => f?.hard) : [];
+}
+
+/**
+ * Why a verdict question was never put to the model, or null when it was answered. Unanswered
+ * questions hold the 'uncertain' placeholder, which must not read as the model's "Unsure".
+ * Newer verdicts say so in `analysis.unanswered`; older ones are worked out from the verdict.
+ */
+export function notAskedReason(verdict, key) {
+  if (!verdict) return null;
+  const stored = verdict.analysis?.unanswered;
+  if (stored && typeof stored === 'object') return stored[key] || null;
+  const answer = verdict[key];
+  if (answer === 'yes' || answer === 'no') return null;
+  if (hardFlagsOf(verdict).length) return 'photo-check-failed';
+  if (key === 'claimSupported' && !verdict.resolutionComment) return 'no-comment';
+  // The job's own failure verdict (model 'none') or an unreadable photo (analysis null).
+  if (verdict.model === 'none' || verdict.analysis === null) return 'check-failed';
+  const a = verdict.analysis;
+  if (a && typeof a === 'object') {
+    if (Array.isArray(a.models) && a.models.length === 0) return 'model-unavailable';
+    if (key !== 'samePlace' && verdict.samePlace === 'no' && !a.afterCropRegion) return 'different-place';
+  }
+  return null;
+}
+
+/** answerMeta for a stored verdict: a question that was never asked reads as not checked, not "Unsure". */
+export function verdictAnswer(verdict, key) {
+  const reason = notAskedReason(verdict, key);
+  if (reason) return { tone: 'neutral', text: NOT_ASKED_TEXT[reason] || 'Not checked', notAsked: reason };
+  return answerMeta(verdict?.[key]);
+}
+
+/** Reviewer decision that belongs to the shown status (a later verdict supersedes an old review). */
+export function currentReview(state) {
+  const review = state?.review || null;
+  if (!review) return null;
+  return state?.status === STATUS.OVERRIDDEN_PASS || state?.status === STATUS.OVERRIDDEN_FAIL ? review : null;
+}
+
 /** A queued/running job older than this is no longer in flight (mirrors src/jobs/status.js). */
 export const JOB_STALE_MS = 15 * 60 * 1000;
 /** A `verifying` status older than this with no job in flight is stuck (mirrors src/jobs/status.js). */

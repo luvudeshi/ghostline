@@ -10,9 +10,11 @@
 // Everything here degrades gracefully: no connection -> { skipped }, any failure -> { error }.
 // publishEvidence() never throws, so it is safe to call from queue consumers.
 import { graph } from '@forge/teamwork-graph';
-import { STATUS, VERDICT, ANSWER } from '../contracts.js';
+import { STATUS, ANSWER } from '../contracts.js';
+import { certaintyText, describeFlag } from '../pipeline/verdict.js';
 import { getIssue, getState, requestJiraRaw, route } from '../pipeline/jira.js';
 import { getConnection, recordStats } from './connection.js';
+import { isLivecheckIssue } from '../pipeline/livecheck.js';
 
 export const EVIDENCE_OBJECT_TYPE = 'atlassian:document';
 export const SCHEMA_VERSION = '1.0';
@@ -20,7 +22,8 @@ export const SCHEMA_VERSION = '1.0';
 export const MAX_OBJECTS_PER_CALL = 100;
 export const MAX_TEXT_CHARS = 8000;
 // `security` is read so work items under an issue-security level are never published (see buildEvidenceObject).
-export const ISSUE_FIELDS = ['summary', 'assignee', 'reporter', 'created', 'status', 'project', 'resolutiondate', 'security'];
+// `labels` so live-check work items (tools/live-check) are never published either.
+export const ISSUE_FIELDS = ['summary', 'assignee', 'reporter', 'created', 'status', 'project', 'resolutiondate', 'security', 'labels'];
 const PUBLISH_TIMEOUT_MS = 15000;
 /** Don't start a setObjects call with less than this left on the caller's budget. */
 const MIN_SEND_MS = 2000;
@@ -29,16 +32,20 @@ const SERVER_INFO_RETRY_MS = 60000;
 
 /** Statuses that carry a verdict worth publishing, with the wording used in the document. */
 export const OUTCOMES = {
-  [STATUS.PASS]: { label: 'Verified fix', gate: 'The Done transition is allowed by the Ghostline proof-of-fix gate.' },
-  [STATUS.FAIL]: { label: 'Fix NOT verified', gate: 'The Done transition is blocked by the Ghostline proof-of-fix gate.' },
-  [STATUS.UNCERTAIN]: { label: 'Needs human review', gate: 'Waiting for a reviewer in the Ghostline review queue; Done stays blocked.' },
-  [STATUS.OVERRIDDEN_PASS]: { label: 'Fix approved by reviewer', gate: 'A reviewer approved the evidence; the Done transition is allowed.' },
-  [STATUS.OVERRIDDEN_FAIL]: { label: 'Fix rejected by reviewer', gate: 'A reviewer rejected the evidence; the Done transition stays blocked.' },
+  [STATUS.PASS]: { label: 'Verified', gate: 'The Ghostline Done gate lets this work item move to Done.' },
+  [STATUS.FAIL]: { label: 'Not fixed', gate: 'The Ghostline Done gate keeps this work item out of Done.' },
+  [STATUS.UNCERTAIN]: { label: 'Needs review', gate: 'Waiting for a reviewer in the Ghostline review queue; the Done gate keeps it out of Done.' },
+  [STATUS.OVERRIDDEN_PASS]: { label: 'Approved by a reviewer', gate: 'A reviewer approved the fix; the Done gate lets it move to Done.' },
+  [STATUS.OVERRIDDEN_FAIL]: { label: 'Rejected by a reviewer', gate: 'A reviewer rejected the fix; the Done gate keeps it out of Done.' },
 };
 export const PUBLISHABLE_STATUSES = Object.keys(OUTCOMES);
 
-const ANSWER_TEXT = { [ANSWER.YES]: 'Yes', [ANSWER.NO]: 'No', [ANSWER.UNCERTAIN]: 'Uncertain' };
-const answer = (a) => ANSWER_TEXT[a] || 'Uncertain';
+const ANSWER_TEXT = { [ANSWER.YES]: 'Yes', [ANSWER.NO]: 'No', [ANSWER.UNCERTAIN]: 'Unclear' };
+const answer = (a) => ANSWER_TEXT[a] || 'Unclear';
+/** The visual check's own verdict in glossary words (before any reviewer decision). */
+const VERDICT_TEXT = { pass: 'Verified', fail: 'Not fixed', uncertain: 'Needs review' };
+/** "sure, 91%" (design system rule 5); null without a number. */
+const certaintyOf = (n) => (n == null || !Number.isFinite(Number(n)) ? null : certaintyText(Math.round(Number(n))));
 const errMsg = (e) => (e && e.message ? String(e.message) : String(e));
 const clip = (s, n) => {
   const t = String(s ?? '').replace(/\s+/g, ' ').trim();
@@ -92,22 +99,22 @@ export function buildEvidenceText(issue, state) {
   const v = state?.verdict ?? {};
   const b = state?.baseline ?? {};
   const outcome = OUTCOMES[state?.status] ?? OUTCOMES[STATUS.UNCERTAIN];
-  const conf = Number.isFinite(Number(v.confidence ?? state?.confidence)) ? `${Math.round(Number(v.confidence ?? state?.confidence))}%` : 'n/a';
+  const conf = certaintyOf(v.confidence ?? state?.confidence);
   const lines = [];
-  lines.push(`Ghostline proof-of-fix evidence for Jira work item ${key}${f.summary ? `: "${clip(f.summary, 200)}"` : ''}.`);
-  lines.push(`Outcome: ${outcome.label.toUpperCase()} (model verdict ${v.verdict || VERDICT.UNCERTAIN}, confidence ${conf}). ${outcome.gate}`);
+  lines.push(`Ghostline fix check for Jira work item ${key}${f.summary ? `: "${clip(f.summary, 200)}"` : ''}.`);
+  lines.push(`Result: ${outcome.label} (the visual check said ${VERDICT_TEXT[v.verdict] ?? VERDICT_TEXT.uncertain}${conf ? `, ${conf}` : ''}). ${outcome.gate}`);
   if (f.project?.key || f.project?.name) lines.push(`Project: ${[f.project?.name, f.project?.key && `(${f.project.key})`].filter(Boolean).join(' ')}.`);
   if (f.assignee?.displayName) lines.push(`Assignee (who did the repair): ${f.assignee.displayName}.`);
   if (f.status?.name) lines.push(`Jira status: ${f.status.name}.`);
   if (b.defectLabel || b.defectDescription) {
-    lines.push(`Reported defect (BEFORE photo): ${clip([b.defectLabel, b.defectDescription].filter(Boolean).join(' - '), 400)}.`);
+    lines.push(`Reported problem (before photo): ${clip([b.defectLabel, b.defectDescription].filter(Boolean).join('. '), 400)}.`);
   }
-  if (b.sceneDescription) lines.push(`Location / asset: ${clip(b.sceneDescription, 300)}.`);
+  if (b.sceneDescription) lines.push(`Place or asset: ${clip(b.sceneDescription, 300)}.`);
   lines.push('');
-  lines.push('Verification questions (AFTER photo vs BEFORE photo):');
-  lines.push(`- Same place as the BEFORE photo? ${answer(v.samePlace)}`);
-  lines.push(`- Is the defect gone? ${answer(v.defectResolved)}`);
-  lines.push(`- Does the photo support the resolution comment? ${answer(v.claimSupported)}`);
+  lines.push('The three questions (after photo compared with the before photo):');
+  lines.push(`- Same place? ${answer(v.samePlace)}`);
+  lines.push(`- Fixed? ${answer(v.defectResolved)}`);
+  lines.push(`- Matches the comment? ${answer(v.claimSupported)}`);
   if (v.resolutionComment) lines.push(`Technician's resolution comment: "${clip(v.resolutionComment, 500)}"`);
   const reasons = (v.reasons || []).filter(Boolean).slice(0, 8);
   if (reasons.length) {
@@ -118,24 +125,24 @@ export function buildEvidenceText(issue, state) {
   const flags = (v.flags || []).filter((x) => x && x.code);
   lines.push('');
   if (flags.length) {
-    lines.push('Forensic checks raised:');
-    for (const fl of flags) lines.push(`- ${fl.hard ? '[hard fail] ' : '[warning] '}${fl.code}${fl.detail ? `: ${clip(fl.detail, 200)}` : ''}`);
+    lines.push('Photo checks that raised something:');
+    for (const fl of flags) lines.push(`- ${fl.hard ? 'Failed' : 'Warning'}: ${clip(describeFlag(fl), 300)}`);
   } else {
-    lines.push('Forensic checks (EXIF time, reused-photo hash, GPS): none raised.');
+    lines.push('Photo checks (capture time, reused photo, location): nothing raised.');
   }
   if (state?.review?.decision) {
     const r = state.review;
     lines.push('');
-    lines.push(`Human review: ${r.decision === 'approve' ? 'approved' : 'rejected'}${r.at ? ` on ${r.at.slice(0, 10)}` : ''}${r.note ? `. Note: "${clip(r.note, 300)}"` : ''}.`);
+    lines.push(`Reviewer decision: ${r.decision === 'approve' ? 'approved' : 'rejected'}${r.at ? ` on ${r.at.slice(0, 10)}` : ''}${r.note ? `. Note: "${clip(r.note, 300)}"` : ''}.`);
   }
   const rec = (state?.recurrenceOf || []).filter((x) => x && x.issueKey);
   if (rec.length) {
     lines.push('');
-    lines.push(`Recurrence: this problem was previously closed as Done in ${rec.map((x) => x.issueKey).join(', ')} (same asset by photo similarity).`);
+    lines.push(`Came back: this problem was closed as Done before in ${rec.map((x) => x.issueKey).join(', ')} (same asset, matched by photo similarity).`);
   }
-  if (v.evidenceAttachmentId) lines.push(`Annotated before/after evidence image is attached to ${key} (attachment ${v.evidenceAttachmentId}).`);
+  if (v.evidenceAttachmentId) lines.push(`The evidence image (before and after photos, marked up) is attached to ${key} (attachment ${v.evidenceAttachmentId}).`);
   lines.push('');
-  lines.push(`Verified by Ghostline${v.model ? ` using ${v.model}` : ''}${v.createdAt ? ` at ${v.createdAt}` : ''}.`);
+  lines.push(`Checked by Ghostline${v.model ? ` with ${v.model}` : ''}${v.createdAt ? ` at ${v.createdAt}` : ''}.`);
   const text = lines.join('\n');
   return text.length > MAX_TEXT_CHARS ? `${text.slice(0, MAX_TEXT_CHARS - 1)}…` : text;
 }
@@ -155,6 +162,8 @@ export function buildEvidenceObject({ issue, state, baseUrl, now = Date.now() })
   if (!issue?.key || !state || !OUTCOMES[state.status] || !state.verdict) return null;
   // Workspace-visible objects must never leak work items that only some users can browse.
   if (isSecurityRestricted(issue)) return null;
+  // Live-check work items are deployment tests, not evidence anyone should find in Rovo.
+  if (isLivecheckIssue(issue)) return null;
   if (!baseUrl) return null;
   const nowIso = new Date(now).toISOString();
   const f = issue.fields ?? {};
@@ -163,7 +172,7 @@ export function buildEvidenceObject({ issue, state, baseUrl, now = Date.now() })
   let lastUpdatedAt = isoOr(state.review?.at, state.updatedAt, state.verdict?.createdAt, nowIso);
   if (Date.parse(lastUpdatedAt) < Date.parse(createdAt)) lastUpdatedAt = createdAt;
   const summary = f.summary ? ` ${clip(f.summary, 120)}` : '';
-  const conf = Number(state.verdict?.confidence ?? state.confidence);
+  const conf = certaintyOf(state.verdict?.confidence ?? state.confidence);
   return {
     schemaVersion: SCHEMA_VERSION,
     id: evidenceObjectId(issue),
@@ -171,7 +180,7 @@ export function buildEvidenceObject({ issue, state, baseUrl, now = Date.now() })
     updateSequenceNumber: Math.max(1, Math.floor(now)),
     displayName: clip(`Proof-of-fix evidence ${issue.key}${summary}: ${outcome.label}`, 255),
     description: clip(
-      `Ghostline ${outcome.label.toLowerCase()} for ${issue.key}${Number.isFinite(conf) ? ` (${Math.round(conf)}% confidence)` : ''}. ${outcome.gate}`,
+      `Ghostline result for ${issue.key}: ${outcome.label}${conf ? ` (${conf})` : ''}. ${outcome.gate}`,
       500,
     ),
     url: `${String(baseUrl).replace(/\/+$/, '')}/browse/${encodeURIComponent(issue.key)}`,
@@ -331,6 +340,11 @@ async function publishOne(issueKey, state, opts = {}) {
       // Never publish restricted work items; remove evidence published before the level was set.
       await removeEvidence(issue, connection.connectionId);
       return { skipped: 'issue-security' };
+    }
+    if (isLivecheckIssue(issue)) {
+      // A live-check work item (tools/live-check): remove anything published before it was labelled.
+      await removeEvidence(issue, connection.connectionId);
+      return { skipped: 'livecheck' };
     }
     const baseUrl = await resolveBaseUrl(issue, { siteUrl: opts.siteUrl });
     if (!baseUrl) return { error: 'could not determine the Jira site URL' };

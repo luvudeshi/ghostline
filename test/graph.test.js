@@ -94,7 +94,8 @@ describe('buildEvidenceObject', () => {
     expect(o.id).toBe('ghostline-evidence-10042');
     expect(o.updateSequenceNumber).toBe(1765000000000);
     expect(o.url).toBe('https://acme.atlassian.net/browse/FAC-12');
-    expect(o.displayName).toBe('Proof-of-fix evidence FAC-12 Oil leak under pump 3: Verified fix');
+    expect(o.displayName).toBe('Proof-of-fix evidence FAC-12 Oil leak under pump 3: Verified');
+    expect(o.description).toBe('Ghostline result for FAC-12: Verified (sure, 91%). The Ghostline Done gate lets this work item move to Done.');
     expect(o.createdAt).toBe('2026-12-01T10:05:00.000Z');
     expect(o.lastUpdatedAt).toBe('2026-12-02T09:00:05.000Z');
     expect(o.permissions).toEqual([{ accessControls: [{ principals: [{ type: 'ATLASSIAN_WORKSPACE' }] }] }]);
@@ -102,7 +103,7 @@ describe('buildEvidenceObject', () => {
     const doc = o['atlassian:document'];
     expect(doc.type).toEqual({ category: 'DOCUMENT', mimeType: 'text/plain', fileExtension: 'txt' });
     expect(doc.content.mimeType).toBe('text/plain');
-    expect(doc.content.text).toContain('VERIFIED FIX');
+    expect(doc.content.text).toContain('Result: Verified (the visual check said Verified, sure, 91%). The Ghostline Done gate lets this work item move to Done.');
     expect(doc.labels).toContain('ghostline-pass');
   });
 
@@ -120,7 +121,7 @@ describe('buildEvidenceObject', () => {
       baseUrl: 'https://acme.atlassian.net',
     });
     expect(o.lastUpdatedAt).toBe('2026-12-03T00:00:00.000Z');
-    expect(o.displayName).toMatch(/approved by reviewer/);
+    expect(o.displayName).toBe('Proof-of-fix evidence FAC-12 Oil leak under pump 3: Approved by a reviewer');
     const weird = buildEvidenceObject({ issue, state: mkState({ updatedAt: '2020-01-01T00:00:00Z' }), baseUrl: 'https://x' });
     expect(Date.parse(weird.lastUpdatedAt)).toBeGreaterThanOrEqual(Date.parse(weird.createdAt));
   });
@@ -137,6 +138,13 @@ describe('buildEvidenceObject', () => {
     expect(buildEvidenceObject({ issue: secret, state: mkState(), baseUrl: 'https://acme.atlassian.net' })).toBeNull();
     expect(ISSUE_FIELDS).toContain('security');
   });
+
+  it('never builds an object for a live-check work item (tools/live-check)', () => {
+    const lc = { ...issue, fields: { ...issue.fields, labels: ['facilities', 'ghostline-livecheck'] } };
+    expect(buildEvidenceObject({ issue: lc, state: mkState(), baseUrl: 'https://acme.atlassian.net' })).toBeNull();
+    expect(buildEvidenceObject({ issue: { ...issue, fields: { ...issue.fields, labels: ['facilities'] } }, state: mkState(), baseUrl: 'https://x' })).not.toBeNull();
+    expect(ISSUE_FIELDS).toContain('labels');
+  });
 });
 
 describe('buildEvidenceText', () => {
@@ -150,16 +158,16 @@ describe('buildEvidenceText', () => {
         review: { decision: 'reject', note: 'still dripping', at: '2026-12-03T00:00:00Z' },
       }),
     );
-    expect(t).toContain('FIX NOT VERIFIED');
-    expect(t).toContain('Is the defect gone? No');
-    expect(t).toContain('[hard fail] after_reused_from_other_issue: matches FAC-3');
-    expect(t).toContain('Human review: rejected on 2026-12-03');
-    expect(t).toContain('previously closed as Done in FAC-3');
+    expect(t).toContain('Result: Not fixed (the visual check said Not fixed, sure, 91%). The Ghostline Done gate keeps this work item out of Done.');
+    expect(t).toContain('- Fixed? No');
+    expect(t).toContain('- Failed: The after photo is already attached to another work item (matches FAC-3)');
+    expect(t).toContain('Reviewer decision: rejected on 2026-12-03');
+    expect(t).toContain('Came back: this problem was closed as Done before in FAC-3 (same asset, matched by photo similarity).');
     expect(t).toContain('Rita Contractor');
     expect(t).toContain('Replaced gasket');
   });
-  it('says no forensic flags were raised when clean', () => {
-    expect(buildEvidenceText(issue, mkState())).toContain('none raised');
+  it('says no photo check raised anything when clean', () => {
+    expect(buildEvidenceText(issue, mkState())).toContain('Photo checks (capture time, reused photo, location): nothing raised.');
   });
 });
 
@@ -192,7 +200,7 @@ describe('helpers', () => {
     expect(evidenceObjectId({ key: 'FAC-1' })).toBe('ghostline-evidence-FAC-1');
   });
   it('builds the backfill JQL and rejects bad project keys', () => {
-    expect(backfillJql('fac')).toBe('ghostlineStatus in ("pass", "fail", "uncertain", "override_pass", "override_fail") AND project = "FAC" ORDER BY updated DESC');
+    expect(backfillJql('fac')).toBe('ghostlineStatus in ("pass", "fail", "uncertain", "override_pass", "override_fail") AND project = "FAC" AND (labels IS EMPTY OR labels NOT IN ("ghostline-livecheck")) ORDER BY updated DESC');
     expect(backfillJql()).not.toContain('project');
     expect(() => backfillJql('FAC" OR 1=1')).toThrow();
   });
@@ -271,6 +279,15 @@ describe('publishEvidence', () => {
     store.set(CONNECTION_KEY, { connectionId: 'conn-1' });
     getIssue.mockResolvedValue({ ...issue, fields: { ...issue.fields, security: { id: '1', name: 'Legal' } } });
     expect(await publishEvidence('FAC-12', mkState())).toEqual({ skipped: 'issue-security' });
+    expect(graph.setObjects).not.toHaveBeenCalled();
+    expect(graph.deleteObjectsByExternalId).toHaveBeenCalledWith({ objectType: 'atlassian:document', externalIds: ['ghostline-evidence-10042'], connectionId: 'conn-1' });
+  });
+
+  it('skips (and removes) evidence for live-check work items', async () => {
+    store.set(CONNECTION_KEY, { connectionId: 'conn-1' });
+    getIssue.mockResolvedValue({ ...issue, fields: { ...issue.fields, labels: ['ghostline-livecheck'] } });
+    expect(await publishEvidence('FAC-12', mkState())).toEqual({ skipped: 'livecheck' });
+    expect(getIssue).toHaveBeenCalledWith('FAC-12', expect.arrayContaining(['labels']));
     expect(graph.setObjects).not.toHaveBeenCalled();
     expect(graph.deleteObjectsByExternalId).toHaveBeenCalledWith({ objectType: 'atlassian:document', externalIds: ['ghostline-evidence-10042'], connectionId: 'conn-1' });
   });
@@ -383,6 +400,14 @@ describe('backfillEvidence', () => {
     requestJiraRaw.mockResolvedValue(searchResponse([{ ...issue, fields: { ...issue.fields, security: { id: '1' } }, properties: { ghostline: mkState() } }]));
     const r = await backfillEvidence({ projectKey: 'FAC' });
     expect(r).toMatchObject({ total: 1, published: 0, restricted: 1 });
+    expect(graph.setObjects).not.toHaveBeenCalled();
+  });
+
+  it('skips live-check work items during backfill', async () => {
+    store.set(CONNECTION_KEY, { connectionId: 'conn-1' });
+    requestJiraRaw.mockResolvedValue(searchResponse([{ ...issue, fields: { ...issue.fields, labels: ['ghostline-livecheck'] }, properties: { ghostline: mkState() } }]));
+    const r = await backfillEvidence({ projectKey: 'FAC' });
+    expect(r).toMatchObject({ total: 1, published: 0, skipped: 1 });
     expect(graph.setObjects).not.toHaveBeenCalled();
   });
 

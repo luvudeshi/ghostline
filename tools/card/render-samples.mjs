@@ -70,9 +70,9 @@ async function main() {
   const [bs, afs, abs] = await Promise.all([scaleTo(before), scaleTo(afterFixed), scaleTo(afterBroken)]);
   const sx = bs.width / analysed.width;
   const box = (b, k = sx) => ({ x1: b.x1 * k, y1: b.y1 * k, x2: b.x2 * k, y2: b.y2 * k });
-  // In --photos mode the sample is 1024x768: boxes in that space, around the stain / clamp.
+  // In --photos mode the sample is 1024x768: boxes in that space, around the drip and the pooled oil.
   const photoBoxes = usePhotos
-    ? { before: { x1: 560, y1: 520, x2: 840, y2: 745 }, after: { x1: 560, y1: 520, x2: 840, y2: 745 }, fail: { x1: 560, y1: 520, x2: 840, y2: 745 } }
+    ? { before: { x1: 250, y1: 400, x2: 610, y2: 730 }, after: { x1: 250, y1: 400, x2: 610, y2: 730 }, fail: { x1: 250, y1: 400, x2: 610, y2: 730 } }
     : null;
 
   const cases = {

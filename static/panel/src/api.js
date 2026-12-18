@@ -47,10 +47,13 @@ export const api = {
   /** The two crops the model compared for an AFTER photo (default: the verdict's), or { crops: null }. */
   getCrops: (afterAttachmentId) => call('getCrops', afterAttachmentId != null ? { afterAttachmentId: String(afterAttachmentId) } : {}),
   requestBaseline: () => call('requestBaseline'),
-  uploadAfterPhoto: ({ base64, mimeType, alignmentScore, source }) =>
-    call('uploadAfterPhoto', { base64, mimeType, alignmentScore, source }),
+  /** `uploadId`: one per captured photo, reused on retry (idempotent; may answer `{ pending: true }`). */
+  uploadAfterPhoto: ({ base64, mimeType, alignmentScore, source, uploadId }) =>
+    call('uploadAfterPhoto', { base64, mimeType, alignmentScore, source, ...(uploadId ? { uploadId } : {}) }),
   requestVerify: (afterAttachmentId) =>
     call('requestVerify', afterAttachmentId != null ? { afterAttachmentId: String(afterAttachmentId) } : {}),
+  /** Open sample work items only ("Load sample data"): attach the bundled after photo and start the verification. */
+  useSampleAfterPhoto: ({ base64, mimeType, comment }) => call('sampleUseAfterPhoto', { base64, mimeType, comment }),
   closeAsVerified: async () => {
     const res = await call('closeAsVerified');
     if (!res?.ok) throw new ApiError(res?.error || 'Could not close the work item.', { name: 'closeAsVerified' });

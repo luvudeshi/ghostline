@@ -8,6 +8,7 @@
  */
 import api, { route } from '@forge/api';
 import { ISSUE_PROPERTY_KEY, STATUS } from '../contracts.js';
+import { writeStateSeal } from '../security/stateSeal.js';
 
 export const DEFAULT_ISSUE_FIELDS = [
   'summary',
@@ -155,6 +156,9 @@ export async function setState(issueKey, patch = {}) {
     { method: 'PUT', headers: JSON_HEADERS, body },
   );
   await ensureOk(res, `PUT ghostline state of ${issueKey}`);
+  // App-only seal (src/security/stateSeal.js): the Done gate trusts a passing status only when the
+  // user-writable property still matches it. A failed seal write fails the gate closed, never open.
+  await writeStateSeal(issueKey, next).catch((e) => console.warn(`[ghostline] could not seal the state of ${issueKey}:`, e?.message ?? e));
   return next;
 }
 

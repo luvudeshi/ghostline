@@ -1,35 +1,52 @@
+/*
+ * Footer (Blueline v2 4b.12): the Teamwork Graph line is one note row (status glyph and sentence, no box), with
+ * the publish action as a secondary button aligned right.
+ */
 .twg {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   flex-wrap: wrap;
   gap: var(--gl-space-2) var(--gl-space-3);
-  margin-top: var(--gl-space-6);
-  padding: var(--gl-space-3) 0 0;
-  border-top: 1px solid var(--gl-rule);
+  margin-top: var(--gl-space-7);
+  padding: var(--gl-space-4) 0 0;
+  border-top: 1px solid var(--gl-border);
   color: var(--gl-text-subtle);
   font: var(--gl-font-caption);
 }
 .twg > span:nth-child(2) {
   flex: 1 1 24rem;
-  max-width: var(--gl-measure);
+  max-width: 80ch;
+  text-wrap: pretty;
 }
 .twg strong {
-  color: var(--c-text);
+  color: var(--gl-text);
+  font-weight: var(--gl-weight-semibold);
 }
+/* The status glyph: a filled dot when connected, a hollow one when not. */
 .twg__dot {
   flex: none;
-  width: 8px;
-  height: 8px;
+  width: 10px;
+  height: 10px;
+  margin-top: 3px;
   border-radius: 50%;
-  background: var(--c-border-bold);
+  box-shadow: inset 0 0 0 1.5px var(--gl-border-bold);
 }
 .twg--on .twg__dot {
-  background: var(--c-success);
-  box-shadow: 0 0 0 3px var(--c-success-bg);
+  background: var(--gl-pass);
+  box-shadow: 0 0 0 3px var(--gl-pass-bg);
 }
 .twg__err {
-  color: var(--c-danger-text);
+  color: var(--gl-fail);
 }
 .twg .twg__more {
-  color: var(--c-warning-text);
+  color: var(--gl-uncertain);
+}
+.twg .btn {
+  margin-left: auto;
+  background: var(--gl-neutral-fill);
+  box-shadow: inset 0 0 0 1px var(--gl-border);
+  color: var(--gl-text);
+}
+.twg .btn:hover:not(:disabled) {
+  background: var(--gl-neutral-fill-hover);
 }

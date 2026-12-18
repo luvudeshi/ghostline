@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useLayoutEffect, useRef, useState } from 'react';
 import { pct } from '../api.js';
 import { openAudit } from '../nav.js';
 import { GhostMark } from './GhostMark.jsx';
@@ -20,7 +20,11 @@ export function FixRateView({ data, refreshing, onRefresh }) {
   const hasEvidence = verified.rate != null && verified.judged > 0;
   const broken = breakdown?.broken || 0;
   const review = breakdown?.review || 0;
-  const auditDate = auditRun && fmtDate(auditRun.finishedAt || auditRun.startedAt);
+  // auditRun is the newest run in any state; "last audit" is the newest FINISHED one.
+  const runState = auditRun?.state || null;
+  const auditBusy = runState === 'queued' || runState === 'running';
+  const lastAudit = data.lastCompletedAudit || (runState === 'done' ? auditRun : null);
+  const auditDate = lastAudit && fmtDate(lastAudit.finishedAt || lastAudit.startedAt);
   const showTrend = hasEvidence && trend?.length > 1;
   const showOffenders = hasEvidence && offenders?.length > 0;
   const showWorst = hasEvidence && data.worst?.length > 0;
@@ -40,7 +44,7 @@ export function FixRateView({ data, refreshing, onRefresh }) {
 
       <div className="fr__body">
         <section className="fr__lead" aria-label="Reported fixed compared with verified fixed">
-          <PairedBars reported={reported} verified={verified} gapPts={gapPts} hasEvidence={hasEvidence} />
+          <PairedBars reported={reported} verified={verified} gapPts={gapPts} breakdown={breakdown} hasEvidence={hasEvidence} />
 
           {hasEvidence ? (
             <p className="claim">
@@ -58,8 +62,27 @@ export function FixRateView({ data, refreshing, onRefresh }) {
             </p>
           ) : (
             <p className="claim">
-              <span className="claim__lead">No audit for {projectKey} yet.</span> An audit checks every work item closed as
-              Done in the period that has a before and an after photo.{' '}
+              {auditBusy ? (
+                <>
+                  <span className="claim__lead">An audit of {projectKey} is running.</span> Results appear here as work items are
+                  checked.
+                </>
+              ) : runState === 'error' && !lastAudit ? (
+                <>
+                  <span className="claim__lead">The audit of {projectKey} stopped early.</span> Run it again from the audit page.
+                </>
+              ) : lastAudit ? (
+                <>
+                  <span className="claim__lead">No checked work items in the last {days} days.</span> The last audit
+                  {auditDate ? ` (${auditDate})` : ''} found no work item closed as Done in this period with a before and an
+                  after photo.
+                </>
+              ) : (
+                <>
+                  <span className="claim__lead">No audit for {projectKey} yet.</span> An audit checks every work item closed as
+                  Done in the period that has a before and an after photo.
+                </>
+              )}{' '}
               <button type="button" className="link" onClick={() => openAudit({ project: projectKey })}>
                 Open audit
               </button>
@@ -80,7 +103,7 @@ export function FixRateView({ data, refreshing, onRefresh }) {
       <footer className="fr__foot">
         <span className="fr__coverage">
           {hasEvidence
-            ? `${verified.judged} of ${reported.done} Done work items checked${auditDate ? `, last audit ${auditDate}` : ''}`
+            ? `${verified.judged} of ${reported.done} Done work items checked${auditDate ? `, last audit ${auditDate}` : ''}${auditBusy ? ', audit running' : ''}`
             : `${reported.done} Done work items, none checked yet`}
         </span>
         <span className="wordmark">
@@ -93,21 +116,29 @@ export function FixRateView({ data, refreshing, onRefresh }) {
 }
 
 /**
- * The money shot (DESIGN_SYSTEM 10c): Jira's reported rate as a solid graphite bar and the verified rate on the
- * same ruler. The verified row carries the redline hatch from the verified value up to the reported value, so the
- * gap reads as the part of "Done" that didn't hold up. On load the verified bar starts level with the reported bar,
- * holds, then drops to its true length and uncovers the hatch ("the drop").
+ * The signature (BLUELINE_V2 4c): Jira's reported rate as a solid graphite bar and the verified rate on the same
+ * ruler. The verified bar runs good to bad (Verified, Needs review, Still broken) and ends where Jira's does, so the
+ * gap sits at its right end. A drafted dimension line under it measures the gap in points.
+ * On load the verified fill starts level with the reported bar, then drops to its true length and uncovers the gap
+ * ("the drop"); the dimension line draws once it lands. CSS only, so a refresh does not replay it.
  */
-function PairedBars({ reported, verified, gapPts, hasEvidence }) {
+function PairedBars({ reported, verified, gapPts, breakdown, hasEvidence }) {
   const r = clamp01(reported.rate);
-  const v = hasEvidence ? clamp01(verified.rate) : 0;
+  const v = hasEvidence ? Math.min(r, clamp01(verified.rate)) : 0;
   const gap = Math.max(0, gapPts ?? 0);
+  const review = breakdown?.review || 0;
+  const broken = breakdown?.broken || 0;
+  // Split the gap between Needs review and Still broken by their counts (all Still broken if the split is unknown).
+  const span = Math.max(0, r - v);
+  const rv = review + broken > 0 ? (span * review) / (review + broken) : 0;
+  const showGap = hasEvidence && span > 0;
   return (
-    <div className="pair" style={{ '--r': r, '--v': v, '--drop': v > 0 ? r / v : 1 }}>
-      <div className="pair__row">
-        <span className="pair__label" id="lbl-reported">
-          Reported fixed
-        </span>
+    <div
+      className={`pair ${hasEvidence ? 'pair--checked' : 'pair--unchecked'}`}
+      style={{ '--r': r, '--v': v, '--rv': rv, '--drop': v > 0 ? r / v : 1 }}
+    >
+      <div className="pair__row pair__row--reported">
+        <span className="pair__label">Reported fixed</span>
         <span className="pair__track" role="img" aria-label={`Reported fixed ${pct(reported.rate)}, ${reported.done} of ${reported.active} work items marked Done`}>
           <span className="bar bar--reported" />
         </span>
@@ -115,15 +146,16 @@ function PairedBars({ reported, verified, gapPts, hasEvidence }) {
           {pct(reported.rate)}
         </span>
       </div>
-      <div className="pair__row">
+      <div className="pair__row pair__row--verified">
         <span className="pair__label">Verified fixed</span>
         {hasEvidence ? (
           <span
             className="pair__track"
             role="img"
-            aria-label={`Verified fixed ${pct(verified.rate)}${gap > 0 ? `, ${gap} percentage points not verified` : ''}`}
+            aria-label={`Verified fixed ${pct(verified.rate)}${gap > 0 ? `, ${gap} percentage ${plural(gap, 'point', 'points')} not verified` : ''}`}
           >
-            {gap > 0 && <span className="bar bar--gap" />}
+            {showGap && rv > 0 && <span className="bar bar--review" />}
+            {showGap && <span className="bar bar--broken" />}
             <span className="bar bar--verified" />
           </span>
         ) : (
@@ -141,12 +173,47 @@ function PairedBars({ reported, verified, gapPts, hasEvidence }) {
           </span>
         )}
       </div>
+      {showGap && gap > 0 && <Dimension points={gap} span={span} />}
       <Ruler />
     </div>
   );
 }
 
-/** 0 to 100% drafting ruler: minor ticks every 10, labels at 0, 50 and 100. */
+/**
+ * Architectural dimension line (BLUELINE_V2 2.4) from the verified end to the reported end: 1px line, 45-degree
+ * slash ticks, extension lines rising to both bar ends, the measurement in a break in the line. When the gap is
+ * too narrow to show line on both sides of the label (56px at least) the label moves to the right of the reported end. Decorative: the bar group carries the words.
+ */
+function Dimension({ points, span }) {
+  const ref = useRef(null);
+  const labelRef = useRef(null);
+  const [narrow, setNarrow] = useState(false);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return undefined;
+    // In the line only while at least 12px of line shows on each side of the label (and never under 56px).
+    const check = () => setNarrow(span * el.getBoundingClientRect().width < Math.max(56, (labelRef.current?.offsetWidth || 0) + 24));
+    check();
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const ro = new ResizeObserver(check);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [span]);
+  return (
+    <div ref={ref} className={`dim ${narrow ? 'dim--narrow' : ''}`} aria-hidden="true">
+      <span className="dim__ext dim__ext--from" />
+      <span className="dim__ext dim__ext--to" />
+      <span className="dim__line" />
+      <span className="dim__tick dim__tick--from" />
+      <span className="dim__tick dim__tick--to" />
+      <span ref={labelRef} className="dim__label" data-gl-numeric>
+        {points} {plural(points, 'point', 'points')}
+      </span>
+    </div>
+  );
+}
+
+/** The shared ruler (BLUELINE_V2 3.4): minor ticks every 10, major ticks at 0, 50 and 100, labels at those three. */
 function Ruler() {
   return (
     <div className="ruler" aria-hidden="true">

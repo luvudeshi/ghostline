@@ -10,6 +10,7 @@ import { getIssue, getState, setState } from '../pipeline/jira.js';
 import { listImageAttachments, classifyPhotos } from '../pipeline/attachments.js';
 import { verifyFix } from '../pipeline/analyze.js';
 import { indexPhoto, listPhotoIndex, setJob, projectOf } from '../store/kvs.js';
+import { isLivecheckIssue } from '../pipeline/livecheck.js';
 import { saveCrops } from '../store/crops.js';
 import { calibration, recentReviews } from '../store/sql.js';
 import { runBaseline, buildPhotoRef, mergePhotoRef, payloadOf, baselineNeedsAnalysis } from './baseline.js';
@@ -54,10 +55,15 @@ const DOUBT = /(\?\s*$)|\b(not|no longer|never|still|isn't|isnt|wasn't|wasnt|has
 /**
  * The technician's claim: the latest comment by the assignee; failing that, the latest comment that
  * claims a fix (fix-ish words, not a question or negation); else the latest human comment.
- * Ghostline's own comments are ignored.
+ * Ghostline's own comments are ignored, and so are restricted comments (role/group visibility, JSM
+ * internal notes).
  */
 export function pickResolutionComment(issue) {
   const comments = (issue?.fields?.comment?.comments || [])
+    // Security review: only comments everyone who can see the work item can read. A role/group
+    // restricted comment or a JSM internal note must never end up in the browse-readable issue
+    // property, the panel, the review queue or Rovo answers.
+    .filter((c) => !c?.visibility?.type && !c?.visibility?.value && c?.jsdPublic !== false)
     .map((c) => ({
       text: adfToText(c.body).trim(),
       author: c.author?.accountId || null,
@@ -240,9 +246,9 @@ async function verifyWithinBudget({ issueKey, afterAttachmentId, mode = 'live', 
     }
     const baseline = state?.baseline;
     if (!baseline?.before?.attachmentId) {
-      const verdict = uncertainVerdict({ reason: 'No BEFORE photo was found on this work item, so there is nothing to compare the fix against.', resolutionComment });
-      if (!live) return { ok: false, issueKey, mode, auditRunId, verdict, skipped: 'no-before-photo', error: 'No BEFORE photo found on this work item' };
-      const next = await setState(issueKey, { status: STATUS.UNCERTAIN, confidence: 0, verdict });
+      const verdict = uncertainVerdict({ reason: 'This work item has no before photo, so there is nothing to compare the fix against.', resolutionComment });
+      if (!live) return { ok: false, issueKey, mode, auditRunId, verdict, skipped: 'no-before-photo', error: 'This work item has no before photo' };
+      const next = await setState(issueKey, { status: STATUS.UNCERTAIN, confidence: 0, verdict, review: null });
       const effects = await applyVerdictEffects(issueKey, next);
       await job('done');
       return { ok: true, issueKey, mode, state: next, verdict, effects, skipped: 'no-before-photo' };
@@ -253,8 +259,8 @@ async function verifyWithinBudget({ issueKey, afterAttachmentId, mode = 'live', 
     const requestedMissing = afterAttachmentId != null && after && String(after.id) !== String(afterAttachmentId);
     if (!after || requestedMissing || String(after.id) === String(baseline.before.attachmentId)) {
       const error = requestedMissing
-        ? 'The requested AFTER photo is no longer attached to this work item'
-        : 'No AFTER photo found on this work item';
+        ? 'The chosen after photo is no longer attached to this work item'
+        : 'This work item has no after photo yet';
       // queueVerify already moved the status to 'verifying': put the settled status back.
       if (live && state?.status === STATUS.VERIFYING) state = await setState(issueKey, { status: prior, priorStatus: null });
       await job('error', error);
@@ -314,12 +320,13 @@ async function verifyWithinBudget({ issueKey, afterAttachmentId, mode = 'live', 
           cropsSaved = saveCrops(issueKey, after.id, crops).catch((e) => console.warn(`[ghostline] could not store the compared crops of ${issueKey}: ${errMsg(e)}`));
         }
       : null;
-    // Earlier work items this one is a confirmed recurrence of photograph the same asset from the same
-    // viewpoint on purpose: their photos are not evidence of a reused AFTER photo.
+    // Earlier work items this one is a recurrence of photograph the same asset from the same viewpoint
+    // on purpose: forensics tolerates a merely similar photo there (`recurrence: true`), but a
+    // near-identical copy of their AFTER photo is still a reused photo (hard FAIL).
     const recurrenceKeys = new Set((state?.recurrenceOf || []).map((r) => (typeof r === 'string' ? r : r?.issueKey)).filter(Boolean));
     const otherPhotos = index
-      .filter((p) => p.issueKey !== issueKey && !recurrenceKeys.has(p.issueKey) && p.dhash)
-      .map(({ issueKey: k, attachmentId, dhash, created }) => ({ issueKey: k, attachmentId, dhash, created }));
+      .filter((p) => p.issueKey !== issueKey && p.dhash)
+      .map(({ issueKey: k, attachmentId, dhash, created }) => ({ issueKey: k, attachmentId, dhash, created, ...(recurrenceKeys.has(k) ? { recurrence: true } : {}) }));
 
     // 4. Forensics + vision.
     let verdict = await verifyFix({
@@ -356,7 +363,9 @@ async function verifyWithinBudget({ issueKey, afterAttachmentId, mode = 'live', 
     //    live one when the work item has a decided verdict, else the audit's.
     let latencyMs = null;
     if (live) {
-      state = await setState(issueKey, { status, confidence: Number.isFinite(verdict.confidence) ? verdict.confidence : null, verdict, priorStatus: null });
+      // review: null — a reviewer decision belongs to the verdict it overrode; a new verdict clears it
+      // (setState shallow-merges, so an omitted key would carry the old review forward).
+      state = await setState(issueKey, { status, confidence: Number.isFinite(verdict.confidence) ? verdict.confidence : null, verdict, priorStatus: null, review: null });
       // The verdict is settled: release the panel now. The evidence card render/upload, comment,
       // labels and Teamwork Graph publish below take seconds and never change the status (the Done
       // gate reads the status, already final here). applyVerdictEffects never throws.
@@ -365,15 +374,18 @@ async function verifyWithinBudget({ issueKey, afterAttachmentId, mode = 'live', 
     }
     const liveStatus = settledStatus(state);
     const indexStatus = live || [STATUS.NONE, STATUS.BASELINED].includes(liveStatus) ? status : liveStatus;
-    await indexPhoto({
-      projectKey,
-      issueKey,
-      attachmentId: verdict.after.attachmentId,
-      role: 'after',
-      dhash: verdict.after.dhash,
-      status: indexStatus,
-      created: verdict.after.created,
-    }).catch((e) => console.warn(`[ghostline] could not index after photo of ${issueKey}: ${errMsg(e)}`));
+    // Live-check work items (tools/live-check) are checked against the index but never added to it.
+    if (!isLivecheckIssue(issue)) {
+      await indexPhoto({
+        projectKey,
+        issueKey,
+        attachmentId: verdict.after.attachmentId,
+        role: 'after',
+        dhash: verdict.after.dhash,
+        status: indexStatus,
+        created: verdict.after.created,
+      }).catch((e) => console.warn(`[ghostline] could not index after photo of ${issueKey}: ${errMsg(e)}`));
+    }
 
     // 6. Visible effects (live only).
     let effects = null;
@@ -407,7 +419,7 @@ async function verifyWithinBudget({ issueKey, afterAttachmentId, mode = 'live', 
     let state = null;
     if (live) {
       try {
-        state = await setState(issueKey, { status: STATUS.UNCERTAIN, confidence: 0, verdict, priorStatus: null });
+        state = await setState(issueKey, { status: STATUS.UNCERTAIN, confidence: 0, verdict, priorStatus: null, review: null });
       } catch (e2) {
         console.error(`[ghostline] could not record uncertain state for ${issueKey}: ${errMsg(e2)}`);
       }

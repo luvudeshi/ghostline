@@ -5,15 +5,20 @@
 // item's photos are still hashed into the photo index (no AI) so recurrence detection can match a
 // later ticket's BEFORE photo against this "fixed" AFTER photo.
 import { GATE_ALLOWED_STATUSES, STATUS } from '../contracts.js';
-import { getIssue, getState } from '../pipeline/jira.js';
+import { getIssue, getState, setState, requestJiraRaw, route } from '../pipeline/jira.js';
 import { listImageAttachments, classifyPhotos } from '../pipeline/attachments.js';
 import { getJob } from '../store/kvs.js';
 import { enqueueVerify } from '../jobs/enqueue.js';
 import { jobInFlight } from './issueCreated.js';
 import { indexClosedIssueWithin } from '../jobs/recurrenceSweep.js';
 
-/** Time the trigger spends hashing a closed work item's photos (the trigger itself has 55s). */
+/** Most time the trigger spends hashing a closed work item's photos. */
 export const INDEX_ON_CLOSE_MS = 20 * 1000;
+/**
+ * The trigger's own budget: the Forge function default (25 s; manifest sets no timeoutSeconds for
+ * on-issue-updated) minus a margin. Hashing gets what is left of it after the Jira reads.
+ */
+export const TRIGGER_BUDGET_MS = 22 * 1000;
 
 /** The status change item of an updated:issue changelog, if any. */
 export function statusChange(event) {
@@ -21,8 +26,33 @@ export function statusChange(event) {
   return items.find((i) => i && (i.field === 'status' || i.fieldId === 'status')) || null;
 }
 
+/** Status category key ('new' | 'indeterminate' | 'done') of a status id, or null. */
+async function statusCategoryOf(statusId) {
+  if (statusId == null || statusId === '') return null;
+  const res = await requestJiraRaw(route`/rest/api/3/status/${String(statusId)}`, { headers: { Accept: 'application/json' } });
+  if (!res?.ok) return null;
+  const body = await res.json().catch(() => null);
+  return body?.statusCategory?.key ?? null;
+}
+
+/**
+ * Security review: a work item moved OUT of Done (reopened) must not go back to Done on the old
+ * verdict. A passing status is reset to `baselined` and `reopenedAt` is stamped, so the gate blocks
+ * until a NEW after photo (taken after the reopen) is verified (see assertMayVerify in the panel).
+ */
+export async function reopenIfNeeded(ref, change) {
+  const state = await getState(ref);
+  if (!state || !GATE_ALLOWED_STATUSES.includes(state.status)) return { enqueued: false, reason: 'not-done' };
+  if ((await statusCategoryOf(change?.from)) !== 'done') return { enqueued: false, reason: 'not-done' };
+  const reopenedAt = new Date().toISOString();
+  const status = state.baseline?.before?.attachmentId ? STATUS.BASELINED : STATUS.NONE;
+  await setState(ref, { status, priorStatus: null, reopenedAt });
+  return { enqueued: false, reason: 'reopened', issueKey: ref };
+}
+
 /** @returns {Promise<{enqueued:boolean, reason:string, issueKey?:string}>} never throws */
 export async function onIssueUpdated(event) {
+  const startedAt = Date.now();
   try {
     const change = statusChange(event);
     if (!change) return { enqueued: false, reason: 'no-status-change' };
@@ -33,16 +63,20 @@ export async function onIssueUpdated(event) {
     let category = event?.issue?.fields?.status?.statusCategory?.key;
     let issue = null;
     if (!category || category === 'done') {
-      issue = await getIssue(ref, ['status', 'attachment', 'reporter', 'created']);
+      // `labels`: indexClosedIssue skips live-check work items.
+      issue = await getIssue(ref, ['status', 'attachment', 'reporter', 'created', 'labels']);
       if (!issue) return { enqueued: false, reason: 'issue-not-found' };
       category = issue.fields?.status?.statusCategory?.key;
     }
-    if (category !== 'done') return { enqueued: false, reason: 'not-done' };
+    if (category !== 'done') return reopenIfNeeded(ref, change);
     const issueKey = issue?.key || ref;
 
     const [state, job] = await Promise.all([getState(issueKey), getJob(issueKey).catch(() => null)]);
     // No verification will (re)index this work item's photos: hash them now. Never throws.
-    const indexedThen = async (res) => ({ ...res, index: await indexClosedIssueWithin(INDEX_ON_CLOSE_MS, { issueKey, issue, state }) });
+    const indexedThen = async (res) => {
+      const ms = Math.max(0, Math.min(INDEX_ON_CLOSE_MS, TRIGGER_BUDGET_MS - (Date.now() - startedAt)));
+      return { ...res, index: ms > 0 ? await indexClosedIssueWithin(ms, { issueKey, issue, state }) : { issueKey, indexed: [], skipped: 'timeout' } };
+    };
     if (state && (GATE_ALLOWED_STATUSES.includes(state.status) || state.status === STATUS.OVERRIDDEN_FAIL)) {
       return indexedThen({ enqueued: false, reason: 'already-decided', issueKey });
     }
@@ -53,7 +87,8 @@ export async function onIssueUpdated(event) {
       reporterAccountId: issue.fields?.reporter?.accountId ?? null,
       issueCreated: issue.fields?.created ?? null,
     });
-    if (!before || !after) return { enqueued: false, reason: 'no-photo-pair', issueKey };
+    // Nothing to verify, but a Done work item's AFTER photo alone is enough to be a recurrence source.
+    if (!before || !after) return after ? indexedThen({ enqueued: false, reason: 'no-photo-pair', issueKey }) : { enqueued: false, reason: 'no-photo-pair', issueKey };
     // Already judged this exact photo (fail/uncertain): don't re-run the model on every transition.
     if (state?.verdict?.after?.attachmentId && String(state.verdict.after.attachmentId) === String(after.id)) {
       return indexedThen({ enqueued: false, reason: 'already-verified-this-photo', issueKey });

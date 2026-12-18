@@ -103,7 +103,9 @@ describe('pure helpers', () => {
 
   it('builds the create body: sample labels only (ghostline-exempt is added only around the close)', () => {
     const h = sd.sampleIssueBody({ projectKey: 'GHST', issueTypeId: 10001, caseId: 'history-01', kind: 'history', meta: { summary: 'Crack', location: 'L1', assetTag: 'A-1' } });
-    expect(h.fields.labels).toEqual(['ghostline-sample', 'ghostline-sample-history-01']);
+    // + the contractor who "did" the work (audit: real fix rate per contractor), never ghostline-exempt.
+    expect(h.fields.labels).toEqual(['ghostline-sample', 'ghostline-sample-history-01', 'ghostline-contractor-brightline-facilities']);
+    expect(sd.sampleIssueBody({ projectKey: 'GHST', issueTypeId: 1, caseId: 'x-1', meta: { contractor: 'acme-roofing' } }).fields.labels).toContain('ghostline-contractor-acme-roofing');
     expect(h.fields.issuetype).toEqual({ id: '10001' });
     expect(JSON.stringify(h.fields.description)).toContain('A-1');
     const l = sd.sampleIssueBody({ projectKey: 'GHST', issueTypeId: 1, caseId: 'live-01', kind: 'live', meta: { summary: 'x' } });
@@ -245,7 +247,7 @@ describe('sampleCreateIssue', () => {
     expect(r).toMatchObject({ issueKey: 'GHST-7', created: true, issueType: 'Task' });
     const body = JSON.parse(m.user.mock.calls[1][1].body);
     expect(body.fields.issuetype).toEqual({ id: '6' });
-    expect(body.fields.labels).toEqual(['ghostline-sample', 'ghostline-sample-history-01']);
+    expect(body.fields.labels).toEqual(['ghostline-sample', 'ghostline-sample-history-01', 'ghostline-contractor-brightline-facilities']);
     expect(m.kv.get('sample:GHST:history-01')).toMatchObject({ issueKey: 'GHST-7' });
   });
 
@@ -292,6 +294,32 @@ describe('sampleCreateIssue', () => {
 
 describe('sampleAttach / sampleComment / sampleClose', () => {
   const small = Buffer.from('jpeg-bytes').toString('base64');
+  // The installer created GHST-1 for history-01 (KVS mapping written by sampleCreateIssue).
+  beforeEach(() => m.kv.set('sample:GHST:history-01', { issueKey: 'GHST-1', id: '1', at: 1 }));
+
+  it('security F3: a relabelled real work item (not in the installer mapping) is never touched', async () => {
+    m.kv.clear();
+    m.jira.getIssue.mockResolvedValue({ key: 'FAC-40', fields: { labels: ['ghostline-sample', 'ghostline-sample-history-01'], project: { key: 'FAC' }, status: { statusCategory: { key: 'indeterminate' } } } });
+    for (const fn of ['sampleClose', 'sampleComment', 'sampleAttach']) {
+      const r = await sd.SAMPLE_RESOLVERS[fn]({ payload: { issueKey: 'FAC-40', text: 'x', filename: 'after-x.jpg', base64: small, mimeType: 'image/jpeg' } });
+      expect(r.error, fn).toMatch(/not a Ghostline sample/);
+    }
+    expect(m.jira.addLabels).not.toHaveBeenCalled();
+    expect(m.app).not.toHaveBeenCalled();
+  });
+
+  it('security F3: closing a sample needs Administer Projects and refuses an item Ghostline already judged', async () => {
+    m.jira.getIssue.mockResolvedValue(sampleIssue());
+    m.perm.mockImplementation(async (_scope, perms) => !perms.includes('ADMINISTER_PROJECTS'));
+    let r = await sd.SAMPLE_RESOLVERS.sampleClose({ payload: { issueKey: 'GHST-1' } });
+    expect(r.error).toMatch(/Administer Projects/);
+    m.perm.mockResolvedValue(true);
+    m.jira.getState = vi.fn(async () => ({ status: 'fail', verdict: { verdict: 'fail' } }));
+    r = await sd.SAMPLE_RESOLVERS.sampleClose({ payload: { issueKey: 'GHST-1' } });
+    expect(r.error).toMatch(/already has a Ghostline verdict/);
+    delete m.jira.getState;
+    expect(m.jira.addLabels).not.toHaveBeenCalled();
+  });
 
   it('only touches ghostline-sample work items', async () => {
     m.jira.getIssue.mockResolvedValueOnce({ key: 'FAC-1', fields: { labels: [] } });
@@ -370,7 +398,7 @@ describe('sampleAttach / sampleComment / sampleClose', () => {
   });
 
   it('still removes the exempt label when the transition fails', async () => {
-    m.jira.getIssue.mockResolvedValueOnce(sampleIssue({ labels: ['ghostline-sample', 'ghostline-exempt'] }));
+    m.jira.getIssue.mockResolvedValueOnce(sampleIssue({ labels: ['ghostline-sample', 'ghostline-sample-history-01', 'ghostline-exempt'] }));
     m.app.mockResolvedValueOnce(doneTransitions()).mockResolvedValueOnce(res(400, { errorMessages: ['Resolution is required'] }));
     m.user.mockResolvedValueOnce(res(200, { transitions: [] }));
     const r = await sd.SAMPLE_RESOLVERS.sampleClose({ payload: { issueKey: 'GHST-1' } });
@@ -607,5 +635,39 @@ describe('import-photos-to-sample', () => {
     expect(out[2]).toMatchObject({ kind: 'live', scenario: 'recurrence', meta: { recurrenceOf: 'history-01', history: false } });
     expect(out[2].meta.notes).toBeUndefined();
     expect(caseIdFor('history/07/')).toBe('history-07');
+  });
+});
+
+describe('sample photo capture times (EXIF)', () => {
+  const dir = path.resolve(__dirname, '..', 'static', 'audit', 'public', 'sample');
+  const photo = (rel) => readFileSync(path.join(dir, '..', rel));
+  const manifest = JSON.parse(readFileSync(path.join(dir, 'manifest.json'), 'utf8'));
+
+  it('bundled photos carry camera EXIF with an unset clock (never dated before the ticket)', async () => {
+    const { readExif } = await import('../src/pipeline/exif.js');
+    for (const c of manifest.cases.slice(0, 6)) {
+      const meta = await readExif(photo(c.before));
+      expect(meta, c.id).toMatchObject({ capturedAt: null, make: 'Ghostline' });
+    }
+  });
+
+  it('stampCaptureTime dates the photo in place: same length, same pixels, readable capture time', async () => {
+    const { readExif } = await import('../src/pipeline/exif.js');
+    const { dhash } = await import('../src/pipeline/hash.js');
+    const src = photo(manifest.cases[0].before);
+    const at = Date.UTC(2027, 0, 5, 9, 30, 15);
+    expect(plan.exifTime(at)).toBe('2027:01:05 09:30:15');
+    const out = plan.stampCaptureTime(new Uint8Array(src), at);
+    expect(out.length).toBe(src.length);
+    expect(Buffer.from(src).equals(Buffer.from(plan.stampCaptureTime(new Uint8Array(src), at)))).toBe(false);
+    const meta = await readExif(Buffer.from(out));
+    expect(meta.capturedAt).toBe('2027-01-05T09:30:15.000Z');
+    expect(meta.capturedAtZoned).toBe(false);
+    expect(await dhash(Buffer.from(out))).toBe(await dhash(src));
+    // Deterministic, and a no-op for bytes without an EXIF block.
+    expect(Buffer.from(plan.stampCaptureTime(out, at)).equals(Buffer.from(out))).toBe(true);
+    const bare = new Uint8Array([0xff, 0xd8, 0xff, 0xdb, 0x00, 0x04, 0x00, 0x00]);
+    expect(plan.stampCaptureTime(bare, at)).toBe(bare);
+    expect(plan.stampCaptureTime(new Uint8Array([1, 2, 3]), at)).toEqual(new Uint8Array([1, 2, 3]));
   });
 });

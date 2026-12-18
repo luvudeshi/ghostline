@@ -305,11 +305,11 @@ export async function updateAuditRun(id, patch) {
   return getAuditRun(id);
 }
 
-export async function getLatestAuditRun(projectKey) {
-  const rows = await run(
-    `SELECT ${RUN_COLUMNS} FROM audit_runs WHERE project_key = ? ORDER BY started_at DESC LIMIT 1`,
-    [projectKey],
-  );
+/** Newest audit run of a project, whatever its state; `{ state: 'done' }` = the newest finished one. */
+export async function getLatestAuditRun(projectKey, { state = null } = {}) {
+  const rows = state
+    ? await run(`SELECT ${RUN_COLUMNS} FROM audit_runs WHERE project_key = ? AND state = ? ORDER BY started_at DESC LIMIT 1`, [projectKey, state])
+    : await run(`SELECT ${RUN_COLUMNS} FROM audit_runs WHERE project_key = ? ORDER BY started_at DESC LIMIT 1`, [projectKey]);
   return rowToRun(rows[0]);
 }
 
@@ -401,6 +401,20 @@ export async function addAuditItem({ runId, issueKey, summary, assignee, verdict
   );
   // `evidence` omitted -> leave any stored evidence alone; null -> clear it (e.g. a re-run skipped the item).
   if (evidence !== undefined) await setAuditItemEvidence(runId, issueKey, evidence);
+}
+
+/**
+ * Records a reviewer's decision on an audit item: `verdict` is the raw override_pass / override_fail
+ * (readers see pass/fail + override: true) and `reasons` replaces the stored list.
+ */
+export async function setAuditItemReview(runId, issueKey, verdict, reasons) {
+  if (!runId || !issueKey) throw new Error('setAuditItemReview requires runId and issueKey');
+  await run(`UPDATE audit_items SET verdict = ?, reasons = ? WHERE run_id = ? AND issue_key = ?`, [
+    verdict,
+    JSON.stringify(reasons || []),
+    runId,
+    issueKey,
+  ]);
 }
 
 /** Upsert the AuditItemEvidence of one audit item (null clears it). */

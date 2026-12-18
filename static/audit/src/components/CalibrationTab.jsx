@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../lib/api.js';
 import { THRESHOLDS } from '../../../../src/contracts.js';
 import { decisionOutcome, normalizeVerdict, rateToPercent, thresholdFor, toPercent } from '../lib/report.js';
@@ -61,7 +61,9 @@ export function CalibrationTab({ projectKey, projectName, reloadToken }) {
     data?.threshold != null
       ? Number(data.threshold)
       : thresholdFor(data?.agreementRate, decided, { reviewed: uncertainReviewed, approved: uncertainApproved });
-  const learning = decided < MIN_DECISIONS && uncertainReviewed < MIN_DECISIONS;
+  // The server says whether reviewer decisions move the threshold yet (older backends: derive it).
+  const learning =
+    typeof data?.calibrated === 'boolean' ? !data.calibrated : decided < MIN_DECISIONS && uncertainReviewed < MIN_DECISIONS;
 
   if (!projectKey) {
     return (
@@ -75,7 +77,10 @@ export function CalibrationTab({ projectKey, projectName, reloadToken }) {
   if (!data) return null;
 
   const T = Math.round(threshold);
-  const D = THRESHOLDS.PASS_MIN_CONFIDENCE;
+  // The starting point is the admin's PASS minimum (Ghostline settings), not always the built-in 70.
+  const D = Number.isFinite(Number(data?.passMinConfidence)) && data?.passMinConfidence != null ? Math.round(Number(data.passMinConfidence)) : THRESHOLDS.PASS_MIN_CONFIDENCE;
+  const base = D === THRESHOLDS.PASS_MIN_CONFIDENCE ? `the default of ${D}%` : `the minimum of ${D}% set in Ghostline settings`;
+  // Only the reviewers' part of the shift: the admin minimum is already in D.
   const delta = T - D;
   const agreeN = agreement == null ? 0 : Math.round((agreement / 100) * decided);
   const label = projectName || projectKey;
@@ -98,10 +103,10 @@ export function CalibrationTab({ projectKey, projectName, reloadToken }) {
               : ''}
             Ghostline now verifies a fix on its own at {T}% certainty or more
             {delta === 0
-              ? ', the default.'
+              ? `, ${base}.`
               : delta > 0
-                ? `, ${delta} points stricter than the default of ${D}%, because reviewers have been overruling it or rejecting fixes it was unsure about.`
-                : `, ${-delta} points more relaxed than the default of ${D}%, because reviewers keep confirming it or approving fixes it was unsure about.`}
+                ? `, ${delta} points stricter than ${base}, because reviewers have been overruling it or rejecting fixes it was unsure about.`
+                : `, ${-delta} points more relaxed than ${base}, because reviewers keep confirming it or approving fixes it was unsure about.`}
           </p>
         )}
       </section>
@@ -169,8 +174,8 @@ export function CalibrationTab({ projectKey, projectName, reloadToken }) {
               <dt>Threshold</dt>
               <dd>
                 Below 80% agreement with Ghostline's pass and fail verdicts, the threshold rises half a point for every point of disagreement; above 80% it
-                relaxes. Approving fixes it was unsure about lowers it, rejecting them raises it (up to 10 points either way). It stays between {MIN_T}% and{' '}
-                {MAX_T}%.
+                relaxes. Approving fixes it was unsure about lowers it, rejecting them raises it (up to 10 points either way). Reviewers move it at most{' '}
+                {THRESHOLDS.PASS_MIN_CONFIDENCE - MIN_T} points down and {MAX_T - THRESHOLDS.PASS_MIN_CONFIDENCE} points up from {D}%, and it always stays between 50% and 99%.
               </dd>
             </div>
             <div className="punch__row">
@@ -245,11 +250,35 @@ function StripPlot({ recent, threshold, learning }) {
   );
 }
 
-/** The calibration rule as a drafted curve, with this project's position as a registration mark. */
+/** Rendered width of an element, so a chart can draw at 1:1 and keep its labels at 12px at any width. */
+function useWidth(fallback) {
+  const ref = useRef(null);
+  const [w, setW] = useState(fallback);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return undefined;
+    const measure = () => {
+      const next = Math.round(el.getBoundingClientRect().width);
+      if (next) setW((cur) => (cur === next ? cur : next));
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  return [ref, w];
+}
+
+/**
+ * The calibration rule as a drafted curve, with this project's position as a registration mark. Drawn at 1:1 in
+ * screen pixels on the shared ruler (minor ticks every 10, major at 0, 50 and 100, 12px labels).
+ */
 function ThresholdCurve({ agreement, active }) {
-  const W = 320;
-  const H = 156;
-  const P = { l: 34, r: 12, t: 12, b: 28 };
+  const [boxRef, boxW] = useWidth(420);
+  const W = Math.max(260, Math.min(520, boxW));
+  const H = 168;
+  const P = { l: 40, r: 16, t: 12, b: 30 };
   const x = (a) => P.l + (a / 100) * (W - P.l - P.r);
   const y = (t) => P.t + (1 - (t - 50) / 45) * (H - P.t - P.b);
   const pts = [];
@@ -257,8 +286,8 @@ function ThresholdCurve({ agreement, active }) {
   const cur = agreement == null ? null : { a: agreement, t: thresholdFor(agreement / 100, 99) };
 
   return (
-    <figure className="curve">
-      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`Threshold as reviewer agreement changes${cur && active ? `. This project: ${Math.round(cur.a)}% agreement, threshold ${Math.round(cur.t)}%` : ''}`}>
+    <figure className="curve" ref={boxRef}>
+      <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`Threshold as reviewer agreement changes${cur && active ? `. This project: ${Math.round(cur.a)}% agreement, threshold ${Math.round(cur.t)}%` : ''}`}>
         {[55, 70, 90].map((t) => (
           <g key={t}>
             <line x1={P.l} x2={W - P.r} y1={y(t)} y2={y(t)} className={`curve__grid ${t === 70 ? 'curve__grid--default' : ''}`} />
@@ -269,10 +298,10 @@ function ThresholdCurve({ agreement, active }) {
         ))}
         <line x1={P.l} x2={W - P.r} y1={H - P.b} y2={H - P.b} className="curve__axis" />
         {Array.from({ length: 11 }, (_, i) => (
-          <line key={i} x1={x(i * 10)} x2={x(i * 10)} y1={H - P.b} y2={H - P.b + (i % 5 === 0 ? 6 : 3)} className="curve__axis" />
+          <line key={i} x1={x(i * 10)} x2={x(i * 10)} y1={H - P.b} y2={H - P.b + (i % 5 === 0 ? 8 : 4)} className={i % 5 === 0 ? 'curve__axis curve__axis--major' : 'curve__axis'} />
         ))}
         {[0, 50, 100].map((a) => (
-          <text key={a} x={x(a)} y={H - 6} className="curve__tick" textAnchor="middle">
+          <text key={a} x={x(a)} y={H - 4} className="curve__tick" textAnchor={a === 0 ? 'start' : a === 100 ? 'end' : 'middle'}>
             {a}%
           </text>
         ))}

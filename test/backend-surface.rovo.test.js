@@ -195,7 +195,7 @@ describe('verify-fix', () => {
     m.jira.getState.mockResolvedValue(stored);
     const res = await rovoActions({ issueKey: 'FAC-12' }, { moduleKey: 'verify-fix' });
     expect(res).toMatchObject({ verdict: 'fail', pending: false });
-    expect(res.message).toMatch(/already verified/);
+    expect(res.message).toBe('This after photo was already checked; this is the stored result. Ask again with force=true to verify the fix again.');
     expect(m.enqueue.enqueueVerify).not.toHaveBeenCalled();
     expect(m.jira.setState).not.toHaveBeenCalled();
   });
@@ -215,7 +215,7 @@ describe('verify-fix', () => {
     m.jira.getIssue.mockResolvedValue(photoIssue(false));
     m.jira.getState.mockResolvedValue(null);
     const res = await rovoActions({ issueKey: 'FAC-12' }, { moduleKey: 'verify-fix' });
-    expect(res.message).toMatch(/No AFTER photo/);
+    expect(res.message).toBe('No after photo yet. The technician should capture one from the Ghostline panel on the work item.');
     expect(m.enqueue.enqueueVerify).not.toHaveBeenCalled();
   });
 });
@@ -317,7 +317,7 @@ describe('human summaries, links and explain-verdict', () => {
     const res = await rovoActions({ issueKey: 'FAC-12' }, { moduleKey: 'get-fix-evidence' });
     expect(res.title).toBe('Leak');
     const lines = res.summary.split('\n');
-    expect(lines[0]).toBe('FAC-12 (Leak): FAIL (not fixed), 95% confidence. Defect: water leak.');
+    expect(lines[0]).toBe('FAC-12 (Leak): Not fixed (sure, 95%). Reported problem: water leak.');
     expect(lines.length).toBeGreaterThanOrEqual(2);
     expect(lines.length).toBeLessThanOrEqual(5);
     expect(lines.at(-1)).toMatch(/^Next: /);
@@ -358,7 +358,7 @@ describe('human summaries, links and explain-verdict', () => {
       ['Priya', 75, false],
       ['Solo', 100, true],
     ]);
-    expect(res.worstOffenders[0]).toMatchObject({ issueKey: 'FAC-2', assignee: 'Northside', reason: expect.stringMatching(/^Forensics: the AFTER photo matches/) });
+    expect(res.worstOffenders[0]).toMatchObject({ issueKey: 'FAC-2', assignee: 'Northside', reason: expect.stringMatching(/^Photo check: the after photo matches/) });
     expect(res.worstOffenders[1]).toMatchObject({ issueKey: 'FAC-1', reason: 'crack still visible' });
     expect(res.reusedPhotoClusters).toEqual([{ issueKeys: ['FAC-2', 'FAC-3'], size: 2, assignees: ['Northside'] }]);
     expect(res.recurrenceChains).toEqual([{ chain: ['FAC-5', 'FAC-6', 'FAC-7'], times: 3, latest: 'FAC-7', assignees: ['Priya'] }]);
@@ -408,8 +408,8 @@ describe('human summaries, links and explain-verdict', () => {
     expect(m.jira.getIssueAsUser).toHaveBeenCalledWith('FAC-12');
     expect(res).toMatchObject({ issueKey: 'FAC-12', title: 'Leak', status: 'fail', verdict: 'fail', confidence: 95 });
     expect(res.questions.find((q) => q.key === 'defectResolved')).toMatchObject({ answer: 'no', confidence: 88, reason: 'water pooling under the trap' });
-    expect(res.decisionRule).toMatch(/defect is still visible/);
-    expect(res.summary.split('\n')[0]).toMatch(/^1\. Forensics first/);
+    expect(res.decisionRule).toBe('The visual check found the reported problem still visible in the close-ups, so the result is Not fixed.');
+    expect(res.summary.split('\n')[0]).toMatch(/^1\. Photo checks first/);
     expect(res.summary.split('\n').length).toBeLessThanOrEqual(5);
     expect(res.reviewerChecklist.length).toBeGreaterThan(0);
     expect(res.links).toEqual({ 'FAC-12': 'https://acme.atlassian.net/browse/FAC-12' });

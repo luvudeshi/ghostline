@@ -5,6 +5,7 @@ import {
   POLL_INTERVAL_MS,
   POLL_TIMEOUT_MS,
   STATUS,
+  currentReview,
   isStalledVerifying,
   jobInFlight,
   screenFor,
@@ -19,6 +20,8 @@ import { CaptureFlow } from './components/capture/CaptureFlow.jsx';
 import { VerifyingView } from './components/VerifyingView.jsx';
 import { VerdictCard } from './components/VerdictCard.jsx';
 import { ContextView } from './components/ContextView.jsx';
+import { SampleAfterOffer } from './components/SampleAfterOffer.jsx';
+import { hasSampleAfter, loadSampleAfter } from './lib/sampleAfter.js';
 
 const CONTEXT_MODULE_KEY = 'ghostline-status';
 /** Light follow-up poll for the evidence card after a fresh verdict (see startEvidenceWait). */
@@ -287,12 +290,29 @@ export default function App() {
       await load({ silent: true });
     });
 
-  const onUploaded = ({ attachmentId, previewUrl }) => {
+  const onUploaded = ({ attachmentId, previewUrl, queueError = null }) => {
     setMode('view');
     setClosedLocally(false);
+    if (queueError) {
+      // The photo is attached but no verification is running: say so, and offer to verify it.
+      setBanner({ tone: 'warning', title: 'Photo attached, but the check didn’t start', text: `${queueError} Select Verify attached photo to try again.` });
+      load({ silent: true });
+      return;
+    }
     startWaiting({ afterAttachmentId: attachmentId, previewUrl, afterId: attachmentId });
     load({ silent: true });
   };
+
+  // Open sample work item ("Load sample data"): attach the bundled after photo and verify it, no phone needed.
+  const onUseSampleAfter = () =>
+    withBusy('sample', async () => {
+      const photo = await loadSampleAfter(dataRef.current?.sampleCase);
+      const res = await api.useSampleAfterPhoto(photo);
+      setClosedLocally(false);
+      startWaiting({ afterAttachmentId: res?.attachmentId ?? null, previewUrl: photo.previewUrl, afterId: res?.attachmentId ?? null });
+      if (res?.commentWarning) setBanner({ tone: 'warning', title: 'The repair note was not posted', text: res.commentWarning });
+      load({ silent: true });
+    });
 
   const onCheckAgain = () => {
     if (!wait) return;
@@ -385,17 +405,23 @@ export default function App() {
       />
     );
   } else if (screen === 'baselined') {
+    const beforeId = data.state?.baseline?.before?.attachmentId || data.photos?.before?.id;
+    const hasAfter = Boolean(data.photos?.after) && String(data.photos.after.id) !== String(beforeId);
+    const offerSample = Boolean(data.sampleCase) && !hasAfter && hasSampleAfter(data.sampleCase);
     body = (
-      <BaselineView
-        state={data.state}
-        photos={data.photos}
-        onCapture={(how) => {
-          setCaptureStart(how === 'file' ? 'file' : 'camera');
-          setMode('capture');
-        }}
-        onVerifyAttached={onVerify}
-        verifyBusy={busy.verify}
-      />
+      <>
+        <BaselineView
+          state={data.state}
+          photos={data.photos}
+          onCapture={(how) => {
+            setCaptureStart(how === 'file' ? 'file' : 'camera');
+            setMode('capture');
+          }}
+          onVerifyAttached={onVerify}
+          verifyBusy={busy.verify}
+        />
+        {offerSample ? <SampleAfterOffer onUse={onUseSampleAfter} busy={busy.sample} /> : null}
+      </>
     );
   } else {
     body = (
@@ -421,7 +447,7 @@ export default function App() {
         <Header
           status={headerStatus}
           refreshing={refreshing}
-          checkedAt={wait ? null : data?.state?.review?.at || data?.state?.verdict?.createdAt}
+          checkedAt={wait ? null : currentReview(data?.state)?.at || data?.state?.verdict?.createdAt}
           onRefresh={() => {
             setBaselineTimedOut(false);
             load();

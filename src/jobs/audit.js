@@ -1,7 +1,7 @@
 // Retroactive fix audit: finds Done work items with a before/after photo pair and verifies each one
 // in a queue consumer (audit mode: no comments, labels or evidence uploads on the audited items).
 import { FLAGS, VERDICT, STATUS, THRESHOLDS } from '../contracts.js';
-import { searchJql, getIssue, getState } from '../pipeline/jira.js';
+import { searchJql, getIssue, getState, setState } from '../pipeline/jira.js';
 import { listImageAttachments, classifyPhotos } from '../pipeline/attachments.js';
 import {
   ensureSchema,
@@ -12,16 +12,18 @@ import {
   addAuditItem,
   listAuditItems,
 } from '../store/sql.js';
-import { enqueueAuditBatches, enqueueAuditScan, AUDIT_BATCH_SIZE } from './enqueue.js';
+import { enqueueAuditBatches, enqueueAuditScan, enqueueAuditSweep, AUDIT_BATCH_SIZE } from './enqueue.js';
 import { runVerify } from './verify.js';
 import { withDeadline } from '../pipeline/claude.js';
 import { findRecurrenceCandidates } from '../pipeline/recurrence.js';
 import { getSettings, forensicThresholds } from '../settings.js';
 import { sweepRecurrences } from './recurrenceSweep.js';
 import { claimOnce } from '../store/kvs.js';
+import { closedBy } from '../pipeline/contractor.js';
+import { excludeLivecheck, isLivecheckIssue } from '../pipeline/livecheck.js';
 
 export { AUDIT_BATCH_SIZE };
-export const AUDIT_FIELDS = ['attachment', 'reporter', 'created', 'summary', 'assignee'];
+export const AUDIT_FIELDS = ['attachment', 'reporter', 'created', 'summary', 'assignee', 'labels'];
 export const MAX_AUDIT_DAYS = 3650;
 /** A run still running (with work enqueued) and younger than this is reused instead of starting a parallel one. */
 export const RUN_REUSE_MS = 20 * 60 * 1000;
@@ -51,8 +53,9 @@ export function normalizeDays(days) {
   return Math.min(n, MAX_AUDIT_DAYS);
 }
 
+/** Done work items resolved in the window; live-check items (tools/live-check) are never audited. */
 export function auditJql(projectKey, days) {
-  return `project = "${assertProjectKey(projectKey)}" AND statusCategory = Done AND resolved >= -${normalizeDays(days)}d ORDER BY resolved DESC`;
+  return excludeLivecheck(`project = "${assertProjectKey(projectKey)}" AND statusCategory = Done AND resolved >= -${normalizeDays(days)}d ORDER BY resolved DESC`);
 }
 
 export function chunk(list, size = AUDIT_BATCH_SIZE) {
@@ -151,16 +154,17 @@ export function deriveProgress(items, eligible) {
 
 /** Finds the Done work items of a project with a usable before/after pair, oldest AFTER photo first. */
 export async function scanEligible(projectKey, days) {
-  const issues = await searchJql(auditJql(projectKey, days), AUDIT_FIELDS, 1000);
+  // The JQL already drops live-check items; the label check covers a lagging JQL index.
+  const issues = ((await searchJql(auditJql(projectKey, days), AUDIT_FIELDS, 1000)) ?? []).filter((i) => !isLivecheckIssue(i));
   const eligible_ = [];
-  for (const issue of issues ?? []) {
+  for (const issue of issues) {
     const { before, after } = classifyIssue(issue);
     if (before && after && before.id !== after.id) eligible_.push({ key: issue.key, at: Date.parse(after.created ?? '') || 0 });
   }
   // Oldest AFTER photo first: the original of a recycled photo gets indexed before its copy, so the
   // copy is the one flagged as reused (the JQL returns newest-resolved first).
   const eligibleKeys = eligible_.sort((a, b) => a.at - b.at).map((e) => e.key);
-  return { total: issues?.length ?? 0, eligibleKeys };
+  return { total: issues.length, eligibleKeys };
 }
 
 /** Records the scan result on the run and enqueues one audit event per work item. */
@@ -314,6 +318,30 @@ export function buildItemEvidence({ verdict, baseline = null } = {}) {
   };
 }
 
+/**
+ * Writes an uncertain audit verdict to the work item's `ghostline` property when it has no verdict of
+ * its own (never over a live verdict or a reviewer's decision). Best effort: the audit row is the
+ * record; a failed write only means the item is not in the review queue.
+ */
+export async function queueAuditItemForReview(issueKey, verdict, result, known = null) {
+  try {
+    const live = known ?? (await getState(issueKey));
+    if (live?.verdict || ![undefined, null, STATUS.NONE, STATUS.BASELINED].includes(live?.status)) return false;
+    await setState(issueKey, {
+      status: STATUS.UNCERTAIN,
+      confidence: Number.isFinite(verdict.confidence) ? verdict.confidence : null,
+      verdict,
+      baseline: live?.baseline ?? result?.baseline ?? null,
+      priorStatus: null,
+      review: null,
+    });
+    return true;
+  } catch (err) {
+    console.warn(`[ghostline] could not queue audited ${issueKey} for review:`, err?.message);
+    return false;
+  }
+}
+
 function pickVerdict(result, state) {
   const candidates = [result?.verdict, result, state?.verdict];
   for (const c of candidates) {
@@ -337,16 +365,11 @@ async function recurrenceFor(issue, result, state) {
   // Hash-only fallback (no model confirmation): only near-identical photos count (the admin's
   // "reused photo" distance; getSettings never throws and falls back to the contract default).
   const maxDistance = forensicThresholds(await getSettings()).DHASH_REUSED ?? THRESHOLDS.DHASH_REUSED;
-  const candidates = await findRecurrenceCandidates({ projectKey, beforeHash, excludeIssueKey: issueKey, maxDistance });
-  const created = Date.parse(issue?.fields?.created ?? '');
-  const ranked = [...(candidates ?? [])].sort((a, b) => a.distance - b.distance).slice(0, 3);
-  for (const c of ranked) {
-    if (!Number.isFinite(created)) return c.issueKey;
-    const other = await getIssue(c.issueKey, ['resolutiondate']).catch(() => null);
-    const resolved = Date.parse(other?.fields?.resolutiondate ?? '');
-    if (Number.isFinite(resolved) && resolved < created) return c.issueKey;
-  }
-  return null;
+  // findRecurrenceCandidates applies the shared rule: the earlier work item is Done in Jira and was
+  // resolved before this one was reported. Same-picture matches are recycled photos, not recurrences.
+  const candidates = await findRecurrenceCandidates({ projectKey, beforeHash, excludeIssueKey: issueKey, maxDistance, reportedAt: issue?.fields?.created });
+  const ranked = [...(candidates ?? [])].filter((c) => !(c.distance <= THRESHOLDS.DHASH_IDENTICAL)).sort((a, b) => a.distance - b.distance);
+  return ranked[0]?.issueKey ?? null;
 }
 
 /** Verifies one issue in audit mode and writes its audit_items row. Never throws. */
@@ -374,6 +397,9 @@ export async function auditOne(auditRunId, issueKey) {
     const liveStatus = result?.state?.status ?? state?.status;
     const reviewed = liveStatus === STATUS.OVERRIDDEN_PASS || liveStatus === STATUS.OVERRIDDEN_FAIL;
     const review = result?.state?.review ?? state?.review;
+    // An uncertain audit verdict needs a person, like a live one: put it on the work item so the
+    // review queue (ghostlineStatus = uncertain) lists it and a reviewer can decide it.
+    if (!reviewed && verdict.verdict === VERDICT.UNCERTAIN) await queueAuditItemForReview(issueKey, verdict, result, state);
     const reviewNote = reviewed
       ? `Reviewer ${liveStatus === STATUS.OVERRIDDEN_PASS ? 'approved' : 'rejected'} this fix${review?.note ? `: "${review.note}"` : '.'}`
       : null;
@@ -381,7 +407,7 @@ export async function auditOne(auditRunId, issueKey) {
       runId: auditRunId,
       issueKey,
       summary: issue?.fields?.summary ?? '',
-      assignee: issue?.fields?.assignee?.displayName ?? 'Unassigned',
+      assignee: closedBy(issue?.fields),
       verdict: reviewed ? liveStatus : verdict.verdict,
       confidence: Number.isFinite(verdict.confidence) ? verdict.confidence : null,
       flags: verdict.flags ?? [],
@@ -399,7 +425,7 @@ export async function auditOne(auditRunId, issueKey) {
       runId: auditRunId,
       issueKey,
       summary: issue?.fields?.summary ?? '',
-      assignee: issue?.fields?.assignee?.displayName ?? 'Unassigned',
+      assignee: closedBy(issue?.fields),
       verdict: SKIPPED,
       confidence: null,
       flags: [],
@@ -447,8 +473,12 @@ async function eligibleOf(auditRunId) {
  * slow model never leaves work items without an audit_items row (and the run stuck 'running').
  * Keys already recorded for the run (a redelivered event) are not verified again.
  */
-export async function runAuditBatch({ auditRunId, issueKeys, scan } = {}) {
+export async function runAuditBatch({ auditRunId, issueKeys, scan, sweep } = {}) {
   if (auditRunId && scan && typeof scan === 'object') return runAuditScan({ auditRunId, ...scan });
+  if (auditRunId && sweep && typeof sweep === 'object') {
+    const recurrenceSweep = await continueSweep(auditRunId, Date.now() + AUDIT_EVENT_BUDGET_MS, sweep);
+    return { processed: 0, ...(recurrenceSweep ? { recurrenceSweep } : {}) };
+  }
   if (!auditRunId || !Array.isArray(issueKeys) || issueKeys.length === 0) {
     console.warn('[ghostline] audit batch ignored: missing auditRunId or issueKeys');
     return { processed: 0 };
@@ -494,11 +524,35 @@ export async function runAuditBatch({ auditRunId, issueKeys, scan } = {}) {
 async function sweepAfterRun(auditRunId, deadline) {
   try {
     if (!(await claimOnce(`recsweep:${auditRunId}`))) return null;
-    const run = await getAuditRun(auditRunId);
-    if (!run?.projectKey) return null;
-    return await sweepRecurrences({ projectKey: run.projectKey, deadline });
+    return await continueSweep(auditRunId, deadline, {});
   } catch (e) {
     console.warn(`[ghostline] recurrence sweep after audit ${auditRunId} failed:`, e?.message);
+    return null;
+  }
+}
+
+/** A sweep is continued at most this many times (each round makes progress on at least one work item). */
+export const MAX_SWEEP_ROUNDS = 20;
+
+/**
+ * Runs (a round of) a run's recurrence sweep; a truncated sweep pushes the work items it did not
+ * finish back onto the audit queue (`{ auditRunId, sweep: { onlyIssueKeys, round } }`). Never throws.
+ */
+async function continueSweep(auditRunId, deadline, { onlyIssueKeys = null, round = 0 } = {}) {
+  try {
+    const run = await getAuditRun(auditRunId);
+    if (!run?.projectKey) return null;
+    const keys = Array.isArray(onlyIssueKeys) ? onlyIssueKeys.filter((k) => typeof k === 'string' && k) : null;
+    const result = await sweepRecurrences({ projectKey: run.projectKey, deadline, ...(keys ? { onlyIssueKeys: keys } : {}) });
+    const next = Number(round) + 1;
+    if (result?.truncated && result.remaining?.length && next <= MAX_SWEEP_ROUNDS) {
+      await enqueueAuditSweep(auditRunId, result.remaining, next).catch((e) =>
+        console.error(`[ghostline] could not continue the recurrence sweep of ${auditRunId}:`, e?.message),
+      );
+    }
+    return result;
+  } catch (e) {
+    console.warn(`[ghostline] recurrence sweep of audit ${auditRunId} failed:`, e?.message);
     return null;
   }
 }

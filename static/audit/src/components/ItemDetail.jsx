@@ -1,15 +1,16 @@
 import React, { useEffect, useRef } from 'react';
 import { ImagePair } from './ImagePair.jsx';
-import { ConfidenceMeter, IssueKey, VerdictPill } from './ui.jsx';
+import { ConfidenceMeter, IssueKey, VerdictStamp } from './ui.jsx';
 import { openIssue } from '../lib/api.js';
-import { CloseIcon, OpenIcon, VerdictGlyph } from './Icons.jsx';
+import { CloseIcon, LoopIcon, OpenIcon, VerdictGlyph } from './Icons.jsx';
 import { agoWords, cleanDetail, flagWords } from './copy.js';
 import { detailRegions } from '../lib/regions.js';
 
 /**
  * Evidence for one audited work item, opened inline (below the wall, or under its list row).
  * Jira sizes Custom UI iframes to their content, so fixed drawers would render off-screen; inline always
- * appears where the user clicked. Left: the wipe compare. Right: a ruled punch list.
+ * appears where the user clicked. Header: the compact review stamp, the key and the summary. Left: the compare
+ * on the lightbox plate. Right: the punch list (glyph column, label, answer).
  */
 export function ItemDetail({ item, onClose, scrollOnOpen = false }) {
   const ref = useRef(null);
@@ -39,7 +40,7 @@ export function ItemDetail({ item, onClose, scrollOnOpen = false }) {
     <div className={`detail detail--${item.verdict}`} ref={ref} id={`detail-${item.issueKey}`} role="region" aria-label={`Evidence for ${item.issueKey}`}>
       <header className="detail__head">
         <div className="detail__title">
-          <VerdictPill verdict={item.verdict} override={item.override} />
+          <VerdictStamp verdict={item.verdict} override={item.override} />
           <IssueKey issueKey={item.issueKey} />
           <h3>{item.summary || 'Untitled work item'}</h3>
         </div>
@@ -53,9 +54,12 @@ export function ItemDetail({ item, onClose, scrollOnOpen = false }) {
         <ImagePair beforeId={item.beforeId} afterId={item.afterId} verdict={item.verdict} regions={detailRegions(item)} />
 
         <div className="detail__side">
-          <dl className="punch">
+          <dl className="punch punch--glyphs">
             <div className="punch__row">
-              <dt>What the photos show</dt>
+              <dt>
+                <VerdictGlyph verdict={item.verdict} />
+                What the photos show
+              </dt>
               <dd>
                 {item.reasons.length ? (
                   <ul className="punch__list">
@@ -73,7 +77,10 @@ export function ItemDetail({ item, onClose, scrollOnOpen = false }) {
 
             {checked && (
               <div className="punch__row">
-                <dt>Photo checks</dt>
+                <dt>
+                  <VerdictGlyph verdict={item.flags.some((f) => f.hard) ? 'fail' : item.flags.length ? 'uncertain' : 'pass'} />
+                  Photo checks
+                </dt>
                 <dd>
                   {item.flags.length ? (
                     <ul className="punch__checks">
@@ -103,7 +110,10 @@ export function ItemDetail({ item, onClose, scrollOnOpen = false }) {
 
             {checked && (
               <div className="punch__row">
-                <dt>Certainty</dt>
+                <dt>
+                  <span className="punch__blank" />
+                  Certainty
+                </dt>
                 <dd>
                   <ConfidenceMeter value={item.confidence} />
                   {item.override && <span className="muted">, then decided by a reviewer</span>}
@@ -112,7 +122,10 @@ export function ItemDetail({ item, onClose, scrollOnOpen = false }) {
             )}
 
             <div className="punch__row">
-              <dt>{closed ? 'Closed as Done' : 'Closed by'}</dt>
+              <dt>
+                <span className="punch__blank" />
+                {closed ? 'Closed as Done' : 'Closed by'}
+              </dt>
               <dd>
                 {closed ? (
                   <time dateTime={item.resolvedAt} title={new Date(item.resolvedAt).toLocaleString()}>
@@ -126,7 +139,10 @@ export function ItemDetail({ item, onClose, scrollOnOpen = false }) {
 
             {item.recurrenceOf.length > 0 && (
               <div className="punch__row">
-                <dt>Came back from</dt>
+                <dt>
+                  <LoopIcon className="punch__loop" />
+                  Came back from
+                </dt>
                 <dd className="keys">
                   {item.recurrenceOf.map((k) => (
                     <IssueKey key={k} issueKey={k} />
@@ -137,7 +153,7 @@ export function ItemDetail({ item, onClose, scrollOnOpen = false }) {
           </dl>
 
           <div className="detail__foot">
-            <button type="button" className="btn btn--primary" onClick={(e) => openIssue(item.issueKey, e)}>
+            <button type="button" className="btn" onClick={(e) => openIssue(item.issueKey, e)}>
               <OpenIcon />
               Open {item.issueKey} in Jira
             </button>

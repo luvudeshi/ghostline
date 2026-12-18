@@ -92,7 +92,7 @@ Hard flags are strong evidence, but they show *what* happened, not *why*. Never 
 Confidence runs from 0 to 100. Hard-flag failures report 95. The pass threshold defaults to 70 and adapts per project from reviewer decisions (range 55 to 90): agreement with the model's pass/fail calls, and whether reviewers approve (lower) or reject (higher) the verdicts it was unsure about. Quote the number. Do not translate it into "certain".
 
 ### When AI is unavailable
-If the reasons include "AI analysis unavailable", only forensics ran. The verdict is `uncertain` unless a hard flag fired. Say so and suggest retrying later.
+If the reasons include "The visual check is unavailable right now" (older verdicts: "AI analysis unavailable"), only the photo checks ran. The verdict is `uncertain` unless a hard flag fired. Say so and suggest retrying later.
 
 ## Next steps to suggest
 - **fail, defect still visible**: reopen or reassign. Re-capture after the real fix.

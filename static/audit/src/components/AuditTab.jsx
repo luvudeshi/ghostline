@@ -22,6 +22,7 @@ import { RecurrenceChains, ReusedClusters } from './Insights.jsx';
 import { PublishReportButton } from './PublishReportButton.jsx';
 import { FindingWall, GhostWall } from './Wall.jsx';
 import { Thumb } from './ImagePair.jsx';
+import { Marks } from './Marks.jsx';
 import { ConfidenceMeter, EmptyState, ErrorBanner, FlagChip, LoadingBlock, ProgressBar, VerdictPill, useNow } from './ui.jsx';
 import { LoopIcon, SearchIcon, StackIcon, VerdictGlyph } from './Icons.jsx';
 import { agoWords, pct, periodButton, periodWords, plural, share } from './copy.js';
@@ -139,6 +140,23 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview, filter 
     if ((prev === 'running' || prev === 'queued') && run?.state === 'error') toast?.('error', `The audit of ${projectKey} stopped early. Run it again to finish.`);
   }, [run?.state, projectKey, toast]);
 
+  // The recurrence sweep runs right after a run is marked done, so its "Came back" links land after
+  // polling stops: reload quietly twice more once a watched run finishes.
+  const [watchedDone, setWatchedDone] = useState(null);
+  const wasActive = useRef(false);
+  useEffect(() => {
+    if (polling) wasActive.current = true;
+    else if (wasActive.current && run?.state === 'done') {
+      wasActive.current = false;
+      setWatchedDone(run.id);
+    }
+  }, [polling, run?.state, run?.id]);
+  useEffect(() => {
+    if (!watchedDone) return undefined;
+    const timers = [6000, 20000].map((ms) => setTimeout(() => load({ quiet: true }), ms));
+    return () => timers.forEach(clearTimeout);
+  }, [watchedDone, load]);
+
   useEffect(() => {
     if (run?.days && WINDOWS.includes(Number(run.days))) setDays(Number(run.days));
   }, [run?.id, run?.days]);
@@ -160,6 +178,15 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview, filter 
 
   const items = useMemo(() => sortItems((report?.items || []).map(normalizeItem)), [report?.items]);
   const itemsByKey = useMemo(() => new Map(items.map((it) => [it.issueKey, it])), [items]);
+  // "Came back" links to work items outside the audit (open ones the sweep found) carry a stub to draw.
+  const stubsByKey = useMemo(() => {
+    const m = new Map();
+    for (const r of report?.summary?.recurrences || []) {
+      if (r?.issue?.issueKey) m.set(r.issue.issueKey, r.issue);
+      if (r?.ofIssue?.issueKey) m.set(r.ofIssue.issueKey, r.ofIssue);
+    }
+    return m;
+  }, [report?.summary?.recurrences]);
   const headline = useMemo(() => computeHeadline({ run, items, summary: report?.summary || {} }), [run, items, report?.summary]);
   const assignees = useMemo(() => assigneeBreakdown(items, report?.summary?.byAssignee), [items, report?.summary?.byAssignee]);
   const chains = useMemo(() => buildRecurrenceChains(report?.summary?.recurrences, items), [report?.summary?.recurrences, items]);
@@ -377,35 +404,37 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview, filter 
             <ProgressBar value={progress} indeterminate={run.state === 'queued' || !denom} label="Audit progress" />
           </div>
         )}
-        <h2 className="display" id="audit-headline">
-          {sentence}
-        </h2>
-        {audited > 0 ? (
-          <div className="headline__grid">
-            <p className="lede">
-              Jira counts {audited === 1 ? 'it' : `all ${audited}`} as resolved. Photos confirm {counts.pass}
-              {audited >= 20 ? ` (${pct(counts.pass, audited)})` : ''}.
-              {counts.uncertain > 0 && (
-                <>
-                  {' '}
-                  {counts.uncertain === 1 ? '1 more needs a reviewer.' : `${counts.uncertain} more need a reviewer.`}{' '}
-                  <button type="button" className="link-btn" onClick={onOpenReview}>
-                    Open the review queue
-                  </button>
-                </>
-              )}
-              {counts.skipped > 0 && ` ${counts.skipped} could not be checked; the reasons are in the table.`}
-            </p>
-            <ReportedVsVerified counts={counts} audited={audited} />
-          </div>
-        ) : (
-          !active &&
-          (Number(run.eligible) > 0 && counts.skipped > 0 ? (
-            <p className="lede">Verification did not complete for these work items. The reason for each is in the table below; run the audit again to retry them.</p>
+        <div className={`headline__grid ${audited > 0 ? 'headline__grid--pair' : ''}`}>
+          <h2 className="display headline__title" id="audit-headline">
+            {sentence}
+          </h2>
+          {audited > 0 ? (
+            <>
+              <p className="lede headline__lede">
+                Jira counts {audited === 1 ? 'it' : `all ${audited}`} as resolved. Photos confirm {counts.pass}
+                {audited >= 20 ? ` (${pct(counts.pass, audited)})` : ''}.
+                {counts.uncertain > 0 && (
+                  <>
+                    {' '}
+                    {counts.uncertain === 1 ? '1 more needs a reviewer.' : `${counts.uncertain} more need a reviewer.`}{' '}
+                    <button type="button" className="link-btn" onClick={onOpenReview}>
+                      Open the review queue
+                    </button>
+                  </>
+                )}
+                {counts.skipped > 0 && ` ${counts.skipped} could not be checked; the reasons are in the table.`}
+              </p>
+              <ReportedVsVerified counts={counts} audited={audited} />
+            </>
           ) : (
-            <p className="lede">Ghostline can only check work items with a before and an after photo. Attach both and run the audit again.</p>
-          ))
-        )}
+            !active &&
+            (Number(run.eligible) > 0 && counts.skipped > 0 ? (
+              <p className="lede headline__lede">Verification did not complete for these work items. The reason for each is in the table below; run the audit again to retry them.</p>
+            ) : (
+              <p className="lede headline__lede">Ghostline can only check work items with a before and an after photo. Attach both and run the audit again.</p>
+            ))
+          )}
+        </div>
       </section>
 
       {(findings.length > 0 || active) && (
@@ -435,7 +464,7 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview, filter 
                   <LoopIcon /> Came back
                 </h2>
               </header>
-              <RecurrenceChains chains={chains} itemsByKey={itemsByKey} onOpen={revealItem} />
+              <RecurrenceChains chains={chains} itemsByKey={itemsByKey} stubsByKey={stubsByKey} onOpen={revealItem} />
             </section>
             <section className="block">
               <header className="block__head">
@@ -511,11 +540,19 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview, filter 
                             }
                           }}
                           tabIndex={0}
-                          aria-expanded={isOpen}
+                          // No aria-expanded: a table row only supports it inside a treegrid. The label carries the Show/Hide state.
                           aria-label={`${it.issueKey}, ${it.summary}. ${VERDICT_A11Y[it.verdict]}. ${isOpen ? 'Hide' : 'Show'} evidence`}
                         >
                           <td className="col-photo">
-                            {it.afterId ? <Thumb attachmentId={it.afterId} alt="" className={`thumb--${it.verdict}`} /> : <span className="thumb thumb--empty" />}
+                            {it.afterId ? (
+                              <Thumb attachmentId={it.afterId} alt="" className={`thumb--${it.verdict}`}>
+                                {(it.verdict === 'fail' || it.verdict === 'uncertain') && (
+                                  <Marks kind={it.verdict === 'fail' ? 'brackets' : 'cloud'} tone={it.verdict} inset={THUMB_INSET} />
+                                )}
+                              </Thumb>
+                            ) : (
+                              <span className="thumb thumb--empty" />
+                            )}
                           </td>
                           <td className="col-item">
                             <span className="worklist__key">{it.issueKey}</span>
@@ -526,17 +563,7 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview, filter 
                           <td className="col-verdict">
                             <VerdictPill verdict={it.verdict} override={it.override} size="sm" />
                             {(it.flags.length > 0 || it.recurrenceOf.length > 0) && (
-                              <span className="worklist__tags">
-                                {it.recurrenceOf.length > 0 && (
-                                  <span className="check-tag check-tag--came-back">
-                                    <LoopIcon size={14} />
-                                    Came back
-                                  </span>
-                                )}
-                                {it.flags.map((f, i) => (
-                                  <FlagChip key={`${f.code}-${i}`} flag={f} />
-                                ))}
-                              </span>
+                              <RowChips item={it} />
                             )}
                           </td>
                           <td className="col-cert">{it.verdict === 'skipped' ? <span className="muted">Not rated</span> : <ConfidenceMeter value={it.confidence} />}</td>
@@ -569,38 +596,94 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview, filter 
 }
 
 const VERDICT_A11Y = { pass: 'Verified', fail: 'Still broken', uncertain: 'Needs review', skipped: 'Not checked' };
+/** Table thumbnails frame the photo itself at thumbnail scale: thin strokes, short arms, no tags. */
+const THUMB_INSET = { t: 0.16, r: 0.16, b: 0.16, l: 0.16 };
+const MAX_CHIPS = 2;
+
+/** Flag chips on a table row: at most two, then "+1 more" as text (Blueline v2 3.3). Every chip keeps its title. */
+function RowChips({ item }) {
+  const chips = [
+    ...(item.recurrenceOf.length > 0
+      ? [
+          <span key="came-back" className="check-tag check-tag--came-back">
+            <LoopIcon size={12} />
+            Came back
+          </span>,
+        ]
+      : []),
+    ...item.flags.map((f, i) => <FlagChip key={`${f.code}-${i}`} flag={f} />),
+  ];
+  const more = chips.length - MAX_CHIPS;
+  return (
+    <span className="worklist__tags">
+      {chips.slice(0, MAX_CHIPS)}
+      {more > 0 && <span className="worklist__more">+{more} more</span>}
+    </span>
+  );
+}
 
 /**
- * Reported vs verified, as paired bars on a ruler. Reported is solid graphite: every checked work item was closed
- * as Done. Verified is solid viridian, and the gap to reported is drawn in the redline hatch (still broken) and
- * ochre stipple (needs review), so the gap itself is visible.
+ * Reported vs verified, as paired bars on a ruler (Blueline v2 2.4, 2.5). Reported is solid graphite: every checked
+ * work item was closed as Done. Verified runs Verified, Needs review, Still broken, so the gap sits at the right
+ * end, and a drafted dimension line under it measures the gap from the verified end to the reported end.
+ * Values sit at the bar ends. The dimension drawing is aria-hidden; the figure's label carries the numbers.
  */
 function ReportedVsVerified({ counts, audited }) {
   const gapPoints = Math.round(((counts.fail + counts.uncertain) / audited) * 100);
   const w = (n) => `${(n / audited) * 100}%`;
+  const verifiedAt = (counts.pass / audited) * 100;
+  const unverified = counts.fail + counts.uncertain;
+  // Percent points when the audit is big enough for percentages, else a count, matching the values.
+  const gapWords = audited >= 20 ? `${100 - Math.round(verifiedAt)} points` : `${unverified} of ${audited}`;
   return (
     <figure className="pair-bars" aria-label={`Reported fixed ${share(audited, audited)}. Verified fixed ${share(counts.pass, audited)}. ${gapPoints} percentage points not verified.`}>
       <div className="pair-bars__row">
-        <span className="pair-bars__label">Reported fixed</span>
+        <span className="pair-bars__head">
+          <span className="pair-bars__label">Reported fixed</span>
+          <span className="pair-bars__value" data-gl-numeric style={{ '--at': '100%' }}>
+            {audited >= 20 ? '100%' : `${audited} of ${audited}`}
+          </span>
+        </span>
         <span className="pair-bars__track">
           <span className="pair-bars__seg pair-bars__seg--reported" style={{ width: '100%' }} />
         </span>
-        <span className="pair-bars__value" data-gl-numeric>
-          {audited >= 20 ? '100%' : `${audited} of ${audited}`}
-        </span>
       </div>
       <div className="pair-bars__row">
-        <span className="pair-bars__label">Verified fixed</span>
+        <span className="pair-bars__head">
+          <span className="pair-bars__label">Verified fixed</span>
+          <span className="pair-bars__value" data-gl-numeric style={{ '--at': `${verifiedAt}%` }}>
+            {share(counts.pass, audited)}
+          </span>
+        </span>
         <span className="pair-bars__track">
           {counts.pass > 0 && <span className="pair-bars__seg pair-bars__seg--verified" style={{ width: w(counts.pass) }} />}
           {counts.uncertain > 0 && <span className="pair-bars__seg pair-bars__seg--review" style={{ width: w(counts.uncertain) }} />}
           {counts.fail > 0 && <span className="pair-bars__seg pair-bars__seg--broken" style={{ width: w(counts.fail) }} />}
         </span>
-        <span className="pair-bars__value" data-gl-numeric>
-          {share(counts.pass, audited)}
-        </span>
       </div>
+      {unverified > 0 && <DimensionLine from={verifiedAt} label={gapWords} />}
       <Ruler className="pair-bars__ruler" />
     </figure>
+  );
+}
+
+/**
+ * An architectural dimension line from `from`% to the reported end (100%): extension lines rising to both bar
+ * ends, 45-degree slash ticks, and the measurement set in a break in the line. A narrow gap takes its label
+ * outside, to the left of the verified end.
+ */
+function DimensionLine({ from, label }) {
+  const narrow = 100 - from < 22;
+  return (
+    <span className={`dim ${narrow ? 'dim--narrow' : ''}`} style={{ '--from': `${from}%` }} aria-hidden="true">
+      <span className="dim__ext dim__ext--from" />
+      <span className="dim__ext dim__ext--to" />
+      <span className="dim__line" />
+      <span className="dim__tick dim__tick--from" />
+      <span className="dim__tick dim__tick--to" />
+      <span className="dim__label" data-gl-numeric>
+        {label}
+      </span>
+    </span>
   );
 }
