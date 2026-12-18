@@ -18,7 +18,7 @@ export const APPS = {
   },
   admin: {
     port: 6176,
-    scenarios: ['default', 'fresh', 'nokey', 'forbidden', 'slow', 'broken'],
+    scenarios: ['default', 'getstarted', 'fresh', 'nokey', 'forbidden', 'slow', 'broken'],
   },
 };
 

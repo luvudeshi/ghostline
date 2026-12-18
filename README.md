@@ -48,7 +48,7 @@ The site is a private Atlassian site: ask in [#28](https://github.com/luvudeshi/
 | **JQL** | `jira:entityProperty` | `ghostlineStatus = fail` and so on, for filters and dashboards. |
 | **Audit page** | `jira:globalPage` | Retroactive audit with a sentence headline, reported-vs-verified bars, a breakdown by person, a "came back" timeline, reused-photo clusters, a photo wall, an evidence view, the review queue and calibration. |
 | **Dashboard gadget** | `jira:dashboardGadget` | "Real fix rate" with the drop from reported to verified, and the 3 worst still-broken photos. Clicks deep-link into the audit. |
-| **Admin page** | `jira:adminPage` | Setup checklist, API connection test, which projects the Done gate applies to, the pass bar (a drag ruler that shows what would pass), photo-check thresholds, model choice and usage. |
+| **Admin page** | `jira:adminPage` | Setup checklist, API connection test, which projects the Done gate applies to, the pass bar (a drag ruler that shows what would pass), photo-check thresholds, model choice and usage. Right after install, **Apps -> Manage apps -> Ghostline -> Get started** opens a welcome page with the setup checklist and one button that loads the sample data and starts the tour. |
 | **Rovo agent "Fix Auditor"** | `rovo:agent` and `action` ×8 | Verify a fix, explain a verdict, run or read an audit, list the review queue, find recurrences, publish a report. |
 | **MCP server** | `rovo:mcp` | The same actions for Claude Code and other MCP clients. See [docs/BONUS_MCP.md](docs/BONUS_MCP.md). |
 | **Teamwork Graph** | `graph:connector` | Publishes each verdict as evidence linked to its work item. See [docs/BONUS_TWG.md](docs/BONUS_TWG.md). |

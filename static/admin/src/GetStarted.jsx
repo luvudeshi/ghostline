@@ -1,0 +1,85 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { router } from '@forge/bridge';
+import { api } from './api.js';
+import { ErrorBanner, GhostMark, LoadingBlock } from './components/ui.jsx';
+import { SetupSection } from './components/sections.jsx';
+
+/** The Ghostline Audit page (manifest jira:globalPage key), opened on its getting-started guide with the sample data loader. */
+const AUDIT_PAGE = { target: 'module', moduleKey: 'ghostline-audit', path: '/?guide=sample' };
+const SETTINGS_PAGE = { target: 'module', moduleKey: 'ghostline-admin' };
+
+const go = (target) => router.navigate(target).catch(() => router.open(target).catch(() => {}));
+
+/** Shown by Manage apps > Ghostline > Get started (manifest useAsGetStarted): what Ghostline does, setup state, and the tour. */
+export default function GetStarted() {
+  const [data, setData] = useState(null);
+  const [loadError, setLoadError] = useState(null);
+  const [setup, setSetup] = useState(null);
+  const [setupError, setSetupError] = useState(null);
+  const [checking, setChecking] = useState(false);
+  const [conn, setConn] = useState({ result: null, testing: false });
+
+  const loadSetup = useCallback(async () => {
+    setSetupError(null);
+    setChecking(true);
+    try {
+      setSetup(await api.getSetupStatus());
+    } catch (e) {
+      setSetupError(e);
+    } finally {
+      setChecking(false);
+    }
+  }, []);
+  const load = useCallback(async () => {
+    setLoadError(null);
+    try {
+      setData(await api.getSettings());
+      loadSetup();
+    } catch (e) {
+      setLoadError(e);
+    }
+  }, [loadSetup]);
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const testConnection = async () => {
+    setConn((c) => ({ ...c, testing: true }));
+    try {
+      setConn({ result: await api.testConnection(), testing: false });
+    } catch (e) {
+      setConn({ result: { ok: false, keyConfigured: data?.apiKeyConfigured, checks: [], message: e.message, checkedAt: new Date().toISOString() }, testing: false });
+    }
+  };
+
+  return (
+    <div className="app app--narrow">
+      <header className="masthead">
+        <h1 className="masthead__title">Get started with Ghostline</h1>
+        <p className="masthead__lede">
+          Ghostline checks that a closed repair really is fixed, by comparing the before and after photos on the work item.
+        </p>
+        <p>
+          <button type="button" className="btn btn--primary" onClick={() => go(AUDIT_PAGE)}>
+            Load sample data and take the tour
+          </button>{' '}
+          <button type="button" className="btn btn--link" onClick={() => go(SETTINGS_PAGE)}>
+            Ghostline settings
+          </button>
+        </p>
+      </header>
+      <ErrorBanner error={loadError} onRetry={load} />
+      {!data ? (
+        !loadError && <LoadingBlock label="Loading setup" />
+      ) : (
+        <SetupSection setup={setup} setupError={setupError} checking={checking} onReload={loadSetup} data={data} conn={conn} onTest={testConnection} />
+      )}
+      <p className="foot">
+        <span className="foot__mark">
+          <GhostMark size={16} />
+          Ghostline
+        </span>
+      </p>
+    </div>
+  );
+}

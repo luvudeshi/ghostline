@@ -56,6 +56,13 @@ modules:
         function: admin-resolver
       title: Ghostline settings
       useAsConfig: true
+    # Shown by Manage apps right after install: sends the first-time user to the sample-data tour.
+    - key: ghostline-get-started
+      resource: admin
+      resolver:
+        function: admin-resolver
+      title: Get started
+      useAsGetStarted: true
   jira:dashboardGadget:
     - key: ghostline-fix-rate-gadget
       title: Ghostline — Real fix rate

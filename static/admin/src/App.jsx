@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { showFlag } from '@forge/bridge';
+import { showFlag, view } from '@forge/bridge';
 import { api } from './api.js';
 import { ErrorBanner, GhostMark, LoadingBlock, Spinner, Toasts, fmtWhen } from './components/ui.jsx';
 import { Glyph } from './components/Icons.jsx';
+import GetStarted from './GetStarted.jsx';
 import { TitleBlock } from './components/TitleBlock.jsx';
 import { EnforcementSection, ForensicsSection, ModelsSection, SetupSection, ThresholdsSection, UsageSection } from './components/sections.jsx';
 
@@ -84,7 +85,7 @@ function serverErrorsToFields(messages = []) {
   return out;
 }
 
-export default function App() {
+function Settings() {
   const [data, setData] = useState(null);
   const [loadError, setLoadError] = useState(null);
   const [draft, setDraft] = useState(null);
@@ -444,4 +445,14 @@ export default function App() {
       <Toasts toasts={toasts} onDismiss={dismiss} />
     </div>
   );
+}
+
+/** One bundle serves two modules: the Get started page (manifest key ghostline-get-started) or the settings page. */
+export default function App() {
+  const [moduleKey, setModuleKey] = useState(null);
+  useEffect(() => {
+    view.getContext().then((c) => setModuleKey(c?.moduleKey || ''), () => setModuleKey(''));
+  }, []);
+  if (moduleKey === null) return <LoadingBlock label="Loading" />;
+  return moduleKey === 'ghostline-get-started' ? <GetStarted /> : <Settings />;
 }
