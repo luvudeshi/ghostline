@@ -4,17 +4,10 @@
  * queue row takes the decision and folds away. Then the next item opens.
  */
 
-/* The compare plate's frame, so the stamp can sit over its corner. Takes the plate's place in the wide layout. */
+/* The compare plate's frame, so the stamp can sit over its corner (styles.css places it in the wide layout). */
 .review-plate {
   position: relative;
   min-width: 0;
-}
-
-@container app (min-width: 1000px) {
-  .review__detail > .review-plate {
-    grid-column: 1;
-    grid-row: 2 / span 2;
-  }
 }
 
 /* The stamp: compact (glyph plus word) with the panel's double rule and the countersignature line. */
@@ -135,7 +128,9 @@
     overflow: hidden;
     animation-name: review-sign-fold-x;
   }
+  /* Keep the card at its width while the slot closes, so its text is clipped instead of rewrapping taller. */
   .review-sign__item > .queue-row {
+    width: 240px;
     animation: none;
   }
 }

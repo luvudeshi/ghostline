@@ -44,7 +44,7 @@ export function ReviewTab({ projectKey, projects, ready = true, toast, onCountCh
   const stageRef = useRef(null);
   const focusStageNext = useRef(false);
   // The countersigned item: already gone from the queue (so the counts are right), still on screen for the hold.
-  const [leaving, setLeaving] = useState(null); // { item, decision, sign, reduced }
+  const [leaving, setLeaving] = useState(null); // { item, at, note, sign, reduced }
   const leaveTimer = useRef(null);
   const leavingKey = useRef(null);
   const endHold = useCallback(() => {
@@ -104,10 +104,13 @@ export function ReviewTab({ projectKey, projects, ready = true, toast, onCountCh
   const selected = sorted.find((q) => q.issueKey === selectedKey) || sorted[0] || null;
   const selectedIndex = selected ? sorted.indexOf(selected) : -1;
   // What the list and the detail draw: the queue, plus the countersigned item while it holds.
-  const listed = useMemo(
-    () => (leaving && !sorted.some((q) => q.issueKey === leaving.item.issueKey) ? [...sorted, leaving.item].sort(byCertainty) : sorted),
-    [sorted, leaving],
-  );
+  // It keeps the row it had (by position, not by re-sorting, so equal certainties never swap places mid-hold).
+  const listed = useMemo(() => {
+    if (!leaving || sorted.some((q) => q.issueKey === leaving.item.issueKey)) return sorted;
+    const copy = [...sorted];
+    copy.splice(Math.min(leaving.at, copy.length), 0, leaving.item);
+    return copy;
+  }, [sorted, leaving]);
   const shown = leaving ? leaving.item : selected;
 
   // While the reviewer looks at one item, fetch the next one's photos, so after the countersign it opens on photos.
@@ -127,7 +130,8 @@ export function ReviewTab({ projectKey, projects, ready = true, toast, onCountCh
     // Countersign: the decided item stays on screen with the stamp, then the next one opens.
     const reduced = prefersReducedMotion();
     clearTimeout(leaveTimer.current);
-    setLeaving({ item, decision, sign: countersign(decision, new Date()), reduced });
+    // The note stays in the box for the hold, even once it is saved and the draft is cleared.
+    setLeaving({ item, at: Math.max(sortedIdx, 0), note: notes[item.issueKey] ?? note, sign: countersign(decision, new Date()), reduced });
     leaveTimer.current = setTimeout(endHold, holdMs(reduced));
     leavingKey.current = item.issueKey;
     setPending((p) => new Set(p).add(item.issueKey));
@@ -308,7 +312,7 @@ export function ReviewTab({ projectKey, projects, ready = true, toast, onCountCh
               signed={leaving ? leaving.sign : null}
               stillSign={!!leaving?.reduced}
               onDecide={decide}
-              note={notes[shown.issueKey] || ''}
+              note={leaving ? leaving.note || '' : notes[shown.issueKey] || ''}
               onNoteChange={setNote}
               stageRef={stageRef}
               actionsRef={actions}
@@ -474,6 +478,7 @@ function ReviewDetail({ item, busy, signed = null, stillSign = false, onDecide, 
           <textarea
             rows={2}
             value={note}
+            readOnly={!!signed}
             onChange={(e) => {
               onNoteChange(item.issueKey, e.target.value);
               if (confirmReject) setConfirmReject(false);
@@ -492,7 +497,7 @@ function ReviewDetail({ item, busy, signed = null, stillSign = false, onDecide, 
             {confirmReject ? 'Reject without a note' : 'Reject fix'}
           </button>
           {confirmReject && (
-            <button type="button" className="btn btn--subtle" onClick={() => setConfirmReject(false)}>
+            <button type="button" className="btn btn--subtle" disabled={busy} onClick={() => setConfirmReject(false)}>
               Cancel
             </button>
           )}
