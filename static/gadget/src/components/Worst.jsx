@@ -91,7 +91,9 @@ function Tile({ item, thumb }) {
       </span>
       <span className="worst__key">{item.issueKey}</span>
       {item.summary && <span className="sr-only">, {item.summary}.</span>}{' '}
-      <span className="worst__reason">{item.reason}</span>
+      {/* "Problem still visible" repeats the section title and the brackets on the print: keep it for screen readers
+          only, so the caption follows the audit wall's grammar (key, then when). Other reasons stay visible. */}
+      <span className={/^problem still visible\.?$/i.test(String(item.reason || '').trim()) ? 'sr-only' : 'worst__reason'}>{item.reason}</span>
       {extra && <span className="sr-only">: {extra}</span>}{' '}
       {when && <span className="worst__when">{when}</span>}
       <span className="sr-only">. Open work item</span>

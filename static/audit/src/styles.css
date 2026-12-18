@@ -1605,6 +1605,12 @@ kbd {
   color: var(--gl-plate-text);
 }
 
+/* On the plate the checkbox inks in the plate's own light (like the selected segment beside it), not a stray
+   browser blue: the same control reads the same in the panel (ink on the page) and here (light on the plate). */
+.compare .lineup input {
+  accent-color: var(--gl-plate-text);
+}
+
 .compare__hint {
   font: var(--gl-font-caption);
   color: var(--gl-plate-text-subtle);
@@ -2603,14 +2609,11 @@ kbd {
     grid-column: 2;
     grid-row: 3;
   }
+  /* Narrow column: label over answer, in the same 14/600 label voice as the item detail and the panel punch list
+     (not a 12px caption label, which read as a second, smaller grammar for the same rows). */
   .review__detail .punch__row {
     grid-template-columns: minmax(0, 1fr);
-    gap: 2px;
-  }
-  .review__detail .punch dt {
-    font: var(--gl-font-caption);
-    font-weight: var(--gl-weight-semibold);
-    color: var(--gl-text-subtle);
+    gap: var(--gl-space-1);
   }
 }
 
