@@ -21,6 +21,7 @@ import { VerifyingView } from './components/VerifyingView.jsx';
 import { VerdictCard } from './components/VerdictCard.jsx';
 import { ContextView } from './components/ContextView.jsx';
 import { SampleAfterOffer } from './components/SampleAfterOffer.jsx';
+import { SampleTour } from './components/SampleTour.jsx';
 import { hasSampleAfter, loadSampleAfter } from './lib/sampleAfter.js';
 import { samplePreset, sendPreset } from './lib/samplePreset.js';
 
@@ -477,6 +478,7 @@ export default function App() {
 
   return (
     <main className="gl-app">
+      {mode === 'capture' ? null : <SampleTour sampleCase={data?.sampleCase} />}
       {mode === 'capture' ? null : (
         <Header
           status={headerStatus}

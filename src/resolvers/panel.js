@@ -3,7 +3,7 @@
 import ResolverModule from '@forge/resolver';
 import api, { route } from '@forge/api';
 import { STATUS, GATE_ALLOWED_STATUSES, THRESHOLDS } from '../contracts.js';
-import { getIssue, getIssueAsUser, getState as readState, setState, transitionToDone } from '../pipeline/jira.js';
+import { getIssue, getIssueAsUser, getState as readState, searchJql, setState, transitionToDone } from '../pipeline/jira.js';
 import {
   listImageAttachments,
   classifyPhotos,
@@ -336,6 +336,28 @@ export async function handleGetRecurrence(req) {
   };
 }
 
+/** Most sample sets are 24 work items; the cap only bounds a project someone labelled by hand. */
+const SAMPLE_SIBLINGS_MAX = 200;
+
+/**
+ * The open ("live") sample work items of this work item's project, for the panel's sample tour
+ * (static/panel/src/lib/sampleTour.js): – -> { projectKey, samples: [{ caseId, issueKey }] }.
+ * One JQL search on the sample label; the first work item created for a case wins. Keys and case ids only:
+ * the tour's words live in the panel. Someone who can't browse this work item gets an empty list.
+ */
+export async function handleSampleSiblings(req) {
+  const issueKey = issueKeyFromContext(req);
+  const projectKey = issueKey.replace(/-\d+$/, '').toUpperCase();
+  if (!(await userHasPermissions({ issueKey }, ['BROWSE_PROJECTS']))) return { projectKey, samples: [] };
+  const issues = await searchJql(`project = "${projectKey}" AND labels = ghostline-sample ORDER BY created ASC`, ['labels'], SAMPLE_SIBLINGS_MAX);
+  const byCase = new Map();
+  for (const it of issues ?? []) {
+    const caseId = liveSampleCaseOf(it?.fields?.labels);
+    if (caseId && it?.key && !byCase.has(caseId)) byCase.set(caseId, String(it.key));
+  }
+  return { projectKey, samples: [...byCase].map(([caseId, key]) => ({ caseId, issueKey: key })) };
+}
+
 /** A box in analysed-image pixels as fractions (0..1) of `region`, the crop's source rectangle. */
 export function boxInRegion(box, region) {
   if (!box || !region) return null;
@@ -581,6 +603,7 @@ resolver.define('getState', safe('getState', handleGetState));
 resolver.define('getImage', safe('getImage', handleGetImage));
 resolver.define('getCrops', safe('getCrops', handleGetCrops));
 resolver.define('getRecurrence', safe('getRecurrence', handleGetRecurrence));
+resolver.define('sampleSiblings', safe('sampleSiblings', handleSampleSiblings));
 resolver.define('requestBaseline', safe('requestBaseline', handleRequestBaseline));
 resolver.define('uploadAfterPhoto', safe('uploadAfterPhoto', handleUploadAfterPhoto));
 resolver.define('requestVerify', safe('requestVerify', handleRequestVerify));

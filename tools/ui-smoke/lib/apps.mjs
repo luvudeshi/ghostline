@@ -158,6 +158,45 @@ export const INTERACTIONS = [
     },
   },
   {
+    app: 'panel',
+    name: 'sample tour links and dismiss',
+    // live-04 is the second stop (Reused photo): live-02 (GHST-18) before it, live-03 (GHST-19) after it.
+    url: 'scenario=sample&case=live-04',
+    async run(page, t) {
+      const tour = page.getByRole('complementary', { name: 'Sample tour' });
+      await tour.waitFor({ state: 'visible', timeout: 8000 });
+      await tour.getByText('Sample 2 of 8').waitFor({ timeout: 2000 });
+      await tour.getByText('Reused photo.').waitFor({ timeout: 2000 });
+      const opened = [];
+      page.on('console', async (m) => {
+        if (!/\[mock\] router\.(navigate|open)/.test(m.text())) return;
+        opened.push(await m.args()[1]?.jsonValue().catch(() => null));
+      });
+      const lastKey = async () => {
+        await page.waitForTimeout(150);
+        return opened.at(-1)?.issueKey ?? null;
+      };
+      const next = tour.getByRole('button', { name: 'Next sample' });
+      await next.waitFor({ state: 'visible', timeout: 4000 });
+      await next.click();
+      const nextKey = await lastKey();
+      if (nextKey !== 'GHST-19') throw new Error(`Next sample opened ${nextKey}, expected GHST-19`);
+      await tour.getByRole('button', { name: 'Previous' }).click();
+      const prevKey = await lastKey();
+      if (prevKey !== 'GHST-18') throw new Error(`Previous opened ${prevKey}, expected GHST-18`);
+      t.step('Next sample opens GHST-19, Previous opens GHST-18');
+      await t.a11y('sample tour');
+      await t.shot('tour');
+      // Dismissed: gone now, and still gone after a reload (remembered in this browser).
+      await tour.getByRole('button', { name: 'Hide the sample tour' }).click();
+      await tour.waitFor({ state: 'detached', timeout: 2000 });
+      await page.reload({ waitUntil: 'networkidle' });
+      await page.getByRole('button', { name: 'Use the sample after photo' }).waitFor({ state: 'visible', timeout: 8000 });
+      if (await tour.count()) throw new Error('the sample tour came back after it was dismissed');
+      t.step('dismissed, and stays hidden after a reload');
+    },
+  },
+  {
     app: 'audit',
     name: 'tabs + sample data card',
     url: 'scenario=done',

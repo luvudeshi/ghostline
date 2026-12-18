@@ -98,7 +98,7 @@ npm run smoke:ui                           # headless smoke test of every UI sce
 Each UI runs on its own with mock data, so no Jira is needed:
 
 ```bash
-npm --prefix static/panel run dev:mock    # ?scenario=empty|needs-baseline|baselined|verifying|pass|fail|uncertain|override_pass|copied|nokey|context|sample|sample-review|cameback  (&gate=off|unknown)
+npm --prefix static/panel run dev:mock    # ?scenario=empty|needs-baseline|baselined|verifying|pass|fail|uncertain|override_pass|copied|nokey|context|sample|sample-review|cameback  (&gate=off|unknown, sample: &case=live-01..08)
 npm --prefix static/audit run dev:mock    # ?scenario=empty|running|done|review
 npm --prefix static/gadget run dev:mock   # ?scenario=demo|empty|noconfig|error|slow  (&mode=edit)
 npm --prefix static/admin run dev:mock    # ?scenario=default|fresh|nokey|forbidden|slow|broken
