@@ -295,12 +295,25 @@ describe('Ghostline e2e (real handlers, fake Forge + Jira + Claude)', () => {
     expect(card.bitmap.width).toBeGreaterThan(640);
 
     // Comment + labels.
-    const texts = world.jira.commentTexts(issue.key);
-    const verdictComment = texts.find((t) => t.startsWith('Ghostline: Verified'));
+    const verdictComment = world.jira
+      .comments(issue.key)
+      .map((c) => c.body)
+      .find((body) => body.content[0]?.attrs?.panelType === 'success');
     expect(verdictComment).toBeTruthy();
-    expect(verdictComment).toContain('Same place? Yes');
-    expect(verdictComment.trim().endsWith('Checked by Ghostline with photo checks and Claude vision.')).toBe(true);
-    expect(verdictComment).toContain(evidence[0].filename);
+    expect(verdictComment.content[0].content[0].content[0]).toMatchObject({ type: 'text', text: 'Verified.' });
+    expect(verdictComment.content[1]).toMatchObject({
+      type: 'mediaSingle',
+      attrs: { layout: 'center' },
+      content: [{ type: 'media', attrs: { type: 'file', id: expect.stringMatching(/^[0-9a-f-]{36}$/), collection: '' } }],
+    });
+    expect(verdictComment.content[2].content.filter((n) => n.type === 'status').map((n) => n.attrs)).toEqual([
+      { text: 'YES', color: 'green' },
+      { text: 'YES', color: 'green' },
+      { text: 'YES', color: 'green' },
+    ]);
+    expect(verdictComment.content.at(-1).content[0].text).toMatch(
+      /^Sure, \d+%\. Checked by Ghostline with photo checks and Claude vision, .+ UTC\.$/,
+    );
     expect(world.jira.comments(issue.key).at(-1).author.accountId).toBe(APP_ACCOUNT_ID);
     expect(labels(issue.key)).toContain('ghostline-verified');
     expect(labels(issue.key)).not.toContain('ghostline-fail');
@@ -363,7 +376,7 @@ describe('Ghostline e2e (real handlers, fake Forge + Jira + Claude)', () => {
 
     expect(labels(issue.key)).toContain('ghostline-fail');
     expect(labels(issue.key)).not.toContain('ghostline-verified');
-    expect(world.jira.commentTexts(issue.key).some((t) => t.startsWith('Ghostline: Not fixed'))).toBe(true);
+    expect(world.jira.comments(issue.key).some((c) => c.body.content[0]?.attrs?.panelType === 'error')).toBe(true);
     expect(world.jira.issue(issue.key).fields.attachment.some((a) => a.filename.startsWith('ghostline-evidence-'))).toBe(true);
 
     const g = await gate(issue.key);

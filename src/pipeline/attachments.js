@@ -97,6 +97,33 @@ const headerOf = (res, name) => {
   }
 };
 
+const MEDIA_ID = /\/file\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\//i;
+
+/**
+ * Resolve Jira's Media API file id for an attachment so ADF can render it inline.
+ * Jira exposes the id only in the product-proxy redirect target. Both endpoints are tried because
+ * some attachment types expose only a thumbnail redirect. This lookup is always best-effort.
+ * @returns {Promise<string|null>}
+ */
+export async function getAttachmentMediaId(attachmentId) {
+  const id = String(attachmentId ?? '');
+  if (!id) return null;
+  const paths = [
+    route`/rest/api/3/attachment/content/${id}`,
+    route`/rest/api/3/attachment/thumbnail/${id}`,
+  ];
+  for (const path of paths) {
+    try {
+      const res = await requestJiraRaw(path, { redirect: 'manual' });
+      const match = MEDIA_ID.exec(String(headerOf(res, 'location') ?? ''));
+      if (match) return match[1];
+    } catch {
+      // A missing media id only changes the comment to its text fallback.
+    }
+  }
+  return null;
+}
+
 /**
  * GET /rest/api/3/attachment/thumbnail/{id}: Jira renders a JPEG/PNG preview of the attachment
  * (including HEIC/HEIF/WebP originals) scaled to fit `width` x `height`. `fallbackToDefault=false`

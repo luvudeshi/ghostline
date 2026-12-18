@@ -11,6 +11,7 @@
  *   POST /rest/api/3/issue/{key}/comment
  *   POST /rest/api/3/issue/{key}/attachments               (multipart/form-data, X-Atlassian-Token)
  *   GET  /rest/api/3/attachment/content/{id}               (bytes)
+ *   GET  /rest/api/3/attachment/{content|thumbnail}/{id}    (manual media redirect)
  *   GET  /rest/api/3/attachment/{id}                       (metadata, permission-aware)
  *   GET  /rest/api/3/issue/{key}/transitions
  *   POST /rest/api/3/issue/{key}/transitions               (runs registered workflow validators)
@@ -87,6 +88,7 @@ function json(status, body) {
 }
 const noContent = () => new Response(null, { status: 204 });
 const jiraError = (status, ...messages) => json(status, { errorMessages: messages, errors: {} });
+const attachmentMediaId = (id) => `00000000-0000-4000-8000-${String(id).padStart(12, '0')}`;
 
 export class FakeJira {
   constructor() {
@@ -515,6 +517,18 @@ export class FakeJira {
       const a = this.attachments.get(decodeURIComponent(m[1]));
       if (!a) return jiraError(404, 'Attachment not found');
       if (principal === 'user' && !this.canBrowse(actor, this.mustIssue(a.issueKey))) return jiraError(404, 'Attachment not found');
+      if (init.redirect === 'manual') {
+        return new Response(null, { status: 303, headers: { location: `${BASE}/file/${attachmentMediaId(a.meta.id)}/binary` } });
+      }
+      return new Response(a.bytes, { status: 200, headers: { 'content-type': a.meta.mimeType, 'content-length': String(a.bytes.length) } });
+    }
+    if ((m = p.match(/^\/rest\/api\/3\/attachment\/thumbnail\/([^/]+)$/)) && method === 'GET') {
+      const a = this.attachments.get(decodeURIComponent(m[1]));
+      if (!a) return jiraError(404, 'Attachment not found');
+      if (principal === 'user' && !this.canBrowse(actor, this.mustIssue(a.issueKey))) return jiraError(404, 'Attachment not found');
+      if (init.redirect === 'manual') {
+        return new Response(null, { status: 303, headers: { location: `${BASE}/file/${attachmentMediaId(a.meta.id)}/thumbnail` } });
+      }
       return new Response(a.bytes, { status: 200, headers: { 'content-type': a.meta.mimeType, 'content-length': String(a.bytes.length) } });
     }
     if ((m = p.match(/^\/rest\/api\/3\/attachment\/(\d+)$/)) && method === 'GET') {
@@ -858,7 +872,7 @@ export function adfText(node) {
 
 /** Light ADF validation: Jira rejects text nodes with empty text and unknown node types. */
 function assertAdf(node) {
-  const KNOWN = new Set(['doc', 'paragraph', 'text', 'heading', 'bulletList', 'orderedList', 'listItem', 'table', 'tableRow', 'tableHeader', 'tableCell', 'hardBreak', 'rule', 'panel', 'codeBlock', 'blockquote', 'mention', 'emoji', 'inlineCard']);
+  const KNOWN = new Set(['doc', 'paragraph', 'text', 'heading', 'bulletList', 'orderedList', 'listItem', 'table', 'tableRow', 'tableHeader', 'tableCell', 'hardBreak', 'rule', 'panel', 'codeBlock', 'blockquote', 'mention', 'emoji', 'inlineCard', 'status', 'mediaSingle', 'media']);
   const walk = (n) => {
     if (!n || typeof n !== 'object') throw new Error('FakeJira: ADF node is not an object');
     if (!KNOWN.has(n.type)) throw new Error(`FakeJira: unknown ADF node type ${n.type}`);
