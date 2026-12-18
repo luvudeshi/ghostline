@@ -192,7 +192,7 @@ describe('buildVerdictComment', () => {
     );
     expectNativeComment(doc, { panelType: 'error' });
     expect(blocks(doc)).toEqual([
-      'Not fixed. A photo check stopped the run: The after photo is the same picture as the before photo.Done is blocked until a new after photo shows the fix.',
+      'Not fixed. A photo check stopped the run: the after photo is the same picture as the before photo.Done is blocked until a new after photo shows the fix.',
       'Stopped before the visual check, because a photo check failed.',
       'Why',
       ['The after photo is the same picture as the before photo.'],

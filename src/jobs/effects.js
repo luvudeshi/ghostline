@@ -97,7 +97,7 @@ export function buildVerdictComment(verdict, { baseline, evidenceFilename, evide
   let physical;
 
   if (stoppedEarly) {
-    physical = `A photo check stopped the run: ${sentence(describeFlag(hardFlags[0]))}`;
+    physical = `A photo check stopped the run: ${sentence(describeFlag(hardFlags[0]).replace(/^./, (c) => c.toLowerCase()))}`;
   } else if (kind === VERDICT.PASS) {
     physical = `The after photo shows ${problem} is fixed, in the same place.`;
   } else if (kind === VERDICT.FAIL) {
