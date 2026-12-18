@@ -208,8 +208,9 @@ ul {
 .fr__body:not(:has(> .fr__side)) .fr__lead {
   max-width: 560px;
 }
-/* 600 to 899px: lead, then the plate, then months | people in two equal columns */
-@container gadget (min-width: 600px) {
+/* 600 to 899px gadget width: lead, then the plate, then months | people in two equal columns. The query
+ * measures .gadget's content box, 32px (its side padding) narrower than the gadget, hence 568 and 868. */
+@container gadget (min-width: 568px) {
   .fr__body:has(> .fr__side) > .fr__lead {
     max-width: 640px;
   }
@@ -218,8 +219,8 @@ ul {
     gap: var(--gl-space-6);
   }
 }
-/* 900px and wider: lead | side, the plate fills its column */
-@container gadget (min-width: 900px) {
+/* 900px and wider gadget width: lead | side, the plate fills its column */
+@container gadget (min-width: 868px) {
   .fr__body:has(> .fr__side) {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     gap: var(--gl-space-6);
@@ -522,7 +523,7 @@ ul {
   display: grid;
   grid-template-columns: repeat(var(--n), minmax(0, 1fr));
 }
-@container gadget (min-width: 900px) {
+@container gadget (min-width: 868px) {
   .months {
     grid-template-columns: repeat(var(--n), minmax(0, 72px));
     justify-content: center;
@@ -686,7 +687,7 @@ ul {
     display: grid;
   }
 }
-@container gadget (min-width: 900px) {
+@container gadget (min-width: 868px) {
   /* two columns: the measured gap with its evidence under it | months and people */
   .fr__body:has(> .fr__side) > .fr__lead {
     grid-area: 1 / 1;
@@ -727,8 +728,8 @@ ul {
 .worst__list > li {
   min-width: 0;
 }
-/* 600px and wider: the plate fills its row, one-line captions */
-@container gadget (min-width: 600px) {
+/* 600px and wider gadget width (568px content box): the plate fills its row, one-line captions */
+@container gadget (min-width: 568px) {
   .worst__list {
     grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
     width: auto;
@@ -746,7 +747,7 @@ ul {
     font-weight: var(--gl-weight-medium);
   }
 }
-@container gadget (min-width: 900px) {
+@container gadget (min-width: 868px) {
   .worst__list {
     grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
   }
