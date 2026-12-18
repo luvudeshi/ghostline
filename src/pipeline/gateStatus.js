@@ -11,7 +11,8 @@
 //
 // Never throws. Answers are cached per project (KVS `gate:<KEY>`, and in memory while the function
 // is warm): 5 minutes for a known answer, 1 minute for an unknown one. A slow lookup gives up after
-// GATE_LOOKUP_TIMEOUT_MS so the panel never waits on Jira's workflow APIs.
+// GATE_LOOKUP_TIMEOUT_MS so the panel never waits on Jira's workflow APIs. A caller that has just
+// changed a workflow (or offers a "Re-check" button) passes { fresh: true } to skip both caches.
 //
 // How it decides
 //   1. Admin setting: a project outside the enforced list is never blocked (src/settings.js).
@@ -193,13 +194,18 @@ const fresh = (entry, now) => {
 
 const validEntry = (v) => Boolean(v) && typeof v === 'object' && [true, false, null].includes(v.any);
 
-/** Cached `{ any, byType, at }` for a project; resolves to an unknown answer on any failure. */
-async function cachedGate(projectKey, now) {
-  try {
-    const stored = await kvs.get(gateCacheKey(projectKey));
-    if (validEntry(stored) && fresh(stored, now)) return stored;
-  } catch (err) {
-    console.warn(`[ghostline] gate: cache read for ${projectKey} failed: ${err?.message || err}`);
+/**
+ * Cached `{ any, byType, at }` for a project; resolves to an unknown answer on any failure.
+ * `skipCache` looks the answer up again and stores it, whatever KVS holds.
+ */
+async function cachedGate(projectKey, now, skipCache = false) {
+  if (!skipCache) {
+    try {
+      const stored = await kvs.get(gateCacheKey(projectKey));
+      if (validEntry(stored) && fresh(stored, now)) return stored;
+    } catch (err) {
+      console.warn(`[ghostline] gate: cache read for ${projectKey} failed: ${err?.message || err}`);
+    }
   }
   let entry;
   try {
@@ -219,12 +225,14 @@ async function cachedGate(projectKey, now) {
 /**
  * Whether the Done gate is in force for `projectKey` (see the header of this file).
  * @param {string} projectKey
- * @param {{ issueTypeId?: string|number|null, now?: number, timeoutMs?: number }} [opts]
+ * @param {{ issueTypeId?: string|number|null, fresh?: boolean, now?: number, timeoutMs?: number }} [opts]
  *   issueTypeId: answer for the workflow of that issue type when it is known (a project can gate one
  *   issue type's workflow and not another's); otherwise the answer is for the project as a whole.
+ *   fresh: skip the cached answer and ask Jira again (right after a workflow change, or for a
+ *   "Re-check" button); the new answer replaces the cached one.
  * @returns {Promise<true|false|null>}
  */
-export async function gateOn(projectKey, { issueTypeId = null, now = Date.now(), timeoutMs = GATE_LOOKUP_TIMEOUT_MS } = {}) {
+export async function gateOn(projectKey, { issueTypeId = null, fresh: skipCache = false, now = Date.now(), timeoutMs = GATE_LOOKUP_TIMEOUT_MS } = {}) {
   try {
     const key = String(projectKey ?? '').trim().toUpperCase();
     if (!PROJECT_KEY_RE.test(key)) return null;
@@ -232,9 +240,9 @@ export async function gateOn(projectKey, { issueTypeId = null, now = Date.now(),
     const settings = await getSettings().catch(() => null);
     if (settings && !isEnforcedFor(settings, key)) return false;
 
-    let held = memo.get(key);
+    let held = skipCache ? null : memo.get(key);
     if (!held || !(now - held.at < GATE_UNKNOWN_CACHE_MS)) {
-      held = { at: now, promise: cachedGate(key, now) };
+      held = { at: now, promise: cachedGate(key, now, skipCache) };
       memo.set(key, held);
     }
     let timer;

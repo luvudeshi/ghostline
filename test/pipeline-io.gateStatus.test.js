@@ -259,6 +259,24 @@ describe('gateOn', () => {
     expect(m.requestJira.mock.calls.length).toBe(n);
   });
 
+  it('fresh: true asks Jira again at once and replaces the cached answer (right after a workflow change)', async () => {
+    const projects = { GHST: { id: '7', types: ['1'], scheme: { defaultWorkflow: 'GHST workflow' } } };
+    jira({ rules: [rule('Facilities workflow')], projects });
+    expect(await gateOn('GHST', { now: T0 })).toBe(false);
+
+    // An admin adds the validator to the project's workflow a few seconds later.
+    jira({ rules: [rule('Facilities workflow'), rule('GHST workflow')], projects });
+    expect(await gateOn('GHST', { now: T0 + 5000 })).toBe(false);
+    expect(await gateOn('GHST', { fresh: true, now: T0 + 5000 })).toBe(true);
+    expect(m.kv.get(gateCacheKey('GHST'))).toMatchObject({ any: true });
+    // Later plain calls see the new answer, warm or cold.
+    expect(await gateOn('GHST', { now: T0 + 6000 })).toBe(true);
+    resetGateMemo();
+    m.requestJira.mockClear();
+    expect(await gateOn('GHST', { now: T0 + 7000 })).toBe(true);
+    expect(m.requestJira).not.toHaveBeenCalled();
+  });
+
   it('retries an unknown answer after 1 minute, not 5', async () => {
     jira({ rules: [rule('W')], projects: {}, fail: { rules: 503 } });
     expect(await gateOn('FAC', { now: T0 })).toBeNull();
