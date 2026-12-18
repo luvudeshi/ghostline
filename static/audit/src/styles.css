@@ -1162,6 +1162,15 @@ kbd {
   --mark-lead: 120ms;
 }
 
+/* Waiting for the first prints: the plate is dark and the marks are not drawn yet. */
+.tile--dark {
+  filter: brightness(0.45) saturate(0.6);
+}
+
+.tile--dark .marks {
+  visibility: hidden;
+}
+
 @keyframes gl-lights-on {
   from {
     filter: brightness(0.45) saturate(0.6);
@@ -1736,6 +1745,25 @@ kbd {
 @container app (min-width: 760px) {
   .insights {
     grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  }
+  /* Audit insights: Came back runs down the right; Reused photos fills the space under the gap chart. */
+  .insights:has(> .insights__side) {
+    grid-template-areas:
+      'gap came'
+      'reused came';
+    align-items: start;
+  }
+  .insights > .insights__side {
+    display: contents;
+  }
+  .insights:has(> .insights__side) > .block:first-child {
+    grid-area: gap;
+  }
+  .insights__side > .block:first-child {
+    grid-area: came;
+  }
+  .insights__side > .block:last-child {
+    grid-area: reused;
   }
 }
 
@@ -2991,6 +3019,12 @@ kbd {
   .glyph__trace,
   .tile--light {
     animation: none;
+  }
+  .tile--dark {
+    filter: none;
+  }
+  .tile--dark .marks {
+    visibility: visible;
   }
 }
 
