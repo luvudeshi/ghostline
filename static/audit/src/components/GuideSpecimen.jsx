@@ -8,8 +8,9 @@ const DRAW_DELAY_MS = 300;
 
 /**
  * The guide's hero picture: the live-02 before and after as two prints on a lightbox plate, the unfixed crack
- * marked. The After marks draw in once, 300 ms after the after photo has loaded; the timer ref keeps a re-render
- * from scheduling it twice and `draw` never goes back to false, so the CSS animation never replays.
+ * marked. The After marks mount already drawing, 300 ms after the after photo has loaded, so they are never on
+ * screen before their draw-in; the timer ref keeps a re-render from scheduling it twice and `draw` never goes back
+ * to false, so the CSS animation never replays.
  */
 export function GuideSpecimen() {
   const [draw, setDraw] = useState(false);
@@ -38,7 +39,7 @@ export function GuideSpecimen() {
         </span>
         <span className="guide-specimen__print guide-specimen__print--after">
           <img ref={imgRef} onLoad={arm} src="./sample/live-02/after.jpg" alt="After: the same wall, the crack still visible" />
-          <Marks kind="brackets" tone="fail" inset={AFTER_INSET} tag="Still visible" draw={draw} />
+          {draw && <Marks kind="brackets" tone="fail" inset={AFTER_INSET} tag="Still visible" draw />}
           <span className="guide-specimen__role guide-specimen__role--after">After</span>
         </span>
       </div>
