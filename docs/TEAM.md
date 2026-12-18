@@ -6,16 +6,16 @@ This is the one page for knowing **who is doing what, where we stand, and what h
 
 ## Who's who
 
-| Person | GitHub | Role | Owner label |
-|---|---|---|---|
-| Luv | `luvudeshi` | Lead. Product calls, API key, Devpost, video | `owner:human` / `owner:luv-agent` |
-| Toyeshh | `toyeshhm` | **Co-lead: overall organization.** Runs the board, the plan and the run-of-show below; unblocks people; makes small calls so Luv doesn't have to | `owner:toyeshh` |
-| Surin | `swettimu` | Atlassian platform: site admin, deploys (with a Codex agent), JUDGES.md, Rovo/MCP enablement | `owner:teammate-agent` (agent), `owner:human` (Surin) |
-| Tanush | `tagrawal029` | Quality: accuracy eval, accessibility, scale, docs | `owner:tanush-agent` |
-| Saatvik | `Saatvik538` | Build: app features and fixes | `owner:saatvik` |
-| Gatik | `gatik-g` | Build and QA: app features, fixes, test coverage | `owner:gatik` |
+| Person | GitHub | Role | Owner label | Status (Dec 18) |
+|---|---|---|---|---|
+| Luv | `luvudeshi` | Lead. Product calls, API key, Devpost, video | `owner:human` / `owner:luv-agent` | No Jira access on the demo site yet (#45) |
+| Toyeshh | `toyeshhm` | **Co-lead: overall organization.** Runs the board, the plan and the run-of-show below; unblocks people; makes small calls so Luv doesn't have to | `owner:toyeshh` | On #61. Local gate green on `c3e9f7d`; Jira access requested on #45 |
+| Surin | `swettimu` | Atlassian platform: site admin, deploys (with a Codex agent), JUDGES.md, Rovo/MCP enablement | `owner:teammate-agent` (agent), `owner:human` (Surin) | #45 and #46 first: everything live waits on them |
+| Tanush | `tagrawal029` | Quality: accuracy eval, accessibility, scale, docs | `owner:tanush-agent` | On #39 |
+| Saatvik | `Saatvik538` | Build: app features and fixes | `owner:saatvik` | Repo invite pending, so issues can't be assigned yet. Starts at #67 |
+| Gatik | `gatik-g` | Build and QA: app features, fixes, test coverage | `owner:gatik` | Repo invite pending, so issues can't be assigned yet. Starts at #74 |
 
-Luv's coding agent (`owner:luv-agent`) built most of the app and is now paused. Its old build issues (#4–#16) are mostly done in code and need verifying and closing.
+Luv's coding agent (`owner:luv-agent`) built most of the app and is now paused. Its old build issues (#4–#16) are mostly done in code. Toyeshh is verifying and closing them in #62.
 
 ## Where we stand (Dec 18)
 
@@ -30,11 +30,15 @@ Luv's coding agent (`owner:luv-agent`) built most of the app and is now paused. 
 - **Design:** Blueline v2 across all apps.
 - **Deployed:** the dev site runs `3.4.0`. See the README Deployed row.
 
+**New on Dec 18:** the tasks in #51–#88, split into the per-person queues below.
+
 **Blocking the demo right now:**
 
 | Blocker | Issue | Owner |
 |---|---|---|
 | Luv has no Jira access on the demo site | #45 | Surin |
+| Toyeshh, Saatvik and Gatik have no Jira access on the demo site either | #45 | Surin |
+| Saatvik and Gatik can't be assigned issues until they accept the repo invite | n/a | Saatvik, Gatik |
 | No `ANTHROPIC_API_KEY` on the site, so every live verdict is "Needs review" | #46, #2 | Luv → Surin |
 | Photos are generated, not real | #48, #3 | Surin + anyone with a phone |
 | No production deploy or judge install link yet | #17 | Surin |
