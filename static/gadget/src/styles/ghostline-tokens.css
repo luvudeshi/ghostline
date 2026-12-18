@@ -466,6 +466,11 @@ html[data-color-mode='light'] {
 }
 
 html[data-color-mode='dark'] {
+  /* v2 cohesion: the vellum sheet sits one step above Jira's dark surface, so it never merges with the lightbox
+     plate (two materials, two values) and evidence sheets don't read as black holes. */
+  --gl-mat: #242c31;
+  /* Jira's claim is a quiet graphite bar in dark; the near-white ink fill out-shouted the verified bar it measures. */
+  --gl-viz-reported: #8696a0;
   --gl-plate: #0d1215;
   --gl-plate-raised: #151c21;
   --gl-plate-edge: #2b353c;
@@ -478,6 +483,8 @@ html[data-color-mode='dark'] {
 
 @media (prefers-color-scheme: dark) {
   html:not([data-color-mode]) {
+    --gl-mat: #242c31;
+    --gl-viz-reported: #8696a0;
     --gl-plate: #0d1215;
     --gl-plate-raised: #151c21;
     --gl-plate-edge: #2b353c;

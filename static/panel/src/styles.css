@@ -197,7 +197,7 @@ body {
   padding: 0 var(--gl-space-3);
   border: 1px solid transparent;
   border-radius: var(--gl-radius-control);
-  font: var(--gl-weight-medium) var(--gl-size-14) / var(--gl-leading-14) var(--gl-family-body);
+  font: var(--gl-weight-semibold) var(--gl-size-14) / var(--gl-leading-14) var(--gl-family-body);
   color: var(--gl-text);
   background: var(--gl-neutral-fill);
   cursor: pointer;
