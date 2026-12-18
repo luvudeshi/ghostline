@@ -365,7 +365,7 @@ export function adfToText(node) {
 
 /**
  * Step 7: evidence comment + attachment on a decided item. `issue` is GET issue with
- * fields=comment,attachment. Pass/fail must have both; uncertain only gets a comment by design.
+ * fields=comment,attachment. Pass, fail and uncertain must have both; an override gets only a comment, by design.
  */
 export function evidenceRow(item, state, issue) {
   const status = state?.status;
