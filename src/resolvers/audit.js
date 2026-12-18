@@ -38,6 +38,7 @@ import { safe, UserError, userHasPermissions, loadImageDataUrl } from './panel.j
 import { effectiveCalibration, decisionsSince } from '../settingsCalibration.js';
 import { SAMPLE_RESOLVERS } from './sampleData.js';
 import { registerConfluence } from './confluence.js';
+import { excludeLivecheck, isLivecheckIssue } from '../pipeline/livecheck.js';
 
 export const REVIEW_QUEUE_LIMIT = 50;
 export const REVIEW_LABEL = 'ghostline-review';
@@ -285,15 +286,17 @@ export async function withRecurrenceStubs(recurrences = [], items = []) {
 // Review queue
 // ---------------------------------------------------------------------------------------------
 
+/** Uncertain verdicts to review; live-check items (tools/live-check) never reach a reviewer. */
 export function reviewQueueJql(projectKey) {
   const scope = projectKey ? ` AND project = "${assertProjectKey(projectKey)}"` : '';
-  return `ghostlineStatus = ${STATUS.UNCERTAIN}${scope} ORDER BY updated DESC`;
+  return excludeLivecheck(`ghostlineStatus = ${STATUS.UNCERTAIN}${scope} ORDER BY updated DESC`);
 }
 
 /** Uncertain verdicts awaiting a reviewer, limited to projects the calling user can browse. */
 export async function fetchReviewQueue(projectKey) {
   const key = projectKey ? await assertProjectAccess(projectKey) : null;
-  const issues = (await searchJql(reviewQueueJql(key), ['summary', 'project'], REVIEW_QUEUE_LIMIT)) ?? [];
+  // `labels` too: a lagging JQL index can still return a live-check item.
+  const issues = ((await searchJql(reviewQueueJql(key), ['summary', 'project', 'labels'], REVIEW_QUEUE_LIMIT)) ?? []).filter((i) => !isLivecheckIssue(i));
   const access = new Map();
   if (key) access.set(key, true);
   const projectKeys = [...new Set(issues.map((i) => i.fields?.project?.key ?? i.key.split('-')[0]))];
@@ -369,7 +372,7 @@ export async function applyReview({ issueKey, decision, note, reviewerAccountId 
   const [state, job, issue] = await Promise.all([
     getState(issueKey),
     Promise.resolve().then(() => getJob(issueKey)).catch(() => null),
-    Promise.resolve().then(() => getIssue(issueKey, ['assignee', 'attachment'])).catch(() => null),
+    Promise.resolve().then(() => getIssue(issueKey, ['assignee', 'attachment', 'labels'])).catch(() => null),
   ]);
   if (!state?.verdict) throw new UserError('There is no Ghostline verdict on this work item to review.');
   // A verification that died (consumer killed, push failed) must not lock the item out of review.
@@ -399,18 +402,22 @@ export async function applyReview({ issueKey, decision, note, reviewerAccountId 
   // so a retry never records a duplicate decision or leaves the issue and the history disagreeing.
   const projectKey = issueKey.split('-')[0].toUpperCase();
   const model = state.verdict;
+  // A live-check work item (tools/live-check) is a deployment test: its review never calibrates the model.
+  const livecheck = isLivecheckIssue(issue);
   await ensureSchema();
-  await recordReview({
-    issueKey,
-    projectKey,
-    modelVerdict: model.verdict,
-    modelConfidence: Number(model.confidence) || 0,
-    decision,
-    note: cleanNote,
-    defectLabel: state.baseline?.defectLabel ?? '',
-    reviewerAccountId: reviewerAccountId ?? null,
-    at,
-  });
+  if (!livecheck) {
+    await recordReview({
+      issueKey,
+      projectKey,
+      modelVerdict: model.verdict,
+      modelConfidence: Number(model.confidence) || 0,
+      decision,
+      note: cleanNote,
+      defectLabel: state.baseline?.defectLabel ?? '',
+      reviewerAccountId: reviewerAccountId ?? null,
+      at,
+    });
+  }
   await setState(issueKey, { status, review, priorStatus: null });
 
   // Side effects are best-effort: the decision itself is already stored.
@@ -429,7 +436,8 @@ export async function applyReview({ issueKey, decision, note, reviewerAccountId 
     updateIssuePhotoStatus(issueKey, status, { role: 'after' }),
     // The latest audit shows the decision now, not only after the next audit run.
     recordReviewOnAudit(projectKey, issueKey, status, review),
-    // Capped so the review resolver always answers inside the 25s platform limit.
+    // Capped so the review resolver always answers inside the 25s platform limit (publishEvidence
+    // itself skips live-check items).
     publishEvidence(issueKey, { ...state, status, review }, { timeoutMs: 8000 }),
   ].filter(Boolean);
   const settled = await Promise.allSettled(effects);

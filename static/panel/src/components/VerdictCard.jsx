@@ -71,6 +71,8 @@ export function VerdictCard({ state, photos, onCloseVerified, closing, alreadyDo
 
   const beforePhoto = usePhoto({ attachmentId: beforeId });
   const afterPhoto = usePhoto({ attachmentId: afterId });
+  // The stamp seats after the marks are drawn on the hero print, so on a fresh verdict it waits for the print.
+  const heroSettled = Boolean(afterPhoto.image) || (!afterPhoto.loading && (Boolean(beforePhoto.image) || !beforePhoto.loading));
   const beforeSpace = baseline?.before?.analysedSize || (beforePhoto.image ? { width: beforePhoto.image.width, height: beforePhoto.image.height } : null);
   const afterSpace = verdict?.after?.analysedSize || (afterPhoto.image ? { width: afterPhoto.image.width, height: afterPhoto.image.height } : null);
 
@@ -169,7 +171,10 @@ export function VerdictCard({ state, photos, onCloseVerified, closing, alreadyDo
   };
 
   return (
-    <section className={`gl-stack gl-verdict-screen${animate ? ' is-fresh' : ''}`} style={{ '--gl-mark-delay': markDelay }}>
+    <section
+      className={`gl-stack gl-verdict-screen${animate ? ' is-fresh' : ''}${animate && !heroSettled ? ' is-waiting-print' : ''}`}
+      style={{ '--gl-mark-delay': markDelay }}
+    >
       <div className="gl-split gl-verdict-split">
         <div className="gl-hero">
           {afterPhoto.image || beforePhoto.image ? (

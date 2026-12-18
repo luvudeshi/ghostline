@@ -20,6 +20,7 @@ import { getSettings, forensicThresholds } from '../settings.js';
 import { sweepRecurrences } from './recurrenceSweep.js';
 import { claimOnce } from '../store/kvs.js';
 import { closedBy } from '../pipeline/contractor.js';
+import { excludeLivecheck, isLivecheckIssue } from '../pipeline/livecheck.js';
 
 export { AUDIT_BATCH_SIZE };
 export const AUDIT_FIELDS = ['attachment', 'reporter', 'created', 'summary', 'assignee', 'labels'];
@@ -52,8 +53,9 @@ export function normalizeDays(days) {
   return Math.min(n, MAX_AUDIT_DAYS);
 }
 
+/** Done work items resolved in the window; live-check items (tools/live-check) are never audited. */
 export function auditJql(projectKey, days) {
-  return `project = "${assertProjectKey(projectKey)}" AND statusCategory = Done AND resolved >= -${normalizeDays(days)}d ORDER BY resolved DESC`;
+  return excludeLivecheck(`project = "${assertProjectKey(projectKey)}" AND statusCategory = Done AND resolved >= -${normalizeDays(days)}d ORDER BY resolved DESC`);
 }
 
 export function chunk(list, size = AUDIT_BATCH_SIZE) {
@@ -152,16 +154,17 @@ export function deriveProgress(items, eligible) {
 
 /** Finds the Done work items of a project with a usable before/after pair, oldest AFTER photo first. */
 export async function scanEligible(projectKey, days) {
-  const issues = await searchJql(auditJql(projectKey, days), AUDIT_FIELDS, 1000);
+  // The JQL already drops live-check items; the label check covers a lagging JQL index.
+  const issues = ((await searchJql(auditJql(projectKey, days), AUDIT_FIELDS, 1000)) ?? []).filter((i) => !isLivecheckIssue(i));
   const eligible_ = [];
-  for (const issue of issues ?? []) {
+  for (const issue of issues) {
     const { before, after } = classifyIssue(issue);
     if (before && after && before.id !== after.id) eligible_.push({ key: issue.key, at: Date.parse(after.created ?? '') || 0 });
   }
   // Oldest AFTER photo first: the original of a recycled photo gets indexed before its copy, so the
   // copy is the one flagged as reused (the JQL returns newest-resolved first).
   const eligibleKeys = eligible_.sort((a, b) => a.at - b.at).map((e) => e.key);
-  return { total: issues?.length ?? 0, eligibleKeys };
+  return { total: issues.length, eligibleKeys };
 }
 
 /** Records the scan result on the run and enqueues one audit event per work item. */

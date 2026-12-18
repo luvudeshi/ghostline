@@ -14,11 +14,12 @@
 // Audit verdicts come from the newest FINISHED run, overlaid with a newer run's items while it runs (or
 // after it failed part-way), so starting a re-audit never empties the gadget.
 import ResolverModule from '@forge/resolver';
-import { STATUS, VERDICT, FLAGS, THRESHOLDS } from '../contracts.js';
+import { STATUS, VERDICT, FLAGS, THRESHOLDS, NOT_LIVECHECK_JQL } from '../contracts.js';
 import { searchJql, requestJiraRaw, route, getState } from '../pipeline/jira.js';
 import { ensureSchema, getLatestAuditRun, listAuditItems, getAuditItem } from '../store/sql.js';
 import { dedupeItems, assertProjectKey, reusedFromKeys, buildItemEvidence, SKIPPED } from '../jobs/audit.js';
 import { closedBy } from '../pipeline/contractor.js';
+import { isLivecheckIssue } from '../pipeline/livecheck.js';
 import { downloadAttachmentDecodable } from '../pipeline/photoSource.js';
 import { normalize, crop, toDataUrl } from '../pipeline/image.js';
 import { assertProjectAccess, handleListProjects, normalizeItem } from './audit.js';
@@ -68,15 +69,16 @@ export function normalizeWindow(days) {
 // JQL (pure)
 // ---------------------------------------------------------------------------------------------
 
+/** Every query leaves out live-check work items (tools/live-check): they are deployment tests, not fixes. */
 export function fixRateJql(projectKey, days) {
   const scope = `project = "${assertProjectKey(projectKey)}"`;
   const d = normalizeWindow(days);
-  const done = `${scope} AND statusCategory = Done AND resolved >= -${d}d`;
+  const done = `${scope} AND statusCategory = Done AND resolved >= -${d}d AND ${NOT_LIVECHECK_JQL}`;
   return {
     /** Numerator of the reported rate: items Jira calls resolved in the window. */
     done: `${done} ORDER BY resolved DESC`,
     /** Denominator: every item active in the window (opened or resolved in it). */
-    active: `${scope} AND (created >= -${d}d OR resolved >= -${d}d)`,
+    active: `${scope} AND (created >= -${d}d OR resolved >= -${d}d) AND ${NOT_LIVECHECK_JQL}`,
     status: Object.fromEntries(
       Object.entries(STATUS_GROUPS).map(([bucket, statuses]) => [bucket, `${done} AND ghostlineStatus in (${statuses.join(', ')})`]),
     ),
@@ -474,7 +476,8 @@ export async function buildFixRate(projectKey, days) {
   const window = normalizeWindow(days);
   const jql = fixRateJql(projectKey, window);
   const [doneIssues, activeCount, live, audit] = await Promise.all([
-    searchJql(jql.done, ['resolutiondate', 'assignee', 'summary', 'labels'], SEARCH_CAP).then((r) => r ?? []),
+    // The label check backs up the JQL exclusion while Jira's index catches up with a new label.
+    searchJql(jql.done, ['resolutiondate', 'assignee', 'summary', 'labels'], SEARCH_CAP).then((r) => (r ?? []).filter((i) => !isLivecheckIssue(i))),
     countJql(jql.active),
     liveStatusKeys(jql.status),
     latestAudit(projectKey),

@@ -1031,6 +1031,12 @@ body {
   animation: gl-seat var(--gl-dur-land) var(--gl-ease-land) calc(var(--gl-mark-delay) + var(--gl-dur-moment) + var(--gl-dur-quick)) both;
 }
 
+/* Until the hero print is on the sheet there are no marks to follow: hold the stamp back. */
+.gl-verdict-screen.is-fresh.is-waiting-print .gl-stamp {
+  opacity: 0;
+  animation: none;
+}
+
 @keyframes gl-seat {
   from {
     opacity: 0;
@@ -1155,6 +1161,16 @@ body {
 
 .gl-compare-clip {
   z-index: 2;
+}
+
+/* In the wipe, the before half carries the blueline role rule, the after half the verdict rule. */
+.gl-compare-clip::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 3;
+  height: var(--gl-role-rule);
+  background: var(--gl-blueline-ink);
 }
 
 .gl-compare-ghost {
@@ -1692,6 +1708,13 @@ body {
   gap: var(--gl-space-2);
 }
 
+/* The pair being checked stays side by side, equal widths, at every size: the comparison is the point. */
+@container gl-app (max-width: 420px) {
+  .gl-sheet-pair .gl-pair {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 /* ------------------------------------------------------------------ issue context (sidebar) */
 
 .gl-context {
@@ -1837,7 +1860,9 @@ body {
     display: none;
   }
 
-  .gl-verdict-screen.is-fresh .gl-stamp {
+  .gl-verdict-screen.is-fresh .gl-stamp,
+  .gl-verdict-screen.is-fresh.is-waiting-print .gl-stamp {
+    opacity: 1;
     animation: none;
   }
 

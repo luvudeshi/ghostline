@@ -865,12 +865,12 @@ ul {
   display: block;
   box-shadow: inset 0 0 0 1px var(--gl-border);
 }
+/* the header row: a scope-sentence placeholder, then the same 1px rule the loaded header has */
 .sk--line {
-  width: 128px;
-  height: 12px;
-  margin: 14px 0 13px;
+  height: 40px;
   box-shadow: none;
-  background: var(--gl-neutral-fill);
+  border-bottom: 1px solid var(--gl-border);
+  background: linear-gradient(var(--gl-neutral-fill), var(--gl-neutral-fill)) 0 50% / 128px 12px no-repeat;
 }
 .sk-pair {
   display: grid;
