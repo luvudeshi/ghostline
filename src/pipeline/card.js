@@ -2,7 +2,8 @@
  * The evidence card: the PNG Ghostline attaches to a work item after a verdict.
  *
  * Blueline v2 (docs/design/BLUELINE_V2.md). The card is a drawing sheet, about 2x CSS scale:
- *   title line: work item key (the drawing number) and summary, quiet graphite on white
+ *   title line: work item key (the drawing number) and summary, quiet graphite on white; when the
+ *     problem came back, a right-aligned note with the loop glyph and the earlier keys in redline
  *   the vellum sheet: before | after prints, each with a 1px keyline, a 3px role rule, a role tag
  *     on a scrim and a caption under it; drafted marks (brackets, revision cloud, leader + tag)
  *   the review stamp (the one bold object): square, double ruled in the verdict ink, wash body,
@@ -36,6 +37,7 @@ export const CARD_COLORS = {
   borderBold: '#74838c',
   rule: '#d5dee3',
   bluelineInk: '#1e6a86',
+  redline: '#be1e3a',
   photoKeyline: 'rgba(13, 20, 24, 0.16)',
   scrim: 'rgba(8, 12, 16, 0.56)',
   onScrim: '#ffffff',
@@ -188,6 +190,7 @@ export function loadCardFonts() {
 const STYLES = {
   docKey: { face: 'display', size: 40 },
   docTitle: { face: 'body', size: 30 },
+  historyNote: { face: 'strong', size: 26 },
   stampWord: { face: 'display', size: 56 },
   stampReason: { face: 'body', size: 26 },
   outcome: { face: 'body', size: 23 },
@@ -635,6 +638,66 @@ function drawPhotoStop(img, T, P, stop, top, role) {
 /** The scrim colour at another alpha (the set-aside wash over a stopped after print). */
 const scrimAt = (alpha) => CARD_COLORS.scrim.replace(/[\d.]+\)$/, `${alpha})`);
 
+/** Earlier work item keys from `recurrenceOf` ({issueKey} entries or strings), deduped, in order. */
+function recurrenceKeys(recurrenceOf) {
+  const list = Array.isArray(recurrenceOf) ? recurrenceOf : [];
+  return [...new Set(list.map((r) => (typeof r === 'string' ? r : r?.issueKey)).filter(Boolean).map(String))];
+}
+
+/**
+ * The "Came back" note for the title line as text runs (`key: true` runs are drawn in redline ink):
+ * "Came back. Closed as fixed before in FAC-104." with at most `max` keys, then "+n more".
+ * Null when there is no earlier work item.
+ */
+export function recurrenceNote(recurrenceOf, max = 2) {
+  const keys = recurrenceKeys(recurrenceOf);
+  if (!keys.length) return null;
+  const shown = keys.slice(0, Math.max(1, max));
+  const more = keys.length - shown.length;
+  const runs = [{ text: 'Came back. Closed as fixed before in ' }];
+  shown.forEach((k, i) => {
+    if (i) runs.push({ text: more ? ', ' : ' and ' });
+    runs.push({ text: k, key: true });
+  });
+  if (more) runs.push({ text: ` +${more} more` });
+  runs.push({ text: '.' });
+  return runs;
+}
+
+/** Loop glyph (the panel's 16px LoopIcon path) centred on cx, cy at `scale` card px per unit. */
+function loopGlyph(img, cx, cy, scale, ink, strokeWidth) {
+  const p = (x, y) => `${(cx + (x - 8) * scale).toFixed(2)} ${(cy + (y - 7.4) * scale).toFixed(2)}`;
+  const r = (4.75 * scale).toFixed(2);
+  line(img, `M ${p(12.5, 9.5)} A ${r} ${r} 0 1 1 ${p(11, 4.6)}`, ink, strokeWidth, { cap: 'round', join: 'round' });
+  line(img, `M ${p(11.5, 1.75)} L ${p(11.5, 5)} L ${p(8.25, 5)}`, ink, strokeWidth, { cap: 'square', join: 'miter' });
+}
+
+/**
+ * Right-aligned "Came back" note on the title line: the loop glyph in a 40px circle (white fill,
+ * 2px redline ring), then 26px strong graphite text with the earlier keys in redline ink. It is the
+ * only redline object in a Verified card's header. Returns the x where it starts (the title ends
+ * before it), or `right` when there is nothing to draw.
+ */
+function drawHistoryNote(card, T, recurrenceOf, { right, cy, maxW }) {
+  const D = 40;
+  const GAP = 14;
+  const runsWidth = (runs) => runs.reduce((w, r) => w + T.width(r.text, 'historyNote'), 0);
+  let runs = recurrenceNote(recurrenceOf, 2);
+  if (!runs) return right;
+  if (D + GAP + runsWidth(runs) > maxW) runs = recurrenceNote(recurrenceOf, 1);
+  const w = D + GAP + runsWidth(runs);
+  const x = right - w;
+  card.drawEllipse({ cx: x + D / 2, cy, rx: D / 2 - 1, ry: D / 2 - 1, fill: CARD_COLORS.surface, stroke: CARD_COLORS.redline, strokeWidth: 2 });
+  loopGlyph(card, x + D / 2, cy, 1.75, CARD_COLORS.redline, 2.75);
+  let tx = x + D + GAP;
+  const ty = cy - STYLES.historyNote.size * 0.62;
+  for (const r of runs) {
+    T.draw(r.text, tx, ty, 'historyNote', r.key ? CARD_COLORS.redline : CARD_COLORS.graphite);
+    tx += T.width(r.text, 'historyNote');
+  }
+  return x;
+}
+
 function drawStamp(card, T, S, kind, { reason, meta }) {
   const V = VERDICT_STYLE[kind] ?? VERDICT_STYLE.uncertain;
   const C = CARD_COLORS;
@@ -701,6 +764,8 @@ function drawStamp(card, T, S, kind, { reason, meta }) {
  * @param {'pass'|'fail'|'uncertain'} o.kind
  * @param {boolean} [o.beforeZoned=true] false when `beforeAt` is an EXIF time with no offset tag
  * @param {boolean} [o.afterZoned=true]  same for `afterAt`
+ * @param {(string|{issueKey:string})[]} [o.recurrenceOf] earlier work items this one repeats: adds
+ *        the "Came back" note to the title line
  * @param {boolean} [o.vectorText=true]  false forces the pixel-font fallback (tests)
  *
  * Note: effects.js only attaches cards for PASS and FAIL (planEffects: evidence:false for
@@ -725,6 +790,7 @@ export async function renderEvidenceCard({
   afterAt = null,
   beforeZoned = true,
   afterZoned = true,
+  recurrenceOf = null,
   slotW = 736,
   slotH = 552,
   vectorText = true,
@@ -754,8 +820,12 @@ export async function renderEvidenceCard({
     T.draw(key, tx, titleY - 4, 'docKey', C.graphite);
     tx += T.width(key, 'docKey') + 18;
   }
-  if (title) T.draw(T.fit(title, L.width - M - tx, 'docTitle'), tx, titleY + 2, 'docTitle', C.textSubtle);
-  if (!key && !title) T.draw('Proof-of-fix check', M, titleY - 4, 'docKey', C.graphite);
+  // "Came back" note, right-aligned in the same 88px band on the title's optical middle; the title
+  // is fitted before it.
+  const noteX = drawHistoryNote(card, T, recurrenceOf, { right: L.width - M, cy: Math.round(titleY + 2 + STYLES.docTitle.size * 0.62), maxW: Math.round((L.width - 2 * M) * 0.56) });
+  const titleEnd = noteX < L.width - M ? noteX - 32 : L.width - M;
+  if (title && titleEnd - tx > 40) T.draw(T.fit(title, titleEnd - tx, 'docTitle'), tx, titleY + 2, 'docTitle', C.textSubtle);
+  if (!key && !title) T.draw(T.fit('Proof-of-fix check', titleEnd - M, 'docKey'), M, titleY - 4, 'docKey', C.graphite);
 
   // Photo checks: hard ones first. A hard check that stopped the run sets the after print aside.
   const rawFlags = flags ?? verdict?.flags;

@@ -23,6 +23,7 @@ const m = vi.hoisted(() => ({
 }));
 
 vi.mock('../src/pipeline/jira.js', () => m.jira);
+vi.mock('../src/graph/publish.js', () => ({ resolveBaseUrl: vi.fn(async () => 'https://acme.atlassian.net/') }));
 vi.mock('../src/store/kvs.js', () => m.kvs);
 vi.mock('../src/pipeline/photoSource.js', () => ({ downloadAttachmentDecodable: m.download }));
 vi.mock('../src/pipeline/image.js', () => ({ normalize: vi.fn(async (b) => b), toBase64: (b) => Buffer.from(b).toString('base64') }));
@@ -130,7 +131,34 @@ describe('sweepRecurrences (after an audit run)', () => {
     expect(m.jira.setState).toHaveBeenCalledWith('FAC-20', { recurrenceOf: [{ issueKey: 'FAC-3', distance: 6 }] });
     expect(m.jira.linkIssues).toHaveBeenCalledWith('FAC-20', 'FAC-3', 'Relates');
     expect(m.jira.addComment).toHaveBeenCalledTimes(1);
+    // The same history comment as the live baseline: a note panel with a smart link per earlier item.
+    const [commentKey, body] = m.jira.addComment.mock.calls[0];
+    expect(commentKey).toBe('FAC-20');
+    expect(body.content[0]).toMatchObject({ type: 'panel', attrs: { panelType: 'note' } });
+    expect(body.content[0].content.map((p) => p.content[0].text ?? p.content[0].attrs.url)).toEqual([
+      'This problem came back.',
+      'The before photo matches the after photo of a work item that was closed as fixed.',
+      'https://acme.atlassian.net/browse/FAC-3',
+      'Linked as Relates, so the history stays together.',
+    ]);
     expect(m.kvs.recordRecurrenceLinks).toHaveBeenCalledWith('FAC', [{ issueKey: 'FAC-20', of: 'FAC-3', distance: 6, method: 'hash' }]);
+  });
+
+  it('announces without "Linked as Relates" when the Relates link fails', async () => {
+    m.kvs.index = [
+      { issueKey: 'FAC-20', attachmentId: '50', role: 'before', dhash: H, status: 'baselined' },
+      { issueKey: 'FAC-3', attachmentId: '7', role: 'after', dhash: near, status: 'uncertain', created: '2026-10-30T00:00:00.000Z' },
+    ];
+    m.jira.getIssue.mockImplementation(async (k) => (k === 'FAC-20' ? open('FAC-20') : done()));
+    m.jira.getState.mockResolvedValue(baselined());
+    m.jira.linkIssues.mockRejectedValueOnce(new Error('403'));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await sweepRecurrences({ projectKey: 'FAC' });
+    warn.mockRestore();
+    expect(m.jira.addComment).toHaveBeenCalledTimes(1);
+    const body = JSON.stringify(m.jira.addComment.mock.calls[0][1]);
+    expect(body).toContain('This problem came back.');
+    expect(body).not.toContain('Linked as Relates');
   });
 
   it('never links or announces live-check work items, open (to check) or Done (as a source)', async () => {
@@ -275,5 +303,35 @@ describe('sweepRecurrences (after an audit run)', () => {
     m.kvs.listPhotoIndex.mockRejectedValueOnce(new Error('kvs down'));
     expect((await sweepRecurrences({ projectKey: 'FAC' })).error).toBe('kvs down');
     expect((await sweepRecurrences({})).error).toMatch(/projectKey/);
+  });
+});
+
+describe('historyComment (one builder for the three history announcements)', () => {
+  it('drops the "Linked as Relates" line when told the link is not there', async () => {
+    const { historyComment } = await import('../src/pipeline/historyComment.js');
+    const linked = JSON.stringify(historyComment({ keys: ['FAC-3'], base: 'https://acme.atlassian.net' }));
+    const unlinked = JSON.stringify(historyComment({ keys: ['FAC-3'], base: 'https://acme.atlassian.net', linked: false }));
+    expect(linked).toContain('Linked as Relates, so the history stays together.');
+    expect(unlinked).not.toContain('Linked as Relates');
+    expect(unlinked).toContain('This problem came back.');
+  });
+
+  it('lists each earlier work item as its own smart link and pluralizes the sentence', async () => {
+    const { historyComment } = await import('../src/pipeline/historyComment.js');
+    const doc = historyComment({ kind: 'came-back', keys: ['FAC-3', { issueKey: 'FAC-9' }, 'FAC-3'], base: 'https://acme.atlassian.net' });
+    const paras = doc.content[0].content;
+    expect(paras[1].content[0].text).toBe('The before photo matches the after photos of work items that were closed as fixed.');
+    expect(paras.filter((p) => p.content[0].type === 'inlineCard').map((p) => p.content[0].attrs.url)).toEqual([
+      'https://acme.atlassian.net/browse/FAC-3',
+      'https://acme.atlassian.net/browse/FAC-9',
+    ]);
+  });
+
+  it('without a site URL writes the keys as text instead of guessing a link', async () => {
+    const { historyComment } = await import('../src/pipeline/historyComment.js');
+    const doc = historyComment({ kind: 'recycled', keys: ['FAC-3'], base: null });
+    expect(JSON.stringify(doc)).not.toContain('inlineCard');
+    expect(doc.content[0].content[2]).toEqual({ type: 'paragraph', content: [{ type: 'text', text: 'FAC-3', marks: [{ type: 'strong' }] }] });
+    expect(doc.content[0].attrs.panelType).toBe('note');
   });
 });

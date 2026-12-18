@@ -174,6 +174,14 @@ describe('applyVerdictEffects', () => {
     expect(sideBySide).toHaveBeenCalledWith(expect.objectContaining({ afterZoned: true }));
   });
 
+  it('passes the earlier work items this one repeats, for the "Came back" note on the card', async () => {
+    await applyVerdictEffects('FAC-1', { ...mkState(), recurrenceOf: [{ issueKey: 'FAC-0', distance: 6 }, 'FAC-7'] });
+    expect(sideBySide).toHaveBeenCalledWith(expect.objectContaining({ recurrenceOf: ['FAC-0', 'FAC-7'] }));
+    vi.clearAllMocks();
+    await applyVerdictEffects('FAC-1', mkState());
+    expect(sideBySide).toHaveBeenCalledWith(expect.objectContaining({ recurrenceOf: [] }));
+  });
+
   it('FAIL labels ghostline-fail and still comments if the image step fails', async () => {
     sideBySide.mockRejectedValueOnce(new Error('HEIC photos cannot be decoded'));
     const r = await applyVerdictEffects('FAC-1', mkState({ verdict: 'fail' }));

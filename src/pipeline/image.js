@@ -328,7 +328,8 @@ function verdictInfo(verdict) {
  * `afterSize` (the space the boxes were produced in, e.g. the normalised analysed size) are given.
  *
  * Everything after `afterSize` is optional; answers, reasons, flags and createdAt default to the
- * fields of `verdict` when it is an object. `panelHeight` / `maxPanelWidth` set the photo slot size.
+ * fields of `verdict` when it is an object. `recurrenceOf` (earlier work item keys this one repeats)
+ * adds the "Came back" note to the title line. `panelHeight` / `maxPanelWidth` set the photo slot size.
  */
 export async function sideBySide({
   before,
@@ -350,6 +351,7 @@ export async function sideBySide({
   afterAt = null,
   beforeZoned = true,
   afterZoned = true,
+  recurrenceOf = null,
 } = {}) {
   const [beforeImg, afterImg] = await Promise.all([decode(before), decode(after)]);
   const info = verdictInfo(verdict);
@@ -373,6 +375,7 @@ export async function sideBySide({
     afterAt,
     beforeZoned,
     afterZoned,
+    recurrenceOf,
     ...(Number(maxPanelWidth) > 0 ? { slotW: Math.round(Number(maxPanelWidth)) } : {}),
     ...(Number(panelHeight) > 0 ? { slotH: Math.round(Number(panelHeight)) } : {}),
   });
