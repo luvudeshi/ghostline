@@ -46,15 +46,16 @@ export function Marks({ kind = 'brackets', tone = 'fail', inset = { t: 0.12, r: 
 
   const style = draw ? { '--mark-i': index } : undefined;
   // Tags never sit in the bottom 12% of a photo, where cameras burn in their timestamp. Below the region if it
-  // fits above that band, else above the region, else just inside its top edge. Thumbnails carry no tags.
-  const showTag = !!(tag && size && region && scale !== 'thumb');
+  // fits above that band, else above the region, else just inside its top edge. Table and chain thumbnails
+  // (under 120px) carry no tags; a wall tile on a phone keeps its tag even at thumbnail stroke weight.
+  const showTag = !!(tag && size && region && size.w >= 120);
   const floor = size ? size.h * 0.88 : 0;
   let place = 'inside';
   if (showTag && region.y2 + TAG_GAP + TAG_H <= floor) place = 'below';
   else if (showTag && region.y1 - TAG_GAP - TAG_H >= 4) place = 'above';
   const tagTop = !region ? 8 : place === 'below' ? region.y2 + TAG_GAP : place === 'above' ? region.y1 - TAG_GAP - TAG_H : region.y1 + 6;
   // A region in the right part of the frame hangs its tag from its right corner, so the tag never runs off the photo.
-  const tagRight = !!(size && region && region.x1 > size.w * 0.55);
+  const tagRight = !!(size && region && region.x1 > size.w * 0.45);
   const leaderX = region ? (tagRight ? region.x2 - 6 : region.x1 + 6) : 0;
   const leaderFrom = place === 'below' ? region?.y2 : region?.y1;
   const leaderTo = place === 'below' ? tagTop : tagTop + TAG_H;
@@ -83,7 +84,7 @@ export function Marks({ kind = 'brackets', tone = 'fail', inset = { t: 0.12, r: 
         </svg>
       )}
       {showTag && (
-        <span className="marks__tag" style={{ ...tagX(place === 'inside'), top: tagTop }}>
+        <span className="marks__tag" style={{ ...tagX(place === 'inside'), top: tagTop, maxWidth: tagRight ? region.x2 - 4 : size.w - region.x1 - 4 }}>
           {tagGlyph}
           <span className="marks__tag-text">{tag}</span>
         </span>

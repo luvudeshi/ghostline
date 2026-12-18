@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { Jimp, JimpMime } from 'jimp';
 import { sideBySide } from '../src/pipeline/image.js';
-import { renderEvidenceCard, cardLayout, loadCardFonts, formatWhen, modelName, VERDICT_STYLE, CARD_COLORS, FLAG_TEXT, planReasons, insetToPhoto } from '../src/pipeline/card.js';
+import { renderEvidenceCard, cardLayout, printRect, loadCardFonts, formatWhen, modelName, certaintyWord, VERDICT_STYLE, CARD_COLORS, FLAG_TEXT, planReasons, insetToPhoto } from '../src/pipeline/card.js';
 import { FLAGS } from '../src/contracts.js';
 import * as forensics from '../src/pipeline/forensics.js';
 
@@ -64,21 +64,33 @@ describe('evidence card', { timeout: 30000 }, () => {
       const ms = Date.now() - t0;
       expect(png.subarray(1, 4).toString('latin1')).toBe('PNG');
       expect(png.length).toBeLessThan(2 * 1024 * 1024);
-      expect(ms).toBeLessThan(10000); // generous for CI; measured ~0.3-0.9 s locally
+      expect(ms).toBeLessThan(20000); // generous for CI and a loaded box; measured ~0.3-1.2 s locally
       const img = await Jimp.fromBuffer(png);
       const L = cardLayout();
       expect([img.bitmap.width, img.bitmap.height]).toEqual([L.width, L.height]);
-      // Header band in the verdict fill, with on-fill type (the stamp) drawn into it.
       const style = VERDICT_STYLE[verdict];
-      expect(near(rgba(img, L.width - 4, 4), hexRgb(style.fill), 3)).toBe(true);
-      expect(countNear(img, { x: 40, y: 20, w: 400, h: 96 }, hexRgb(style.onFill), 40)).toBeGreaterThan(400);
-      // After photo carries a verdict-colour top rule; before photo a blueline-ink rule.
-      expect(near(rgba(img, L.slots[1].x + 10, L.slots[1].y + 1), hexRgb(style.fill), 3)).toBe(true);
-      expect(near(rgba(img, L.slots[0].x + 10, L.slots[0].y + 1), hexRgb(CARD_COLORS.bluelineInk), 3)).toBe(true);
+      // v2: no full-width verdict slab. The top of the card is white; the verdict is the review stamp.
+      expect(near(rgba(img, L.width - 8, 8), [255, 255, 255], 3)).toBe(true);
+      const S = L.stamp;
+      const midY = S.y + Math.round(S.h / 2);
+      // Double rule in the verdict ink (outer 4px, 6px gap in the wash, inner 2px), wash body.
+      expect(near(rgba(img, S.x + 1, midY), hexRgb(style.ink), 3)).toBe(true);
+      expect(near(rgba(img, S.x + 7, midY), hexRgb(style.wash), 3)).toBe(true);
+      expect(near(rgba(img, S.x + 11, midY), hexRgb(style.ink), 3)).toBe(true);
+      expect(near(rgba(img, S.x + S.w - 16, S.y + 16), hexRgb(style.wash), 3)).toBe(true);
+      // The verdict word is set in graphite inside the stamp.
+      expect(countNear(img, { x: S.x + 70, y: S.y + 30, w: 300, h: 70 }, hexRgb(CARD_COLORS.graphite), 40)).toBeGreaterThan(400);
+      // After print carries a verdict-ink role rule; before print a blueline-ink rule (6px, on the print).
+      expect(near(rgba(img, L.slots[1].x + Math.round(L.slots[1].w / 2), L.slots[1].y + 2), hexRgb(style.ink), 3)).toBe(true);
+      expect(near(rgba(img, L.slots[0].x + Math.round(L.slots[0].w / 2), L.slots[0].y + 2), hexRgb(CARD_COLORS.bluelineInk), 3)).toBe(true);
+      // The sheet behind the prints is vellum.
+      expect(near(rgba(img, L.sheet.x + 6, L.sheet.y + Math.round(L.sheet.h / 2)), hexRgb(CARD_COLORS.vellum), 3)).toBe(true);
       // The after-photo mark is drawn in the on-photo verdict colour.
       expect(countNear(img, L.slots[1], hexRgb(style.mark), 30)).toBeGreaterThan(150);
-      // Text was drawn in the info section and footer (graphite ink on white / vellum).
-      expect(countNear(img, { x: 40, y: L.infoTop, w: 1520, h: 180 }, hexRgb(CARD_COLORS.graphite), 60)).toBeGreaterThan(1500);
+      // Text was drawn in the punch list, the reasons and the footer.
+      const cols = L.columns;
+      expect(countNear(img, { x: cols.checks.x, y: L.infoTop, w: cols.checks.w, h: 200 }, hexRgb(CARD_COLORS.graphite), 60)).toBeGreaterThan(800);
+      expect(countNear(img, { x: cols.why.x, y: L.infoTop, w: cols.why.w, h: 200 }, hexRgb(CARD_COLORS.graphite), 60)).toBeGreaterThan(800);
       expect(countNear(img, { x: 1200, y: L.footerTop + 8, w: 360, h: 40 }, hexRgb(CARD_COLORS.graphite), 60)).toBeGreaterThan(100);
     });
   }
@@ -89,7 +101,8 @@ describe('evidence card', { timeout: 30000 }, () => {
       const png = await sideBySide({ before, after, verdict });
       const img = await Jimp.fromBuffer(png);
       const kind = typeof verdict === 'string' ? verdict : 'uncertain';
-      expect(near(rgba(img, img.bitmap.width - 4, 4), hexRgb(VERDICT_STYLE[kind].fill), 3)).toBe(true);
+      const S = cardLayout().stamp;
+      expect(near(rgba(img, S.x + 1, S.y + Math.round(S.h / 2)), hexRgb(VERDICT_STYLE[kind].ink), 3)).toBe(true);
     }
   });
 
@@ -107,6 +120,31 @@ describe('evidence card', { timeout: 30000 }, () => {
     const img = await Jimp.fromBuffer(png);
     const L = cardLayout({ slotW: 500, slotH: 300 });
     expect([img.bitmap.width, img.bitmap.height]).toEqual([L.width, L.height]);
+    // Narrow cards stack the reasons under the stamp and punch list; nothing runs off the card.
+    expect(L.columns.why.y).toBeGreaterThan(L.stamp.y + L.stamp.h);
+    expect(L.columns.checks.x + L.columns.checks.w).toBeLessThanOrEqual(L.width - L.margin);
+    expect(L.footerTop + 60).toBe(L.height);
+  });
+
+  it('lays the prints on the sheet with contain, never cropping the photo', () => {
+    const L = cardLayout();
+    const s = L.slots[0];
+    expect(printRect(s, 1600, 1200)).toEqual({ x: s.x, y: s.y, w: s.w, h: s.h }); // 4:3 fills the slot
+    const portrait = printRect(s, 1200, 1600);
+    expect(portrait.h).toBe(s.h);
+    expect(portrait.x - s.x).toBe(Math.floor((s.w - portrait.w) / 2));
+    // Both slots and the stamp sit inside the card margins; the stamp stays within the v2 size range.
+    for (const r of [...L.slots, L.stamp]) expect(r.x + r.w).toBeLessThanOrEqual(L.width - L.margin);
+    expect(L.stamp.w).toBeGreaterThanOrEqual(520);
+    expect(L.stamp.w).toBeLessThanOrEqual(880);
+  });
+
+  it('says certainty in words first, as the panel does', () => {
+    expect(certaintyWord(91)).toBe('Sure');
+    expect(certaintyWord(72)).toBe('Fairly sure');
+    expect(certaintyWord(40)).toBe('Unsure');
+    expect(certaintyWord(null)).toBeNull();
+    expect(certaintyWord('x')).toBeNull();
   });
 
   it('falls back to the pixel font when vector type is unavailable', async () => {
@@ -114,7 +152,10 @@ describe('evidence card', { timeout: 30000 }, () => {
     const afterImg = new Jimp({ width: 300, height: 400, color: 0x888888ff });
     const png = await renderEvidenceCard({ beforeImg, afterImg, kind: 'pass', vectorText: false, ...full('pass') });
     const img = await Jimp.fromBuffer(png);
-    expect(countNear(img, { x: 40, y: 20, w: 400, h: 96 }, [255, 255, 255], 10)).toBeGreaterThan(400);
+    const S = cardLayout().stamp;
+    // The pixel font still sets the verdict word in the stamp and the key in the title line.
+    expect(countNear(img, { x: S.x + 70, y: S.y + 30, w: 300, h: 70 }, hexRgb(CARD_COLORS.graphite), 10)).toBeGreaterThan(400);
+    expect(countNear(img, { x: 40, y: 20, w: 160, h: 50 }, hexRgb(CARD_COLORS.graphite), 10)).toBeGreaterThan(200);
   });
 
   it('loads the inlined Barlow fonts once', async () => {
@@ -169,7 +210,7 @@ describe('evidence card', { timeout: 30000 }, () => {
     expect(tiny.x1).toBeGreaterThanOrEqual(photo.x1);
   });
 
-  it('keeps the clean-pass forensic line inside the card margin', async () => {
+  it('keeps the punch list and reasons inside the card margin', async () => {
     const beforeImg = new Jimp({ width: 400, height: 300, color: 0xffffffff });
     const afterImg = new Jimp({ width: 400, height: 300, color: 0xffffffff });
     const f = full('pass');
@@ -177,7 +218,7 @@ describe('evidence card', { timeout: 30000 }, () => {
     const img = await Jimp.fromBuffer(png);
     const L = cardLayout();
     let right = 0;
-    for (let y = L.infoTop + 40; y < L.infoTop + 176; y++) {
+    for (let y = L.infoTop + 40; y < L.infoTop + L.stamp.h; y++) {
       for (let x = L.width - 80; x < L.width - 2; x++) if (!near(rgba(img, x, y), [255, 255, 255], 8)) right = Math.max(right, x);
     }
     expect(right).toBeLessThan(L.width - L.margin);

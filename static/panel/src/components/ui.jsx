@@ -1,4 +1,5 @@
 import { CrossIcon, InfoIcon, SpinnerIcon, VerdictGlyph, WarningIcon } from './Icons.jsx';
+import { formatWhen } from './format.js';
 
 /** Status tone (lib/status.js) to the design system's verdict state. */
 export const TONE_STATE = {
@@ -13,6 +14,17 @@ export function toneState(tone) {
   return TONE_STATE[tone] || 'idle';
 }
 
+/** A print's caption: the role word in 12/600, then when, comma-joined ("After, 16 Dec 18:29"). */
+export function printCaption(role, iso) {
+  const when = formatWhen(iso);
+  return (
+    <>
+      <span className="gl-caption-role">{role}</span>
+      {when ? `, ${when}` : ''}
+    </>
+  );
+}
+
 /** Certainty in words first (microcopy rule 5); the number only in details. */
 export function certaintyWord(value) {
   const v = Number(value);
@@ -22,7 +34,10 @@ export function certaintyWord(value) {
   return 'Unsure';
 }
 
-/** Jira-shaped lozenge (3px), sentence case, with the shape glyph so it never relies on color. */
+/**
+ * The shared status lozenge (Blueline v2, 3.3): tinted body, state ink, 1px inset border, 12px glyph.
+ * `bold` is kept for callers but no longer fills the lozenge: bold fills are for chart bars only.
+ */
 export function Lozenge({ tone = 'neutral', children, bold = false }) {
   const state = toneState(tone);
   return (
@@ -110,12 +125,17 @@ export function ConfidenceBar({ value, tone = 'neutral' }) {
 }
 
 /** A ruled checklist row: glyph column, label, answer. The punch list is rows, not cards. */
-export function PunchRow({ state = 'idle', label, children, index = 0, animate = false, glyphTitle }) {
+export function PunchRow({ state = 'idle', label, children, index = 0, animate = false, glyphTitle, decisive = false }) {
+  // The answer that decided the verdict is drawn with a 20px glyph; the rest stay at 16px.
+  const size = decisive ? 20 : 16;
   return (
-    <li className={`gl-punch-row gl-state-${state}${animate ? ' gl-ink-in' : ''}`} style={{ '--i': index }}>
+    <li
+      className={`gl-punch-row gl-state-${state}${animate ? ' gl-ink-in' : ''}${decisive ? ' is-decisive' : ''}`}
+      style={{ '--i': index }}
+    >
       <span className="gl-punch-glyph">
-        {animate ? <VerdictGlyph state="pending" className="gl-punch-pending" /> : null}
-        <VerdictGlyph state={state} title={glyphTitle} className={animate ? 'gl-punch-final' : ''} />
+        {animate ? <VerdictGlyph state="pending" size={size} className="gl-punch-pending" /> : null}
+        <VerdictGlyph state={state} size={size} title={glyphTitle} className={animate ? 'gl-punch-final' : ''} />
       </span>
       <span className="gl-punch-label">{label}</span>
       <span className="gl-punch-answer">{children}</span>

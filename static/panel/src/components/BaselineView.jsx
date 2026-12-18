@@ -1,13 +1,15 @@
 import { Photo } from './Photo.jsx';
-import { Button } from './ui.jsx';
+import { ReviewStamp } from './ReviewStamp.jsx';
+import { Button, printCaption } from './ui.jsx';
 import { CameraIcon, UploadIcon } from './Icons.jsx';
 import { RecurrenceNote } from './RecurrenceNote.jsx';
-import { photoCaption, sentenceCase } from './format.js';
+import { sentenceCase } from './format.js';
 
 /**
  * Screen 2: the before photo is read; ask for the after photo.
  * The blueline brackets already mark exactly what will be checked, so the technician knows the target
- * before leaving the office.
+ * before leaving the office. The waiting stamp under the reported problem shows the three outcomes the
+ * check can end in, before any of them is inked.
  */
 export function BaselineView({ state, photos, onCapture, onVerifyAttached, verifyBusy }) {
   const baseline = state?.baseline;
@@ -19,14 +21,40 @@ export function BaselineView({ state, photos, onCapture, onVerifyAttached, verif
 
   return (
     <section className="gl-stack">
-      <div className="gl-split">
-        <Photo
-          attachmentId={beforeId}
-          space={before?.analysedSize}
-          role="before"
-          marks={hasBox ? [{ box: baseline.defectBox, kind: 'reported', label: hasBox ? '1' : null }] : []}
-          caption={photoCaption('Before', before?.capturedAt || before?.created || photos?.before?.created)}
-        />
+      <div className="gl-split gl-baseline-split">
+        <div className="gl-hero">
+          <div className="gl-sheet gl-sheet-hero">
+            <Photo
+              attachmentId={beforeId}
+              space={before?.analysedSize}
+              role="before"
+              maxHeight={520}
+              marks={hasBox ? [{ box: baseline.defectBox, kind: 'reported', label: hasBox ? '1' : null }] : []}
+              caption={printCaption('Before', before?.capturedAt || before?.created || photos?.before?.created)}
+            />
+          </div>
+
+          <div className="gl-actions">
+            <Button appearance="primary" className="gl-btn-lg" icon={<CameraIcon />} onClick={() => onCapture('camera')}>
+              Capture after photo
+            </Button>
+            <Button appearance="link" icon={<UploadIcon />} onClick={() => onCapture('file')}>
+              Upload a photo instead
+            </Button>
+          </div>
+
+          {attachedAfter ? (
+            <p className="gl-attached">
+              <span>
+                An after photo is already attached: <span className="gl-filename">{attachedAfter.filename}</span>
+              </span>
+              <Button appearance="link" loading={verifyBusy} onClick={() => onVerifyAttached(attachedAfter.id)}>
+                Verify attached photo
+              </Button>
+            </p>
+          ) : null}
+        </div>
+
         <div className="gl-split-detail">
           <h3 className="gl-h3">The reported problem</h3>
           {hasBox ? (
@@ -53,31 +81,19 @@ export function BaselineView({ state, photos, onCapture, onVerifyAttached, verif
               {baseline.sceneDescription}
             </p>
           ) : null}
-          <p className="gl-subtle">The after photo has to show this spot from the same angle, with the problem gone.</p>
+
+          <ReviewStamp
+            state="pending"
+            word="Not checked yet"
+            reason="The after photo has to show this spot from the same angle, with the problem gone."
+            className="gl-stamp-preview"
+          />
+
+          <div className="gl-notes">
+            <RecurrenceNote recurrenceOf={state?.recurrenceOf} />
+          </div>
         </div>
       </div>
-
-      <RecurrenceNote recurrenceOf={state?.recurrenceOf} />
-
-      <div className="gl-actions">
-        <Button appearance="primary" className="gl-btn-lg" icon={<CameraIcon />} onClick={() => onCapture('camera')}>
-          Capture after photo
-        </Button>
-        <Button appearance="link" icon={<UploadIcon />} onClick={() => onCapture('file')}>
-          Upload a photo instead
-        </Button>
-      </div>
-
-      {attachedAfter ? (
-        <p className="gl-attached">
-          <span>
-            An after photo is already attached: <span className="gl-filename">{attachedAfter.filename}</span>
-          </span>
-          <Button appearance="link" loading={verifyBusy} onClick={() => onVerifyAttached(attachedAfter.id)}>
-            Verify attached photo
-          </Button>
-        </p>
-      ) : null}
     </section>
   );
 }

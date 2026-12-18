@@ -4,9 +4,10 @@ import { RecurrenceNote } from './RecurrenceNote.jsx';
 import { CompareStage } from './CompareStage.jsx';
 import { ComparedCrops } from './ComparedCrops.jsx';
 import { CloseUp, Photo, cropRect, usePhoto } from './Photo.jsx';
-import { Button, PunchList, PunchRow, certaintyWord, toneState } from './ui.jsx';
+import { ReviewStamp } from './ReviewStamp.jsx';
+import { Button, PunchList, PunchRow, certaintyWord, printCaption, toneState } from './ui.jsx';
 import { CameraIcon, LockIcon, OpenIcon, RefreshIcon, UnlockIcon, VerdictGlyph } from './Icons.jsx';
-import { photoCaption, formatWhen } from './format.js';
+import { formatWhen } from './format.js';
 import { QUESTIONS, STATUS, TERMINAL_STATUSES, currentReview, flagText, hardFlagsOf, statusMeta, verdictAnswer } from '../lib/status.js';
 
 /** Sentence under the verdict word when the check gave no reason of its own. Never celebrates. */
@@ -140,6 +141,28 @@ export function VerdictCard({ state, photos, onCloseVerified, closing, alreadyDo
   const isOverride = status === STATUS.OVERRIDDEN_PASS || status === STATUS.OVERRIDDEN_FAIL;
   const sentence = isOverride ? VERDICT_TEXT[status] : reasons[0] || VERDICT_TEXT[status] || '';
   const certainty = certaintyWord(confidence);
+  // The answer that set the verdict gets the larger glyph in the punch list.
+  const decisiveKey = stoppedEarly
+    ? 'forensics'
+    : (rows.find((r) => r.key === 'defectResolved' && r.state === vstate) || rows.find((r) => r.state === vstate))?.key;
+
+  // The stamp's last lines: certainty and when it was checked; a reviewer's decision countersigns it.
+  const checkedWhen = formatWhen(verdict?.createdAt);
+  const certaintyLine =
+    certainty && !stoppedEarly && !isOverride ? `${certainty}, ${Math.round(Number(confidence))}%.` : null;
+  const stampMeta = [certaintyLine, checkedWhen ? `Checked ${checkedWhen}` : null].filter(Boolean).join(' ') || null;
+  const reviewedWhen = review ? formatWhen(review.at) : null;
+  const stamp = (
+    <ReviewStamp
+      state={vstate}
+      word={meta.label}
+      reason={sentence || null}
+      meta={stampMeta}
+      sign={review ? `Reviewed${reviewedWhen ? ` ${reviewedWhen}` : ''}` : null}
+      as="h2"
+      role="status"
+    />
+  );
 
   const openQueue = () => {
     router.open({ target: 'module', moduleKey: 'ghostline-audit' }).catch(() => {});
@@ -147,19 +170,6 @@ export function VerdictCard({ state, photos, onCloseVerified, closing, alreadyDo
 
   return (
     <section className={`gl-stack gl-verdict-screen${animate ? ' is-fresh' : ''}`} style={{ '--gl-mark-delay': markDelay }}>
-      <div className={`gl-verdict gl-verdict-${vstate}`} role="status">
-        <VerdictGlyph state={vstate} size={24} className="gl-verdict-glyph" />
-        <div className="gl-verdict-text">
-          <h2 className="gl-verdict-word">{meta.label}</h2>
-          {sentence ? <p>{sentence}</p> : null}
-          {certainty && !stoppedEarly && !isOverride ? (
-            <p className="gl-verdict-meta" data-gl-numeric>
-              Certainty: {certainty} {Math.round(Number(confidence))}%
-            </p>
-          ) : null}
-        </div>
-      </div>
-
       <div className="gl-split gl-verdict-split">
         <div className="gl-hero">
           {afterPhoto.image || beforePhoto.image ? (
@@ -170,16 +180,21 @@ export function VerdictCard({ state, photos, onCloseVerified, closing, alreadyDo
               afterMarks={afterMarks}
               animate={animate}
               rule={afterPhoto.image ? vstate : 'before'}
-              maxHeight={460}
-              caption={photoCaption('After', verdict?.after?.capturedAt || verdict?.after?.created)}
+              maxHeight={520}
+              caption={printCaption('After', verdict?.after?.capturedAt || verdict?.after?.created)}
+              stamp={stamp}
             />
           ) : (
-            <Photo
-              attachmentId={afterId || beforeId}
-              role="after"
-              rule={vstate}
-              caption={photoCaption('After', verdict?.after?.capturedAt || verdict?.after?.created)}
-            />
+            <div className="gl-sheet gl-sheet-hero">
+              <Photo
+                attachmentId={afterId || beforeId}
+                role="after"
+                rule={vstate}
+                maxHeight={520}
+                caption={printCaption('After', verdict?.after?.capturedAt || verdict?.after?.created)}
+              />
+              <div className="gl-title-strip">{stamp}</div>
+            </div>
           )}
         </div>
 
@@ -204,32 +219,18 @@ export function VerdictCard({ state, photos, onCloseVerified, closing, alreadyDo
           ) : null}
           </ComparedCrops>
 
-          {review ? (
-            <div className={`gl-note gl-note-${review.decision === 'approve' ? 'pass' : 'fail'}`}>
-              <span className="gl-note-icon">
-                <VerdictGlyph state={review.decision === 'approve' ? 'pass' : 'fail'} />
-              </span>
-              <p>
-                <strong>{review.decision === 'approve' ? 'Fix approved' : 'Fix rejected'} by a reviewer</strong>
-                {review.at ? `, ${formatWhen(review.at)}` : ''}
-                {review.note ? (
-                  <>
-                    : <span className="gl-quote">&ldquo;{review.note}&rdquo;</span>
-                  </>
-                ) : (
-                  '.'
-                )}
-                {verdict ? (
-                  <span className="gl-subtle"> Ghostline&rsquo;s own check said {statusMeta(verdict.verdict).label.toLowerCase()}.</span>
-                ) : null}
-              </p>
-            </div>
-          ) : null}
-
           {rows.length ? (
             <PunchList label="What Ghostline checked">
               {rows.map((r, i) => (
-                <PunchRow key={r.key} state={r.state} label={r.label} index={i} animate={animate} glyphTitle={statusWord(r.state)}>
+                <PunchRow
+                  key={r.key}
+                  state={r.state}
+                  label={r.label}
+                  index={i}
+                  animate={animate}
+                  glyphTitle={statusWord(r.state)}
+                  decisive={r.key === decisiveKey}
+                >
                   {r.answer}
                 </PunchRow>
               ))}
@@ -250,29 +251,50 @@ export function VerdictCard({ state, photos, onCloseVerified, closing, alreadyDo
             </div>
           ) : null}
 
+          <div className="gl-notes">
+            {review ? (
+              <div className={`gl-note gl-note-${review.decision === 'approve' ? 'pass' : 'fail'}`}>
+                <span className="gl-note-icon">
+                  <VerdictGlyph state={review.decision === 'approve' ? 'pass' : 'fail'} />
+                </span>
+                <p>
+                  <strong>{review.decision === 'approve' ? 'Fix approved' : 'Fix rejected'} by a reviewer</strong>
+                  {review.at ? `, ${formatWhen(review.at)}` : ''}
+                  {review.note ? (
+                    <>
+                      : <span className="gl-quote">&ldquo;{review.note}&rdquo;</span>
+                    </>
+                  ) : (
+                    '.'
+                  )}
+                  {verdict ? (
+                    <span className="gl-subtle"> Ghostline&rsquo;s own check said {statusMeta(verdict.verdict).label.toLowerCase()}.</span>
+                  ) : null}
+                </p>
+              </div>
+            ) : null}
+            <RecurrenceNote recurrenceOf={state?.recurrenceOf} />
+            <div className={`gl-note gl-gate gl-gate-${isPass ? 'open' : isUncertain ? 'held' : 'blocked'}`}>
+              <span className="gl-note-icon">{isPass ? <UnlockIcon /> : <LockIcon />}</span>
+              <p>
+                {isPass && alreadyDone
+                  ? 'Closed as verified. The evidence comment is on the work item.'
+                  : isPass
+                    ? 'Done is allowed.'
+                    : isUncertain
+                      ? 'Sent to the review queue. Done stays blocked until a reviewer approves.'
+                      : 'Done is blocked until an after photo shows the fix.'}
+                {isUncertain ? (
+                  <span className="gl-subtle">
+                    {' '}
+                    In an emergency, the &ldquo;ghostline-exempt&rdquo; label lets Done through, and the bypass stays visible
+                    on the work item.
+                  </span>
+                ) : null}
+              </p>
+            </div>
+          </div>
         </div>
-      </div>
-
-      <RecurrenceNote recurrenceOf={state?.recurrenceOf} />
-
-      <div className={`gl-gate gl-gate-${isPass ? 'open' : 'blocked'}`}>
-        {isPass ? <UnlockIcon /> : <LockIcon />}
-        <p>
-          {isPass && alreadyDone
-            ? 'Closed as verified. The evidence comment is on the work item.'
-            : isPass
-              ? 'Done is allowed.'
-              : isUncertain
-                ? 'Sent to the review queue. Done stays blocked until a reviewer approves.'
-                : 'Done is blocked until an after photo shows the fix.'}
-          {isUncertain ? (
-            <span className="gl-subtle">
-              {' '}
-              In an emergency, the &ldquo;ghostline-exempt&rdquo; label lets Done through, and the bypass stays visible
-              on the work item.
-            </span>
-          ) : null}
-        </p>
       </div>
 
       <div className="gl-actions">

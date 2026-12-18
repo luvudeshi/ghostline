@@ -55,6 +55,9 @@ export function CompareStage({ before, after, beforeMarks = [], afterMarks = [],
   const main = after?.image ? after : before;
   const aspect = main?.image ? main.image.width / main.image.height : 4 / 3;
   const canCompare = Boolean(after?.image && before?.image);
+  // The print is capped at maxHeight; the title strip under it takes the print's width so the stamp and the
+  // caption line up with the print's edges.
+  const printWidth = `${Math.round(maxHeight * aspect)}px`;
 
   // Automatic registration: the after photo is moved onto the before photo in Wipe and Ghost, so a technician
   // standing a step to the side does not spoil the comparison. Only applied when the match is confident.
@@ -157,7 +160,7 @@ export function CompareStage({ before, after, beforeMarks = [], afterMarks = [],
               stageEl.current = node;
             }}
             className={`gl-compare-stage gl-rule-${rule || 'none'}${mode === 'wipe' ? ' is-wipe' : ''}`}
-            style={{ aspectRatio: aspect, maxWidth: `${Math.round(maxHeight * aspect)}px` }}
+            style={{ aspectRatio: aspect, maxWidth: printWidth }}
             onPointerDown={
               mode === 'wipe'
                 ? (e) => {
@@ -226,7 +229,7 @@ export function CompareStage({ before, after, beforeMarks = [], afterMarks = [],
           </div>
         </div>
         {stamp || caption ? (
-          <div className="gl-title-strip">
+          <div className="gl-title-strip" style={{ maxWidth: printWidth }}>
             {stamp}
             {caption ? <p className="gl-caption gl-print-caption">{caption}</p> : null}
           </div>

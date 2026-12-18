@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import { Banner, Button, PunchList, PunchRow } from './ui.jsx';
+import { Banner, Button, PunchList, PunchRow, printCaption } from './ui.jsx';
 import { Photo } from './Photo.jsx';
+import { ReviewStamp } from './ReviewStamp.jsx';
 import { QUESTIONS } from '../lib/status.js';
 import { progressRows } from '../lib/progress.js';
 
@@ -36,39 +37,59 @@ export function VerifyingView({ since, previewUrl, afterId, beforeId, timedOut, 
   const space = baseline?.before?.analysedSize || null;
   const pendingMark = box && space ? [{ box, kind: 'pending' }] : [];
 
+  const timer = (
+    <>
+      Running for <span aria-label={`${elapsed} seconds`}>{clock(elapsed)}</span>
+    </>
+  );
+
   return (
     <section className="gl-stack">
-      <div className="gl-pair">
-        <Photo attachmentId={beforeId} role="before" space={space} marks={pendingMark} caption="Before" maxHeight={300} />
-        <Photo
-          src={previewUrl || undefined}
-          attachmentId={previewUrl ? undefined : afterId}
-          role="after"
-          rule="pending"
-          caption="After"
-          emptyLabel="Waiting for the after photo"
-          maxHeight={300}
-        />
-      </div>
+      <div className="gl-split gl-verifying-split">
+        <div className="gl-sheet gl-sheet-hero gl-sheet-pair">
+          <div className="gl-pair">
+            <Photo attachmentId={beforeId} role="before" space={space} marks={pendingMark} caption={printCaption('Before')} maxHeight={360} />
+            <Photo
+              src={previewUrl || undefined}
+              attachmentId={previewUrl ? undefined : afterId}
+              role="after"
+              rule="pending"
+              caption={printCaption('After')}
+              emptyLabel="Waiting for the after photo"
+              maxHeight={360}
+            />
+          </div>
+          <div className="gl-title-strip">
+            <ReviewStamp
+              state="pending"
+              word={timedOut ? 'No result yet' : 'Checking the fix'}
+              reason={timedOut ? 'Your after photo is saved.' : 'Usually under a minute. You can leave this page.'}
+              meta={timedOut ? null : timer}
+            />
+          </div>
+        </div>
 
-      <PunchList label="Checks">
-        {ROWS.map((r, i) => {
-          const row = live?.[i];
-          if (row) {
-            return (
-              <PunchRow key={r.key} state={row.state} label={r.label} animate={row.done && row.state !== 'idle'}>
-                {row.text}
-              </PunchRow>
-            );
-          }
-          const skipped = !hasApiKey && i > 0;
-          return (
-            <PunchRow key={r.key} state={timedOut || skipped ? 'idle' : 'pending'} label={r.label}>
-              {skipped ? 'Skipped: the visual check is off on this site' : timedOut ? 'Waiting' : r.detail}
-            </PunchRow>
-          );
-        })}
-      </PunchList>
+        <div className="gl-split-detail">
+          <PunchList label="Checks">
+            {ROWS.map((r, i) => {
+              const row = live?.[i];
+              if (row) {
+                return (
+                  <PunchRow key={r.key} state={row.state} label={r.label} animate={row.done && row.state !== 'idle'}>
+                    {row.text}
+                  </PunchRow>
+                );
+              }
+              const skipped = !hasApiKey && i > 0;
+              return (
+                <PunchRow key={r.key} state={timedOut || skipped ? 'idle' : 'pending'} label={r.label}>
+                  {skipped ? 'Skipped: the visual check is off on this site' : timedOut ? 'Waiting' : r.detail}
+                </PunchRow>
+              );
+            })}
+          </PunchList>
+        </div>
+      </div>
 
       {timedOut ? (
         <Banner
@@ -97,14 +118,7 @@ export function VerifyingView({ since, previewUrl, afterId, beforeId, timedOut, 
             </Button>
           ) : null}
         </div>
-      ) : (
-        <p className="gl-subtle gl-timer">
-          Usually under a minute. You can leave this page.{' '}
-          <span data-gl-numeric aria-label={`${elapsed} seconds so far`}>
-            {clock(elapsed)}
-          </span>
-        </p>
-      )}
+      ) : null}
     </section>
   );
 }

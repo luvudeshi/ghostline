@@ -2,8 +2,9 @@
  * Ghostline audit page ("Blueline"). Tokens: src/styles/ghostline-tokens.css (synced from static/shared).
  * Design: docs/design/DESIGN_SYSTEM.md, section 10b. No raw hex values here: every color is a token.
  *
- * The bold thing is the photo wall: real after photos with redline brackets, and the before photo traced in
- * non-photo blue on hover. Everything else is quiet and Jira-native.
+ * Blueline v2 (docs/design/BLUELINE_V2.md, 4b). The bold thing is the lightbox: the wall of still-broken after
+ * photos laid on a backlit graphite plate with a measuring grid, redlined, with the before photo traced in
+ * non-photo blue on hover. The lights come on once per audit result. Everything else is quiet and Jira-native.
  */
 
 /* ---------- Aliases for components styled with the older names (sample installer, publish, Teamwork Graph) ---------- */
@@ -133,18 +134,21 @@ main > section[hidden] {
   align-items: center;
   justify-content: space-between;
   gap: var(--gl-space-3) var(--gl-space-5);
+  min-height: 40px;
 }
 
+/* Wordmark (v2 3.2): the two offset frames at 20px, then "Ghostline" in Condensed 600 20/24. */
 .wordmark {
   display: inline-flex;
   align-items: center;
   gap: var(--gl-space-2);
   font: var(--gl-font-h2);
+  letter-spacing: var(--gl-tracking-display);
   color: var(--gl-text);
 }
 
 .ghost-glyph__before {
-  stroke: var(--gl-blueline);
+  stroke: var(--gl-blueline-ink);
 }
 
 .ghost-glyph__after {
@@ -167,7 +171,7 @@ main > section[hidden] {
 .tabs {
   display: flex;
   gap: var(--gl-space-5);
-  margin-top: var(--gl-space-4);
+  margin-top: var(--gl-space-3);
   border-bottom: 1px solid var(--gl-border);
   overflow-x: auto;
   scrollbar-width: none;
@@ -177,9 +181,9 @@ main > section[hidden] {
   position: relative;
   display: inline-flex;
   align-items: center;
-  gap: var(--gl-space-1);
-  min-height: var(--gl-target-min);
-  padding: var(--gl-space-2) 0 var(--gl-space-2);
+  gap: var(--gl-space-1-5, 6px);
+  min-height: 40px;
+  padding: 0;
   border: 0;
   background: none;
   font: var(--gl-font-body-strong);
@@ -212,14 +216,17 @@ main > section[hidden] {
 }
 
 .tab__count {
-  display: inline-block;
+  display: inline-grid;
+  place-items: center;
   min-width: 20px;
-  padding: 0 var(--gl-space-1);
+  height: 20px;
+  padding: 0 var(--gl-space-1-5, 6px);
   border-radius: var(--gl-radius-lozenge);
   background: var(--gl-uncertain-bg);
+  box-shadow: inset 0 0 0 1px var(--gl-uncertain-border);
   color: var(--gl-uncertain);
   font: var(--gl-weight-semibold) var(--gl-size-12) / var(--gl-leading-12) var(--gl-family-body);
-  text-align: center;
+  font-variant-numeric: tabular-nums;
 }
 
 /* ---------- Controls ---------- */
@@ -305,9 +312,9 @@ main > section[hidden] {
   font: inherit;
   font-weight: var(--gl-weight-medium);
   cursor: pointer;
-  text-decoration: underline;
-  text-decoration-color: transparent;
-  text-underline-offset: 2px;
+  text-decoration: underline 1px;
+  text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
+  text-underline-offset: 3px;
   transition: text-decoration-color var(--gl-dur-quick) var(--gl-ease-out);
 }
 
@@ -323,7 +330,7 @@ main > section[hidden] {
   min-width: 9.5rem;
   padding: 0 var(--gl-space-4);
   background: var(--gl-surface);
-  border-color: var(--gl-input-border);
+  border-color: var(--gl-border-bold);
 }
 
 .btn--decide:hover {
@@ -386,10 +393,12 @@ textarea::placeholder {
   color: var(--gl-text-subtlest);
 }
 
+/* Segmented control (v2 3.6): a 32px track, 2px inner padding; the selected segment is a raised sheet. */
 .segmented {
   display: inline-flex;
   flex-wrap: wrap;
   gap: 2px;
+  min-height: 32px;
   padding: 2px;
   border-radius: var(--gl-radius-control);
   background: var(--gl-neutral-fill);
@@ -420,6 +429,7 @@ textarea::placeholder {
   background: var(--gl-surface);
   color: var(--gl-text);
   box-shadow: inset 0 0 0 1px var(--gl-border-bold);
+  font-weight: var(--gl-weight-semibold);
 }
 
 .segmented__btn:disabled {
@@ -433,6 +443,10 @@ textarea::placeholder {
   align-items: center;
   gap: var(--gl-space-3) var(--gl-space-4);
   margin-top: var(--gl-space-5);
+}
+
+.runbar .btn--primary {
+  min-height: 32px;
 }
 
 .runbar__field {
@@ -492,36 +506,72 @@ textarea::placeholder {
   }
 }
 
+/* Status lozenge (v2 3.3): one per item, the same in every app. 20px, tint body, 1px inset edge in the state. */
 .lozenge {
+  --loz-edge: var(--gl-border);
   display: inline-flex;
   align-items: center;
   gap: var(--gl-space-1);
-  min-height: 24px;
-  padding: 0 var(--gl-space-2) 0 var(--gl-space-1);
+  height: 20px;
+  padding: 0 var(--gl-space-1-5, 6px) 0 var(--gl-space-1);
   border-radius: var(--gl-radius-lozenge);
+  box-shadow: inset 0 0 0 1px var(--loz-edge);
   font: var(--gl-weight-semibold) var(--gl-size-12) / var(--gl-leading-12) var(--gl-family-body);
   white-space: nowrap;
-}
-
-.lozenge--sm {
-  min-height: 20px;
+  vertical-align: middle;
 }
 
 .lozenge--pass {
+  --loz-edge: var(--gl-pass-border);
   background: var(--gl-pass-bg);
   color: var(--gl-pass);
 }
 .lozenge--fail {
+  --loz-edge: var(--gl-fail-border);
   background: var(--gl-fail-bg);
   color: var(--gl-fail);
 }
 .lozenge--uncertain {
+  --loz-edge: var(--gl-uncertain-border);
   background: var(--gl-uncertain-bg);
   color: var(--gl-uncertain);
 }
 .lozenge--skipped {
+  --loz-edge: var(--gl-border-bold);
   background: var(--gl-idle-bg);
   color: var(--gl-text-subtle);
+}
+
+/* Compact review stamp (v2 2.3): glyph plus word in a single drafted rule on the verdict wash. Never rotated. */
+.stamp {
+  --stamp-ink: var(--gl-border-bold);
+  --stamp-wash: var(--gl-surface-sunken);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--gl-space-2);
+  min-height: 36px;
+  padding: var(--gl-space-1) var(--gl-space-3) var(--gl-space-1) var(--gl-space-2);
+  border: 1px solid var(--stamp-ink);
+  border-radius: 0;
+  background: var(--stamp-wash);
+}
+.stamp--pass {
+  --stamp-ink: var(--gl-pass);
+  --stamp-wash: var(--gl-pass-wash);
+}
+.stamp--fail {
+  --stamp-ink: var(--gl-fail);
+  --stamp-wash: var(--gl-fail-wash);
+}
+.stamp--uncertain {
+  --stamp-ink: var(--gl-uncertain);
+  --stamp-wash: var(--gl-uncertain-wash);
+}
+.stamp__word {
+  font: var(--gl-weight-semibold) var(--gl-size-20) / var(--gl-leading-20) var(--gl-family-display);
+  letter-spacing: var(--gl-tracking-display);
+  color: var(--gl-text);
+  white-space: nowrap;
 }
 .lozenge .glyph__shape {
   fill: var(--gl-surface);
@@ -558,11 +608,12 @@ textarea::placeholder {
   color: var(--gl-pending);
 }
 
+/* Flag chip (v2 3.3): a secondary reason. Outlined, never filled; the 12px glyph carries the state color. */
 .check-tag {
   display: inline-flex;
   align-items: center;
   gap: var(--gl-space-1);
-  min-height: 20px;
+  height: 20px;
   padding: 0 var(--gl-space-1-5, 6px) 0 var(--gl-space-1);
   border: 1px solid var(--gl-border);
   border-radius: var(--gl-radius-lozenge);
@@ -571,9 +622,7 @@ textarea::placeholder {
   white-space: nowrap;
 }
 
-.check-tag--hard,
-.check-tag--came-back {
-  border-color: var(--gl-fail-border);
+.check-tag--came-back .gl-icon {
   color: var(--gl-fail);
 }
 
@@ -599,27 +648,29 @@ textarea::placeholder {
   color: var(--gl-text-subtle);
 }
 
+/* Keycaps: 20px outlined boxes, 12/600. */
 kbd {
-  display: inline-block;
+  display: inline-grid;
+  place-items: center;
   min-width: 20px;
+  height: 20px;
   padding: 0 var(--gl-space-1);
-  border: 1px solid var(--gl-border);
-  border-bottom-width: 2px;
+  border: 1px solid var(--gl-border-bold);
   border-radius: 3px;
   font: var(--gl-weight-semibold) var(--gl-size-12) / var(--gl-leading-12) var(--gl-family-body);
-  text-align: center;
   color: var(--gl-text);
+  vertical-align: 1px;
 }
 
 /* ---------- Headline: a sentence, not a big number ---------- */
 .headline {
-  margin-top: var(--gl-space-6);
+  margin-top: var(--gl-space-7);
 }
 
 .display {
   max-width: 26ch;
   font: var(--gl-font-display);
-  letter-spacing: -0.01em;
+  letter-spacing: var(--gl-tracking-display);
   color: var(--gl-text);
   text-wrap: balance;
 }
@@ -642,16 +693,51 @@ kbd {
   margin-top: var(--gl-space-3);
 }
 
+/*
+ * Hero block (v2 4b.2). The headline is the type moment: Condensed, up to 48px, balanced, 18ch at most per line.
+ * At 1024px and wider the measured pair sits to its right on the headline's last baseline; below that it stacks
+ * (headline, lede, pair).
+ */
 .headline__grid {
   display: grid;
-  gap: var(--gl-space-5);
-  align-items: end;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
 }
 
-@container app (min-width: 760px) {
-  .headline__grid {
-    grid-template-columns: minmax(0, 1fr) minmax(300px, 400px);
-    gap: var(--gl-space-6);
+.headline__title {
+  max-width: 18ch;
+  font: var(--gl-font-headline);
+  font-size: clamp(28px, 2.64cqi + 19px, var(--gl-size-48));
+  letter-spacing: var(--gl-tracking-display);
+}
+
+.headline__lede {
+  max-width: 60ch;
+  text-wrap: pretty;
+}
+
+.headline__grid > .pair-bars {
+  margin-top: var(--gl-space-5);
+}
+
+@container app (min-width: 1024px) {
+  .headline__grid--pair {
+    grid-template-columns: minmax(0, 1fr) minmax(360px, 440px);
+    grid-template-areas:
+      'title pair'
+      'lede .';
+    column-gap: var(--gl-space-7);
+    align-items: last baseline;
+  }
+  .headline__grid--pair > .headline__title {
+    grid-area: title;
+  }
+  .headline__grid--pair > .headline__lede {
+    grid-area: lede;
+  }
+  .headline__grid--pair > .pair-bars {
+    grid-area: pair;
+    margin-top: 0;
   }
 }
 
@@ -726,44 +812,60 @@ kbd {
 }
 
 .pair-bars {
-  --label-w: 7.5rem;
-  --value-w: 4.5rem;
   display: grid;
-  gap: var(--gl-space-2);
+  gap: var(--gl-space-3);
+  min-width: 0;
 }
 
 .pair-bars__row {
   display: grid;
-  grid-template-columns: var(--label-w) 1fr var(--value-w);
-  gap: var(--gl-space-2);
-  align-items: center;
+  gap: var(--gl-space-1);
+}
+
+/* Label on the left; the value sits above its bar's end, so the verified value visibly drops back. */
+.pair-bars__head {
+  position: relative;
+  display: block;
+  min-height: 24px;
 }
 
 .pair-bars__label {
-  font: var(--gl-font-caption);
-  color: var(--gl-text-subtle);
-}
-
-.pair-bars__track,
-.gap__bar {
-  display: flex;
-  height: 16px;
+  display: block;
+  padding-top: 4px;
+  font: var(--gl-font-body-strong);
+  color: var(--gl-text);
 }
 
 .pair-bars__value {
-  font: var(--gl-font-body-strong);
-  text-align: right;
+  position: absolute;
+  bottom: 0;
+  left: max(var(--at, 100%), 9.5rem);
+  transform: translateX(-100%);
+  font: var(--gl-font-figure);
+  letter-spacing: var(--gl-tracking-display);
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
+.pair-bars__track {
+  display: flex;
+  height: var(--gl-viz-bar-hero);
+}
+
+.gap__bar {
+  display: flex;
+  height: var(--gl-viz-bar-page);
+}
+
 .pair-bars__ruler {
-  margin: 0 calc(var(--value-w) + var(--gl-space-2)) 0 calc(var(--label-w) + var(--gl-space-2));
+  margin-top: var(--gl-space-1);
 }
 
 .pair-bars__seg--reported {
   background: var(--gl-viz-reported);
 }
 
+/* v2 2.5: patterns get a tint body and a 1px inset outline in their ink, so they hold still in dark mode. */
 .pair-bars__seg--verified,
 .gap__seg--verified {
   background: var(--gl-viz-verified);
@@ -771,25 +873,147 @@ kbd {
 
 .pair-bars__seg--broken,
 .gap__seg--broken {
-  background: var(--gl-hatch-broken);
+  background: var(--gl-viz-broken-pattern);
   box-shadow: inset 0 0 0 1px var(--gl-viz-broken);
 }
 
 .pair-bars__seg--review,
 .gap__seg--review {
-  background: var(--gl-stipple-review);
+  background: var(--gl-viz-review-pattern);
   box-shadow: inset 0 0 0 1px var(--gl-viz-review);
+}
+
+/*
+ * Dimension line (v2 2.4): measures the gap from the verified end to the reported end, 6px under the bar.
+ * Extension lines rise to both ends, 45-degree slash ticks close it, the measurement sits in a break in the line.
+ */
+.dim {
+  --dim-y: 9px;
+  position: relative;
+  display: block;
+  height: 18px;
+  margin-top: calc(var(--gl-dim-offset) - var(--gl-space-3));
+  color: var(--gl-dim-line);
+}
+
+.dim__ext,
+.dim__line,
+.dim__tick {
+  position: absolute;
+  background: currentColor;
+}
+
+.dim__ext {
+  top: 2px;
+  width: var(--gl-dim-stroke);
+  height: calc(var(--dim-y) + 1px);
+}
+
+.dim__ext--from {
+  left: var(--from);
+}
+
+.dim__ext--to {
+  left: calc(100% - var(--gl-dim-stroke));
+}
+
+.dim__line {
+  top: var(--dim-y);
+  left: var(--from);
+  right: 0;
+  height: var(--gl-dim-stroke);
+}
+
+.dim__tick {
+  top: calc(var(--dim-y) - var(--gl-dim-tick) / 2 + 0.5px);
+  width: 1.5px;
+  height: var(--gl-dim-tick);
+  margin-left: -0.75px;
+  transform: rotate(45deg);
+}
+
+.dim__tick--from {
+  left: var(--from);
+}
+
+.dim__tick--to {
+  left: calc(100% - 0.5px);
+}
+
+.dim__label {
+  position: absolute;
+  top: calc(var(--dim-y) + 0.5px);
+  left: calc((var(--from) + 100%) / 2);
+  padding: 0 var(--gl-space-1-5, 6px);
+  transform: translate(-50%, -50%);
+  background: var(--gl-surface);
+  color: var(--gl-text);
+  font: var(--gl-weight-semibold) var(--gl-size-12) / var(--gl-leading-12) var(--gl-family-body);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* A narrow gap takes its measurement outside, to the left of the verified end. */
+.dim--narrow .dim__label {
+  left: auto;
+  right: calc(100% - var(--from) + var(--gl-space-2));
+  padding: 0;
+  transform: translateY(-50%);
+}
+
+/* ---------- The lightbox plate (v2 2.1): the backlit inspection surface ---------- */
+.plate {
+  position: relative;
+  padding: var(--gl-plate-pad);
+  border-radius: var(--gl-radius-container);
+  background: var(--gl-plate-grid), var(--gl-plate);
+  box-shadow: inset 0 0 0 1px var(--gl-plate-edge);
+  color: var(--gl-plate-text);
+}
+
+@container app (min-width: 1024px) {
+  .plate {
+    padding: var(--gl-space-5);
+  }
+}
+
+.plate :focus-visible {
+  outline-color: var(--gl-plate-focus);
+}
+
+.plate__caption {
+  margin-bottom: var(--gl-space-3);
+  font: var(--gl-font-caption);
+  color: var(--gl-plate-text-subtle);
+}
+
+.plate__more {
+  min-height: var(--gl-target-min);
+  margin-top: var(--gl-space-4);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--gl-plate-text);
+  font: var(--gl-font-body-strong);
+  text-decoration: underline 1px;
+  text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.plate__more:hover {
+  text-decoration-color: currentColor;
 }
 
 /* ---------- The wall ---------- */
 .wall-section {
-  margin-top: var(--gl-space-5);
+  margin-top: var(--gl-space-6);
 }
 
 .wall {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
-  gap: var(--gl-space-2);
+  grid-template-columns: repeat(auto-fill, minmax(176px, 1fr));
+  gap: var(--gl-plate-gap);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -797,12 +1021,8 @@ kbd {
 
 @container app (max-width: 519px) {
   .wall {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(148px, 100%), 1fr));
   }
-}
-
-.wall__more {
-  margin-top: var(--gl-space-3);
 }
 
 .tile {
@@ -816,14 +1036,14 @@ kbd {
   cursor: pointer;
 }
 
+/* A print on the plate: 4:3, the plate keyline at its edge, a 3px redline role rule along the top. */
 .tile__photo {
   position: relative;
   display: block;
   aspect-ratio: 4 / 3;
   overflow: hidden;
   border-radius: var(--gl-radius-photo);
-  background: var(--gl-mat);
-  box-shadow: inset 0 2px 0 var(--gl-fail);
+  background: var(--gl-plate-raised);
 }
 
 .tile__photo > img {
@@ -840,7 +1060,17 @@ kbd {
   display: grid;
   place-items: center;
   font: var(--gl-font-caption);
-  color: var(--gl-text-subtle);
+  color: var(--gl-plate-text-subtle);
+}
+
+.tile__photo::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: var(--gl-z-photo-marks);
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px var(--gl-photo-keyline-plate);
+  pointer-events: none;
 }
 
 /* The rule along the top edge sits above the photo so the after photo always reads as "after, still broken". */
@@ -848,7 +1078,7 @@ kbd {
   content: '';
   position: absolute;
   inset: 0 0 auto;
-  height: 2px;
+  height: var(--gl-role-rule);
   background: var(--gl-fail);
   z-index: var(--gl-z-photo-controls);
 }
@@ -868,11 +1098,12 @@ kbd {
   top: var(--gl-space-2);
   right: var(--gl-space-2);
   z-index: var(--gl-z-photo-controls);
-  padding: 0 var(--gl-space-1-5, 6px);
-  border-radius: var(--gl-radius-lozenge);
+  padding: var(--gl-mark-tag-pad);
+  border-radius: var(--gl-mark-tag-radius);
   background: var(--gl-mark-ghost);
   color: var(--gl-mark-label-text);
-  font: var(--gl-font-caption);
+  box-shadow: var(--gl-mark-tag-keyline);
+  font: var(--gl-weight-semibold) var(--gl-size-12) / var(--gl-leading-12) var(--gl-family-body);
   opacity: 0;
   transition: opacity var(--gl-dur-quick) var(--gl-ease-out);
 }
@@ -887,26 +1118,25 @@ kbd {
 }
 
 .tile:focus-visible .tile__photo {
-  outline: var(--gl-focus-ring);
+  outline: 2px solid var(--gl-plate-focus);
   outline-offset: 2px;
-  box-shadow: var(--gl-focus-halo);
 }
 
 .tile.is-open .tile__photo {
-  outline: 2px solid var(--gl-text);
+  outline: 2px solid var(--gl-plate-text);
   outline-offset: 2px;
 }
 
 .tile__caption {
   display: flex;
   flex-direction: column;
-  padding-top: var(--gl-space-1);
+  padding-top: var(--gl-space-2);
   font: var(--gl-font-caption);
 }
 
 .tile__key {
   font-weight: var(--gl-weight-semibold);
-  color: var(--gl-text);
+  color: var(--gl-plate-text);
 }
 
 /* "Done 41 days ago, Marco Ruiz": may wrap once so the name is not cut off, never more. */
@@ -916,23 +1146,58 @@ kbd {
   -webkit-line-clamp: 2;
   line-clamp: 2;
   overflow: hidden;
-  color: var(--gl-text-subtle);
+  color: var(--gl-plate-text-subtle);
+}
+
+/*
+ * Lights on (v2 3.10), the one unasked motion on the audit page. Each of the first 12 tiles switches on from a
+ * dimmed state, 45ms apart; its brackets start drawing 120ms after the tile begins. The filter is a transition
+ * state of the tile only and never persists on evidence: the class is gone once the moment has played.
+ */
+.tile--light {
+  animation: gl-lights-on var(--gl-dur-light) var(--gl-ease-out) calc(var(--gl-stagger) * var(--tile-i, 0)) both;
+}
+
+.tile--light .marks {
+  --mark-lead: 120ms;
+}
+
+/* Waiting for the first prints: the plate is dark and the marks are not drawn yet. */
+.tile--dark {
+  filter: brightness(0.45) saturate(0.6);
+}
+
+.tile--dark .marks {
+  visibility: hidden;
+}
+
+@keyframes gl-lights-on {
+  from {
+    filter: brightness(0.45) saturate(0.6);
+  }
+  to {
+    filter: none;
+  }
 }
 
 .tile--ghost {
   cursor: default;
 }
 
-.tile--ghost .tile__photo,
 .wall--ghost .tile__photo {
-  box-shadow: none;
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--gl-plate-rule);
+}
+
+.wall--ghost .tile__photo::before {
+  content: none;
 }
 
 .wall--ghost .tile__photo::after {
   background: var(--gl-pending-border);
 }
 
-/* Placeholder wall: one row of dashed blueline brackets, where findings will land. */
+/* Placeholder wall: one row of dashed blueline brackets on the unlit plate, where findings will land. */
 .wall--ghost {
   grid-template-rows: auto;
   grid-auto-rows: 0;
@@ -963,12 +1228,25 @@ kbd {
   mix-blend-mode: multiply;
 }
 
-/* ---------- Marks drawn on photos ---------- */
+/* ---------- Marks drawn on photos (v2 2.2: drafted, scale-aware) ---------- */
 .marks {
   position: absolute;
   inset: 0;
   z-index: var(--gl-z-photo-marks);
   pointer-events: none;
+  --stroke: var(--gl-mark-stroke);
+  --halo: var(--gl-mark-halo-stroke);
+}
+
+/* Marks.jsx measures the rendered photo: hero >= 480px, thumb < 160px, tile in between. */
+.marks--hero {
+  --stroke: var(--gl-mark-stroke-hero);
+  --halo: var(--gl-mark-halo-stroke-hero);
+}
+
+.marks--thumb {
+  --stroke: var(--gl-mark-stroke-thumb);
+  --halo: var(--gl-mark-halo-stroke-thumb);
 }
 
 .marks--fail {
@@ -1001,12 +1279,12 @@ kbd {
 
 .marks__halo {
   stroke: var(--gl-mark-halo);
-  stroke-width: var(--gl-mark-halo-stroke);
+  stroke-width: var(--halo);
 }
 
 .marks__ink {
   stroke: var(--mark);
-  stroke-width: var(--gl-mark-stroke);
+  stroke-width: var(--stroke);
 }
 
 .marks__ink.is-dashed,
@@ -1025,41 +1303,61 @@ kbd {
   stroke-width: 1px;
 }
 
+/* The leader dot: a drafting dot where the callout attaches to the region. */
+.marks__dot {
+  fill: var(--mark);
+  stroke: var(--gl-mark-halo);
+  stroke-width: 1.5px;
+  paint-order: stroke;
+}
+
+/* Callout tag: 12/600 on the mark color, a hairline inked edge (not elevation), an optional reason glyph. */
 .marks__tag {
   position: absolute;
   display: inline-flex;
   align-items: center;
   gap: var(--gl-space-1);
   max-width: calc(100% - 16px);
-  padding: 0 var(--gl-space-1-5, 6px);
-  border-radius: var(--gl-radius-lozenge);
+  height: 20px;
+  padding: var(--gl-mark-tag-pad);
+  border-radius: var(--gl-mark-tag-radius);
   background: var(--mark);
   color: var(--gl-mark-label-text);
-  box-shadow: 0 0 0 1px var(--gl-mark-halo);
-  font: var(--gl-font-caption);
+  box-shadow: var(--gl-mark-tag-keyline);
+  font: var(--gl-weight-semibold) var(--gl-size-12) / var(--gl-leading-12) var(--gl-family-body);
   white-space: nowrap;
+}
+
+.marks__tag .gl-icon {
+  flex: none;
+  stroke-width: 1.75;
+}
+
+.marks__tag-text {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-/* The one orchestrated moment on the audit page: the wall redlines itself. */
+/* The redline draw: brackets extend from their corners, then the leader, the dot and the tag land. */
 .marks--draw .marks__halo,
 .marks--draw .marks__ink,
 .marks--draw .marks__leader,
 .marks--draw .marks__leader-halo {
   stroke-dasharray: 1;
   stroke-dashoffset: 1;
-  animation: gl-draw var(--gl-dur-moment) var(--gl-ease-out) calc(var(--gl-stagger) * var(--mark-i, 0)) forwards;
+  animation: gl-draw var(--gl-dur-moment) var(--gl-ease-out) calc(var(--gl-stagger) * var(--mark-i, 0) + var(--mark-lead, 0ms)) forwards;
 }
 
 .marks--draw .marks__leader,
 .marks--draw .marks__leader-halo {
-  animation-delay: calc(var(--gl-stagger) * var(--mark-i, 0) + var(--gl-dur-moment) * 0.6);
+  animation-delay: calc(var(--gl-stagger) * var(--mark-i, 0) + var(--mark-lead, 0ms) + var(--gl-dur-moment) * 0.6);
 }
 
-.marks--draw .marks__tag {
+.marks--draw .marks__tag,
+.marks--draw .marks__dot {
   opacity: 0;
-  animation: gl-fade var(--gl-dur-quick) linear calc(var(--gl-stagger) * var(--mark-i, 0) + var(--gl-dur-moment)) forwards;
+  animation: gl-fade var(--gl-dur-quick) linear calc(var(--gl-stagger) * var(--mark-i, 0) + var(--mark-lead, 0ms) + var(--gl-dur-moment)) forwards;
 }
 
 @keyframes gl-draw {
@@ -1074,9 +1372,18 @@ kbd {
   }
 }
 
-/* ---------- Compare: wipe, side by side, ghost ---------- */
+/* ---------- Compare: side by side, wipe, ghost. The stage and its controls sit on the plate ---------- */
 .compare {
   min-width: 0;
+  padding: var(--gl-space-3);
+  border-radius: var(--gl-radius-container);
+  background: var(--gl-plate-grid), var(--gl-plate);
+  box-shadow: inset 0 0 0 1px var(--gl-plate-edge);
+  color: var(--gl-plate-text);
+}
+
+.compare :focus-visible {
+  outline-color: var(--gl-plate-focus);
 }
 
 .compare__stage {
@@ -1084,19 +1391,31 @@ kbd {
   position: relative;
   width: 100%;
   overflow: hidden;
-  border-radius: var(--gl-radius-container);
-  background: var(--gl-mat);
+  border-radius: var(--gl-radius-photo);
+  background: var(--gl-plate-raised);
   user-select: none;
   -webkit-user-select: none;
 }
 
+/* Role rule: blueline over the before part, the verdict color over the after part. */
 .compare__stage::before {
   content: '';
   position: absolute;
   inset: 0 0 auto;
   z-index: var(--gl-z-photo-controls);
-  height: 2px;
+  height: var(--gl-role-rule);
   background: linear-gradient(to right, var(--gl-blueline-ink) var(--wipe, 0%), var(--after-rule) var(--wipe, 0%));
+}
+
+.compare__stage::after,
+.print__mat::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: var(--gl-z-photo-marks);
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px var(--gl-photo-keyline-plate);
+  pointer-events: none;
 }
 
 .compare__stage--pass {
@@ -1135,11 +1454,11 @@ kbd {
   position: absolute;
   top: var(--gl-space-2);
   z-index: var(--gl-z-photo-controls);
-  padding: 0 var(--gl-space-1-5, 6px);
-  border-radius: var(--gl-radius-lozenge);
+  padding: var(--gl-mark-tag-pad);
+  border-radius: var(--gl-mark-tag-radius);
   background: var(--gl-scrim);
   color: var(--gl-mark-registered);
-  font: var(--gl-font-caption);
+  font: var(--gl-weight-semibold) var(--gl-size-12) / var(--gl-leading-12) var(--gl-family-body);
   pointer-events: none;
 }
 
@@ -1196,24 +1515,33 @@ kbd {
 }
 
 .print__mat {
+  --role: var(--gl-border-bold);
   position: relative;
   overflow: hidden;
   border-radius: var(--gl-radius-photo);
-  background: var(--gl-mat);
-  box-shadow: inset 0 2px 0 var(--gl-border-bold);
+  background: var(--gl-plate-raised);
+}
+
+.print__mat::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: var(--gl-z-photo-controls);
+  height: var(--gl-role-rule);
+  background: var(--role);
 }
 
 .print--before .print__mat {
-  box-shadow: inset 0 2px 0 var(--gl-blueline-ink);
+  --role: var(--gl-blueline-ink);
 }
 .print--pass .print__mat {
-  box-shadow: inset 0 2px 0 var(--gl-pass);
+  --role: var(--gl-pass);
 }
 .print--fail .print__mat {
-  box-shadow: inset 0 2px 0 var(--gl-fail);
+  --role: var(--gl-fail);
 }
 .print--uncertain .print__mat {
-  box-shadow: inset 0 2px 0 var(--gl-uncertain-fill);
+  --role: var(--gl-uncertain-fill);
 }
 
 .print__mat img {
@@ -1225,9 +1553,9 @@ kbd {
 }
 
 .print figcaption {
-  padding-top: var(--gl-space-1);
-  font: var(--gl-font-caption);
-  color: var(--gl-text-subtle);
+  padding-top: var(--gl-space-2);
+  font: var(--gl-weight-semibold) var(--gl-size-12) / var(--gl-leading-12) var(--gl-family-body);
+  color: var(--gl-plate-text);
 }
 
 .photo-state {
@@ -1237,7 +1565,7 @@ kbd {
   place-items: center;
   padding: var(--gl-space-3);
   font: var(--gl-font-caption);
-  color: var(--gl-text-subtle);
+  color: var(--gl-plate-text-subtle);
   text-align: center;
 }
 
@@ -1245,13 +1573,41 @@ kbd {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--gl-space-2) var(--gl-space-3);
-  margin-top: var(--gl-space-2);
+  gap: var(--gl-space-2) var(--gl-space-4);
+  margin-top: var(--gl-space-3);
+}
+
+/* The segmented control on the plate: the track is the raised plate, the selected segment the plate itself. */
+.compare .segmented {
+  background: var(--gl-plate-raised);
+}
+
+.compare .segmented__btn {
+  color: var(--gl-plate-text-subtle);
+}
+
+.compare .segmented__btn:hover:not(:disabled) {
+  color: var(--gl-plate-text);
+}
+
+.compare .segmented__btn[aria-pressed='true'] {
+  background: var(--gl-plate);
+  color: var(--gl-plate-text);
+  box-shadow: inset 0 0 0 1px var(--gl-plate-rule);
+}
+
+.compare .segmented__btn:disabled {
+  color: var(--gl-plate-text-subtle);
+  opacity: 0.55;
+}
+
+.compare .lineup {
+  color: var(--gl-plate-text);
 }
 
 .compare__hint {
   font: var(--gl-font-caption);
-  color: var(--gl-text-subtle);
+  color: var(--gl-plate-text-subtle);
 }
 
 .ghost-slider {
@@ -1259,6 +1615,7 @@ kbd {
   align-items: center;
   gap: var(--gl-space-2);
   font: var(--gl-font-body-strong);
+  color: var(--gl-plate-text);
 }
 
 .ghost-slider input {
@@ -1269,19 +1626,29 @@ kbd {
 .ghost-slider__val {
   min-width: 3ch;
   font: var(--gl-font-caption);
-  color: var(--gl-text-subtle);
+  color: var(--gl-plate-text-subtle);
 }
 
-/* ---------- Thumbnails ---------- */
+/* ---------- Thumbnails: small prints with a keyline and the 3px role rule ---------- */
 .thumb {
   position: relative;
   display: block;
   flex: none;
-  width: 64px;
+  width: 80px;
   aspect-ratio: 4 / 3;
   overflow: hidden;
   border-radius: var(--gl-radius-photo);
   background: var(--gl-mat);
+}
+
+.thumb::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: var(--gl-z-photo-marks);
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px var(--gl-photo-keyline);
+  pointer-events: none;
 }
 
 .thumb > img {
@@ -1297,7 +1664,7 @@ kbd {
   position: absolute;
   inset: 0 0 auto;
   z-index: var(--gl-z-photo-controls);
-  height: 2px;
+  height: var(--gl-role-rule);
   background: var(--thumb-rule, transparent);
 }
 
@@ -1326,15 +1693,20 @@ kbd {
   color: var(--gl-text-subtle);
 }
 
+.thumb--empty {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--gl-border);
+}
+
 /* ---------- Sections ---------- */
 .block {
   min-width: 0;
-  padding-top: var(--gl-space-4);
-  border-top: 1px solid var(--gl-rule);
+  padding-top: var(--gl-space-5);
+  border-top: 1px solid var(--gl-border);
 }
 
 .block__head {
-  margin-bottom: var(--gl-space-4);
+  margin-bottom: var(--gl-space-3);
 }
 
 .block__head h2 {
@@ -1350,9 +1722,10 @@ kbd {
 }
 
 .block__sub {
-  max-width: var(--gl-measure);
+  max-width: 60ch;
   margin-top: var(--gl-space-1);
   color: var(--gl-text-subtle);
+  text-wrap: pretty;
 }
 
 .block__head--tools {
@@ -1365,24 +1738,43 @@ kbd {
 
 .insights {
   display: grid;
-  gap: var(--gl-space-6);
-  margin-top: var(--gl-space-6);
+  gap: var(--gl-space-7) var(--gl-space-6);
+  margin-top: var(--gl-space-7);
 }
 
 @container app (min-width: 760px) {
   .insights {
     grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
   }
+  /* Audit insights: Came back runs down the right; Reused photos fills the space under the gap chart. */
+  .insights:has(> .insights__side) {
+    grid-template-areas:
+      'gap came'
+      'reused came';
+    align-items: start;
+  }
+  .insights > .insights__side {
+    display: contents;
+  }
+  .insights:has(> .insights__side) > .block:first-child {
+    grid-area: gap;
+  }
+  .insights__side > .block:first-child {
+    grid-area: came;
+  }
+  .insights__side > .block:last-child {
+    grid-area: reused;
+  }
 }
 
 .insights__side {
   display: grid;
   align-content: start;
-  gap: var(--gl-space-6);
+  gap: var(--gl-space-7);
 }
 
 .list-block {
-  margin-top: var(--gl-space-6);
+  margin-top: var(--gl-space-7);
 }
 
 /* ---------- Where the gap is ---------- */
@@ -1409,17 +1801,17 @@ kbd {
 .key {
   display: inline-block;
   width: 16px;
-  height: 10px;
+  height: 12px;
 }
 .key--verified {
   background: var(--gl-viz-verified);
 }
 .key--review {
-  background: var(--gl-stipple-review);
+  background: var(--gl-viz-review-pattern);
   box-shadow: inset 0 0 0 1px var(--gl-viz-review);
 }
 .key--broken {
-  background: var(--gl-hatch-broken);
+  background: var(--gl-viz-broken-pattern);
   box-shadow: inset 0 0 0 1px var(--gl-viz-broken);
 }
 .key--reported {
@@ -1473,6 +1865,7 @@ kbd {
   flex-direction: column;
   align-items: flex-end;
   font: var(--gl-font-body-strong);
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
@@ -1515,13 +1908,17 @@ kbd {
   border-top: 1px solid var(--gl-rule);
 }
 
+/* Came back (v2 4b.7): the prints laid on one vellum sheet, joined by a redline with the loop glyph. */
 .chain__line {
-  display: flex;
+  display: inline-flex;
   flex-wrap: wrap;
   align-items: flex-start;
+  max-width: 100%;
   row-gap: var(--gl-space-3);
   margin: 0;
-  padding: 0;
+  padding: var(--gl-sheet-pad);
+  border-radius: var(--gl-radius-container);
+  background: var(--gl-mat);
   list-style: none;
 }
 
@@ -1534,53 +1931,63 @@ kbd {
   position: relative;
   display: grid;
   place-items: center;
-  width: 40px;
-  height: 72px;
+  width: 32px;
+  height: 90px;
   color: var(--gl-fail);
 }
 
 .chain__link::before {
   content: '';
   position: absolute;
-  left: 2px;
-  right: 2px;
+  left: 0;
+  right: 0;
   top: 50%;
   border-top: 1px solid var(--gl-fail);
 }
 
 .chain__link svg {
   position: relative;
-  padding: 0 2px;
+  box-sizing: border-box;
+  width: 20px;
+  height: 20px;
+  padding: 2px;
+  border: 1px solid var(--gl-fail);
+  border-radius: var(--gl-radius-round);
   background: var(--gl-surface);
 }
 
 .chain__item {
-  width: 96px;
+  width: 120px;
 }
 
 .chain__photo {
   display: block;
   padding: 0;
   border: 0;
+  border-radius: var(--gl-radius-photo);
   background: none;
   cursor: pointer;
 }
 
 .chain__photo .thumb {
-  width: 96px;
+  width: 120px;
 }
 
 .chain__photo--none {
-  width: 96px;
+  width: 120px;
   aspect-ratio: 4 / 3;
-  background: var(--gl-mat);
+  box-shadow: inset 0 0 0 1px var(--gl-border-bold);
 }
 
 .chain__item figcaption {
   display: flex;
   flex-direction: column;
-  padding-top: var(--gl-space-1);
+  padding-top: var(--gl-space-2);
   font: var(--gl-font-caption);
+}
+
+.chain__item figcaption .issue-key {
+  font-weight: var(--gl-weight-semibold);
 }
 
 .chain__role {
@@ -1590,6 +1997,18 @@ kbd {
 .chain__caption {
   margin-top: var(--gl-space-2);
   color: var(--gl-text);
+}
+
+@container app (max-width: 519px) {
+  .chain__item,
+  .chain__photo .thumb,
+  .chain__photo--none {
+    width: 96px;
+  }
+  .chain__link {
+    width: 24px;
+    height: 72px;
+  }
 }
 
 .cluster {
@@ -1604,40 +2023,56 @@ kbd {
   border-top: 1px solid var(--gl-rule);
 }
 
+/* Reused photos (v2 4b.8): the same print dealt 2 or 3 times, 4px apart; the top copy carries the redline rule. */
 .cluster__stack {
   position: relative;
   flex: none;
-  width: 88px;
-  height: 68px;
+  width: 104px;
+  height: 80px;
 }
 
-.cluster__sheet,
+.cluster__stack--2 {
+  width: 100px;
+  height: 76px;
+}
+
 .cluster__thumb {
   position: absolute;
-  width: 80px;
+  width: 96px;
   aspect-ratio: 4 / 3;
-  border-radius: var(--gl-radius-photo);
 }
 
-.cluster__sheet {
-  background: var(--gl-mat);
-  box-shadow: inset 0 0 0 1px var(--gl-border-bold);
+.cluster__thumb--0 {
+  top: 0;
+  left: 0;
+  --thumb-rule: var(--gl-fail);
 }
 
-.cluster__sheet--2 {
-  top: 8px;
-  left: 8px;
-}
-
-.cluster__sheet--1 {
+.cluster__thumb--1 {
   top: 4px;
   left: 4px;
 }
 
-.cluster__thumb {
-  top: 0;
-  left: 0;
-  --thumb-rule: var(--gl-fail);
+.cluster__thumb--2 {
+  top: 8px;
+  left: 8px;
+}
+
+/* The copies underneath read as edges: a hairline keyline on the mat, the photo itself held back. */
+.cluster__thumb--1,
+.cluster__thumb--2 {
+  --thumb-rule: transparent;
+  box-shadow: 0 0 0 1px var(--gl-surface);
+}
+
+.cluster__thumb--1 > img,
+.cluster__thumb--2 > img {
+  opacity: 0.55;
+}
+
+.cluster__thumb--1::before,
+.cluster__thumb--2::before {
+  box-shadow: inset 0 0 0 1px var(--gl-border-bold);
 }
 
 .cluster__text {
@@ -1652,6 +2087,7 @@ kbd {
   margin-bottom: var(--gl-space-3);
 }
 
+/* Filter chips: outlined; the pressed one is the segmented control's selected sheet. Counts 12/600, tabular. */
 .filter {
   display: inline-flex;
   align-items: center;
@@ -1660,7 +2096,7 @@ kbd {
   padding: 0 var(--gl-space-3) 0 var(--gl-space-2);
   border: 1px solid var(--gl-border);
   border-radius: var(--gl-radius-control);
-  background: var(--gl-surface);
+  background: transparent;
   color: var(--gl-text);
   font: var(--gl-weight-medium) var(--gl-size-14) / var(--gl-leading-14) var(--gl-family-body);
   cursor: pointer;
@@ -1672,28 +2108,21 @@ kbd {
 }
 
 .filter[aria-pressed='true'] {
-  border-color: var(--gl-ink-fill);
-  background: var(--gl-ink-fill);
-  color: var(--gl-on-ink);
-}
-
-.filter[aria-pressed='true'] .gl-icon {
-  color: inherit;
-}
-
-.filter[aria-pressed='true'] .glyph__shape {
-  fill: transparent;
+  border-color: var(--gl-text);
+  background: var(--gl-neutral-fill);
+  box-shadow: inset 0 0 0 1px var(--gl-text);
+  font-weight: var(--gl-weight-semibold);
 }
 
 .filter__n {
   color: var(--gl-text-subtle);
-  font-size: var(--gl-size-12);
+  font: var(--gl-weight-semibold) var(--gl-size-12) / var(--gl-leading-12) var(--gl-family-body);
+  font-variant-numeric: tabular-nums;
 }
 
 .filter[aria-pressed='true'] .filter__n,
 .filter[aria-pressed='true'] .filter__x {
-  color: inherit;
-  opacity: 0.8;
+  color: var(--gl-text);
 }
 
 .filter__x {
@@ -1720,7 +2149,7 @@ kbd {
 }
 
 .worklist td {
-  padding: var(--gl-space-2);
+  padding: var(--gl-space-3) var(--gl-space-2);
   border-bottom: 1px solid var(--gl-rule);
   vertical-align: top;
 }
@@ -1747,6 +2176,10 @@ kbd {
 }
 
 .col-photo {
+  width: 80px;
+}
+
+.worklist .col-photo .thumb {
   width: 80px;
 }
 
@@ -1787,9 +2220,16 @@ kbd {
 .worklist__tags {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: var(--gl-space-1);
   margin-top: var(--gl-space-1);
-  max-width: 14rem;
+  max-width: 16rem;
+}
+
+.worklist__more {
+  font: var(--gl-font-caption);
+  color: var(--gl-text-subtle);
+  white-space: nowrap;
 }
 
 .worklist__detail > td {
@@ -1813,9 +2253,9 @@ kbd {
   }
   .worklist__row {
     display: grid;
-    grid-template-columns: 64px minmax(0, 1fr);
-    gap: 0 var(--gl-space-2);
-    padding: var(--gl-space-2) 0;
+    grid-template-columns: 80px minmax(0, 1fr);
+    gap: 0 var(--gl-space-3);
+    padding: var(--gl-space-3) 0;
     border-bottom: 1px solid var(--gl-rule);
   }
   .worklist__row td {
@@ -1843,24 +2283,13 @@ kbd {
 }
 
 /* ---------- Item detail ---------- */
+/* Evidence: a plain sheet. The compact stamp in its header carries the verdict, so the sheet has no colored rule. */
 .detail {
-  --detail-rule: var(--gl-border-bold);
-  margin-top: var(--gl-space-3);
+  margin-top: var(--gl-space-4);
   padding: var(--gl-space-4);
   border: 1px solid var(--gl-border);
-  border-top: 2px solid var(--detail-rule);
   border-radius: var(--gl-radius-container);
   background: var(--gl-surface);
-}
-
-.detail--pass {
-  --detail-rule: var(--gl-pass);
-}
-.detail--fail {
-  --detail-rule: var(--gl-fail);
-}
-.detail--uncertain {
-  --detail-rule: var(--gl-uncertain-fill);
 }
 
 .detail__head {
@@ -1875,14 +2304,16 @@ kbd {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--gl-space-2);
+  gap: var(--gl-space-2) var(--gl-space-3);
   min-width: 0;
 }
 
 .detail__title h3 {
   flex-basis: 100%;
+  margin-top: var(--gl-space-1);
   font: var(--gl-font-h3);
   color: var(--gl-text);
+  text-wrap: balance;
 }
 
 .detail__body {
@@ -1905,8 +2336,33 @@ kbd {
   display: grid;
   grid-template-columns: 9rem minmax(0, 1fr);
   gap: var(--gl-space-3);
-  padding: var(--gl-space-2) 0;
+  padding: var(--gl-space-3) 0;
   border-top: 1px solid var(--gl-rule);
+}
+
+/* The panel's punch-list grammar (evidence detail): a 24px glyph column, the label, the answer under it. */
+.punch.punch--glyphs .punch__row {
+  grid-template-columns: 24px minmax(0, 1fr);
+  gap: var(--gl-space-1) 0;
+}
+
+.punch.punch--glyphs dt {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: 24px minmax(0, 1fr);
+  gap: 0;
+}
+
+.punch--glyphs dd {
+  grid-column: 2;
+}
+
+.punch__blank {
+  display: block;
+}
+
+.punch__loop {
+  color: var(--gl-fail);
 }
 
 .punch__row:last-child {
@@ -1989,6 +2445,9 @@ kbd {
     grid-template-columns: 1fr;
     gap: var(--gl-space-1);
   }
+  .punch.punch--glyphs .punch__row {
+    grid-template-columns: 24px minmax(0, 1fr);
+  }
 }
 
 /* ---------- Never run ---------- */
@@ -2053,7 +2512,7 @@ kbd {
 
 .queue-row {
   display: grid;
-  grid-template-columns: 80px minmax(0, 1fr);
+  grid-template-columns: 88px minmax(0, 1fr);
   gap: var(--gl-space-3);
   width: 100%;
   padding: var(--gl-space-2) var(--gl-space-2) var(--gl-space-2) var(--gl-space-3);
@@ -2070,9 +2529,10 @@ kbd {
   background: var(--gl-hover);
 }
 
+/* Selected: the state wash with a 3px inset rule in the state ink (no heavy fill in dark mode). */
 .queue-row.is-on {
-  background: var(--gl-uncertain-bg);
-  box-shadow: inset 3px 0 0 var(--gl-uncertain-fill);
+  background: var(--gl-uncertain-wash);
+  box-shadow: inset 3px 0 0 var(--gl-uncertain);
 }
 
 .queue-row:focus-visible {
@@ -2080,7 +2540,7 @@ kbd {
 }
 
 .queue-row__thumb {
-  width: 80px;
+  width: 88px;
   --thumb-rule: var(--gl-uncertain-fill);
 }
 
@@ -2211,6 +2671,7 @@ kbd {
 .decision__keys {
   margin-top: var(--gl-space-3);
   font: var(--gl-font-caption);
+  line-height: 24px;
   color: var(--gl-text-subtle);
 }
 
@@ -2249,14 +2710,15 @@ kbd {
   background: linear-gradient(var(--gl-viz-grid), var(--gl-viz-grid)) 0 50% / 100% 1px no-repeat;
 }
 
+/* 10px shape glyphs on a 1px baseline: circle approved, square rejected. */
 .strip__mark {
   position: absolute;
   top: 50%;
-  width: 12px;
-  height: 12px;
-  margin: -6px 0 0 -6px;
-  border: 2px solid;
-  transform: translateY(calc(var(--lift, 0) * -7px));
+  width: 10px;
+  height: 10px;
+  margin: -5px 0 0 -5px;
+  border: 1.5px solid;
+  transform: translateY(calc(var(--lift, 0) * -6px));
 }
 
 .strip__mark--approve {
@@ -2270,23 +2732,40 @@ kbd {
   background: var(--gl-fail-bg);
 }
 
+/* The threshold: the shared index (an 8px ink triangle under an ink tag) over a 2px ink line. */
 .strip__needle {
   position: absolute;
-  top: -8px;
+  top: 0;
   bottom: 0;
   left: calc(var(--label-w) + var(--gl-space-3) + (100% - var(--label-w) - var(--gl-space-3)) * var(--t-num, 0.7));
   width: 2px;
   margin-left: -1px;
-  background: var(--gl-graphite);
+  background: var(--gl-ink-fill);
 }
 
 .strip__needle-label {
   position: absolute;
-  bottom: 100%;
-  left: 6px;
-  font: var(--gl-font-caption);
-  font-weight: var(--gl-weight-semibold);
+  bottom: calc(100% + var(--gl-ruler-index));
+  left: 50%;
+  padding: 2px var(--gl-space-1-5, 6px);
+  border-radius: 2px;
+  transform: translateX(-50%);
+  background: var(--gl-ink-fill);
+  color: var(--gl-on-ink);
+  font: var(--gl-weight-semibold) var(--gl-size-12) / var(--gl-leading-12) var(--gl-family-body);
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+
+.strip__needle-label::after {
+  content: '';
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  margin-left: calc(var(--gl-ruler-index) / -2);
+  border-style: solid;
+  border-width: var(--gl-ruler-index) calc(var(--gl-ruler-index) / 2) 0;
+  border-color: var(--gl-ink-fill) transparent transparent;
 }
 
 .strip__ruler {
@@ -2294,7 +2773,13 @@ kbd {
 }
 
 .strip .strip__plot {
-  margin-top: var(--gl-space-5);
+  margin-top: calc(var(--gl-space-6) + var(--gl-space-2));
+}
+
+@container app (max-width: 519px) {
+  .strip {
+    --label-w: 6rem;
+  }
 }
 
 .corrections {
@@ -2344,13 +2829,12 @@ kbd {
 
 .curve {
   margin-top: var(--gl-space-4);
-  max-width: 420px;
+  max-width: 520px;
 }
 
 .curve svg {
   display: block;
-  width: 100%;
-  height: auto;
+  max-width: 100%;
 }
 
 .curve__grid {
@@ -2364,18 +2848,23 @@ kbd {
 }
 
 .curve__axis {
-  stroke: var(--gl-border-bold);
+  stroke: var(--gl-viz-grid);
   stroke-width: 1;
+}
+
+.curve__axis--major {
+  stroke: var(--gl-border-bold);
 }
 
 .curve__tick {
   fill: var(--gl-viz-label);
   font: var(--gl-font-caption);
+  font-variant-numeric: tabular-nums;
 }
 
 .curve__line {
   fill: none;
-  stroke: var(--gl-graphite);
+  stroke: var(--gl-ink-fill);
   stroke-width: 2;
 }
 
@@ -2486,8 +2975,8 @@ kbd {
 }
 
 .foot {
-  max-width: var(--gl-measure);
-  margin-top: var(--gl-space-6);
+  max-width: 80ch;
+  margin-top: var(--gl-space-4);
   font: var(--gl-font-caption);
   color: var(--gl-text-subtle);
 }
@@ -2527,16 +3016,32 @@ kbd {
 
 /* ---------- Reduced motion: tokens already zero the durations; stop the looping trace too ---------- */
 @media (prefers-reduced-motion: reduce) {
-  .glyph__trace {
+  .glyph__trace,
+  .tile--light {
     animation: none;
+  }
+  .tile--dark {
+    filter: none;
+  }
+  .tile--dark .marks {
+    visibility: visible;
   }
 }
 
 @media (forced-colors: active) {
   .tile__photo::after,
   .thumb::after,
-  .compare__stage::before {
+  .compare__stage::before,
+  .print__mat::before,
+  .dim__ext,
+  .dim__line,
+  .dim__tick {
     background: CanvasText;
+  }
+  .plate,
+  .compare,
+  .stamp {
+    border: 1px solid CanvasText;
   }
   .pair-bars__seg,
   .gap__seg {
