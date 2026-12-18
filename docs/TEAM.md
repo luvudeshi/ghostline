@@ -40,6 +40,18 @@ Luv's coding agent (`owner:luv-agent`) built most of the app and is now paused. 
 | No production deploy or judge install link yet | #17 | Surin |
 | JUDGES.md covers only the Done gate | #18 | Surin |
 
+## Queues (start at the top of yours)
+
+| Person | Start here | Then, in order |
+|---|---|---|
+| Toyeshh (co-lead) | #61 onboarding | #62 board triage, #63 readiness scorecard, #64 run-of-show, #65 blind judge install, #66 MCP composed workflow |
+| Surin + agent | #45 Luv's Jira access, #46 API key | #17, #18, #34, #35, #51 auto-deploy, #58 judging-window plan, #52 demo site staging, #84 Rovo starters, #53, #54, #55, #56, #57, #59, #60, #83, #85, #36, #37, #15, #47, #48, #49 |
+| Tanush + agent | #39 onboarding | #40 accuracy eval, #81, #78, #79, #80, #41, #42, #44, #43, #82 |
+| Saatvik + agent | #67 onboarding | #68, #69, #70, #71, #72, #73 |
+| Gatik + agent | #74 onboarding | #75, #76, #86, #77, #87, #88 |
+
+Saatvik and Gatik: accept the GitHub repo invite first, so issues can be assigned to you.
+
 ## Run-of-show (all times PT)
 
 | When | What must be true | Owner |
