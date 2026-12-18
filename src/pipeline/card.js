@@ -549,15 +549,15 @@ function drawStamp(card, T, S, kind, { reason, meta }) {
   const innerW = S.w - 2 * (STAMP.inset + STAMP.padInline);
   let y = S.y + STAMP.inset + STAMP.padBlock;
 
-  // Glyph + word.
-  const gcy = y + STAMP.wordRow / 2;
+  // Glyph + word, then what the verdict means for the work item. A one-line reason is centred in
+  // the two-line slot so the head of the stamp stays balanced over the rule.
+  const reasonLines = T.wrap(reason, innerW, 'stampReason', STAMP.reasonLines);
+  const settle = Math.round(((STAMP.reasonLines - reasonLines.length) * STAMP.reasonLine) / 2);
+  const gcy = y + settle + STAMP.wordRow / 2;
   glyph(card, T, kind, x + STAMP.glyph / 2, gcy, STAMP.glyph, { stroke: ink, fill: V.wash, strokeWidth: 3.5 });
   T.draw(V.word, x + STAMP.glyph + 16, gcy - STYLES.stampWord.size * 0.6, 'stampWord', C.graphite);
-  y += STAMP.wordRow + 6;
-
-  // What the verdict means for the work item.
-  T.wrap(reason, innerW, 'stampReason', STAMP.reasonLines).forEach((ln, i) => T.draw(ln, x, y + i * STAMP.reasonLine, 'stampReason', C.graphite));
-  y += STAMP.reasonLines * STAMP.reasonLine + 18;
+  reasonLines.forEach((ln, i) => T.draw(ln, x, y + settle + STAMP.wordRow + 6 + i * STAMP.reasonLine, 'stampReason', C.graphite));
+  y += STAMP.wordRow + 6 + STAMP.reasonLines * STAMP.reasonLine + 18;
 
   // Rule in the verdict border colour.
   card.drawRect({ x, y, w: innerW, h: 2, fill: V.border });
