@@ -53,20 +53,20 @@ export default function GetStarted() {
   };
 
   return (
-    <div className="app app--narrow">
+    <div className="app app--getstarted">
       <header className="masthead">
         <h1 className="masthead__title">Get started with Ghostline</h1>
         <p className="masthead__lede">
           Ghostline checks that a closed repair really is fixed, by comparing the before and after photos on the work item.
         </p>
-        <p>
+        <div className="getstarted__actions">
           <button type="button" className="btn btn--primary" onClick={() => go(AUDIT_PAGE)}>
             Load sample data and take the tour
-          </button>{' '}
+          </button>
           <button type="button" className="btn btn--link" onClick={() => go(SETTINGS_PAGE)}>
             Ghostline settings
           </button>
-        </p>
+        </div>
       </header>
       <ErrorBanner error={loadError} onRetry={load} />
       {!data ? (

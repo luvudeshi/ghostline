@@ -69,6 +69,22 @@ strong {
 .app--narrow {
   max-width: 640px;
 }
+/* Get started (#83): wide enough for the setup checklist's two-column rows; the checklist draws the rule. */
+.app--getstarted {
+  max-width: 880px;
+}
+.app--getstarted .masthead {
+  border-bottom: 0;
+  margin-bottom: 0;
+}
+.getstarted__actions {
+  grid-column: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gl-space-2) var(--gl-space-4);
+  margin-top: var(--gl-space-3);
+}
 
 /* Header grammar (v2 3.1): identity left, context right, then a 1px rule. */
 .masthead {
