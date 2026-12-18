@@ -76,6 +76,23 @@ export const FLAG_TEXT = {
   after_similar_to_other_issue: 'Looks like a photo on another work item',
 };
 
+/**
+ * Hard photo checks that stop the run before the visual check (verdict.js: any hard flag is a
+ * FAIL and the model is not asked). The card sets the after print aside and says why with a
+ * callout tag: a reason glyph (v2 section 2.2) and the glossary words.
+ */
+export const PHOTO_STOP = {
+  after_reused_from_other_issue: { glyph: 'stack', tag: 'Reused photo' },
+  after_identical_to_before: { glyph: 'stack', tag: 'Same as the before photo' },
+  after_captured_before_ticket: { glyph: 'clock', tag: 'Taken before the report' },
+  after_captured_before_before: { glyph: 'clock', tag: 'Taken before the report' },
+};
+const PHOTO_STOP_REASON = 'Photo check failed.';
+const PHOTO_STOP_FOOTER = 'Photo checks only. No visual comparison was needed.';
+const VISUAL_NOT_NEEDED = 'Visual check: not needed';
+/** Work item key in a flag detail ("The after photo is already attached to FAC-103."). */
+const ISSUE_KEY = /\b[A-Z][A-Z0-9_]+-\d+\b/;
+
 // ---------------------------------------------------------------------------
 // Layout
 // ---------------------------------------------------------------------------
@@ -342,6 +359,25 @@ function glyph(img, T, kind, cx, cy, size, { stroke, fill, symbol = stroke, stro
   }
 }
 
+/**
+ * Reason glyphs on the icon set's 16px grid (1.5px stroke, square caps, miter joins), the same
+ * path data as the apps' Icons.jsx: stacked frames (Reused photo) and the clock (Taken before
+ * the report), drawn on the loop glyph's grid. (x, y) is the top-left of the `size` box.
+ */
+function reasonGlyph(img, name, x, y, size, color, strokeWidth = (1.5 * size) / 16) {
+  const u = size / 16;
+  const X = (v) => x + v * u;
+  const Y = (v) => y + v * u;
+  const opts = { cap: 'square', join: 'miter' };
+  if (name === 'clock') {
+    img.drawEllipse({ cx: X(8), cy: Y(8), rx: 6.25 * u, ry: 6.25 * u, stroke: color, strokeWidth });
+    line(img, `M ${X(8)} ${Y(4.5)} L ${X(8)} ${Y(8)} L ${X(10.5)} ${Y(9.5)}`, color, strokeWidth, opts);
+  } else {
+    line(img, `M ${X(4.5)} ${Y(2.5)} L ${X(13.5)} ${Y(2.5)} L ${X(13.5)} ${Y(11.5)}`, color, strokeWidth, opts);
+    line(img, `M ${X(2.5)} ${Y(4.5)} L ${X(11.5)} ${Y(4.5)} L ${X(11.5)} ${Y(13.5)} L ${X(2.5)} ${Y(13.5)} Z`, color, strokeWidth, opts);
+  }
+}
+
 /** The wordmark glyph: two offset frames, the back one in blueline ink (v2 section 3.2). */
 function wordmarkGlyph(img, x, y, s, front) {
   const sw = Math.max(2, s / 10);
@@ -525,6 +561,7 @@ function normalizeAnswer(a) {
 function flagLine(f) {
   const code = String(f.code);
   return {
+    code,
     hard: Boolean(f.hard),
     text: FLAG_TEXT[code] ?? sentence(code.replace(/_/g, ' ')),
     detail: f.detail ? String(f.detail) : '',
@@ -534,6 +571,69 @@ function flagLine(f) {
 // ---------------------------------------------------------------------------
 // The review stamp (v2 section 2.3): the card's one bold object
 // ---------------------------------------------------------------------------
+
+/**
+ * The hard photo check that decided a FAIL, or null: what the tag says, its glyph, the full
+ * sentence for the punch list and, for a reused photo, the other work item's key.
+ */
+export function photoStop(flagLines, kind) {
+  if (kind !== 'fail') return null;
+  const f = flagLines.find((x) => x.hard);
+  if (!f) return null;
+  const info = PHOTO_STOP[f.code] ?? { glyph: null, tag: f.text };
+  const detail = f.detail.trim();
+  const key = f.code === 'after_reused_from_other_issue' ? (ISSUE_KEY.exec(detail)?.[0] ?? null) : null;
+  // A detail is the forensics sentence, or (older verdicts) just the other work item's key.
+  let full = `${f.text}.`;
+  if (/\s/.test(detail)) full = detail;
+  else if (key) full = `The after photo is already attached to ${key}.`;
+  else if (detail) full = `${f.text} (${detail}).`;
+  return { ...info, code: f.code, full, note: key ? `Also attached to ${key}` : null };
+}
+
+/**
+ * Sets the after print aside when a photo check stopped the run: the scrim at a light alpha, a
+ * redline frame inside the keyline, a callout tag (reason glyph + words) in the top-left corner,
+ * and a note line on the scrim under it.
+ */
+function drawPhotoStop(img, T, P, stop, top, role) {
+  const C = CARD_COLORS;
+  const red = VERDICT_STYLE.fail;
+  const sx = P.x + 18;
+  const padX = 12;
+  const tagH = 40;
+  const g = stop.glyph ? 24 : 0;
+  const chrome = 2 * padX + (g ? g + 10 : 0);
+  // Beside the "After" role tag (top-right) when the words fit there; on a narrow (portrait) print
+  // the tag drops to its own row under the role tag rather than cutting the words off.
+  const beside = role ? role.x - 16 - sx : P.w - 36;
+  const below = P.w - 36;
+  let maxW = beside;
+  if (role && T.width(stop.tag, 'tag') + chrome > beside && P.h > top - P.y + role.h + 12 + tagH + 70) {
+    top += role.h + 12;
+    maxW = below;
+  }
+  const words = T.fit(stop.tag, maxW - chrome, 'tag');
+  const tagW = Math.round(T.width(words, 'tag') + 2 * padX + (g ? g + 10 : 0));
+  img.drawRect({ x: sx - 2, y: top - 2, w: tagW + 4, h: tagH + 4, fill: C.markHalo, radius: 6 });
+  img.drawRect({ x: sx, y: top, w: tagW, h: tagH, fill: red.mark, radius: 4 });
+  let textX = sx + padX;
+  if (g) {
+    reasonGlyph(img, stop.glyph, textX, top + (tagH - g) / 2, g, C.markLabelText, 2.75);
+    textX += g + 10;
+  }
+  T.draw(words, textX, top + (tagH - STYLES.tag.size) / 2 - 1, 'tag', C.markLabelText);
+  if (stop.note) {
+    const nh = 38;
+    const ny = top + tagH + 12;
+    const text = T.fit(stop.note, P.w - 36 - 24, 'body');
+    img.drawRect({ x: sx, y: ny, w: Math.round(T.width(text, 'body') + 24), h: nh, fill: C.scrim, radius: 4 });
+    T.draw(text, sx + 12, ny + (nh - STYLES.body.size) / 2 - 1, 'body', C.onScrim);
+  }
+}
+
+/** The scrim colour at another alpha (the set-aside wash over a stopped after print). */
+const scrimAt = (alpha) => CARD_COLORS.scrim.replace(/[\d.]+\)$/, `${alpha})`);
 
 function drawStamp(card, T, S, kind, { reason, meta }) {
   const V = VERDICT_STYLE[kind] ?? VERDICT_STYLE.uncertain;
@@ -657,6 +757,12 @@ export async function renderEvidenceCard({
   if (title) T.draw(T.fit(title, L.width - M - tx, 'docTitle'), tx, titleY + 2, 'docTitle', C.textSubtle);
   if (!key && !title) T.draw('Proof-of-fix check', M, titleY - 4, 'docKey', C.graphite);
 
+  // Photo checks: hard ones first. A hard check that stopped the run sets the after print aside.
+  const rawFlags = flags ?? verdict?.flags;
+  const fl = (Array.isArray(rawFlags) ? rawFlags : []).filter((f) => f && f.code).map(flagLine).sort((x, y) => Number(y.hard) - Number(x.hard));
+  const hard = fl.some((f) => f.hard);
+  const stop = photoStop(fl, kind);
+
   // ---- The vellum sheet with both prints --------------------------------------------------------
   const Sh = L.sheet;
   card.drawRect({ x: Sh.x, y: Sh.y, w: Sh.w, h: Sh.h, fill: C.vellum, radius: 12 });
@@ -670,8 +776,12 @@ export async function renderEvidenceCard({
     const P = printRect(s, orig.width, orig.height);
     if (P.w !== orig.width || P.h !== orig.height) img.resize({ w: P.w, h: P.h });
     card.composite(img, P.x, P.y);
+    const setAside = Boolean(stop) && side === 'after';
+    if (setAside) card.drawRect({ x: P.x, y: P.y, w: P.w, h: P.h, fill: scrimAt(0.35) });
     // The print's edge: a 2px inset keyline (no shadow), then the 6px role rule along its top.
     card.drawRect({ x: P.x, y: P.y, w: P.w, h: P.h, stroke: C.photoKeyline, strokeWidth: 2, strokeAlign: 'inside' });
+    // A set-aside print also gets a redline frame inside the keyline.
+    if (setAside) card.drawRect({ x: P.x + 2, y: P.y + 2, w: P.w - 4, h: P.h - 4, stroke: VERDICT_STYLE.fail.ink, strokeWidth: 4, strokeAlign: 'inside' });
     const RULE = 6;
     card.drawRect({ x: P.x, y: P.y, w: P.w, h: RULE, fill: rule });
 
@@ -681,7 +791,8 @@ export async function renderEvidenceCard({
     const scale = markScale(P.w);
     const photo = { x1: P.x, y1: P.y + RULE, x2: P.x + P.w, y2: P.y + P.h };
     const marks = [];
-    for (const item of boxes ?? []) {
+    // A set-aside print was never compared, so it carries no verdict marks.
+    for (const item of setAside ? [] : (boxes ?? [])) {
       if (!item) continue;
       const local = clampBox(scaleBox(item.box ?? item, from, shown), P.w, P.h);
       if (!local) continue;
@@ -700,7 +811,8 @@ export async function renderEvidenceCard({
     const corners = side === 'before' ? [P.x + 14, P.x + P.w - 14 - rw] : [P.x + P.w - 14 - rw, P.x + 14];
     const hits = (x) => marks.some(({ box }) => box.x1 - 24 < x + rw && box.x2 + 24 > x && box.y1 - 24 < ry + rh && box.y2 + 24 > ry);
     const rx = corners.find((x) => !hits(x)) ?? corners[0];
-    if (P.w > rw + 28 && P.h > rh + 40) {
+    const roleShown = P.w > rw + 28 && P.h > rh + 40;
+    if (roleShown) {
       card.drawRect({ x: rx, y: ry, w: rw, h: rh, fill: C.scrim, radius: 4 });
       T.draw(label, rx + 12, ry + (rh - STYLES.roleTag.size) / 2 - 1, 'roleTag', C.onScrim);
     }
@@ -708,6 +820,10 @@ export async function renderEvidenceCard({
     for (const m of marks) {
       kinds.add(m.k);
       drawMark(card, T, m.box, m.k, m.label, photo, scale);
+    }
+    if (setAside && P.w > 320 && P.h > 160) {
+      drawPhotoStop(card, T, P, stop, ry - 1, roleShown && rx > P.x + P.w / 2 ? { x: rx, h: rh } : null);
+      kinds.add('stop');
     }
 
     // Caption under the print: "Before, 3 Dec 2026, 09:14 UTC" (role 600, the rest 500 subtle),
@@ -718,8 +834,8 @@ export async function renderEvidenceCard({
     const labelW = T.width(label, 'caption');
     const legend = [...kinds].map((k) => ({
       k,
-      text: { reported: 'Reported problem', pass: 'Fixed', fail: 'Still visible', uncertain: 'Unsure' }[k],
-      color: k === 'reported' ? C.markGhost : VERDICT_STYLE[k].mark,
+      text: k === 'stop' ? stop.tag : { reported: 'Reported problem', pass: 'Fixed', fail: 'Still visible', uncertain: 'Unsure' }[k],
+      color: k === 'reported' ? C.markGhost : k === 'stop' ? VERDICT_STYLE.fail.mark : VERDICT_STYLE[k].mark,
     }));
     const legendW = legend.reduce((w, it) => w + T.width(it.text, 'captionMeta') + 64, -30);
     const metaFull = when ? `, ${when}` : '';
@@ -736,7 +852,12 @@ export async function renderEvidenceCard({
         T.draw(it.text, lx, cy, 'captionMeta', C.textSubtle);
         lx -= 34;
         const sw = { x1: lx - 4, y1: cy + 3, x2: lx + 22, y2: cy + 23 };
-        if (it.k === 'uncertain') haloStroke(card, cloudPath(sw, 4), it.color, 2, { join: 'round' });
+        if (it.k === 'stop') {
+          // A small copy of the tag: mark fill, inked keyline, the same reason glyph.
+          card.drawRect({ x: sw.x1 - 4, y: sw.y1 - 5, w: 34, h: 32, fill: C.markHalo, radius: 5 });
+          card.drawRect({ x: sw.x1 - 2, y: sw.y1 - 3, w: 30, h: 28, fill: it.color, radius: 3 });
+          if (stop.glyph) reasonGlyph(card, stop.glyph, sw.x1 + 1, sw.y1, 22, C.markLabelText, 2);
+        } else if (it.k === 'uncertain') haloStroke(card, cloudPath(sw, 4), it.color, 2, { join: 'round' });
         else haloStroke(card, bracketsPath(sw, 7), it.color, 3, { cap: 'square' });
         lx -= 30;
       }
@@ -744,16 +865,13 @@ export async function renderEvidenceCard({
   });
 
   // ---- The review stamp ----------------------------------------------------------------------
-  const rawFlags = flags ?? verdict?.flags;
-  const fl = (Array.isArray(rawFlags) ? rawFlags : []).filter((f) => f && f.code).map(flagLine).sort((x, y) => Number(y.hard) - Number(x.hard));
-  const hard = fl.some((f) => f.hard);
   const confValue = Number(verdict?.confidence);
   const hasConf = verdict?.confidence !== null && verdict?.confidence !== undefined && verdict?.confidence !== '' && Number.isFinite(confValue);
   const checked = formatWhen(createdAt ?? verdict?.createdAt) ?? formatWhen(new Date().toISOString());
   const pct = hasConf ? Math.round(Math.max(0, Math.min(100, confValue))) : null;
   // A hard photo flag decides the verdict before the visual check, so certainty is not shown (panel rule).
   const meta = hasConf && !hard ? `${certaintyWord(pct)}, ${pct}%. Checked ${checked}` : `Checked ${checked}`;
-  drawStamp(card, T, L.stamp, kind, { reason: CONSEQUENCE[kind], meta });
+  drawStamp(card, T, L.stamp, kind, { reason: stop ? `${PHOTO_STOP_REASON} ${CONSEQUENCE[kind]}` : CONSEQUENCE[kind], meta });
 
   // ---- Punch list: photo checks, then the three answers ---------------------------------------
   const P1 = L.columns.checks;
@@ -777,14 +895,38 @@ export async function renderEvidenceCard({
   const answerRow = (id, q, k, word, wordColor) => {
     const st = VERDICT_STYLE[k] ?? IDLE_STYLE;
     const big = deciding === id;
-    const gs = big ? 30 : 24;
+    // A photo check that stopped the run is the decisive row at full weight (v2 4a, punch list).
+    const stopRow = big && stop && id === 'photos';
+    const gs = stopRow ? 34 : big ? 30 : 24;
     glyph(card, T, k, P1.x + 15, ry + 16, gs, { stroke: st.text, fill: st.bg, strokeWidth: big ? 2.75 : 2.25 });
     const ww = T.width(word, 'strong');
-    T.draw(T.fit(q, P1.w - 42 - ww - 14, 'body'), P1.x + 42, ry + 2, 'body', C.graphite);
+    const qStyle = stopRow ? 'strong' : 'body';
+    T.draw(T.fit(q, P1.w - 42 - ww - 14, qStyle), P1.x + 42, ry + 2, qStyle, C.graphite);
     T.draw(word, P1.x + P1.w - ww, ry + 2, 'strong', wordColor ?? st.text);
   };
   // Photo checks (forensics).
-  if (!Array.isArray(rawFlags)) {
+  if (stop) {
+    // The check that stopped the run is the decisive row: the full sentence under it, then any
+    // other photo check, then one muted row for the visual check that was never needed.
+    answerRow('photos', 'Photo checks', 'fail', `${fl.length} ${fl.length === 1 ? 'problem' : 'problems'}`);
+    ry += 36;
+    for (const ln of T.wrap(stop.full, P1.w - 42, 'small', 2)) {
+      T.draw(ln, P1.x + 42, ry, 'small', C.textSubtle);
+      ry += 28;
+    }
+    const rest = fl.filter((f) => f.code !== stop.code);
+    if (rest.length) {
+      ry += 4;
+      const also = rest.length === 1 ? `Also: ${rest[0].text[0].toLowerCase()}${rest[0].text.slice(1)}` : `and ${rest.length} more in the comment`;
+      T.draw(T.fit(also, P1.w - 42, 'small'), P1.x + 42, ry, 'small', C.textSubtlest);
+      ry += 28;
+    }
+    ry += 10;
+    rowRule(ry - 7);
+    glyph(card, T, 'idle', P1.x + 15, ry + 16, 24, { stroke: C.textSubtlest, fill: C.surface, strokeWidth: 2.25 });
+    T.draw(T.fit(VISUAL_NOT_NEEDED, P1.w - 42, 'body'), P1.x + 42, ry + 2, 'body', C.textSubtlest);
+    ry += ROW;
+  } else if (!Array.isArray(rawFlags)) {
     answerRow('photos', 'Photo checks', 'idle', 'Not recorded', C.textSubtle);
     ry += ROW;
   } else if (!fl.length) {
@@ -807,7 +949,7 @@ export async function renderEvidenceCard({
     }
     ry += 10;
   }
-  for (const r of qs) {
+  for (const r of stop ? [] : qs) {
     rowRule(ry - 7);
     const k = r.ans ? ANSWER_KIND[r.ans] : 'idle';
     answerRow(r.id, r.q, k, r.ans ? ANSWER_WORD[r.ans] : 'No answer');
@@ -833,7 +975,8 @@ export async function renderEvidenceCard({
   // ---- Footer: who compared the photos, and the wordmark ---------------------------------------
   const fy = L.footerTop;
   card.drawRect({ x: M, y: fy, w: L.width - 2 * M, h: 1, fill: C.border });
-  if (verdict?.model && verdict.model !== 'none') T.draw(T.fit(`Photos compared by ${modelName(verdict.model)}`, L.width / 2, 'small'), M, fy + 19, 'small', C.textSubtle);
+  if (stop) T.draw(T.fit(PHOTO_STOP_FOOTER, L.width / 2, 'small'), M, fy + 19, 'small', C.textSubtle);
+  else if (verdict?.model && verdict.model !== 'none') T.draw(T.fit(`Photos compared by ${modelName(verdict.model)}`, L.width / 2, 'small'), M, fy + 19, 'small', C.textSubtle);
   const brand = kind === 'pass' ? 'Verified by Ghostline' : 'Checked by Ghostline';
   const bw = T.width(brand, 'brand');
   const bx = L.width - M - bw;
