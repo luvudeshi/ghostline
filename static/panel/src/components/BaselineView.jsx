@@ -91,7 +91,7 @@ export function BaselineView({ state, photos, gate = null, onCapture, onVerifyAt
           />
 
           <div className="gl-notes">
-            <RecurrenceNote recurrenceOf={state?.recurrenceOf} />
+            <RecurrenceNote recurrenceOf={state?.recurrenceOf} beforeId={beforeId} />
             {/* Said before the after photo is taken too, so nobody expects a block this project won't give. */}
             {gateIsOff(gate) ? <GateOffNote /> : null}
           </div>

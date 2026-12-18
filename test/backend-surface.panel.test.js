@@ -4,6 +4,7 @@ const m = vi.hoisted(() => ({
   requestJira: vi.fn(),
   jira: {
     getIssue: vi.fn(),
+    getIssueAsUser: vi.fn(),
     getState: vi.fn(),
     setState: vi.fn(async (k, p) => p),
     transitionToDone: vi.fn(),
@@ -249,6 +250,101 @@ describe('panel resolver', () => {
     expect(res.width).toBe(512);
     expect(m.image.normalize.mock.calls[0][0].toString()).toBe('original');
     expect(m.image.normalize.mock.calls[1][0].toString()).toBe('n1024');
+  });
+
+  describe('getRecurrence ("came back")', () => {
+    /** FAC-7 (the panel's item) repeats GHST-4, which was closed as fixed on 12 Dec. */
+    const earlier = (over = {}) => ({
+      key: 'GHST-4',
+      fields: {
+        summary: 'Chilled water pipe leaking at the joint',
+        assignee: { accountId: 'tech-1', displayName: 'Dana Okafor' },
+        resolutiondate: '2026-12-12T15:30:00.000+0000',
+        status: { statusCategory: { key: 'done' } },
+        reporter: { accountId: 'rep' },
+        created: '2026-12-10T09:00:00.000+0000',
+        attachment: [att('40', 'leak.jpg', '2026-12-10T09:01:00Z'), att('41', 'ghostline-after-1.jpg', '2026-12-12T15:00:00Z', 'tech-1')],
+        ...over,
+      },
+    });
+    const arrange = ({ earlierIssue = earlier(), earlierState = { status: 'pass', verdict: { after: { attachmentId: '41' } } }, canBrowse = true } = {}) => {
+      m.jira.getState.mockImplementation(async (key) =>
+        key === 'FAC-7' ? { status: 'baselined', recurrenceOf: [{ issueKey: 'GHST-4', distance: 6 }, 'GHST-9'] } : key === 'GHST-4' ? earlierState : null,
+      );
+      m.jira.getIssueAsUser.mockResolvedValue(canBrowse ? { key: 'GHST-4' } : null);
+      m.jira.getIssue.mockImplementation(async (key) => (key === 'GHST-4' ? earlierIssue : key === 'FAC-7' ? { key, fields: { created: '2026-12-17T08:00:00.000+0000' } } : null));
+      m.att.downloadAttachment.mockResolvedValue(Buffer.from('raw'));
+      m.image.normalize.mockResolvedValue({ buffer: Buffer.from('jpg'), width: 400, height: 300, mimeType: 'image/jpeg' });
+      m.image.toDataUrl.mockReturnValue('data:image/jpeg;base64,THUMB');
+    };
+
+    it('returns the earlier work item with the after photo that closed it', async () => {
+      arrange();
+      const res = await call('getRecurrence', { earlierKey: 'ghst-4' });
+      expect(res).toEqual({
+        issueKey: 'GHST-4',
+        summary: 'Chilled water pipe leaking at the joint',
+        resolvedAt: '2026-12-12T15:30:00.000+0000',
+        assignee: 'Dana Okafor',
+        verdictStatus: 'pass',
+        reportedAt: '2026-12-17T08:00:00.000+0000',
+        afterAttachmentId: '41',
+        afterThumb: { dataUrl: 'data:image/jpeg;base64,THUMB', width: 400, height: 300 },
+      });
+      // Both the work item and its photo were checked as the user.
+      expect(m.jira.getIssueAsUser).toHaveBeenCalledWith('GHST-4');
+      expect(m.requestJira.mock.calls.some(([r]) => r.value === '/rest/api/3/attachment/41')).toBe(true);
+    });
+
+    it('refuses a key that is not in this work item\'s recurrenceOf, before reading anything about it', async () => {
+      arrange();
+      for (const earlierKey of ['GHST-5', 'FAC-7', 'HR-1']) {
+        expect((await call('getRecurrence', { earlierKey })).error).toMatch(/not recorded as an earlier fix/);
+      }
+      for (const earlierKey of [undefined, '', '../x', 'GHST-4; DROP', 41]) {
+        expect((await call('getRecurrence', { earlierKey })).error).toMatch(/Invalid earlierKey/);
+      }
+      expect(m.jira.getIssueAsUser).not.toHaveBeenCalled();
+      expect(m.jira.getIssue).not.toHaveBeenCalled();
+      expect(m.att.downloadAttachment).not.toHaveBeenCalled();
+    });
+
+    it('hides an earlier work item the user cannot browse: no summary, no photo', async () => {
+      arrange({ canBrowse: false });
+      expect(await call('getRecurrence', { earlierKey: 'GHST-4' })).toEqual({ hidden: true });
+      expect(m.jira.getIssue).not.toHaveBeenCalled();
+      expect(m.att.downloadAttachment).not.toHaveBeenCalled();
+      expect(m.requestJira.mock.calls.some(([r]) => r.value.startsWith('/rest/api/3/attachment/'))).toBe(false);
+    });
+
+    it('answers hidden when the earlier work item is gone', async () => {
+      arrange({ earlierIssue: null });
+      expect(await call('getRecurrence', { earlierKey: 'GHST-4' })).toEqual({ hidden: true });
+    });
+
+    it('falls back to the classified after photo when the earlier item was closed before Ghostline checked it', async () => {
+      arrange({ earlierState: null });
+      const res = await call('getRecurrence', { earlierKey: 'GHST-4' });
+      expect(res.verdictStatus).toBeNull();
+      expect(res.afterAttachmentId).toBe('41');
+      expect(res.afterThumb?.dataUrl).toBe('data:image/jpeg;base64,THUMB');
+    });
+
+    it('still answers, without a photo, when the photo is not visible to the user or cannot be read', async () => {
+      arrange();
+      m.requestJira.mockImplementation(async (r) => (r.value.startsWith('/rest/api/3/attachment/') ? jsonRes({}, 403) : jsonRes({}, 404)));
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const res = await call('getRecurrence', { earlierKey: 'GHST-4' });
+      expect(res).toMatchObject({ issueKey: 'GHST-4', assignee: 'Dana Okafor', afterAttachmentId: null, afterThumb: null });
+      expect(m.att.downloadAttachment).not.toHaveBeenCalled();
+    });
+
+    it('uses the day the item reached a done status when Jira has no resolution date', async () => {
+      arrange({ earlierIssue: earlier({ resolutiondate: null, statuscategorychangedate: '2026-12-12T16:00:00.000+0000' }) });
+      expect((await call('getRecurrence', { earlierKey: 'GHST-4' })).resolvedAt).toBe('2026-12-12T16:00:00.000+0000');
+      arrange({ earlierIssue: earlier({ resolutiondate: null, statuscategorychangedate: '2026-12-12T16:00:00.000+0000', status: { statusCategory: { key: 'indeterminate' } } }) });
+      expect((await call('getRecurrence', { earlierKey: 'GHST-4' })).resolvedAt).toBeNull();
+    });
   });
 
   it('closeAsVerified only transitions verified issues', async () => {

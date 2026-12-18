@@ -46,6 +46,11 @@ export const api = {
   getImage: (attachmentId, maxEdge = 1024) => call('getImage', { attachmentId: String(attachmentId), maxEdge }),
   /** The two crops the model compared for an AFTER photo (default: the verdict's), or { crops: null }. */
   getCrops: (afterAttachmentId) => call('getCrops', afterAttachmentId != null ? { afterAttachmentId: String(afterAttachmentId) } : {}),
+  /**
+   * "Came back": the earlier work item behind one key of `state.recurrenceOf`, with the after photo that
+   * closed it (`afterThumb`), or `{ hidden: true }` when this user can't browse it.
+   */
+  getRecurrence: (earlierKey) => call('getRecurrence', { earlierKey: String(earlierKey) }),
   requestBaseline: () => call('requestBaseline'),
   /** `uploadId`: one per captured photo, reused on retry (idempotent; may answer `{ pending: true }`). */
   uploadAfterPhoto: ({ base64, mimeType, alignmentScore, source, uploadId }) =>
