@@ -1,0 +1,202 @@
+// #80: the per-install AI spend guard (src/pipeline/budget.js) and its hook in callClaude.
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+
+const m = vi.hoisted(() => {
+  const kv = new Map();
+  return { kv, get: async (k) => (kv.has(k) ? JSON.parse(kv.get(k)) : undefined) };
+});
+
+vi.mock('@forge/kvs', () => {
+  const kvs = {
+    get: vi.fn(m.get),
+    set: vi.fn(async (k, v) => void m.kv.set(k, JSON.stringify(v))),
+    delete: vi.fn(async (k) => void m.kv.delete(k)),
+    query: () => {
+      const q = { where: () => q, limit: () => q, cursor: () => q, getMany: async () => ({ results: [] }) };
+      return q;
+    },
+  };
+  return { kvs, default: kvs, WhereConditions: { beginsWith: (value) => ({ condition: 'BEGINS_WITH', value }) } };
+});
+vi.mock('@forge/api', () => ({ fetch: vi.fn() }));
+
+const { kvs } = await import('@forge/kvs');
+const { fetch } = await import('@forge/api');
+const { withinBudget, budgetStatus, budgetFromSettings, readMonthSpend, BUDGET_PAUSED_REASON, SPEND_READ_TIMEOUT_MS } = await import('../src/pipeline/budget.js');
+const { callClaude, ClaudeUnavailableError, clientConfig } = await import('../src/pipeline/claude.js');
+const { SETTINGS_KEY, DEFAULT_SETTINGS, spendKey, monthKey, withUsageScope, incrementUsage, _resetSettingsMemo, normalizeSettings } = await import('../src/settings.js');
+
+const schema = { type: 'object', properties: { ok: { type: 'string' } }, required: ['ok'], additionalProperties: false };
+const content = [{ type: 'text', text: 'hi' }];
+const okResponse = () => ({
+  ok: true,
+  status: 200,
+  json: async () => ({ model: 'claude-opus-5-5', stop_reason: 'end_turn', usage: { input_tokens: 1000, output_tokens: 100 }, content: [{ type: 'text', text: '{"ok":"yes"}' }] }),
+});
+
+function setBudget(monthlyBudgetUsd) {
+  m.kv.set(SETTINGS_KEY, JSON.stringify({ ...DEFAULT_SETTINGS, thresholds: { ...DEFAULT_SETTINGS.thresholds, monthlyBudgetUsd } }));
+  _resetSettingsMemo();
+}
+const setSpend = (v) => m.kv.set(spendKey(), JSON.stringify(v));
+const spendReads = () => kvs.get.mock.calls.filter(([k]) => String(k).startsWith('spend:')).length;
+/** KVS answers the spend total with `impl`, everything else normally. */
+const spendGet = (impl) => kvs.get.mockImplementation((k) => (String(k).startsWith('spend:') ? impl(k) : m.get(k)));
+
+beforeEach(() => {
+  m.kv.clear();
+  _resetSettingsMemo();
+  kvs.get.mockReset();
+  kvs.get.mockImplementation(m.get);
+  kvs.set.mockClear();
+  fetch.mockReset();
+  clientConfig.retryBaseMs = 0;
+  process.env.ANTHROPIC_API_KEY = 'test-key';
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+});
+afterEach(() => {
+  delete process.env.ANTHROPIC_API_KEY;
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+describe('settings', () => {
+  it('defaults: $40 a month per site, 150 work items per audit', () => {
+    expect(DEFAULT_SETTINGS.thresholds).toMatchObject({ monthlyBudgetUsd: 40, maxAuditItems: 150 });
+    expect(budgetFromSettings(DEFAULT_SETTINGS)).toBe(40);
+    expect(budgetFromSettings({ thresholds: { monthlyBudgetUsd: 0 } })).toBe(0);
+    expect(budgetFromSettings(null)).toBe(0);
+  });
+
+  it('validates both fields (0 = unlimited budget; cap 1-1000)', () => {
+    expect(normalizeSettings({ thresholds: { monthlyBudgetUsd: 0, maxAuditItems: 1000 } }).errors).toEqual([]);
+    const { errors } = normalizeSettings({ thresholds: { monthlyBudgetUsd: -5, maxAuditItems: 0 } });
+    expect(errors.join(' ')).toMatch(/monthlyBudgetUsd must be a whole number between 0 and 10000/);
+    expect(errors.join(' ')).toMatch(/maxAuditItems must be a whole number between 1 and 1000/);
+  });
+});
+
+describe('withinBudget', () => {
+  it('under budget, at budget, over budget', async () => {
+    setSpend({ costUsd: 39.99 });
+    expect(await withinBudget()).toEqual({ ok: true, budgetUsd: 40, spentUsd: 39.99 });
+    setSpend({ costUsd: 40 });
+    expect((await withinBudget()).ok).toBe(false);
+    setSpend({ costUsd: 120 });
+    expect((await withinBudget()).ok).toBe(false);
+  });
+
+  it('nothing spent yet this month is $0', async () => {
+    expect(await withinBudget()).toEqual({ ok: true, budgetUsd: 40, spentUsd: 0 });
+  });
+
+  it('a budget of 0 is unlimited and reads no total', async () => {
+    setBudget(0);
+    setSpend({ costUsd: 10_000 });
+    expect((await withinBudget()).ok).toBe(true);
+    expect(spendReads()).toBe(0);
+  });
+
+  it('fails open on a malformed total', async () => {
+    for (const bad of ['garbage', { costUsd: 'NaN' }, { costUsd: -3 }, [1, 2], { nope: 1 }]) {
+      setSpend(bad);
+      expect(await withinBudget()).toMatchObject({ ok: true, spentUsd: null });
+    }
+  });
+
+  it('fails open when KVS errors, or never answers', async () => {
+    setSpend({ costUsd: 999 });
+    spendGet(async () => {
+      throw new Error('KVS down');
+    });
+    expect(await withinBudget()).toMatchObject({ ok: true, spentUsd: null });
+
+    await withinBudget(); // settings memoised before the fake clock starts
+    vi.useFakeTimers();
+    spendGet(() => new Promise(() => {}));
+    const pending = withinBudget();
+    await vi.advanceTimersByTimeAsync(SPEND_READ_TIMEOUT_MS + 10);
+    expect(await pending).toMatchObject({ ok: true, spentUsd: null });
+  });
+
+  it('fails open when the settings read itself throws', async () => {
+    setSpend({ costUsd: 999 });
+    kvs.get.mockImplementation(async () => {
+      throw new Error('KVS down');
+    });
+    expect((await withinBudget()).ok).toBe(true);
+  });
+
+  it('reads the total once per job, and counts the calls already made in the job', async () => {
+    setSpend({ costUsd: 39.9 });
+    const results = await withUsageScope(async () => {
+      const a = await withinBudget();
+      // A call in this job cost about $0.06 (opus: 10k in + 1k out), not yet written to the total.
+      await incrementUsage({ model: 'claude-opus-5-5', calls: 1, usage: { input_tokens: 10_000, output_tokens: 1000 } });
+      const b = await withinBudget();
+      await incrementUsage({ model: 'claude-opus-5-5', calls: 1, usage: { input_tokens: 10_000, output_tokens: 1000 } });
+      const c = await withinBudget();
+      return [a, b, c];
+    });
+    expect(results.map((r) => r.ok)).toEqual([true, true, false]);
+    expect(spendReads()).toBe(1 + 1); // one guard read + one when the job's usage is written at the end
+    expect(JSON.parse(m.kv.get(spendKey())).costUsd).toBeCloseTo(40.02, 6);
+  });
+
+  it('a failed read in a job is not retried on every call', async () => {
+    spendGet(async () => {
+      throw new Error('KVS down');
+    });
+    await withUsageScope(async () => {
+      for (let i = 0; i < 4; i++) expect((await withinBudget()).ok).toBe(true);
+    });
+    expect(spendReads()).toBe(1); // the job recorded no usage, so nothing is written at the end
+  });
+
+  it('readMonthSpend: missing = 0, malformed = null', async () => {
+    expect(await readMonthSpend(monthKey())).toBe(0);
+    setSpend({ costUsd: 12.5 });
+    expect(await readMonthSpend(monthKey())).toBe(12.5);
+    setSpend('x');
+    expect(await readMonthSpend(monthKey())).toBeNull();
+  });
+});
+
+describe('budgetStatus (admin page)', () => {
+  it('spend against the budget with the 80% warning', async () => {
+    setSpend({ costUsd: 19.684 });
+    expect(await budgetStatus()).toMatchObject({ budgetUsd: 40, spentUsd: 19.68, warn: false, paused: false });
+    setSpend({ costUsd: 32 });
+    expect(await budgetStatus()).toMatchObject({ fraction: 0.8, warn: true, paused: false });
+    setSpend({ costUsd: 41 });
+    expect(await budgetStatus()).toMatchObject({ warn: true, paused: true });
+    setBudget(0);
+    expect(await budgetStatus()).toMatchObject({ budgetUsd: 0, spentUsd: 41, fraction: null, warn: false, paused: false });
+  });
+});
+
+describe('callClaude', () => {
+  it('over budget: throws a non-retryable budget error without any request', async () => {
+    setSpend({ costUsd: 40 });
+    const err = await callClaude({ system: 's', content, schema }).catch((e) => e);
+    expect(err).toBeInstanceOf(ClaudeUnavailableError);
+    expect(err.reason).toBe('budget');
+    expect(err.message).toBe(BUDGET_PAUSED_REASON);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('under budget or with an unreadable total: calls Claude as before', async () => {
+    fetch.mockResolvedValue(okResponse());
+    setSpend({ costUsd: 1 });
+    expect(await callClaude({ system: 's', content, schema })).toEqual({ ok: 'yes' });
+    setSpend('garbage');
+    expect(await callClaude({ system: 's', content, schema })).toEqual({ ok: 'yes' });
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('a stand-alone call adds its cost to the month total', async () => {
+    fetch.mockResolvedValue(okResponse());
+    await callClaude({ system: 's', content, schema });
+    expect(JSON.parse(m.kv.get(spendKey())).costUsd).toBeGreaterThan(0);
+  });
+});
