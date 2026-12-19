@@ -1139,6 +1139,15 @@ kbd {
   color: var(--gl-plate-text);
 }
 
+/* What the technician wrote when closing it, in one line; the full comment is in the title and the evidence view. */
+.tile__claim {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-weight: var(--gl-weight-regular);
+  color: var(--gl-plate-text);
+}
+
 /* "Done 41 days ago, Marco Ruiz": may wrap once so the name is not cut off, never more. */
 .tile__who {
   display: -webkit-box;
@@ -2441,6 +2450,32 @@ kbd {
 .punch__checks li:has(> .gl-icon:first-child) > span:last-child {
   flex: 1 1 0;
   min-width: 0;
+}
+
+/* "What the technician wrote": the claim quoted at reading size, its opening mark hung outside the text edge. */
+.claim {
+  max-width: var(--gl-measure);
+}
+
+.claim p {
+  text-indent: -0.4em;
+  font: var(--gl-weight-regular) var(--gl-size-16) / var(--gl-leading-16) var(--gl-family-body);
+  color: var(--gl-text);
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+
+.claim__answer {
+  margin: var(--gl-space-1) 0 0;
+  font: var(--gl-font-caption);
+  color: var(--gl-text-subtle);
+}
+
+.claim__answer .answer {
+  display: inline;
+  min-width: 0;
+  font: inherit;
+  font-weight: var(--gl-weight-semibold);
 }
 
 .punch__ok {

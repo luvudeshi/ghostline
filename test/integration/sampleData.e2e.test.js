@@ -218,6 +218,16 @@ describe('Sample-data installer e2e (UI plan -> audit resolver -> Jira -> trigge
     expect(codes('history-01')).not.toContain('after_reused_from_other_issue');
     expect(items[issues['history-09'].key].verdict).toBe('fail');
     expect(report.summary.reusedClusters).toEqual([[issues['history-01'].key, issues['history-08'].key].sort()]);
+    // The technician's resolution comment is stored with each item's evidence, so the audit page can quote
+    // it next to the photos ("Crack repaired and painted." on a crack that is still there), even when a photo
+    // check stopped the run before the visual check.
+    for (const c of HISTORY) {
+      const it = items[issues[c.id].key];
+      expect(it.evidence?.claim, c.id).toBe(c.meta.resolutionComment);
+      expect(it.claim, c.id).toBe(c.meta.resolutionComment);
+    }
+    const drill = await audit('getAuditItem', { projectKey: 'GHST', issueKey: issues['history-05'].key }, REVIEWER);
+    expect(drill.item.claim).toBe('Crack repaired and painted.');
     // The audit is silent on the tickets themselves.
     for (const c of HISTORY) expect(world.jira.comments(issues[c.id].key)).toHaveLength(1);
   }, 240000);

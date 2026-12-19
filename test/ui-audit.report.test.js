@@ -3,6 +3,7 @@ import {
   normalizeVerdict,
   normalizeFlags,
   normalizeItem,
+  itemClaim,
   computeHeadline,
   runProgress,
   assigneeBreakdown,
@@ -39,6 +40,22 @@ describe('ui-audit report helpers', () => {
     expect(normalizeFlags(null)).toEqual([]);
     // the server may store string codes as hard:false; contracts decide hardness by code
     expect(normalizeFlags([{ code: 'after_identical_to_before', hard: false }])[0].hard).toBe(true);
+  });
+
+  it('carries the technician claim; rows written before claims were stored are not "no comment"', () => {
+    const ev = (o) => ({ v: 1, answers: {}, before: {}, after: {}, ...o });
+    expect(normalizeItem(raw({ claim: 'Crack repaired and painted.', evidence: ev({ claim: 'Crack repaired and painted.' }) }))).toMatchObject({
+      claim: 'Crack repaired and painted.',
+      claimRecorded: true,
+    });
+    // Reads evidence.claim when the item field is missing, and collapses whitespace.
+    expect(itemClaim({ evidence: ev({ claim: ' Tile \n fixed. ' }) })).toEqual({ claim: 'Tile fixed.', claimRecorded: true });
+    // Recorded with no comment: the detail says "No resolution comment".
+    expect(itemClaim({ claim: null, evidence: ev({ claim: null }) })).toEqual({ claim: null, claimRecorded: true });
+    // Older rows: no claim key, or no evidence at all.
+    expect(itemClaim({ claim: null, evidence: ev({}) })).toEqual({ claim: null, claimRecorded: false });
+    expect(normalizeItem(raw({}))).toMatchObject({ claim: null, claimRecorded: false });
+    expect(itemClaim({ claim: '   ', evidence: null })).toEqual({ claim: null, claimRecorded: false });
   });
 
   it('normalizes items (assignee objects, JSON reasons, recurrenceOf variants)', () => {

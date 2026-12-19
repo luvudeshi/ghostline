@@ -273,10 +273,27 @@ const evidenceConfidence = (c) => (c == null || c === '' || !Number.isFinite(Num
 const ANSWERS = new Set(['yes', 'no', 'uncertain']);
 const evidenceAnswer = (a) => (ANSWERS.has(a) ? a : null);
 
+/** Longest technician claim kept in the evidence (the audit page quotes it in one line or a short paragraph). */
+export const EVIDENCE_CLAIM_CHARS = 280;
+
+/**
+ * The technician's resolution comment as the audit page quotes it: whitespace collapsed, at most
+ * EVIDENCE_CLAIM_CHARS (cut at a word boundary with an ellipsis), or null when there was none.
+ */
+export function evidenceClaim(comment) {
+  if (typeof comment !== 'string') return null;
+  const text = comment.replace(/\s+/g, ' ').trim();
+  if (!text) return null;
+  if (text.length <= EVIDENCE_CLAIM_CHARS) return text;
+  const cut = text.slice(0, EVIDENCE_CLAIM_CHARS - 1);
+  const space = cut.lastIndexOf(' ');
+  return `${(space > EVIDENCE_CLAIM_CHARS * 0.75 ? cut.slice(0, space) : cut).replace(/[\s,.;:!?-]+$/, '')}\u2026`;
+}
+
 /**
  * Pure: the AuditItemEvidence stored per audit item (docs/INTERNAL_API.md) so the audit drill-down
  * can show the three answers and draw the boxes over the before/after photos without re-running
- * verification. Boxes are in each photo's analysedSize pixel space: scale by displayedWidth /
+ * verification, and quote what the technician claimed next to it. Boxes are in each photo's analysedSize pixel space: scale by displayedWidth /
  * analysedSize.width (and height) when overlaying them on the getImage data URL.
  * @param {{verdict:object, baseline?:object|null}} args
  */
@@ -297,6 +314,8 @@ export function buildItemEvidence({ verdict, baseline = null } = {}) {
       claimSupported: evidenceConfidence(a.claimConfidence ?? verdict.claimConfidence),
     },
     defectLabel: typeof baseline?.defectLabel === 'string' ? baseline.defectLabel.slice(0, 120) : null,
+    // What the technician wrote when closing it (null: no resolution comment), quoted next to the photos.
+    claim: evidenceClaim(verdict.resolutionComment),
     before: {
       attachmentId: before?.attachmentId ? String(before.attachmentId) : null,
       analysedSize: evidenceSize(before?.analysedSize),

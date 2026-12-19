@@ -421,7 +421,11 @@ export async function setAuditItemReview(runId, issueKey, verdict, reasons) {
 export async function setAuditItemEvidence(runId, issueKey, evidence) {
   if (!runId || !issueKey) throw new Error('setAuditItemEvidence requires runId and issueKey');
   let json = evidence == null ? null : JSON.stringify(evidence);
-  if (json && json.length > MAX_EVIDENCE_CHARS) json = JSON.stringify({ ...evidence, reasons: (evidence.reasons || []).slice(0, 1), flags: [] });
+  if (json && json.length > MAX_EVIDENCE_CHARS) {
+    // Shrunk fallback: one reason, no flags, no claim (a missing `claim` reads as "not recorded", like older rows).
+    const { claim: _claim, ...rest } = evidence;
+    json = JSON.stringify({ ...rest, reasons: (evidence.reasons || []).slice(0, 1), flags: [] });
+  }
   if (json && json.length > MAX_EVIDENCE_CHARS) json = null; // pathological: never store a truncated (invalid) JSON
   await run(
     `INSERT INTO audit_item_evidence (run_id, issue_key, evidence) VALUES (?, ?, ?)
