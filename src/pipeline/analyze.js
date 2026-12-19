@@ -23,6 +23,10 @@ import { gpsDistance } from '../privacy/minimize.js';
 
 export const AI_UNAVAILABLE = 'AI analysis unavailable';
 export const NO_RESOLUTION_COMMENT = 'no resolution comment';
+/** Lead reason of a verdict the model could not give because the Anthropic key was rate limited (HTTP 429). */
+export const RATE_LIMITED_REASON = 'Anthropic is rate limiting this key, try again in a minute';
+/** Statuses that mean "too busy right now" rather than "broken": 429 rate limit, 529 overloaded. */
+export const RATE_LIMIT_STATUSES = Object.freeze([429, 529]);
 
 /** Output budgets (adaptive thinking shares max_tokens; callClaude doubles once on truncation). */
 const TOKENS = { baseline: 8000, pair: 8000, compare: 8000, claim: 6000 };
@@ -607,7 +611,12 @@ export async function verifyFix({
     analysis.beforeCropRegion = null;
     analysis.afterCropRegion = null;
     stopReason = err instanceof ClaudeUnavailableError ? UNANSWERED.MODEL_UNAVAILABLE : UNANSWERED.CHECK_FAILED;
-    return finish(combine({ flags, modelAvailable: false }));
+    const unavailable = combine({ flags, modelAvailable: false });
+    if (!(err instanceof ClaudeUnavailableError && RATE_LIMIT_STATUSES.includes(err.status))) return finish(unavailable);
+    // Too busy, not broken: the audit job retries the item later instead of recording this verdict
+    // (src/jobs/audit.js); a live verdict leads with the rate limit when the key itself is throttled.
+    analysis.rateLimit = { status: err.status, retryAfterSec: err.retryAfter ?? null };
+    return finish(err.status === 429 ? { ...unavailable, reasons: [RATE_LIMITED_REASON, ...unavailable.reasons] } : unavailable);
   }
 
   return finish(

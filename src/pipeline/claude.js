@@ -72,13 +72,16 @@ export function timeLeftMs(now = Date.now()) {
 export class ClaudeUnavailableError extends Error {
   /**
    * @param {string} message
-   * @param {{reason?: 'no_key'|'refusal'|'exhausted'|'auth'|'bad_response'|'deadline', status?: number, cause?: unknown}} [info]
+   * @param {{reason?: 'no_key'|'refusal'|'exhausted'|'auth'|'bad_response'|'deadline', status?: number, retryAfter?: number|null, cause?: unknown}} [info]
+   *        `retryAfter`: the last response's retry-after header in seconds (null when it sent none).
    */
   constructor(message, info = {}) {
     super(message, info.cause ? { cause: info.cause } : undefined);
     this.name = 'ClaudeUnavailableError';
     this.reason = info.reason || 'exhausted';
     if (info.status) this.status = info.status;
+    const ra = Number(info.retryAfter);
+    this.retryAfter = info.retryAfter != null && Number.isFinite(ra) && ra > 0 ? ra : null;
   }
 }
 
@@ -202,7 +205,9 @@ async function attempt({ model, system, content, schema, effort, maxTokens }) {
 
   if (json?.type === 'error') {
     const overloaded = json?.error?.type === 'overloaded_error' || json?.error?.type === 'rate_limit_error';
-    throw new AttemptError(`${json?.error?.type}: ${json?.error?.message}`, { retryable: overloaded });
+    // The status the API documents for these error types, so callers can tell a rate limit apart.
+    const status = json?.error?.type === 'rate_limit_error' ? 429 : json?.error?.type === 'overloaded_error' ? 529 : undefined;
+    throw new AttemptError(`${json?.error?.type}: ${json?.error?.message}`, { retryable: overloaded, status });
   }
 
   if (json?.stop_reason === 'refusal') {
@@ -309,5 +314,5 @@ export async function callClaude({ model, system, content, schema, effort = 'hig
 
 function toUnavailable(err, message) {
   const reason = ['refusal', 'auth', 'bad_response', 'deadline'].includes(err.reason) ? err.reason : 'exhausted';
-  return new ClaudeUnavailableError(`Claude unavailable (${message})`, { reason, status: err.status, cause: err });
+  return new ClaudeUnavailableError(`Claude unavailable (${message})`, { reason, status: err.status, retryAfter: err.retryAfter, cause: err });
 }
