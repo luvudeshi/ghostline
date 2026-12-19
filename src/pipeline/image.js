@@ -194,7 +194,18 @@ function resizeToFit(image, maxW, maxH, { allowUpscale = false } = {}) {
  * Upright (EXIF-rotated) JPEG whose longest edge is at most `maxEdge`. The returned width and
  * height define the pixel space for every box the model returns about this image.
  */
-export async function normalize(buffer, { maxEdge = THRESHOLDS.MAX_IMAGE_EDGE, quality = 85 } = {}) {
+export function normalize(buffer, { maxEdge = THRESHOLDS.MAX_IMAGE_EDGE, quality = 85 } = {}) {
+  // One full-size decode at a time: callers (verify's before/after photos) still download in
+  // parallel, but the large bitmaps no longer sit in memory together. jimp is pure JS on one
+  // thread, so this costs no wall time; a failed decode never blocks the next one.
+  const run = normalizeTail.then(() => normalizeNow(buffer, maxEdge, quality));
+  normalizeTail = run.catch(() => {});
+  return run;
+}
+
+let normalizeTail = Promise.resolve();
+
+async function normalizeNow(buffer, maxEdge, quality) {
   let image = await decode(buffer);
   resizeToFit(image, maxEdge, maxEdge);
   image = flattenOnWhite(image);
