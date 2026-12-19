@@ -840,6 +840,14 @@ export class FakeJira {
       const inward = this.issue(b?.inwardIssue?.key);
       const outward = this.issue(b?.outwardIssue?.key);
       if (!inward || !outward) return jiraError(404, 'Issue does not exist.');
+      // As a user Jira checks the user: both work items must be visible, and Link issues is needed in the
+      // project of each. Jira answers 404 for either (it does not say which work item).
+      if (principal === 'user') {
+        if (!this.canBrowse(actor, inward) || !this.canBrowse(actor, outward)) return jiraError(404, 'Issue does not exist or you do not have permission to see it.');
+        for (const side of [inward, outward]) {
+          if (!this.hasPermission(actor, 'LINK_ISSUES', side.fields.project.key)) return jiraError(404, 'You do not have permission to link issues in this project.');
+        }
+      }
       if (!(this.linkTypes || ['Relates', 'Blocks', 'Duplicate', 'Cloners']).includes(b?.type?.name)) return jiraError(404, `No issue link type with name '${b?.type?.name}' found.`);
       const link = { id: String(this.nextLinkId++), type: b.type.name, inward: inward.key, outward: outward.key };
       this.links.push(link);

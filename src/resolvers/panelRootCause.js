@@ -11,21 +11,24 @@
 //   - It writes to Jira, so it only runs on an explicit, confirmed click: `openRootCause` refuses a call
 //     without `confirmed: true`.
 //   - The work item is created as the user, never as the app, so Jira's own create permission, required
-//     fields and screens apply, and the user is its reporter.
+//     fields and screens apply, and the user is its reporter. Its links are made as the user too, so
+//     Jira's Link issues permission applies on every work item it is linked to.
 //   - Idempotent. The root-cause item is found through this work item's links and its
 //     `ghostline-root-cause` label, so a second click (or a second person) gets the existing item back.
-//     KVS holds a lock for the length of the create, and the new item's key only when Jira refused to
-//     link it to this work item (so a second click still finds it).
+//     KVS holds a lock for the length of the create, and the links are read again once the lock is held
+//     (another tab may have created the item between the first look and the lock). KVS also keeps the
+//     new item's key, only when Jira refused to link it to this work item, so a second click finds it.
 //   - The item also gets `ghostline-exempt`: it has no photo, so the Done gate must not ask an
 //     investigation item for one.
 //   - Nothing is copied out of a restricted work item. The new item can be read by everyone who can
 //     browse the project, so a visit that has an issue security level, or sits in another project, is
-//     listed as a link only (Jira shows a link's details to those allowed to see them).
+//     a row that names nothing: its key is only on the link, which Jira shows to those allowed to see
+//     it. When the work item itself has a security level, its summary is not copied either.
 //   - A refusal from Jira (400, 403) becomes a plain sentence for the panel, never an exception.
 // Registered on the panel resolver from src/index.js (like panelSample.js).
 import api, { route } from '@forge/api';
 import { kvs } from '@forge/kvs';
-import { addLabels, getIssue, getIssueAsUser, getState as readState, linkIssues } from '../pipeline/jira.js';
+import { addLabels, getIssue, getIssueAsUser, getState as readState } from '../pipeline/jira.js';
 import { siteBaseUrl } from '../pipeline/historyComment.js';
 import { cleanUserText } from '../rovo/untrusted.js';
 import { EXEMPT_LABEL, errorText, pickIssueType, readJson } from './sampleData.js';
@@ -40,7 +43,7 @@ export const CREATE_LOCK_MS = 60 * 1000;
 
 const JSON_HEADERS = { Accept: 'application/json', 'Content-Type': 'application/json' };
 const LINK_FIELDS = ['project', 'issuelinks'];
-const CURRENT_FIELDS = ['summary', 'created', 'project', 'issuetype', 'issuelinks'];
+const CURRENT_FIELDS = ['summary', 'created', 'project', 'issuetype', 'issuelinks', 'security'];
 const ROOT_FIELDS = ['summary', 'status', 'labels', 'created'];
 const VISIT_GUARD_FIELDS = ['project', 'security'];
 const errMsg = (e) => (e?.message ? String(e.message) : String(e));
@@ -66,10 +69,19 @@ export function pickRootCauseType(types = [], currentTypeId = null) {
   );
 }
 
-/** "Repeat failure: <summary>", one clean line, inside Jira's 255 character limit. */
-export function rootCauseSummary(summary) {
-  const clean = cleanUserText(summary, 200);
-  return clean ? `Repeat failure: ${clean}` : 'Repeat failure at a spot that keeps coming back';
+/** What a row says in place of the key of a work item that has an issue security level or sits in another project. */
+export const RESTRICTED_ITEM = 'A restricted work item';
+
+/** The summary when there is nothing to quote, or nothing that may be quoted. */
+export const GENERIC_SUMMARY = 'Repeat failure at a spot that keeps coming back';
+
+/**
+ * "Repeat failure: <summary>", one clean line, inside Jira's 255 character limit. `restricted`: the work
+ * item has an issue security level, so its summary is not copied into an item the whole project reads.
+ */
+export function rootCauseSummary(summary, { restricted = false } = {}) {
+  const clean = restricted ? '' : cleanUserText(summary, 200);
+  return clean ? `Repeat failure: ${clean}` : GENERIC_SUMMARY;
 }
 
 const text = (t, marks) => ({ type: 'text', text: t, ...(marks ? { marks } : {}) });
@@ -90,7 +102,9 @@ export function heldText(days) {
  * The root-cause item's description: what Ghostline saw, then one table row per visit (oldest first)
  * and one for the work item that was just reported. Keys are smart links when the site URL is known.
  * `visits` come from loadHistory: only work items this user can browse, with `claim` already cleaned
- * and quoted. A visit marked `restricted` is listed as a link and nothing else.
+ * and quoted. A visit marked `restricted` is a row that names nothing, not even its key: the link to it
+ * carries the key, and Jira shows a link only to those allowed to see the work item. The same goes for
+ * `current.restricted` (the work item reported now has an issue security level).
  */
 export function rootCauseDescription({ visits = [], current, base = null }) {
   const site = typeof base === 'string' && /^https:\/\//.test(base) ? base.replace(/\/+$/, '') : null;
@@ -101,18 +115,18 @@ export function rootCauseDescription({ visits = [], current, base = null }) {
     type: 'tableRow',
     content: [
       cell('tableCell', plain(String(i + 1))),
-      cell('tableCell', ref(v.issueKey)),
+      cell('tableCell', v.restricted ? plain(RESTRICTED_ITEM) : ref(v.issueKey)),
       cell('tableCell', plain(v.restricted ? null : day(v.resolvedAt))),
       cell('tableCell', plain(v.restricted ? null : heldText(v.heldDays))),
-      cell('tableCell', plain(v.restricted ? 'On the work item (restricted)' : v.claim)),
+      cell('tableCell', plain(v.restricted ? 'See the linked work items' : v.claim)),
     ],
   }));
   rows.push({
     type: 'tableRow',
     content: [
       cell('tableCell', plain(String(visits.length + 1))),
-      cell('tableCell', ref(current.issueKey)),
-      cell('tableCell', plain(day(current.reportedAt) ? `Reported ${day(current.reportedAt)}` : 'Reported again')),
+      cell('tableCell', current.restricted ? plain(RESTRICTED_ITEM) : ref(current.issueKey)),
+      cell('tableCell', plain(!current.restricted && day(current.reportedAt) ? `Reported ${day(current.reportedAt)}` : 'Reported again')),
       cell('tableCell', plain(null)),
       cell('tableCell', plain(null)),
     ],
@@ -248,6 +262,19 @@ async function createAsUser(fields) {
 }
 
 /**
+ * Links two work items as the user, so Jira's Link issues permission and issue security apply on both
+ * (the shared linkIssues in pipeline/jira.js runs as the app). Rejects when Jira refuses.
+ */
+async function linkAsUser(inwardKey, outwardKey, typeName = 'Relates') {
+  const res = await api.asUser().requestJira(route`/rest/api/3/issueLink`, {
+    method: 'POST',
+    headers: JSON_HEADERS,
+    body: JSON.stringify({ type: { name: typeName }, inwardIssue: { key: inwardKey }, outwardIssue: { key: outwardKey } }),
+  });
+  if (!res.ok) throw new Error(`link ${inwardKey} -> ${outwardKey}: ${res.status} ${cleanUserText(await errorText(res), 120)}`);
+}
+
+/**
  * { confirmed: true } -> { issueKey, created, issueType?, linked?, warnings? } | { hidden: true, created: false }
  * Creates the root-cause work item as the user, or returns the one already linked. Refused without
  * `confirmed: true` (the panel asks first), when no earlier visit is visible to this user (there is no
@@ -266,18 +293,26 @@ export async function handleOpenRootCause(req) {
   }
   if (!(await takeLock(issueKey))) throw new UserError('A root-cause work item is already being opened for this spot. Try again in a moment.');
   try {
+    // Look again now that the lock is held: another tab may have created and linked the item after the
+    // look above and released the lock before this call took it.
+    const fresh = await getIssue(issueKey, LINK_FIELDS).catch(() => null);
+    if (!fresh) throw new UserError('Jira did not answer when checking for an existing root-cause work item. Try again in a moment.');
+    const again = await findRootCause(issueKey, fresh);
+    if (again) return again.hidden ? { hidden: true, created: false } : { issueKey: again.issueKey, created: false };
     const type = pickRootCauseType(await workTypes(projectKey), h.current.fields?.issuetype?.id ?? null);
     if (!type) throw new UserError(`${projectKey} has no standard work type to open a root-cause work item with.`);
-    const current = { issueKey, reportedAt: h.current.fields?.created ?? null };
+    // The new item is readable by the whole project, so nothing is copied out of a work item that has an
+    // issue security level: not this one's summary or key, and not a restricted visit's. They are linked.
+    const restricted = Boolean(h.current.fields?.security);
+    const current = { issueKey, reportedAt: h.current.fields?.created ?? null, restricted };
     const labels = [ROOT_CAUSE_LABEL, EXEMPT_LABEL];
-    // The new item is readable by the whole project: a restricted visit is linked, not quoted.
     const visits = await Promise.all(
       h.visits.map(async (v) => (mayCopyFrom(await getIssue(v.issueKey, VISIT_GUARD_FIELDS).catch(() => null), projectKey) ? v : { ...v, restricted: true })),
     );
     const fields = {
       project: { key: projectKey },
       issuetype: { id: type.id },
-      summary: rootCauseSummary(h.current.fields?.summary),
+      summary: rootCauseSummary(h.current.fields?.summary, { restricted }),
       description: rootCauseDescription({ visits, current, base: await siteBaseUrl(h.current) }),
     };
     const warnings = [];
@@ -305,7 +340,7 @@ export async function handleOpenRootCause(req) {
     let linked = 0;
     for (const key of [issueKey, ...h.visits.map((v) => v.issueKey).reverse()]) {
       try {
-        await linkIssues(created.key, key, 'Relates');
+        await linkAsUser(created.key, key, 'Relates');
         linked++;
       } catch (e) {
         if (!warnings.includes('links')) warnings.push('links');

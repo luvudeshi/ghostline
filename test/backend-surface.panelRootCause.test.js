@@ -9,7 +9,7 @@ vi.mock('@forge/events', () => ({ Queue: class { push = vi.fn(); } }));
 vi.mock('@forge/resolver', () => ({ default: class { define() {} getDefinitions() { return () => {}; } } }));
 vi.mock('@forge/teamwork-graph', () => ({ graph: {} }));
 
-const { heldText, pickRootCauseType, rootCauseSummary, rootCauseDescription, linkedKeys, mayCopyFrom, createRefusal, ROOT_CAUSE_LABEL } = await import(
+const { heldText, pickRootCauseType, rootCauseSummary, rootCauseDescription, linkedKeys, mayCopyFrom, createRefusal, ROOT_CAUSE_LABEL, GENERIC_SUMMARY, RESTRICTED_ITEM } = await import(
   '../src/resolvers/panelRootCause.js'
 );
 const { orderVisits } = await import('../src/resolvers/panelHistory.js');
@@ -55,6 +55,12 @@ describe('the root-cause work item', () => {
     expect(rootCauseSummary('x'.repeat(400)).length).toBeLessThanOrEqual(255);
     expect(rootCauseSummary('')).toBe('Repeat failure at a spot that keeps coming back');
     expect(rootCauseSummary(null)).toBe('Repeat failure at a spot that keeps coming back');
+  });
+
+  it('copies nothing out of a work item that has an issue security level', () => {
+    expect(GENERIC_SUMMARY).toBe('Repeat failure at a spot that keeps coming back');
+    expect(rootCauseSummary('Leak in the secure plant room', { restricted: true })).toBe(GENERIC_SUMMARY);
+    expect(rootCauseSummary('Leak in the plant room', { restricted: false })).toBe('Repeat failure: Leak in the plant room');
   });
 
   const visits = orderVisits(
@@ -108,7 +114,7 @@ describe('linkedKeys', () => {
   });
 });
 
-describe('a restricted visit is linked, never quoted', () => {
+describe('a restricted visit is linked, never named or quoted', () => {
   const visits = orderVisits(
     [
       { issueKey: 'FAC-3', reportedAt: D(1), resolvedAt: D(2), claim: '"Tightened the joint."' },
@@ -119,11 +125,28 @@ describe('a restricted visit is linked, never quoted', () => {
   const doc = rootCauseDescription({ visits, current: { issueKey: 'FAC-18', reportedAt: D(17) }, base: 'https://example.atlassian.net' });
   const table = doc.content.find((n) => n.type === 'table');
 
-  it('keeps its link and its place in the order, and nothing it says', () => {
-    expect(texts(table.content[2])).toEqual(['2', '–', '–', 'On the work item (restricted)']);
-    expect(JSON.stringify(doc)).toContain('https://example.atlassian.net/browse/SEC-7');
+  it('keeps its place in the order, and neither its key nor anything it says', () => {
+    expect(RESTRICTED_ITEM).toBe('A restricted work item');
+    expect(texts(table.content[2])).toEqual(['2', 'A restricted work item', '–', '–', 'See the linked work items']);
+    // The key is on the link Jira makes (and hides from those who may not see it), never in the text.
+    expect(JSON.stringify(doc)).not.toContain('SEC-7');
+    expect(JSON.stringify(table.content[2])).not.toContain('inlineCard');
     expect(JSON.stringify(doc)).not.toContain('secure plant room');
     expect(JSON.stringify(doc)).not.toContain('Dec 11');
+  });
+
+  it('with no site URL either: the key is not written as text', () => {
+    const bare = rootCauseDescription({ visits, current: { issueKey: 'FAC-18', reportedAt: D(17) }, base: null });
+    expect(texts(bare)).toContain('FAC-3');
+    expect(JSON.stringify(bare)).not.toContain('SEC-7');
+  });
+
+  it('the work item reported now, when it has a security level: no key and no date', () => {
+    const own = rootCauseDescription({ visits, current: { issueKey: 'SEC-18', reportedAt: D(17), restricted: true }, base: 'https://example.atlassian.net' });
+    const rows = own.content.find((n) => n.type === 'table').content;
+    expect(texts(rows[3])).toEqual(['3', 'A restricted work item', 'Reported again', '–', '–']);
+    expect(JSON.stringify(own)).not.toContain('SEC-18');
+    expect(JSON.stringify(own)).not.toContain('Dec 17');
   });
 
   it('leaves the other visits as they were', () => {

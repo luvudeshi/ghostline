@@ -2,9 +2,12 @@
  * #157 part 2: the root-cause work item, end to end (real handlers, fake Forge + Jira + Claude):
  *  - nothing is created without the confirmed flag;
  *  - a confirmed click creates ONE linked, labelled work item as the person who clicked, and the Done
- *    gate lets it close; a second click, a second person or a refused link never makes a second one;
+ *    gate lets it close; a second click, a second person, a second tab racing the first or a refused
+ *    link never makes a second one;
+ *  - the links are made as the person who clicked too: without Link issues nothing is linked for them;
  *  - someone who can't create work items is not offered it and is refused;
- *  - a visit the creator can see but the project can't is linked, not quoted;
+ *  - a visit the creator can see but the project can't is linked, never named or quoted, and neither is
+ *    the work item itself when it has an issue security level;
  *  - a refusal from Jira (a required field, a missing link type) comes back as a plain sentence.
  */
 import { describe, it, expect, vi } from 'vitest';
@@ -18,7 +21,7 @@ vi.mock('@forge/teamwork-graph', () => import('./fakes/forge.js').then((m) => m.
 const h = await import('./harness.js');
 const { world, panel, gate, drain, state, photosFor, baselinedIssue, uploadAfter, SAFE_SEEDS, REPORTER, TECH, REVIEWER, DAY } = h;
 const { scene } = await import('./fakes/images.js');
-const { ROOT_CAUSE_LABEL } = await import('../../src/resolvers/panelRootCause.js');
+const { ROOT_CAUSE_LABEL, GENERIC_SUMMARY } = await import('../../src/resolvers/panelRootCause.js');
 
 h.installLifecycle();
 
@@ -28,6 +31,9 @@ const texts = (node) => (node?.text ? [node.text] : []).concat((node?.content ||
 const cards = (node) => (node?.type === 'inlineCard' ? [node.attrs.url] : []).concat((node?.content || []).flatMap(cards));
 const linksOf = (key) => world.jira.links.filter((l) => l.inward === key || l.outward === key).map((l) => (l.inward === key ? l.outward : l.inward));
 const tableOf = (key) => world.jira.issue(key).fields.description.content.find((n) => n.type === 'table').content;
+const rootCauses = () => [...world.jira.issues.values()].filter((i) => (i.fields.labels || []).includes(ROOT_CAUSE_LABEL));
+/** The link requests made since `from` (an index into the fake's request log). */
+const linkRequests = (from) => world.jira.requests.slice(from).filter((r) => r.method === 'POST' && r.path.startsWith('/rest/api/3/issueLink'));
 
 /** A work item closed as fixed some days ago, without photos (the chain is written straight onto the properties). */
 function closedVisit(projectKey, { summary, reported, closed, comment, recurrenceOf = [] }) {
@@ -84,6 +90,7 @@ describe('#157 the root-cause work item', () => {
     expect(world.jira.issues.size).toBe(2);
     expect(world.jira.links).toHaveLength(linksBefore);
 
+    const before = world.jira.requests.length;
     const opened = await panel('openRootCause', YES, second.key);
     expect(opened).toMatchObject({ created: true, issueType: 'Task', linked: 2 });
     expect(opened.warnings).toBeUndefined();
@@ -92,6 +99,8 @@ describe('#157 the root-cause work item', () => {
     expect(root.fields.labels.sort()).toEqual(['ghostline-exempt', ROOT_CAUSE_LABEL]);
     expect(root.fields.reporter.accountId).toBe(TECH); // created as the person who clicked, not as the app
     expect(linksOf(opened.issueKey).sort()).toEqual([first.key, second.key].sort());
+    // Linked as the person who clicked as well: Jira's Link issues permission is theirs to pass, not the app's.
+    expect(linkRequests(before).map((r) => [r.principal, r.accountId])).toEqual([['user', TECH], ['user', TECH]]);
     // The description hands over the history: a smart link per visit and what the technician wrote.
     expect(cards(root.fields.description)).toEqual([first.key, second.key].map((k) => `https://fake-site.atlassian.net/browse/${k}`));
     expect(texts(root.fields.description)).toContain('"Replaced the cracked panel and sealed the edges."');
@@ -137,10 +146,14 @@ describe('#157 the root-cause work item', () => {
     expect(rows).toHaveLength(5); // header, three visits, the work item reported now
     expect(texts(rows[2])).toEqual(['2', expect.any(String), '18 days', '"Fitted a clamp over the joint."']);
     // The third visit has an issue security level. The new work item is open to the whole project, so
-    // it carries that visit's link and nothing it says.
-    expect(texts(rows[3])).toEqual(['3', '–', '–', 'On the work item (restricted)']);
-    expect(JSON.stringify(world.jira.issue(opened.issueKey).fields.description)).not.toContain('secure plant room');
-    expect(cards(rows[3])).toEqual([`https://fake-site.atlassian.net/browse/${c.key}`]);
+    // its text carries neither that visit's key nor anything it says: the key is on the link, which
+    // Jira shows only to those allowed to see the work item.
+    expect(texts(rows[3])).toEqual(['3', 'A restricted work item', '–', '–', 'See the linked work items']);
+    expect(cards(rows[3])).toEqual([]);
+    const written = JSON.stringify(world.jira.issue(opened.issueKey).fields.description);
+    expect(written).not.toContain('secure plant room');
+    expect(written).not.toContain(c.key);
+    expect(written).toContain(b.key);
 
     // The technician now sees where the root cause is tracked.
     expect((await panel('getRootCause', {}, d.key, TECH)).rootCause).toMatchObject({ issueKey: opened.issueKey, done: false });
@@ -150,6 +163,113 @@ describe('#157 the root-cause work item', () => {
     const hidden = await panel('getRootCause', {}, d.key, TECH);
     expect(hidden).toEqual({ rootCause: { hidden: true }, canCreate: false });
     expect(JSON.stringify(hidden)).not.toContain(opened.issueKey);
+    await drain();
+  }, 60000);
+
+  it('two tabs at once: the one that looked before the other linked still makes no second work item', async () => {
+    const a = closedVisit('RACE', { summary: 'Sump pump tripping', reported: 20, closed: 19, comment: 'Reset the float switch.' });
+    const d = cameBack('RACE', 'Sump pump tripping again', [a]);
+    await drain();
+
+    // Tab two has looked (nothing linked yet) and is about to take the lock. Hold it there.
+    const lock = `lock:rootcause:${d.key}`;
+    const realGet = world.kvs.get.bind(world.kvs);
+    let atLock;
+    let release;
+    const reached = new Promise((r) => (atLock = r));
+    const held = new Promise((r) => (release = r));
+    let paused = false;
+    const spy = vi.spyOn(world.kvs, 'get').mockImplementation(async (key) => {
+      if (!paused && key === lock) {
+        paused = true;
+        atLock();
+        await held;
+      }
+      return realGet(key);
+    });
+    try {
+      const tabTwo = panel('openRootCause', YES, d.key);
+      await reached;
+      expect(rootCauses()).toHaveLength(0);
+      // Tab one runs from start to finish: creates, links, and lets go of the lock.
+      const tabOne = await panel('openRootCause', YES, d.key);
+      expect(tabOne).toMatchObject({ created: true, linked: 2 });
+      expect(await realGet(lock)).toBeUndefined();
+      // Tab two now gets the lock. It looks again before it creates, and hands back tab one's item.
+      release();
+      expect(await tabTwo).toEqual({ issueKey: tabOne.issueKey, created: false });
+      expect(rootCauses().map((i) => i.key)).toEqual([tabOne.issueKey]);
+      expect(world.jira.issues.size).toBe(3);
+      expect(await realGet(lock)).toBeUndefined();
+    } finally {
+      release();
+      spy.mockRestore();
+    }
+    await drain();
+  }, 60000);
+
+  it('linked as the person who clicked: without Link issues nothing is linked for them, and still only one is made', async () => {
+    const a = closedVisit('LKU', { summary: 'Extract fan rattling', reported: 30, closed: 29, comment: 'Tightened the fan mounts.' });
+    const d = cameBack('LKU', 'Extract fan rattling again', [a]);
+    await drain();
+    world.jira.deny(TECH, 'LINK_ISSUES', 'LKU');
+
+    const before = world.jira.requests.length;
+    const opened = await panel('openRootCause', YES, d.key);
+    expect(opened).toMatchObject({ created: true, linked: 0, warnings: ['links'] });
+    // Every link was asked for as the user, Jira refused each, and the app did not link in their place.
+    expect(linkRequests(before).map((r) => r.principal)).toEqual(['user', 'user']);
+    expect(world.jira.links).toHaveLength(0);
+    // No link to find it by: the key was kept, so the panel and a second click find the same item.
+    expect(await world.kvs.get(`rootcause:${d.key}`)).toMatchObject({ issueKey: opened.issueKey });
+    expect((await panel('getRootCause', {}, d.key)).rootCause).toMatchObject({ issueKey: opened.issueKey });
+    expect(await panel('openRootCause', YES, d.key)).toEqual({ issueKey: opened.issueKey, created: false });
+    expect(rootCauses()).toHaveLength(1);
+    await drain();
+  }, 60000);
+
+  it('a visit in a project where the user may not link: the rest are linked, that one is not', async () => {
+    const a = closedVisit('LKA', { summary: 'Loading bay door sticking', reported: 40, closed: 38, comment: 'Greased the tracks.' });
+    const b = closedVisit('OTH', { summary: 'Loading bay door sticking', reported: 25, closed: 24, comment: 'Replaced a roller in the contractor yard.', recurrenceOf: [{ issueKey: a.key, distance: 6 }] });
+    const d = cameBack('LKA', 'Loading bay door stuck again', [b, a]);
+    await drain();
+    world.jira.deny(TECH, 'LINK_ISSUES', 'OTH');
+
+    const opened = await panel('openRootCause', YES, d.key);
+    expect(opened).toMatchObject({ created: true, linked: 2, warnings: ['links'] });
+    expect(linksOf(opened.issueKey).sort()).toEqual([a.key, d.key].sort());
+    // Its own link is there, so nothing is kept in KVS and a second click finds it through the link.
+    expect(await world.kvs.get(`rootcause:${d.key}`)).toBeUndefined();
+    expect(await panel('openRootCause', YES, d.key)).toEqual({ issueKey: opened.issueKey, created: false });
+    // The visit in the other project is not named or quoted in a work item this project reads.
+    const written = JSON.stringify(world.jira.issue(opened.issueKey).fields.description);
+    expect(written).not.toContain(b.key);
+    expect(written).not.toContain('contractor yard');
+    expect(texts(tableOf(opened.issueKey)[2])).toEqual(['2', 'A restricted work item', '–', '–', 'See the linked work items']);
+    await drain();
+  }, 60000);
+
+  it('a work item with an issue security level: its summary and key stay out of the new work item', async () => {
+    const a = closedVisit('SECR', { summary: 'Server room cooling alarm', reported: 15, closed: 14, comment: 'Cleaned the condenser coil.' });
+    const d = cameBack('SECR', 'Cooling alarm in the vault server room again', [a]);
+    world.jira.restrictIssue(d.key, [TECH, REVIEWER]);
+    await drain();
+
+    const opened = await panel('openRootCause', YES, d.key);
+    expect(opened).toMatchObject({ created: true, linked: 2 });
+    const root = world.jira.issue(opened.issueKey);
+    // Everyone who can browse the project reads the new item, so it says nothing the restricted one says.
+    expect(root.fields.summary).toBe(GENERIC_SUMMARY);
+    const written = JSON.stringify(root.fields);
+    expect(written).not.toContain('vault server room');
+    expect(JSON.stringify(root.fields.description)).not.toContain(d.key);
+    const rows = tableOf(opened.issueKey);
+    expect(texts(rows[1])).toEqual(['1', expect.any(String), expect.any(String), '"Cleaned the condenser coil."']);
+    expect(texts(rows[2])).toEqual(['2', 'A restricted work item', 'Reported again', '–', '–']);
+    // The link still ties them together; Jira shows it only to those allowed to see the restricted item.
+    expect(linksOf(opened.issueKey).sort()).toEqual([a.key, d.key].sort());
+    expect((await panel('getRootCause', {}, d.key)).rootCause).toMatchObject({ issueKey: opened.issueKey, summary: GENERIC_SUMMARY });
+    expect(await panel('openRootCause', YES, d.key)).toEqual({ issueKey: opened.issueKey, created: false });
     await drain();
   }, 60000);
 
