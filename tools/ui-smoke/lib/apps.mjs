@@ -4,7 +4,7 @@
 export const APPS = {
   panel: {
     port: 6173,
-    scenarios: ['empty', 'needs-baseline', 'baselined', 'verifying', 'pass', 'fail', 'fail&gate=off', 'fail&gate=unenforced', 'uncertain', 'uncertain&unsure=allow', 'uncertain&closed=1', 'override_pass', 'cameback', 'cameback&visits=4', 'nokey', 'context', 'sample', 'sample-review'],
+    scenarios: ['empty', 'needs-baseline', 'baselined', 'verifying', 'pass', 'fail', 'fail&gate=off', 'fail&gate=unenforced', 'uncertain', 'uncertain&unsure=allow', 'uncertain&closed=1', 'override_pass', 'cameback', 'cameback&visits=4', 'cameback&rootcause=open', 'nokey', 'context', 'sample', 'sample-review'],
   },
   audit: {
     port: 6174,
@@ -208,6 +208,101 @@ export const INTERACTIONS = [
         // The same rows, each with room for two lines of the technician's words: the same height.
         if (Math.abs(loaded.height - loading.height) > 2) throw new Error(`at ${width}px the section jumps by ${Math.round(loaded.height - loading.height)}px when the history arrives (${Math.round(loading.height)} -> ${Math.round(loaded.height)})`);
         t.step(`${width}px: placeholder ${Math.round(loading.height)}px, ledger ${Math.round(loaded.height)}px`);
+      }
+    },
+  },
+  {
+    app: 'panel',
+    name: 'root-cause work item asks before it creates',
+    // No root-cause work item is linked yet, and this user may create one.
+    url: 'scenario=cameback',
+    async run(page, t) {
+      const row = page.getByRole('region', { name: 'Root cause of this repeat failure' });
+      const offer = row.getByRole('button', { name: 'Open a root-cause work item' });
+      await offer.waitFor({ timeout: 8000 });
+      const created = [];
+      page.on('console', (m) => {
+        if (/\[mock\] openRootCause/.test(m.text())) created.push(m.text());
+      });
+      // Step 1: the button only asks. It says where the work item goes and what it is linked to.
+      await offer.click();
+      const confirm = row.getByRole('group', { name: 'Create a root-cause work item in FAC?' });
+      await confirm.waitFor({ timeout: 2000 });
+      const asked = await confirm.innerText();
+      if (!/linked to this work item and FAC-3 and FAC-7/.test(asked)) throw new Error(`the question does not name the linked work items: ${asked}`);
+      const create = confirm.getByRole('button', { name: 'Create work item' });
+      if (!(await create.evaluate((e) => e === document.activeElement))) throw new Error('the keyboard is not on "Create work item" when the question opens');
+      await t.a11y('root-cause question');
+      await t.shot('question');
+      // Cancel: back to the button, nothing created.
+      await confirm.getByRole('button', { name: 'Cancel' }).click();
+      await offer.waitFor({ timeout: 2000 });
+      if (!(await offer.evaluate((e) => e === document.activeElement))) throw new Error('the keyboard is not back on the button after Cancel');
+      await page.waitForTimeout(1200);
+      if (created.length) throw new Error('Cancel created a work item');
+      t.step('asks first, Cancel creates nothing');
+      // Step 2: confirmed, it creates one and gives way to its link.
+      await offer.click();
+      await create.click();
+      const link = row.getByRole('button', { name: 'FAC-13' });
+      await link.waitFor({ timeout: 8000 });
+      if (created.length !== 1) throw new Error(`${created.length} work items were created, expected 1`);
+      if (await offer.count()) throw new Error('the button is still offered after the root-cause work item was opened');
+      if (!/Root cause is tracked on FAC-13/.test(await row.innerText())) throw new Error(`the row does not say where the cause is tracked: ${await row.innerText()}`);
+      if (!(await link.evaluate((e) => e === document.activeElement))) throw new Error('the keyboard is not on the new work item link after the create');
+      t.step('created FAC-13 once, the button gave way to its link');
+      await t.a11y('root cause tracked');
+      await t.shot('tracked');
+    },
+  },
+  {
+    app: 'panel',
+    name: 'root-cause create that Jira refuses',
+    // &rootcause=error: Jira answers the create with a required field.
+    url: 'scenario=cameback&rootcause=error',
+    async run(page, t) {
+      const row = page.getByRole('region', { name: 'Root cause of this repeat failure' });
+      const offer = row.getByRole('button', { name: 'Open a root-cause work item' });
+      await offer.waitFor({ timeout: 8000 });
+      const before = await row.boundingBox();
+      await offer.click();
+      await row.getByRole('button', { name: 'Create work item' }).click();
+      const alert = row.getByRole('alert');
+      await alert.waitFor({ timeout: 8000 });
+      if (!/Jira did not create the work item: Team is required\./.test(await alert.innerText())) throw new Error(`the refusal is not in Jira's words: ${await alert.innerText()}`);
+      // The button is back, to try again once the field is sorted out, and the row is as tall as before.
+      await offer.waitFor({ timeout: 2000 });
+      const after = await row.boundingBox();
+      if (Math.abs(after.height - before.height) > 2) throw new Error(`the row changes height by ${Math.round(after.height - before.height)}px when the refusal is shown`);
+      t.step('the refusal is shown under the button, which stays');
+      await t.a11y('root-cause refusal');
+      await t.shot('refused');
+    },
+  },
+  {
+    app: 'panel',
+    name: 'root-cause row keeps its room while it loads',
+    // &rootcause=slow holds the lookup: the placeholder must already be as tall as the row will be.
+    url: 'scenario=cameback&rootcause=slow',
+    async run(page, t) {
+      const slow = page.url();
+      const height = () => page.locator('.gl-rootcause').evaluate((e) => Math.round(e.getBoundingClientRect().height));
+      for (const [width, mode] of [
+        [1280, ''],
+        [1280, '&rootcause=open'],
+        [1280, '&rootcause=denied'],
+        [375, ''],
+      ]) {
+        await page.setViewportSize({ width, height: 900 });
+        await page.goto(slow, { waitUntil: 'load' });
+        await page.getByText('Visit 3 to this spot in 46 days.').waitFor({ timeout: 8000 });
+        await page.locator('.gl-rootcause.is-loading').waitFor({ state: 'attached', timeout: 2000 });
+        const loading = await height();
+        await page.goto(slow.replace('&rootcause=slow', mode), { waitUntil: 'load' });
+        await page.getByRole('region', { name: 'Root cause of this repeat failure' }).waitFor({ timeout: 8000 });
+        const loaded = await height();
+        if (Math.abs(loaded - loading) > 2) throw new Error(`at ${width}px${mode ? ` (${mode.slice(1)})` : ''} the row jumps by ${loaded - loading}px when the answer arrives (${loading} -> ${loaded})`);
+        t.step(`${width}px${mode ? ` ${mode.slice(11)}` : ''}: ${loading}px, then ${loaded}px`);
       }
     },
   },

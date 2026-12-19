@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { router } from '@forge/bridge';
 import { api } from '../api.js';
 import { formatDay } from './format.js';
+import { RootCause } from './RootCause.jsx';
 import { claimOf, hasHistory, headline, heldText, hiddenText, historyKey, loadingShape, showsLedger, visitsOf } from '../lib/repairHistory.js';
 
 function openIssue(issueKey) {
@@ -143,7 +144,7 @@ function HistoryLoading({ shape }) {
  * Repair history, under the "Came back" strip: every earlier visit to this spot (the chain behind
  * `state.recurrenceOf`), in the technicians' own words, with how long each repair held. Read-only.
  * It keeps its room while it loads, and goes away only on an error or when there is nothing this user
- * may see.
+ * may see. Under it, the root-cause work item (components/RootCause.jsx).
  */
 export function RepairHistory({ items }) {
   const key = historyKey(items);
@@ -151,13 +152,19 @@ export function RepairHistory({ items }) {
   if (!key) return null;
   if (pending) {
     const shape = loadingShape(items);
-    return shape ? <HistoryLoading shape={shape} /> : null;
+    return shape ? (
+      <>
+        <HistoryLoading shape={shape} />
+        <RootCause historyKey={key} history={null} historyPending />
+      </>
+    ) : null;
   }
   if (!hasHistory(history)) return null;
   const visits = visitsOf(history);
   const hidden = hiddenText(history);
   const only = !showsLedger(history) && visits.length === 1 ? visits[0] : null;
   return (
+    <>
     <section className="gl-history" aria-label="Repair history of this spot">
       {showsLedger(history) ? (
         <>
@@ -181,5 +188,8 @@ export function RepairHistory({ items }) {
       ) : null}
       {hidden ? <p className="gl-caption">{hidden}</p> : null}
     </section>
+    {/* Where the cause is tracked, or the offer to open one work item for it (asked before it is created). */}
+    <RootCause historyKey={key} history={history} />
+    </>
   );
 }
