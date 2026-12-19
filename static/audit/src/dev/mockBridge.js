@@ -97,6 +97,34 @@ const CASES = {
   'live-08': { kind: 'ceiling', before: B(225, 210, 495, 460), after: B(225, 210, 495, 460) },
 };
 
+/** What the technician wrote when closing each sample case (public/sample/manifest.json `resolutionComment`). */
+const COMMENTS = {
+  'history-01': 'Raked out the crack, filled with flexible filler, sanded and painted to match.',
+  'history-02': 'Cleared the roof drain, replaced the stained ceiling tile.',
+  'history-03': 'Removed the broken tile, laid a new one and re-grouted.',
+  'history-04': 'Replaced the joint gasket and fitted a new clamp. No more dripping after 30 min.',
+  'history-05': 'Crack repaired and painted.',
+  'history-06': 'Fixed the condensate line. Ceiling sorted.',
+  'history-07': 'Tile replaced.',
+  'history-08': 'Filled and painted the crack.',
+  'history-09': 'Replaced tile, all good.',
+  'history-10': 'Tile swapped, no active leak found.',
+  'history-11': 'Repacked the valve gland and cleaned the wall. Dry now.',
+  'history-12': 'Re-taped the plasterboard joint, filled and painted.',
+  'history-13': 'Tile fixed.',
+  'history-14': 'Replaced the ceiling tile after fixing the leak above.',
+  'history-15': 'Tightened the coupling and checked for leaks.',
+  'history-16': 'Cut out and replaced the chipped tile, grouted and sealed.',
+  'live-01': 'Sealed the roof flashing and replaced the stained tile.',
+  'live-02': 'Crack filled and painted.',
+  'live-03': 'Replaced the leaking joint.',
+  'live-04': 'New tile laid.',
+  'live-05': 'Repaired crack.',
+  'live-06': 'Replaced the joint and gasket with a new coupling.',
+  'live-07': 'Removed the cracked tile, laid a new one and grouted.',
+  'live-08': 'Tile replaced.',
+};
+
 /**
  * Framings (zoom z, anchored at fx/fy of the spare room) so the work items that share a sample photo pair are
  * not pixel-identical: extras `v` picks one for both photos, `afterView` overrides the after photo's.
@@ -113,11 +141,13 @@ const REFRAMED = { z: 1.1, fx: 0.25, fy: 0.55 };
 /*
  * [number, summary, assignee, verdict, confidence, sample case, extras]
  * extras: v (framing), after: 'before' (the after photo is the before photo, reframed: still broken),
- * afterView, dark / blur (after photo), sameAsBefore, reuseOf, recurrenceOf, partial, samePlace, flags, reasons, note.
+ * afterView, dark / blur (after photo), sameAsBefore, reuseOf, recurrenceOf, partial, samePlace, flags, reasons, note,
+ * claim (what the technician wrote; default: the sample case's comment, null: no comment), legacy (a row written
+ * before claims were stored: its evidence has no `claim`).
  * Real fix rates by design: Northside 3/9, Rapid 5/8, Marcus 6/8 (one is a reviewer override), BrightSpark 6/8, Elena 6/7, Priya 7/8.
  */
 const ROWS = [
-  [101, 'Cracked floor tile — Lobby entrance', PRIYA, 'pass', 92, 'live-07'],
+  [101, 'Cracked floor tile — Lobby entrance', PRIYA, 'pass', 92, 'live-07', { legacy: true }],
   [104, 'Leaking pipe joint — Plant room, Level 3', RAPID, 'pass', 86, 'history-04'],
   [107, 'Crack in plaster wall — Main entrance', MARCUS, 'pass', 86, 'history-12'],
   [109, 'Water stain on ceiling tile — Meeting room 4.12', NORTHSIDE, 'pass', 77, 'live-01'],
@@ -132,6 +162,7 @@ const ROWS = [
   [129, 'Crack in plaster — Meeting room 3.04', MARCUS, 'pass', 93, 'history-12', { v: 2 }],
   [131, 'Leaking pipe joint — Plant room, Level 3', RAPID, 'fail', 81, 'live-06', {
     after: 'before',
+    claim: 'Clamp fitted on the joint. Leak stopped.',
     recurrenceOf: ['FAC-104'],
     reasons: ['Same chilled water pipe and asset tag CHW-PR-112 as FAC-104, photographed from the same spot.', 'Water is still running down the wall below the clamp and pooling on the floor.', 'The resolution comment says "clamp fitted", but the leak is clearly still there.'],
   }],
@@ -178,6 +209,8 @@ const ROWS = [
     reasons: ['Same ceiling tiles in Meeting room 4.12; the asset tag and the smoke detector match.', 'The stain is larger than in the before photo and still spreading across the tiles.', 'This ceiling was reported and closed as fixed in FAC-109, so the leak came back.'],
   }],
   [181, 'Cracked floor tile — Stairwell A, ground floor', PRIYA, 'fail', 78, 'history-13', {
+    claim:
+      'Cleaned the tile and the grout around it, filled the hairline crack with clear epoxy and polished it back flush with the floor. Checked it again the next morning: no movement, no trip hazard. Closing this one, raise a new ticket if it opens up again.',
     reasons: ['Same floor tiles, drain grille and asset tag as in the before photo.', 'The crack is still visible in the same tile; it has been cleaned, not replaced.'],
   }],
   [184, 'Water stain on ceiling tile — Library, Level 2', MARCUS, 'uncertain', 49, 'history-10', {
@@ -191,6 +224,7 @@ const ROWS = [
     reasons: ['Same chilled water pipe as FAC-104 and FAC-131 (asset tag CHW-PR-112).', 'The joint has a new coupling, but the wall below it is still marked; it may be an old stain or a slow drip.'],
   }],
   [190, 'Leak at cold water pipe coupling — Bike store', SPARK, 'uncertain', 56, 'history-15', {
+    claim: null,
     flags: [{ code: 'gps_mismatch', hard: false, detail: 'Photos taken 310 m apart.' }],
     reasons: ['The after photo is dark and taken at a steep angle; the coupling is out of frame.', 'GPS puts the after photo 310 m from the before photo.'],
   }],
@@ -345,7 +379,7 @@ function buildItems(projectKey, rows = ROWS) {
       reuseOf: x.reuseOf ? `${projectKey}-${x.reuseOf}` : null,
       defectLabel: s.defect,
       closedAt: iso(daysAgo * DAY + ((n * 37) % 600) * 60000),
-      evidence: mockEvidence({ verdict: v, x, beforeSpec, afterSpec, defect: s.defect, beforeId, afterId, daysAgo }),
+      evidence: mockEvidence({ verdict: v, x, beforeSpec, afterSpec, defect: s.defect, beforeId, afterId, daysAgo, claim: 'claim' in x ? x.claim : COMMENTS[caseId] ?? null }),
     };
   });
 }
@@ -385,7 +419,7 @@ function shrink(b, f) {
  * AuditItemEvidence like the resolver's (docs/INTERNAL_API.md). A hard photo check stops the run before the visual
  * check, so those items have the reported box but no after boxes (the wall then frames the whole photo).
  */
-function mockEvidence({ verdict, x, beforeSpec, afterSpec, defect, beforeId, afterId, daysAgo }) {
+function mockEvidence({ verdict, x, beforeSpec, afterSpec, defect, beforeId, afterId, daysAgo, claim = null }) {
   const size = { width: AW, height: AH };
   const stopped = (x.flags || []).some((f) => f.hard);
   const inAfter = stopped ? null : defectIn(afterSpec);
@@ -394,13 +428,15 @@ function mockEvidence({ verdict, x, beforeSpec, afterSpec, defect, beforeId, aft
     : {
         samePlace: x.samePlace || ((x.flags || []).some((f) => ['gps_mismatch', 'low_alignment'].includes(f.code)) ? 'uncertain' : 'yes'),
         defectResolved: verdict === 'pass' ? 'yes' : verdict === 'fail' ? 'no' : 'uncertain',
-        claimSupported: null,
+        // Like analyze.js: the claim check only runs when there is a comment.
+        claimSupported: claim ? (verdict === 'pass' ? 'yes' : verdict === 'fail' ? 'no' : 'uncertain') : null,
       };
   return {
     v: 1,
     answers,
     confidences: { samePlace: null, defectResolved: null, claimSupported: null },
     defectLabel: defect,
+    ...(x.legacy ? {} : { claim }),
     before: { attachmentId: beforeId, analysedSize: size, defectBox: defectIn(beforeSpec) },
     after: {
       attachmentId: afterId,
@@ -470,6 +506,7 @@ function toWire(i, keys) {
     afterId: i.afterId,
     recurrenceOf: i.recurrenceOf.filter((k) => keys.has(k)),
     evidence: i.evidence,
+    claim: i.evidence?.claim ?? null,
     resolvedAt: i.closedAt,
   };
 }

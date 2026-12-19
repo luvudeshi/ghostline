@@ -208,6 +208,7 @@ Table `audit_item_evidence (run_id, issue_key, evidence TEXT, PRIMARY KEY(run_id
   answers:     { samePlace, defectResolved, claimSupported },      // 'yes'|'no'|'uncertain'|null
   confidences: { samePlace, defectResolved, claimSupported },      // 0..100 | null (null when the stored verdict has no analysis)
   defectLabel: string|null,
+  claim: string|null,                                             // optional: the technician's resolution comment (verdict.resolutionComment), whitespace collapsed, ≤280 chars; null = none. Absent in rows written before it was stored and in the shrunk fallback past the 16 KB cap
   before: { attachmentId, analysedSize:{width,height}|null, defectBox: BBox|null },
   after:  { attachmentId, analysedSize:{width,height}|null, afterRegionBox: BBox|null, remainingDefectBox: BBox|null },
   reasons: string[≤3], flags: [{code, hard, detail}] (≤8), model, verdictAt }
@@ -259,7 +260,7 @@ Audit page (`auditResolver`):
 |---|---|---|
 | `listProjects` | – | `[{key, name}]` |
 | `startAudit` | `{ projectKey, days = 180 }` | `{ run }` (run also carries `batches`) |
-| `getAuditReport` | `{ projectKey }` | `{ run, items, summary:{ stillBrokenRate, byAssignee:[{name, total, fail}], reusedClusters:[[issueKey]], recurrences:[{issueKey, of}] } }`; each item also has `evidence: AuditItemEvidence\|null` and `resolvedAt` (Jira resolution date ISO \| null; one cached JQL per run, best effort) |
+| `getAuditReport` | `{ projectKey }` | `{ run, items, summary:{ stillBrokenRate, byAssignee:[{name, total, fail}], reusedClusters:[[issueKey]], recurrences:[{issueKey, of}] } }`; each item also has `evidence: AuditItemEvidence\|null`, `claim: string\|null` (= `evidence.claim`; null for older rows) and `resolvedAt` (Jira resolution date ISO \| null; one cached JQL per run, best effort) |
 | `getAuditItem` | `{ projectKey, issueKey, runId? }` (default: latest run) | `{ run, item }`: one item with `evidence` for the drill-down (`item: null` if not in the run) |
 | `listReviewQueue` | `{ projectKey? }` | `[{ issueKey, summary, projectKey, verdict, confidence, reasons, flags, beforeId, afterId }]` (via JQL `ghostlineStatus = uncertain`; includes UNCERTAIN audit items: `auditOne` writes the issue property `{status:'uncertain', verdict, baseline}` for a work item with no live verdict of its own) |
 | `submitReview` | `{ issueKey, decision:'approve'|'reject', note }` | `{ ok }`; also marks the work item's row in the project's latest audit `override_pass`/`override_fail` (reason "Reviewer approved/rejected this fix…") and recounts the run |

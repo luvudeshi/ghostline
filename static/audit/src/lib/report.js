@@ -143,6 +143,18 @@ export function formatPct(p, digits = 0) {
 }
 
 /** Normalise one audit item row into the shape the UI uses. */
+/**
+ * What the technician wrote when closing the work item (`claim`, from AuditItemEvidence.claim), and whether the
+ * audit recorded it at all (`claimRecorded`): rows written before claims were stored have no `claim` key, so the
+ * page leaves the row out rather than saying there was no comment.
+ */
+export function itemClaim(raw) {
+  const ev = raw?.evidence && typeof raw.evidence === 'object' ? raw.evidence : null;
+  const text = [raw?.claim, ev?.claim].find((c) => typeof c === 'string' && c.trim());
+  const claim = text ? text.replace(/\s+/g, ' ').trim() : null;
+  return { claim, claimRecorded: Boolean(claim) || Boolean(ev && 'claim' in ev) };
+}
+
 export function normalizeItem(raw) {
   const flags = normalizeFlags(raw.flags);
   const reasons = normalizeReasons(raw.reasons);
@@ -179,6 +191,7 @@ export function normalizeItem(raw) {
     recurrenceOf,
     // Answers, region boxes and analysed sizes (null for rows written before evidence was stored).
     evidence: normalizeEvidence(raw.evidence),
+    ...itemClaim(raw),
     // When Jira closed it as Done (ISO), or null when the report could not read it.
     resolvedAt: typeof raw.resolvedAt === 'string' && !Number.isNaN(Date.parse(raw.resolvedAt)) ? raw.resolvedAt : null,
   };

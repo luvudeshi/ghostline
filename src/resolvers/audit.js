@@ -119,6 +119,8 @@ export function normalizeItem(item) {
     flags,
     reasons: parseList(item.reasons).map(String),
     recurrenceOf: recurrenceKeys(item)[0] ?? null,
+    // The technician's resolution comment (AuditItemEvidence.claim); null for rows written before it was stored.
+    claim: typeof item.evidence?.claim === 'string' && item.evidence.claim ? item.evidence.claim : null,
   };
 }
 
