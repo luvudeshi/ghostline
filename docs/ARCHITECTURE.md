@@ -122,7 +122,8 @@ Workflow "Done" ────────▶ done-gate (reads property only)     
    - read EXIF and compute dHash;
    - call `baselinePrompt`, which uses the ticket's own summary and description as the localization prompt.
 4. The result `Baseline {defectLabel, defectBox, sceneDescription, before: PhotoRef}` is written to the issue property, and status becomes `baselined`. The photo is indexed in KVS (`hash:<project>:<issue>:<att>`, role `before`).
-5. **Recurrence check:** the BEFORE hash is compared with the AFTER hashes of earlier `pass`/`override_pass` work items in the same project (`DHASH_RECURRENCE_CANDIDATE` = 18). Matches are stored in `recurrenceOf` and linked.
+5. **Recurrence check:** the BEFORE hash is compared with the indexed AFTER hashes of earlier work items in the same project that were closed as Done, whatever their verdict, within `DHASH_RECURRENCE_CANDIDATE` (default 18, set in admin settings). Each candidate's status and resolution date are checked in Jira: it must have been resolved before the new work item was reported. Close hashes (above `DHASH_IDENTICAL`, at most `DHASH_REUSED`) count outright; looser ones count only when a Claude same-place check says yes. Matches are stored in `recurrenceOf` and linked as "Relates" (`src/pipeline/recurrence.js`).
+6. **Closed work and the sweep** (`src/jobs/recurrenceSweep.js`): when a work item is closed as Done, its photos are hashed into the KVS index with no model call, so it can be matched even if Ghostline never verified it. After a retroactive audit, open work items with a baseline are checked again against the larger index (up to 40 per sweep), so recurrences that only show up after the audit are still linked.
 
 ### 3.2 Verify (AFTER photo, live)
 1. The technician opens the panel. The BEFORE photo appears as a translucent **ghost overlay** over the camera feed, with a live alignment score.
