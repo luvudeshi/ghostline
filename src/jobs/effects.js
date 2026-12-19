@@ -7,10 +7,14 @@
 //
 // Comment wording follows docs/design/DESIGN_SYSTEM.md (10e evidence comment, 11 microcopy).
 //
+// Jira Service Management: the requester reads public comments in the portal. On a service project the
+// evidence comment (certainty, photo checks, "Done is blocked") is posted as an internal note, and a PASS
+// also gets one short public reply with none of that in it.
+//
 // Every step is best-effort: one failing call (e.g. an image decode error) never prevents the
 // comment or labels from being written. The result lists what was done and what failed.
 import { VERDICT, ANSWER, STATUS } from '../contracts.js';
-import { addComment, addLabels, removeLabels, setState } from '../pipeline/jira.js';
+import { addComment, addLabels, getIssue, removeLabels, setState } from '../pipeline/jira.js';
 import { getAttachmentMediaId, uploadAttachment } from '../pipeline/attachments.js';
 import { downloadAttachmentDecodable } from '../pipeline/photoSource.js';
 import { sideBySide } from '../pipeline/image.js';
@@ -146,6 +150,20 @@ export function buildVerdictComment(verdict, { baseline, evidenceFilename, evide
   return { type: 'doc', version: 1, content };
 }
 
+/**
+ * The public reply a requester sees on a Jira Service Management request after a PASS: one plain
+ * sentence about their problem. No certainty, no photo checks, no other work item keys.
+ */
+export function buildRequesterReply(baseline) {
+  const label = typeof baseline?.defectLabel === 'string' ? baseline.defectLabel.trim() : '';
+  const problem = label ? `"${label}"` : 'the reported problem';
+  return {
+    type: 'doc',
+    version: 1,
+    content: [para(text(`Your request has been checked: the after photo shows ${problem} fixed. The photo is attached to this request.`))],
+  };
+}
+
 // ---------------------------------------------------------------------------------------------
 // Evidence image
 // ---------------------------------------------------------------------------------------------
@@ -230,8 +248,29 @@ export function planEffects(state) {
   return { verdict: VERDICT.UNCERTAIN, evidence, comment: true, addLabels: [LABELS.REVIEW], removeLabels: [LABELS.VERIFIED, LABELS.FAIL] };
 }
 
+/** Jira's project type for Jira Service Management projects (`fields.project.projectTypeKey`). */
+export const SERVICE_PROJECT_TYPE = 'service_desk';
+
+/**
+ * Is this work item a Jira Service Management request? true | false | null (could not tell).
+ * One read of the project field. Never throws.
+ */
+export async function isServiceRequest(issueKey) {
+  try {
+    const issue = await getIssue(issueKey, ['project']);
+    const type = issue?.fields?.project?.projectTypeKey;
+    return typeof type === 'string' && type ? type === SERVICE_PROJECT_TYPE : null;
+  } catch (e) {
+    console.warn(`[ghostline] could not read the project type of ${issueKey}: ${errMsg(e)}`);
+    return null;
+  }
+}
+
 /**
  * Apply comment / evidence PNG / labels for the verdict in `state` (live mode only).
+ * On a Jira Service Management request the evidence comment is an internal note, and a PASS adds one
+ * short public reply (action `public-reply`). When the project type can't be read the evidence comment
+ * is still marked internal (it changes nothing outside service projects) and no public reply is sent.
  * Never throws. @returns {Promise<{actions:string[], errors:string[], evidenceAttachmentId:string|null}>}
  */
 export async function applyVerdictEffects(issueKey, state, { summary = null } = {}) {
@@ -239,6 +278,8 @@ export async function applyVerdictEffects(issueKey, state, { summary = null } = 
   const errors = [];
   let evidenceAttachmentId = null;
   if (!issueKey || !state?.verdict) return { actions, errors: ['no verdict to apply'], evidenceAttachmentId };
+  // Started now, read when the comment is ready: the lookup runs alongside the evidence upload.
+  const serviceRequest = isServiceRequest(issueKey);
 
   const plan = planEffects(state);
   const step = async (name, fn) => {
@@ -267,9 +308,15 @@ export async function applyVerdictEffects(issueKey, state, { summary = null } = 
       evidenceMediaId = await step('evidence-media', () => getAttachmentMediaId(ev.id));
     }
   }
+  const onServiceProject = await serviceRequest;
+  const evidenceComment = buildVerdictComment(state.verdict, { baseline: state.baseline, evidenceFilename, evidenceMediaId });
   await step('comment', () =>
-    addComment(issueKey, buildVerdictComment(state.verdict, { baseline: state.baseline, evidenceFilename, evidenceMediaId })),
+    // Unchanged call on software and business projects; an internal note on a service project or an unknown one.
+    onServiceProject === false ? addComment(issueKey, evidenceComment) : addComment(issueKey, evidenceComment, { internal: true }),
   );
+  if (onServiceProject === true && plan.verdict === VERDICT.PASS) {
+    await step('public-reply', () => addComment(issueKey, buildRequesterReply(state.baseline)));
+  }
   if (plan.removeLabels.length) await step('remove-labels', () => removeLabels(issueKey, plan.removeLabels));
   if (plan.addLabels.length) await step('add-labels', () => addLabels(issueKey, plan.addLabels));
 

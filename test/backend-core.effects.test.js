@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 vi.mock('../src/pipeline/jira.js', () => ({
   addComment: vi.fn(async () => ({ id: 'c1' })),
+  getIssue: vi.fn(),
   addLabels: vi.fn(async () => {}),
   removeLabels: vi.fn(async () => {}),
   setState: vi.fn(async (k, patch) => patch),
@@ -15,8 +16,18 @@ vi.mock('../src/pipeline/image.js', () => ({
   sideBySide: vi.fn(async () => Buffer.from('png')),
 }));
 
-import { applyVerdictEffects, planEffects, buildVerdictComment, evidenceBoxes, LABELS, statusForVerdict } from '../src/jobs/effects.js';
-import { addComment, addLabels, removeLabels, setState } from '../src/pipeline/jira.js';
+import {
+  applyVerdictEffects,
+  planEffects,
+  buildVerdictComment,
+  buildRequesterReply,
+  isServiceRequest,
+  evidenceBoxes,
+  LABELS,
+  SERVICE_PROJECT_TYPE,
+  statusForVerdict,
+} from '../src/jobs/effects.js';
+import { addComment, addLabels, getIssue, removeLabels, setState } from '../src/pipeline/jira.js';
 import { getAttachmentMediaId, uploadAttachment } from '../src/pipeline/attachments.js';
 import { sideBySide } from '../src/pipeline/image.js';
 
@@ -206,8 +217,14 @@ describe('buildVerdictComment', () => {
   });
 });
 
+/** The project field Jira returns on a work item: 'software', 'business' or 'service_desk'. */
+const inProject = (projectTypeKey) => ({ key: 'FAC-1', fields: { project: { key: 'FAC', ...(projectTypeKey ? { projectTypeKey } : {}) } } });
+
 describe('applyVerdictEffects', () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => {
+    vi.clearAllMocks();
+    getIssue.mockResolvedValue(inProject('software'));
+  });
 
   it('PASS uploads evidence, stores its id, comments and swaps labels', async () => {
     const r = await applyVerdictEffects('FAC-1', mkState());
@@ -299,5 +316,130 @@ describe('applyVerdictEffects', () => {
 
   it('no verdict -> nothing to do', async () => {
     expect((await applyVerdictEffects('FAC-1', { status: 'none' })).errors).toEqual(['no verdict to apply']);
+  });
+});
+
+describe('Jira Service Management requests', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    getIssue.mockResolvedValue(inProject(SERVICE_PROJECT_TYPE));
+  });
+
+  const flagged = {
+    verdict: 'fail',
+    confidence: 96,
+    flags: [{ code: 'after_reused_from_other_issue', hard: true, issueKey: 'FAC-7' }],
+    reasons: ['The after photo matches a photo already attached to FAC-7'],
+  };
+
+  it('reads the project type once, with the project field only', async () => {
+    expect(await isServiceRequest('SUP-4')).toBe(true);
+    expect(getIssue).toHaveBeenCalledTimes(1);
+    expect(getIssue).toHaveBeenCalledWith('SUP-4', ['project']);
+    getIssue.mockResolvedValue(inProject('software'));
+    expect(await isServiceRequest('FAC-1')).toBe(false);
+    getIssue.mockResolvedValue(inProject('business'));
+    expect(await isServiceRequest('OPS-1')).toBe(false);
+  });
+
+  it('cannot tell when the work item is gone, has no project type, or Jira fails', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    getIssue.mockResolvedValue(null);
+    expect(await isServiceRequest('SUP-4')).toBeNull();
+    getIssue.mockResolvedValue(inProject(null));
+    expect(await isServiceRequest('SUP-4')).toBeNull();
+    getIssue.mockRejectedValue(new Error('429'));
+    expect(await isServiceRequest('SUP-4')).toBeNull();
+  });
+
+  it('posts the evidence comment as an internal note', async () => {
+    const r = await applyVerdictEffects('SUP-4', mkState(flagged));
+    expect(r.errors).toEqual([]);
+    expect(addComment).toHaveBeenCalledTimes(1);
+    const [key, doc, opts] = addComment.mock.calls[0];
+    expect(key).toBe('SUP-4');
+    expect(opts).toEqual({ internal: true });
+    // The full evidence, unchanged: it is what the requester must not see in the portal.
+    expect(nodeText(doc)).toContain('Not fixed.');
+    expect(allText(doc)).toContain('FAC-7');
+    expect(addLabels).toHaveBeenCalledWith('SUP-4', [LABELS.FAIL]);
+  });
+
+  it('PASS adds exactly one public reply, after the internal note, with no forensic or certainty text', async () => {
+    const r = await applyVerdictEffects('SUP-4', mkState({ flags: [{ code: 'no_exif', hard: false }] }));
+    expect(r.errors).toEqual([]);
+    expect(r.actions).toEqual(['evidence', 'store-evidence-id', 'evidence-media', 'comment', 'public-reply', 'remove-labels', 'add-labels']);
+    expect(addComment).toHaveBeenCalledTimes(2);
+    expect(addComment.mock.calls[0][2]).toEqual({ internal: true });
+    // The reply is public: no options, so no internal-note property.
+    expect(addComment.mock.calls[1]).toHaveLength(2);
+    const reply = addComment.mock.calls[1][1];
+    expect(blocks(reply)).toEqual(['Your request has been checked: the after photo shows "oil leak under pump 3" fixed. The photo is attached to this request.']);
+    expect(nodesOfType(reply, 'status')).toEqual([]);
+    expect(nodesOfType(reply, 'media')).toEqual([]);
+    expect(allText(reply)).not.toMatch(/\d+\s*%|sure|certain|metadata|photo check|Done is|review|Claude|Ghostline/i);
+  });
+
+  it('FAIL and UNCERTAIN add no public reply', async () => {
+    for (const verdict of ['fail', 'uncertain']) {
+      vi.clearAllMocks();
+      getIssue.mockResolvedValue(inProject(SERVICE_PROJECT_TYPE));
+      const r = await applyVerdictEffects('SUP-4', mkState({ verdict }));
+      expect(addComment, verdict).toHaveBeenCalledTimes(1);
+      expect(addComment.mock.calls[0][2], verdict).toEqual({ internal: true });
+      expect(r.actions, verdict).not.toContain('public-reply');
+    }
+  });
+
+  it('a refused public reply is recorded and never stops the other effects', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    addComment.mockResolvedValueOnce({ id: 'c1' }).mockRejectedValueOnce(new Error('POST comment on SUP-4 failed (403)'));
+    const r = await applyVerdictEffects('SUP-4', mkState());
+    expect(r.errors).toEqual(['public-reply: POST comment on SUP-4 failed (403)']);
+    expect(r.evidenceAttachmentId).toBe('999');
+    expect(r.actions).toEqual(['evidence', 'store-evidence-id', 'evidence-media', 'comment', 'remove-labels', 'add-labels']);
+    expect(removeLabels).toHaveBeenCalledWith('SUP-4', [LABELS.FAIL, LABELS.REVIEW]);
+    expect(addLabels).toHaveBeenCalledWith('SUP-4', [LABELS.VERIFIED]);
+  });
+
+  it('a refused internal note still lets the public reply and the labels through', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    addComment.mockRejectedValueOnce(new Error('400')).mockResolvedValueOnce({ id: 'c2' });
+    const r = await applyVerdictEffects('SUP-4', mkState());
+    expect(r.errors).toEqual(['comment: 400']);
+    expect(r.actions).toContain('public-reply');
+    expect(addLabels).toHaveBeenCalledWith('SUP-4', [LABELS.VERIFIED]);
+  });
+
+  it('software and business projects are unchanged: one public comment, no options, no reply', async () => {
+    for (const type of ['software', 'business']) {
+      vi.clearAllMocks();
+      getIssue.mockResolvedValue(inProject(type));
+      const r = await applyVerdictEffects('FAC-1', mkState());
+      expect(addComment, type).toHaveBeenCalledTimes(1);
+      expect(addComment.mock.calls[0], type).toHaveLength(2);
+      expect(r.actions, type).toEqual(['evidence', 'store-evidence-id', 'evidence-media', 'comment', 'remove-labels', 'add-labels']);
+    }
+  });
+
+  it('when the project type cannot be read, the evidence stays internal and nothing public is sent', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    getIssue.mockRejectedValue(new Error('503'));
+    const r = await applyVerdictEffects('SUP-4', mkState());
+    // Not an error for the run: the comment, the evidence and the labels all landed.
+    expect(r.errors).toEqual([]);
+    expect(addComment).toHaveBeenCalledTimes(1);
+    expect(addComment.mock.calls[0][2]).toEqual({ internal: true });
+    expect(r.actions).not.toContain('public-reply');
+    expect(addLabels).toHaveBeenCalledWith('SUP-4', [LABELS.VERIFIED]);
+  });
+
+  it('the reply names the reported problem, or says "the reported problem" when there is no label', () => {
+    expect(blocks(buildRequesterReply({ defectLabel: '  cracked floor tile ' }))).toEqual([
+      'Your request has been checked: the after photo shows "cracked floor tile" fixed. The photo is attached to this request.',
+    ]);
+    for (const none of [null, undefined, {}, { defectLabel: '' }, { defectLabel: 42 }]) {
+      expect(blocks(buildRequesterReply(none))).toEqual(['Your request has been checked: the after photo shows the reported problem fixed. The photo is attached to this request.']);
+    }
   });
 });
