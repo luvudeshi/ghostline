@@ -552,6 +552,107 @@ body {
   }
 }
 
+/* Repair history (under the Came back strip): every earlier visit to the spot as a ruled ledger, oldest
+   first. A number, who closed it and when, the technician's own words, and on the right how long that repair
+   held. Rows, not cards; the last row is this work item. Then the root-cause work item, or the button that
+   opens one. As wide as the strip above it. */
+.gl-history {
+  display: grid;
+  gap: var(--gl-space-3);
+  min-width: 0;
+  max-width: 608px;
+  padding-top: var(--gl-space-2);
+}
+
+.gl-history-head,
+.gl-history-last {
+  display: grid;
+  gap: var(--gl-space-0-5);
+  margin: 0;
+}
+
+.gl-history-head strong {
+  font: var(--gl-font-body-strong);
+}
+
+.gl-history-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--gl-rule);
+}
+
+.gl-history-row {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) auto;
+  gap: var(--gl-space-0-5) var(--gl-space-2);
+  align-items: start;
+  padding: var(--gl-space-2) 0;
+  border-bottom: 1px solid var(--gl-rule);
+}
+
+.gl-history-num {
+  padding-top: 2px;
+  font: var(--gl-font-caption);
+  font-weight: var(--gl-weight-semibold);
+  font-variant-numeric: tabular-nums;
+  color: var(--gl-text-subtlest);
+}
+
+.gl-history-body {
+  display: grid;
+  gap: var(--gl-space-0-5);
+  min-width: 0;
+}
+
+.gl-history-body p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* How long the repair held: the number the ledger is read for, so it keeps its own column. */
+.gl-history-held {
+  padding-top: 2px;
+  font: var(--gl-font-caption);
+  font-weight: var(--gl-weight-semibold);
+  color: var(--gl-text);
+  white-space: nowrap;
+}
+
+.gl-history-action {
+  display: grid;
+  gap: var(--gl-space-2);
+  justify-items: start;
+}
+
+.gl-history-error {
+  margin: 0;
+  color: var(--gl-fail);
+}
+
+.gl-history-tracked {
+  display: grid;
+  gap: var(--gl-space-1);
+}
+
+/* Lined up with the note's sentence (a 16px glyph column and its gap). */
+.gl-history-warning {
+  padding-left: calc(16px + var(--gl-space-2));
+  max-width: var(--gl-measure);
+}
+
+/* A phone in portrait: how long the repair held moves under the technician's words. */
+@container gl-cameback (max-width: 439px) {
+  .gl-history-row {
+    grid-template-columns: 20px minmax(0, 1fr);
+  }
+
+  .gl-history-held {
+    grid-column: 2;
+    padding-top: 0;
+  }
+}
+
 /* ------------------------------------------------------------------ loading */
 
 .gl-skeleton,

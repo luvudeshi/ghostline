@@ -51,6 +51,13 @@ export const api = {
    * closed it (`afterThumb`), or `{ hidden: true }` when this user can't browse it.
    */
   getRecurrence: (earlierKey) => call('getRecurrence', { earlierKey: String(earlierKey) }),
+  /**
+   * Repair history of a spot that came back: every earlier visit this user may see (oldest first, with the
+   * technician's words and how long the repair held), and the root-cause work item if one is linked.
+   */
+  getRepairHistory: () => call('getRepairHistory'),
+  /** Opens one root-cause work item linked to this one and to every earlier visit: `{ issueKey, created }`. */
+  openRootCause: () => call('openRootCause'),
   /** Sample tour: where the project's other open sample work items live, `{ projectKey, samples: [{ caseId, issueKey }] }`. */
   sampleSiblings: () => call('sampleSiblings'),
   requestBaseline: () => call('requestBaseline'),

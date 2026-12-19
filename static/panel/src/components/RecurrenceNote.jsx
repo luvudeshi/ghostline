@@ -3,6 +3,7 @@ import { router } from '@forge/bridge';
 import { api } from '../api.js';
 import { LoopIcon } from './Icons.jsx';
 import { Photo, PhotoPlaceholder } from './Photo.jsx';
+import { RepairHistory } from './RepairHistory.jsx';
 import { formatDay } from './format.js';
 import { cameBackText, canShowStrip, closestFirst, earlierRule } from '../lib/recurrence.js';
 
@@ -164,7 +165,8 @@ function CameBackStrip({ earlier, beforeId }) {
  * "Came back": this work item repeats an earlier one that was closed as fixed (state.recurrenceOf).
  * The sentence names every match; under it, the closest match is shown as a two-print strip (the earlier
  * after photo next to this item's before photo). If the earlier work item is hidden from this user, has no
- * photo, or the lookup fails, only the sentence shows: never an error.
+ * photo, or the lookup fails, only the sentence shows: never an error. Under the strip, the repair history
+ * of the spot (components/RepairHistory.jsx).
  */
 export function RecurrenceNote({ recurrenceOf, beforeId = null }) {
   const items = closestFirst(recurrenceOf);
@@ -176,6 +178,8 @@ export function RecurrenceNote({ recurrenceOf, beforeId = null }) {
       <RecurrenceText items={items} />
       {closest && pending ? <CameBackStripLoading issueKey={closest} beforeId={beforeId} /> : null}
       {closest && !pending && canShowStrip(info) ? <CameBackStrip earlier={info} beforeId={beforeId} /> : null}
+      {/* Every earlier visit to the spot in the technicians' words, and the root-cause work item (or the button that opens one). */}
+      <RepairHistory items={items} />
     </div>
   );
 }
