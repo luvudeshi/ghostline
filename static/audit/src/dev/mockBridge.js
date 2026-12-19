@@ -767,6 +767,61 @@ const sampleHandlers = {
   },
 };
 
+/*
+ * "Reset live samples" (src/resolvers/sampleReset.js). A live sample counts as used once it has an after
+ * photo; fresh-audited also starts with a demo already run on three of them (one still being checked).
+ */
+const sampleUsed = new Map(); // issueKey -> {verdict, done, busy}
+if (scenario === 'fresh-audited') {
+  const m = sampleProjects.get('GHST');
+  const mark = (caseId, used) => {
+    const it = m?.get(caseId);
+    if (it) sampleUsed.set(it.issueKey, used);
+  };
+  mark('live-01', { verdict: 'pass', done: true });
+  mark('live-02', { verdict: 'fail', done: false });
+  mark('live-04', { verdict: null, done: false, busy: true });
+}
+function resetView(it) {
+  const u = sampleUsed.get(it.issueKey);
+  const afters = it.attachments.filter((n) => !/^before/i.test(n));
+  const removes = u ? (afters.length ? afters : [`after-${it.caseId}.jpg`]).concat(u.verdict && u.verdict !== 'uncertain' ? ['ghostline-evidence-1766050000000.png'] : []) : afters;
+  return {
+    issueKey: it.issueKey,
+    caseId: it.caseId,
+    summary: it.summary,
+    status: u?.done ? 'Done' : 'To Do',
+    done: Boolean(u?.done),
+    verdict: u?.verdict ?? null,
+    used: Boolean(u) || afters.length > 0,
+    busy: Boolean(u?.busy),
+    removes,
+  };
+}
+Object.assign(sampleHandlers, {
+  async sampleResetAllLive({ projectKey, dryRun }) {
+    await delay(700);
+    const m = sampleProjects.get(String(projectKey || '').toUpperCase());
+    const items = m ? [...m.values()].filter((it) => it.kind === 'live').map(resetView) : [];
+    if (dryRun) return { projectKey, items };
+    const results = [];
+    for (const it of items.filter((x) => x.used && !x.busy)) results.push(await sampleHandlers.sampleResetLive({ issueKey: it.issueKey }));
+    return { projectKey, items, results };
+  },
+  async sampleResetLive({ issueKey }) {
+    await delay(900);
+    const it = sampleIssue(issueKey);
+    if (!it) return { error: `${issueKey} is not a Ghostline sample work item, so Ghostline will not reset it.` };
+    if (it.kind !== 'live') return { error: `${issueKey} is a closed history sample. Only the open live samples can be reset, so nothing was changed.` };
+    const view = resetView(it);
+    if (view.busy) return { error: `Ghostline is still checking ${issueKey}. Wait for the check to finish, then reset it.` };
+    if (!view.used) return { issueKey, caseId: it.caseId, reset: false, alreadyReady: true, removed: [] };
+    sampleUsed.delete(issueKey);
+    it.attachments = it.attachments.filter((n) => /^before/i.test(n));
+    it.comments += 1;
+    return { issueKey, caseId: it.caseId, reset: true, removed: view.removes, ...(view.done ? { reopenedTo: 'To Do' } : {}) };
+  },
+});
 const handlers = {
   ...sampleHandlers,
   async getGraphStatus() {

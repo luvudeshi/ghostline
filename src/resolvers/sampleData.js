@@ -7,6 +7,8 @@
 // browser can drive the whole install with sequential calls + retries inside the 25 s resolver
 // budget. All handlers return `{ error }` instead of throwing (see SAMPLE_RESOLVERS).
 import api, { route } from '@forge/api';
+// "Reset live samples" (SAMPLE_RESOLVERS below). It imports this file back; it only uses it inside functions.
+import { handleSampleResetLive, handleSampleResetAllLive } from './sampleReset.js';
 import { kvs, WhereConditions } from '@forge/kvs';
 import { getIssue, getState, searchJql, addLabels, removeLabels, adfText } from '../pipeline/jira.js';
 import { uploadAttachment, toMeta } from '../pipeline/attachments.js';
@@ -641,6 +643,9 @@ export async function handleSampleClose(req) {
 
 /** Resolver function name -> handler. Registered on the audit resolver (src/resolvers/audit.js). */
 export const SAMPLE_RESOLVERS = Object.freeze({
+  // Put used live samples back to before-only so the demo can run again (src/resolvers/sampleReset.js).
+  sampleResetLive: safe('sampleResetLive', handleSampleResetLive),
+  sampleResetAllLive: safe('sampleResetAllLive', handleSampleResetAllLive),
   sampleCreateProject: safe('sampleCreateProject', handleSampleCreateProject),
   sampleStatus: safe('sampleStatus', handleSampleStatus),
   sampleCreateIssue: safe('sampleCreateIssue', handleSampleCreateIssue),
