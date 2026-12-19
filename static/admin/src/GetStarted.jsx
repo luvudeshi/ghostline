@@ -3,9 +3,10 @@ import { router } from '@forge/bridge';
 import { api, openUrl } from './api.js';
 import { ErrorBanner, GhostMark, LoadingBlock } from './components/ui.jsx';
 import { SetupSection } from './components/sections.jsx';
+import { tourAction } from './lib/getStarted.js';
 
-/** The Ghostline Audit page (manifest jira:globalPage key), opened on its getting-started guide with the sample data loader. */
-const AUDIT_PAGE = { target: 'module', moduleKey: 'ghostline-audit', path: '/?guide=sample' };
+/** The Ghostline Audit page (manifest jira:globalPage key), opened on its getting-started guide; '?guide=sample' also opens the sample data loader. */
+const AUDIT_PAGE = { target: 'module', moduleKey: 'ghostline-audit' };
 const SETTINGS_PAGE = { target: 'module', moduleKey: 'ghostline-admin' };
 
 const LEGAL_LINKS = [
@@ -58,6 +59,8 @@ export default function GetStarted() {
     }
   };
 
+  const tour = tourAction(setup);
+
   return (
     <div className="app app--getstarted">
       <header className="masthead">
@@ -66,8 +69,8 @@ export default function GetStarted() {
           Ghostline checks that a closed repair really is fixed, by comparing the before and after photos on the work item.
         </p>
         <div className="getstarted__actions">
-          <button type="button" className="btn btn--primary" onClick={() => go(AUDIT_PAGE)}>
-            {setup?.items?.sampleData?.ok === false ? 'Load sample data' : 'Take the tour'}
+          <button type="button" className="btn btn--primary" onClick={() => go({ ...AUDIT_PAGE, path: tour.path })}>
+            {tour.label}
           </button>
           <button type="button" className="btn btn--link" onClick={() => go(SETTINGS_PAGE)}>
             Ghostline settings
