@@ -111,9 +111,11 @@ npm --prefix static/admin run dev:mock    # ?scenario=default|fresh|nokey|forbid
 ```bash
 git checkout main && git pull
 npm ci && npm run build:ui && npm run validate:manifest -- --strict-build
+npm run check:ui-fresh                    # fails if a Custom UI build is older than its sources
 forge variables set --encrypt -e development ANTHROPIC_API_KEY <key>   # once
 forge deploy -e development
 forge install --upgrade -e development    # needed whenever scopes change
+npm run live:check                        # end-to-end check on the live site, see tools/live-check/README.md
 ```
 
 `main` is only updated when the full gate is green: tests, Forge manifest validation and every UI build. Any `main` commit is safe to deploy.
