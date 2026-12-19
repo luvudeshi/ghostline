@@ -51,7 +51,9 @@ function expectNoPersonalData(value) {
   const json = JSON.stringify(value);
   for (const id of [REPORTER, TECH, REVIEWER, ADMIN]) expect(json).not.toContain(id);
   expect(json).not.toMatch(/"gps"|authorAccountId|reviewerAccountId/);
-  expect(json).not.toContain('51.50');
+  // Strip ISO timestamps first: '02:17:51.503Z' also contains '51.50'.
+  const noTimes = json.replace(/\d{4}-\d{2}-\d{2}T[\d:.]+Z/g, '');
+  expect(noTimes).not.toMatch(/51\.5|-0\.1246/);
 }
 
 describe('#128 the ghostline issue property keeps no account IDs or GPS coordinates', () => {
