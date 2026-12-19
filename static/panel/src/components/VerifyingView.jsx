@@ -6,7 +6,7 @@ import { ReviewStamp } from './ReviewStamp.jsx';
 import { QUESTIONS } from '../lib/status.js';
 import { progressRows } from '../lib/progress.js';
 import { loadImage, useImage } from '../hooks/useImage.js';
-import { RULER_TICKS, afterMark, doneSpans, stageTick, traceOn } from '../lib/verifyMarks.js';
+import { RULER_TICKS, afterMark, doneSpans, rulerTick, traceOn } from '../lib/verifyMarks.js';
 import './verifying.css';
 import { handoffScope, rememberRow, setHandoffScope } from '../lib/handoff.js';
 
@@ -39,12 +39,12 @@ function clock(s) {
  * running stage. No live stage (queued, older backend, timed out): a hollow index at the first tick.
  * Decorative: the punch list is the accessible progress.
  */
-function StageRuler({ stage }) {
-  const tick = stageTick(stage);
+function StageRuler({ stage, partial }) {
+  const tick = rulerTick(stage, partial);
   const at = tick == null ? 0 : Math.min(tick, RULER_TICKS.length - 1);
   const last = RULER_TICKS.length - 1;
   return (
-    <span className={`gl-vruler${tick == null ? ' is-idle' : ''}`} aria-hidden="true" style={{ '--at': at / last, '--done': doneSpans(stage) / last }}>
+    <span className={`gl-vruler${tick == null ? ' is-idle' : ''}`} aria-hidden="true" style={{ '--at': at / last, '--done': doneSpans(stage, partial) / last }}>
       <span className="gl-vruler-line">
         <span className="gl-vruler-done" />
         {RULER_TICKS.map((t, i) => (
@@ -88,7 +88,8 @@ export function VerifyingView({ since, previewUrl, afterId, beforeId, timedOut, 
   useEffect(() => {
     view.getContext().then((ctx) => setHandoffScope(ctx?.extension?.issue?.key), () => {});
   }, []);
-  // Remember the answers already shown, so the verdict does not spin them again.
+  // Remember the answers already shown, so the verdict does not spin them again. No dependency array on purpose:
+  // the issue key arrives asynchronously, so re-running each render moves the rows from '' to the key.
   useEffect(() => {
     live?.forEach((row, i) => row?.done && rememberRow(handoffScope(), ROWS[i].label, row.state));
   });
@@ -134,7 +135,7 @@ export function VerifyingView({ since, previewUrl, afterId, beforeId, timedOut, 
               reason={timedOut ? 'Your after photo is saved.' : 'Usually under a minute. You can leave this page.'}
               meta={
                 <>
-                  <StageRuler stage={stage} />
+                  <StageRuler stage={stage} partial={partial} />
                   {timedOut ? null : timer}
                 </>
               }
