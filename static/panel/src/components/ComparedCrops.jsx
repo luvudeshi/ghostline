@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api } from '../api.js';
 import { CloseUp } from './Photo.jsx';
+import { handoffScope, recentlyVerified } from '../lib/handoff.js';
 
 /** A stored crop shown whole, with an optional box given in fractions (0..1) of the crop. */
 function wholeCrop(img, frac) {
@@ -21,6 +22,11 @@ export function ComparedCrops({ afterId, verdictKey, vstate, expected = true, ch
   // undefined = loading, null = none stored, object = the stored crops.
   const ask = Boolean(afterId) && expected;
   const [crops, setCrops] = useState(ask ? undefined : null);
+  // Only a verdict that just replaced the verifying screen shows the client close-ups while the stored ones
+  // load; an older verdict opened directly keeps the placeholder pair, as before (#94).
+  const [handoff] = useState(() => recentlyVerified(handoffScope()));
+  const showedFallback = useRef(false);
+  const [fadingOut, setFadingOut] = useState(false);
   useEffect(() => {
     let alive = true;
     if (!ask) {
@@ -30,13 +36,34 @@ export function ComparedCrops({ afterId, verdictKey, vstate, expected = true, ch
     setCrops(undefined);
     api
       .getCrops(afterId)
-      .then((res) => alive && setCrops(res?.crops?.before?.dataUrl && res?.crops?.after?.dataUrl ? res.crops : null))
+      .then((res) => {
+        if (!alive) return;
+        const stored = res?.crops?.before?.dataUrl && res?.crops?.after?.dataUrl ? res.crops : null;
+        setCrops(stored);
+        if (stored && showedFallback.current) setFadingOut(true);
+      })
       .catch(() => alive && setCrops(null));
     return () => {
       alive = false;
     };
   }, [afterId, verdictKey, ask]);
 
+  // The client close-ups fade out over the stored ones (both in one grid cell), then leave.
+  useEffect(() => {
+    if (!fadingOut) return undefined;
+    const t = setTimeout(() => setFadingOut(false), 200);
+    return () => clearTimeout(t);
+  }, [fadingOut]);
+
+  // While the stored crops load, show the client close-ups (the photos are already cached).
+  if (crops === undefined && children && handoff) {
+    showedFallback.current = true;
+    return (
+      <div className="gl-compared-wait" aria-busy="true">
+        {children}
+      </div>
+    );
+  }
   if (crops === undefined) {
     const placeholder = { x: 0, y: 0, w: 1, h: 1, box: null };
     return (
@@ -52,8 +79,8 @@ export function ComparedCrops({ afterId, verdictKey, vstate, expected = true, ch
   if (!crops) return children ?? null;
   const before = wholeCrop(crops.before, crops.reportedBox);
   const after = wholeCrop(crops.after, crops.remainingDefectBox);
-  return (
-    <figure className="gl-closeups gl-compared">
+  const stored = (
+    <figure className={`gl-closeups gl-compared${showedFallback.current ? ' is-swapped' : ''}`}>
       <div className="gl-closeup-pair">
         <CloseUp
           image={crops.before}
@@ -76,5 +103,14 @@ export function ComparedCrops({ afterId, verdictKey, vstate, expected = true, ch
         {after.box ? ', with what is still wrong marked' : ''}
       </figcaption>
     </figure>
+  );
+  if (!fadingOut) return stored;
+  return (
+    <div className="gl-compared-swap">
+      {stored}
+      <div className="gl-compared-out" aria-hidden="true">
+        {children}
+      </div>
+    </div>
   );
 }
