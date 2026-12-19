@@ -104,13 +104,17 @@ export function ComparedCrops({ afterId, verdictKey, vstate, expected = true, ch
       </figcaption>
     </figure>
   );
-  if (!fadingOut) return stored;
+  // Once the client close-ups were shown, keep the same wrapper for good: switching the root element when the
+  // fade ends would remount the figure and replay its fade-in from blank (#94 review).
+  if (!showedFallback.current) return stored;
   return (
     <div className="gl-compared-swap">
       {stored}
-      <div className="gl-compared-out" aria-hidden="true">
-        {children}
-      </div>
+      {fadingOut ? (
+        <div className="gl-compared-out" aria-hidden="true">
+          {children}
+        </div>
+      ) : null}
     </div>
   );
 }

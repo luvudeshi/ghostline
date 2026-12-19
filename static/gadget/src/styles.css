@@ -774,7 +774,7 @@ ul {
 /* 600px and wider gadget width (568px content box): the plate fills its row, one-line captions */
 @container gadget (min-width: 568px) {
   .worst__list {
-    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr)) /* the resolver sends at most 3 prints (WORST_LIMIT) */;
     width: auto;
   }
   .worst__tile {
@@ -792,7 +792,7 @@ ul {
 }
 @container gadget (min-width: 868px) {
   .worst__list {
-    grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr)) /* the resolver sends at most 3 prints (WORST_LIMIT) */;
   }
 }
 .worst__tile {
