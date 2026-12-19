@@ -391,8 +391,18 @@ async function recurrenceFor(issue, result, state) {
   return ranked[0]?.issueKey ?? null;
 }
 
-/** Verifies one issue in audit mode and writes its audit_items row. Never throws. */
+/**
+ * Verifies one issue in audit mode and writes its audit_items row. Never throws.
+ * Logs one `[ghostline] audit item` timing line per item (#78).
+ */
 export async function auditOne(auditRunId, issueKey) {
+  const started = Date.now();
+  const item = await auditOneItem(auditRunId, issueKey);
+  console.info(`[ghostline] audit item run=${auditRunId} issue=${issueKey} verdict=${item?.verdict ?? '-'} ms=${Date.now() - started}`);
+  return item;
+}
+
+async function auditOneItem(auditRunId, issueKey) {
   let issue = null;
   let pair = { before: null, after: null };
   try {

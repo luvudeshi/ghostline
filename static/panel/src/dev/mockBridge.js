@@ -12,6 +12,8 @@
  *                  e.g. ?scenario=fail&gate=off. &gate=unknown answers null (the status could not be read).
  *   &gate=unenforced  the settings leave this project out ("Checked, never blocked": `gate.enforced` false).
  *   &unsure=allow  the settings let an unsure check through (`gate.uncertainPolicy` 'allow'), e.g. ?scenario=uncertain&unsure=allow.
+ *   &closed=1      the work item is already Done (getState `issueStatusCategory` 'done'), like an audited
+ *                  work item opened from the review queue, e.g. ?scenario=uncertain&closed=1.
  *
  *   cameback  waiting for its after photo, and the before photo matches a spot that was closed as fixed
  *             before (the pipe leaking again under the new clamp): the "Came back" two-print strip. The fail
@@ -389,6 +391,7 @@ const handlers = {
       job: sim.job,
       hasApiKey: sim.hasApiKey,
       sampleCase,
+      issueStatusCategory: params.get('closed') ? 'done' : 'indeterminate',
       gate: { on: gateOn, projectKey: isSample ? 'GHST' : 'FAC', enforced: gateEnforced, uncertainPolicy },
     };
   },

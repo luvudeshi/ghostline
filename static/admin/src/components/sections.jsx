@@ -800,7 +800,7 @@ export function ForensicsSection({ draft, setDraft, data, errors, aside = null }
         <NumberField
           id="dhashReused"
           label="Photo reused from another work item"
-          hint="Fails when the after photo is this close to a photo on any other work item."
+          hint="Warns when the after photo is this close to a photo on any other work item. Fails at the “After photo is the before photo” distance or closer."
           value={t.dhashReused}
           onChange={(v) => set('dhashReused', v)}
           limits={limits.dhashReused}

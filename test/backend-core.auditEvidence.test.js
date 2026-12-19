@@ -187,6 +187,22 @@ describe('audit_item_evidence storage', () => {
     expect(shrunk.answers).toEqual(huge.answers);
   });
 
+  it('auditOne logs one timing line per item, including skipped ones (#78)', async () => {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    m.jira.getIssue.mockResolvedValue({ key: 'FAC-7', fields: { summary: 'Cracked tile', attachment: [] } });
+    m.verify.runVerify.mockResolvedValueOnce({ ok: true, verdict: VERDICT, baseline: BASELINE });
+    await auditOne('run-1', 'FAC-7');
+    m.verify.runVerify.mockResolvedValueOnce({ ok: false, error: 'no after photo' });
+    await auditOne('run-1', 'FAC-9');
+    const lines = info.mock.calls.map((c) => String(c[0])).filter((l) => l.startsWith('[ghostline] audit item'));
+    info.mockRestore();
+    err.mockRestore();
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toMatch(new RegExp(`^\\[ghostline\\] audit item run=run-1 issue=FAC-7 verdict=${VERDICT.verdict} ms=\\d+$`));
+    expect(lines[1]).toMatch(/issue=FAC-9 verdict=skipped ms=\d+$/);
+  });
+
   it('a skipped re-run clears stale evidence; omitting evidence leaves it alone', async () => {
     m.jira.getIssue.mockResolvedValue({ key: 'FAC-9', fields: { summary: 's', attachment: [] } });
     m.verify.runVerify.mockResolvedValue({ ok: false, error: 'no after photo' });

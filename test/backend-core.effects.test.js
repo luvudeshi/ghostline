@@ -15,6 +15,12 @@ vi.mock('../src/pipeline/attachments.js', () => ({
 vi.mock('../src/pipeline/image.js', () => ({
   sideBySide: vi.fn(async () => Buffer.from('png')),
 }));
+// The Done gate is in force unless a test says otherwise (src/pipeline/gateStatus.js, src/settings.js).
+vi.mock('../src/pipeline/gateStatus.js', () => ({ gateOn: vi.fn(async () => true) }));
+vi.mock('../src/settings.js', () => ({
+  getSettings: vi.fn(async () => ({ enforcement: { uncertainPolicy: 'block' } })),
+  isEnforcedFor: vi.fn(() => true),
+}));
 
 import {
   applyVerdictEffects,
@@ -28,7 +34,11 @@ import {
   LABELS,
   SERVICE_PROJECT_TYPE,
   statusForVerdict,
+  doneNoteFor,
+  readGate,
 } from '../src/jobs/effects.js';
+import { gateOn } from '../src/pipeline/gateStatus.js';
+import { getSettings, isEnforcedFor } from '../src/settings.js';
 import { addComment, addLabels, getIssue, removeLabels, setState } from '../src/pipeline/jira.js';
 import { getAttachmentMediaId, uploadAttachment } from '../src/pipeline/attachments.js';
 import { sideBySide } from '../src/pipeline/image.js';
@@ -219,6 +229,68 @@ describe('buildVerdictComment', () => {
   });
 });
 
+describe('buildVerdictComment: only promises a block Jira enforces (the panel gate note)', () => {
+  const gateLine = (doc) => nodeText(doc.content[0].content[1]);
+  const fail = mkState({ verdict: 'fail', defectResolved: 'no' }).verdict;
+  const unsure = mkState({ verdict: 'uncertain', claimSupported: 'uncertain' }).verdict;
+  it('keeps the usual wording when the gate is on or unknown', () => {
+    for (const gate of [undefined, null, { on: true, enforced: true, uncertainPolicy: 'block' }, { on: null, enforced: null }]) {
+      expect(gateLine(buildVerdictComment(fail, { gate }))).toBe('Done is blocked until a new after photo shows the fix.');
+      expect(gateLine(buildVerdictComment(unsure, { gate }))).toBe('Sent to the review queue. Done stays blocked until a reviewer approves.');
+    }
+  });
+  it('no rule on the workflow: says nothing stops Done', () => {
+    const gate = { on: false, enforced: true, uncertainPolicy: 'block' };
+    expect(gateLine(buildVerdictComment(fail, { gate }))).toBe(
+      'Not blocking yet: the Done gate rule isn’t on this project’s workflow, so nothing stops Done here.',
+    );
+    expect(gateLine(buildVerdictComment(unsure, { gate }))).toBe(
+      'Sent to the review queue. Not blocking yet: the Done gate rule isn’t on this project’s workflow, so nothing stops Done here.',
+    );
+  });
+  it('project not enforced: checked, never blocked (wins over the rule answer)', () => {
+    const gate = { on: false, enforced: false, uncertainPolicy: 'block' };
+    expect(gateLine(buildVerdictComment(fail, { gate }))).toBe(
+      'Checked, never blocked: Ghostline’s settings check this project but don’t block Done on it.',
+    );
+  });
+  it('unsure checks allowed: Done is allowed while it waits; a fail stays blocked', () => {
+    const gate = { on: true, enforced: true, uncertainPolicy: 'allow' };
+    expect(gateLine(buildVerdictComment(unsure, { gate }))).toBe(
+      'Sent to the review queue. Done is allowed while it waits: Ghostline’s settings let unsure checks through.',
+    );
+    expect(gateLine(buildVerdictComment(fail, { gate }))).toBe('Done is blocked until a new after photo shows the fix.');
+  });
+  it('a pass is always "Done is allowed."', () => {
+    expect(gateLine(buildVerdictComment(mkState().verdict, { gate: { on: false, enforced: false } }))).toBe('Done is allowed.');
+  });
+});
+
+describe('doneNoteFor (the evidence card stamp)', () => {
+  it('picks the card line from the same rules', () => {
+    expect(doneNoteFor('pass', { on: false })).toBe(null);
+    expect(doneNoteFor('fail', { on: true, enforced: true, uncertainPolicy: 'allow' })).toBe(null);
+    expect(doneNoteFor('fail', { on: false })).toBe('noRule');
+    expect(doneNoteFor('uncertain', { on: false, enforced: false })).toBe('notEnforced');
+    expect(doneNoteFor('uncertain', { on: true, uncertainPolicy: 'allow' })).toBe('allowedUnsure');
+    expect(doneNoteFor('fail', null)).toBe(null);
+  });
+});
+
+describe('readGate', () => {
+  beforeEach(() => vi.clearAllMocks());
+  it('asks for the project of the work item, with its issue type', async () => {
+    expect(await readGate('fac-12', { issueTypeId: '10001' })).toEqual({ on: true, enforced: true, uncertainPolicy: 'block' });
+    expect(gateOn).toHaveBeenCalledWith('FAC', { issueTypeId: '10001' });
+    expect(isEnforcedFor).toHaveBeenCalledWith(expect.any(Object), 'FAC');
+  });
+  it('unknown when the settings cannot be read', async () => {
+    getSettings.mockRejectedValueOnce(new Error('kvs down'));
+    gateOn.mockResolvedValueOnce(null);
+    expect(await readGate('FAC-1')).toEqual({ on: null, enforced: null, uncertainPolicy: null });
+  });
+});
+
 /** The project field Jira returns on a work item: 'software', 'business' or 'service_desk'. */
 const inProject = (projectTypeKey) => ({ key: 'FAC-1', fields: { project: { key: 'FAC', ...(projectTypeKey ? { projectTypeKey } : {}) } } });
 
@@ -226,6 +298,22 @@ describe('applyVerdictEffects', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     getIssue.mockResolvedValue(inProject('software'));
+  });
+
+  it('FAIL where the Done gate rule is not on the workflow: comment and card do not claim a block', async () => {
+    gateOn.mockResolvedValueOnce(false);
+    await applyVerdictEffects('FAC-1', mkState({ verdict: 'fail', defectResolved: 'no' }), { issueTypeId: '10001' });
+    expect(gateOn).toHaveBeenCalledWith('FAC', { issueTypeId: '10001' });
+    expect(sideBySide).toHaveBeenCalledWith(expect.objectContaining({ doneNote: 'noRule' }));
+    const doc = addComment.mock.calls[0][1];
+    expect(allText(doc)).not.toMatch(/Done is blocked/);
+    expect(allText(doc)).toContain('Not blocking yet');
+  });
+
+  it('FAIL where the gate is on: the usual "Done is blocked" comment and card', async () => {
+    await applyVerdictEffects('FAC-1', mkState({ verdict: 'fail', defectResolved: 'no' }));
+    expect(sideBySide).toHaveBeenCalledWith(expect.objectContaining({ doneNote: null }));
+    expect(allText(addComment.mock.calls[0][1])).toMatch(/Done is blocked/);
   });
 
   it('PASS uploads evidence, stores its id, comments and swaps labels', async () => {

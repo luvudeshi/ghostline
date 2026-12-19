@@ -11,6 +11,7 @@
  * An older backend sends only `{ on, projectKey }`, or no gate at all: that reads as the usual wording.
  *
  * The cases, most specific first:
+ *   already Done, unsure or fail   already closed: nothing left to block, no emergency hint
  *   project not enforced           checked, never blocked
  *   no workflow has the rule here  not blocking yet: nothing stops Done
  *   unsure and policy 'allow'      sent to the review queue, Done is allowed
@@ -19,6 +20,10 @@
 
 export const GATE_TEXT = {
   closed: 'Closed as verified. The evidence comment is on the work item.',
+  // Already Done (an audited work item from the review queue): there is no Done left to block.
+  // Same words as the review comment (src/resolvers/audit.js).
+  closedUnsure: 'Sent to the review queue. This work item is already closed.',
+  closedFail: 'This work item is already closed: reopen it so the work is redone.',
   allowed: 'Done is allowed.',
   blockedFail: 'Done is blocked until an after photo shows the fix.',
   queued: 'Sent to the review queue.',
@@ -53,8 +58,11 @@ export function gateNote({ gate = null, outcome, alreadyDone = false }) {
   if (outcome === 'pass') {
     return { tone: 'open', icon: 'unlock', text: alreadyDone ? GATE_TEXT.closed : GATE_TEXT.allowed, fix: null, bypass: false };
   }
-  const off = gateOffReason(gate);
   const unsure = outcome === 'uncertain';
+  if (alreadyDone && (unsure || outcome === 'fail')) {
+    return { tone: 'off', icon: 'unlock', text: unsure ? GATE_TEXT.closedUnsure : GATE_TEXT.closedFail, fix: null, bypass: false };
+  }
+  const off = gateOffReason(gate);
   if (off) {
     const text = unsure ? `${GATE_TEXT.queued} ${GATE_TEXT[off]}` : GATE_TEXT[off];
     return { tone: 'off', icon: 'unlock', text, fix: GATE_FIX[off], bypass: false };

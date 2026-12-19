@@ -2273,3 +2273,8 @@ body {
 .gl-capture.is-landscape .gl-capture-side .gl-shutter-bar {
   margin-top: auto;
 }
+
+/* Keeps a label name such as "ghostline-exempt" from breaking at its hyphen. */
+.gl-nowrap {
+  white-space: nowrap;
+}
