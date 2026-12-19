@@ -1,0 +1,122 @@
+// Regression guards for the gadget QA sweep (Dec 18). The UI has no DOM test harness in CI (static/* deps are not
+// installed there), so these pin the source shapes that fixed each judge-visible defect. The visual checks were
+// done in the mock gadget at 1280 and 375, light and dark.
+import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { DEFAULT_SAMPLE_PROJECT } from '../src/resolvers/sampleData.js';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const read = (p) => readFileSync(path.join(ROOT, p), 'utf8');
+const css = read('static/gadget/src/styles.css');
+const app = read('static/gadget/src/App.jsx');
+const view = read('static/gadget/src/components/FixRateView.jsx');
+
+/** The declarations of the first top-level-looking rule with exactly this selector line. */
+function ruleBody(selector, from = 0) {
+  const at = css.indexOf(`\n${selector} {`, from);
+  if (at < 0) return null;
+  const open = css.indexOf('{', at);
+  return css.slice(open + 1, css.indexOf('}', open));
+}
+
+describe('gadget: loading hands over without jumps', () => {
+  it('"Not checked" keeps the draft pair\'s ruler room and row height', () => {
+    expect(css).toMatch(/\.pair--unchecked \.ruler,\s*\.pair:has\(> \.dim\) \.ruler \{\s*margin-top: calc\(var\(--gl-dim-offset\) \+ 6px \+ var\(--gl-space-2\)\);/);
+    expect(ruleBody('.pair__value--none')).toMatch(/line-height: var\(--gl-leading-20\)/);
+  });
+
+  it('the loading frame\'s empty side column draws no divider', () => {
+    expect(css).toMatch(/\.fr__side:empty \{\s*border-left-color: transparent;/);
+  });
+
+  it('the header rule ends with the content, the refresh glyph keeps its optical offset', () => {
+    expect(ruleBody('.fr__head')).not.toMatch(/margin-right/);
+    expect(ruleBody('.fr__head > .icon-btn')).toMatch(/margin-right: calc\(var\(--gl-space-1\) \* -1\)/);
+  });
+});
+
+describe('gadget: the error state keeps the frame', () => {
+  it('renders the shared header, draft pair, side column and footer', () => {
+    const start = view.indexOf('export function FixRateError');
+    expect(start).toBeGreaterThan(0);
+    const err = view.slice(start);
+    expect(err).toMatch(/<FrHead /);
+    expect(err).toMatch(/<DraftPair \/>/);
+    expect(err).toMatch(/className="fr__side" aria-hidden="true"/);
+    expect(err).toMatch(/<FrFoot \/>/);
+    expect(err).toMatch(/is-refreshing/);
+    expect(app).toMatch(/if \(error\) return <FixRateError [^>]*refreshing=\{loading\} onRetry=\{load\} \/>/);
+  });
+
+  it('a retry keeps the error on screen until data arrives (no flash back to the skeleton)', () => {
+    const load = app.slice(app.indexOf('const load = useCallback'), app.indexOf('}, [projectKey, days]);'));
+    expect(load.indexOf('setError(null)')).toBeGreaterThan(load.indexOf('await api.getFixRate'));
+  });
+});
+
+describe('gadget: reading and focus order', () => {
+  it('the Still broken plate comes right after the lead in the DOM, before months and people', () => {
+    const lead = view.indexOf('</section>', view.indexOf('className="fr__lead"'));
+    const worst = view.indexOf('{showWorst && <Worst');
+    const side = view.indexOf('<div className="fr__side">');
+    expect(lead).toBeGreaterThan(0);
+    expect(worst).toBeGreaterThan(lead);
+    expect(side).toBeGreaterThan(worst);
+  });
+
+  it('no CSS order moves blocks away from their focus order', () => {
+    expect(css).not.toMatch(/^\s*order:/m);
+  });
+});
+
+describe('gadget: Still broken prints', () => {
+  it('tags hide on prints under 160px: the hide rule comes after the base .tag rule', () => {
+    const base = css.indexOf('\n.tag {');
+    const hide = css.search(/@container \(max-width: 159px\) \{\s*\.tag \{\s*display: none;/);
+    expect(base).toBeGreaterThan(0);
+    expect(hide).toBeGreaterThan(base);
+  });
+
+  it('a print waiting for its crop is marked pending and the crop switches on with the audit\'s timing', () => {
+    expect(read('static/gadget/src/components/Worst.jsx')).toMatch(/!thumb \? 'is-pending' : ''/);
+    expect(css).toMatch(/\.worst__photo\.is-pending::before \{\s*opacity: 0\.35;/);
+    expect(css).toMatch(/animation: gl-worst-on var\(--gl-dur-light\) var\(--gl-ease-out\) both;/);
+    const reduced = css.slice(css.indexOf('@media (prefers-reduced-motion: reduce)'));
+    expect(reduced.slice(0, reduced.indexOf('}'))).toMatch(/\.worst__photo img/);
+  });
+});
+
+describe('gadget: copy', () => {
+  it('"N more need review." wraps as one unit', () => {
+    expect(view).toMatch(/<span className="claim__more">\s*\{review\} more \{plural\(review, 'needs', 'need'\)\} review\.\s*<\/span>/);
+    expect(ruleBody('.claim__more')).toMatch(/white-space: nowrap/);
+  });
+
+  it('by month: no "0 Done" readouts', () => {
+    const trend = read('static/gadget/src/components/Trend.jsx');
+    expect(trend).toMatch(/t\.unverified > 0 \? `, \$\{t\.unverified\} of \$\{t\.done\} Done not checked` : ''/);
+    expect(trend).toMatch(/!t\.done \? \(\s*<>no work items closed as Done\.<\/>/);
+    expect(trend).toMatch(/!m\.done \? 'no work items closed as Done' : 'nothing checked'/);
+  });
+
+  it('the running-audit promise is kept: the view re-reads while the audit is queued or running', () => {
+    expect(view).toMatch(/Results appear here as work items are/);
+    expect(app).toMatch(/\['queued', 'running'\]\.includes\(data\?\.auditRun\?\.state\)/);
+    expect(app).toMatch(/setTimeout\(async \(\) => \{[\s\S]*api\.getFixRate\(projectKey, days\)[\s\S]*\}, stalled \? AUDIT_STALLED_POLL_MS : AUDIT_POLL_MS\)/);
+    expect(app).toMatch(/clearTimeout\(t\)/);
+    // a run stuck in queued/running (consumer died) is still watched, but slowly, as the audit page does
+    expect(app).toMatch(/const AUDIT_STALL_MS = 20 \* 60 \* 1000;/);
+    // a successful quiet read clears an error left by a failed manual refresh
+    expect(app).toMatch(/setData\(next\);\s*\/\/[^\n]*\n\s*setError\(null\);/);
+  });
+});
+
+describe('gadget config', () => {
+  it('pre-selects the sample project before FAC and the first project', () => {
+    const form = read('static/gadget/src/components/ConfigForm.jsx');
+    expect(form).toMatch(new RegExp(`const SAMPLE_KEY = '${DEFAULT_SAMPLE_PROJECT.key}';`));
+    expect(form).toMatch(/cur \|\| valid\.find\(\(p\) => p\.key === SAMPLE_KEY\)\?\.key \|\| valid\.find\(\(p\) => p\.key === 'FAC'\)\?\.key \|\| valid\[0\]\?\.key/);
+  });
+});

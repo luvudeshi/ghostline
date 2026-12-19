@@ -5,6 +5,7 @@ import { GhostMark } from './GhostMark.jsx';
 import { Trend } from './Trend.jsx';
 import { Offenders } from './Offenders.jsx';
 import { Worst } from './Worst.jsx';
+import { DraftPair } from './DraftPair.jsx';
 import { estimateRepeatVisits, repeatVisitsCopy } from '../lib/impact.js';
 
 function fmtDate(iso) {
@@ -34,16 +35,7 @@ export function FixRateView({ data, refreshing, onRefresh }) {
 
   return (
     <article className={`fr ${refreshing ? 'is-refreshing' : ''}`} aria-busy={refreshing || undefined}>
-      <header className="fr__head">
-        <h2 className="fr__scope">
-          {projectKey}, last {days} days
-        </h2>
-        <button type="button" className="icon-btn" onClick={onRefresh} disabled={refreshing} aria-label="Refresh">
-          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
-            <path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2.5v3h-3" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="square" />
-          </svg>
-        </button>
-      </header>
+      <FrHead projectKey={projectKey} days={days} refreshing={refreshing} onRefresh={onRefresh} />
 
       <div className="fr__body">
         <section className="fr__lead" aria-label="Reported fixed compared with verified fixed">
@@ -58,7 +50,13 @@ export function FixRateView({ data, refreshing, onRefresh }) {
               ) : (
                 <span className="claim__lead">Every checked work item closed as Done shows the fix.</span>
               )}{' '}
-              {review > 0 && `${review} more ${plural(review, 'needs', 'need')} review. `}
+              {review > 0 && (
+                <>
+                  <span className="claim__more">
+                    {review} more {plural(review, 'needs', 'need')} review.
+                  </span>{' '}
+                </>
+              )}
               <button type="button" className="link" onClick={() => openAudit({ project: projectKey, status: broken > 0 ? 'broken' : undefined })}>
                 Open audit
               </button>
@@ -98,27 +96,81 @@ export function FixRateView({ data, refreshing, onRefresh }) {
           )}
         </section>
 
+        {/* DOM order is reading and focus order: the plate sits under the claim, then months and people */}
+        {showWorst && <Worst items={data.worst} projectKey={projectKey} />}
+
         {(showTrend || showOffenders) && (
           <div className="fr__side">
             {showTrend && <Trend trend={trend} reportedRate={reported.rate} />}
             {showOffenders && <Offenders offenders={offenders} projectKey={projectKey} />}
           </div>
         )}
-
-        {showWorst && <Worst items={data.worst} projectKey={projectKey} />}
       </div>
 
-      <footer className="fr__foot">
-        <span className="fr__coverage">
-          {hasEvidence
-            ? `${verified.judged} of ${reported.done} Done work items checked${auditDate ? `, last audit ${auditDate}` : ''}${auditBusy ? ', audit running' : ''}`
-            : `${reported.done} Done work items, none checked yet`}
-        </span>
-        <span className="wordmark">
-          <GhostMark size={16} />
-          Ghostline
-        </span>
-      </footer>
+      <FrFoot>
+        {hasEvidence
+          ? `${verified.judged} of ${reported.done} Done work items checked${auditDate ? `, last audit ${auditDate}` : ''}${auditBusy ? ', audit running' : ''}`
+          : `${reported.done} Done work items, none checked yet`}
+      </FrFoot>
+    </article>
+  );
+}
+
+/** The frame's header (BLUELINE_V2 3.1): scope sentence left, refresh right. Shared by the loaded and error views. */
+function FrHead({ projectKey, days, refreshing, onRefresh }) {
+  return (
+    <header className="fr__head">
+      <h2 className="fr__scope">
+        {projectKey}, last {days} days
+      </h2>
+      <button type="button" className="icon-btn" onClick={onRefresh} disabled={refreshing} aria-label="Refresh">
+        <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+          <path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2.5v3h-3" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="square" />
+        </svg>
+      </button>
+    </header>
+  );
+}
+
+function FrFoot({ children }) {
+  return (
+    <footer className="fr__foot">
+      <span className="fr__coverage">{children}</span>
+      <span className="wordmark">
+        <GhostMark size={16} />
+        Ghostline
+      </span>
+    </footer>
+  );
+}
+
+/**
+ * The fix rate didn't load: the same frame as the loading and loaded views (header, ghosted draft pair where the
+ * bars go, the note in the claim's place, footer), so nothing jumps. A retry fades it (is-refreshing) in place.
+ */
+export function FixRateError({ projectKey, days, message, refreshing, onRetry }) {
+  return (
+    <article className={`fr ${refreshing ? 'is-refreshing' : ''}`} aria-busy={refreshing || undefined}>
+      <FrHead projectKey={projectKey} days={days} refreshing={refreshing} onRefresh={onRetry} />
+      <div className="fr__body">
+        <section className="fr__lead state--error">
+          <div className="state__ghost">
+            <DraftPair />
+          </div>
+          <div className="note" role="alert">
+            <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" className="note__glyph">
+              <circle cx="8" cy="8" r="6.25" fill="none" stroke="currentColor" strokeWidth="1.5" strokeDasharray="3 2" />
+            </svg>
+            <p>Fix rate didn't load. {message}</p>
+            <button type="button" className="btn" onClick={onRetry} disabled={refreshing}>
+              Try again
+            </button>
+          </div>
+        </section>
+        {/* an empty side column keeps the lead at the loading frame's width */}
+        <div className="fr__side" aria-hidden="true" />
+      </div>
+      <FrFoot />
     </article>
   );
 }

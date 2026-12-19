@@ -38,9 +38,12 @@ export function Trend({ trend, reportedRate }) {
           <>
             {t.verified} of {t.judged} checked work items verified.{' '}
             <span className="trend__detail">
-              {t.broken} still broken, {t.review} {plural(t.review, 'needs', 'need')} review, {t.unverified} of {t.done} Done not checked
+              {t.broken} still broken, {t.review} {plural(t.review, 'needs', 'need')} review
+              {t.unverified > 0 ? `, ${t.unverified} of ${t.done} Done not checked` : ''}
             </span>
           </>
+        ) : !t.done ? (
+          <>no work items closed as Done.</>
         ) : (
           <>
             nothing checked.{' '}
@@ -70,7 +73,7 @@ export function Trend({ trend, reportedRate }) {
               onMouseEnter={() => setActive(i)}
               onKeyDown={(e) => onKey(e, i)}
               tabIndex={i === shown ? 0 : -1}
-              aria-label={`${m.label}: ${v != null ? `${pct(v)} verified fixed, ${m.verified} of ${m.judged} checked` : 'nothing checked'}`}
+              aria-label={`${m.label}: ${v != null ? `${pct(v)} verified fixed, ${m.verified} of ${m.judged} checked` : !m.done ? 'no work items closed as Done' : 'nothing checked'}`}
             >
               <span className="month__col" aria-hidden="true">
                 {v != null ? (
