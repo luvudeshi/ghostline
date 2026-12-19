@@ -79,16 +79,16 @@ toDataUrl(buffer, mimeType) -> string
 
 ## src/pipeline/forensics.js (pure)
 ```js
-runForensics({ before: PhotoRef, after: PhotoRef, issueCreated: string, otherPhotos: {issueKey, attachmentId, dhash}[] })
+runForensics({ before: PhotoRef, after: PhotoRef, issueCreated: string, otherPhotos: {issueKey, attachmentId, dhash, created?, recurrence?}[], thresholds?, alignmentScore?, captureSource? })
   -> { code, hard, detail }[]     // codes from FLAGS
 ```
 Rules:
 - Hamming(before, after) ≤ `DHASH_IDENTICAL` → `AFTER_IDENTICAL_TO_BEFORE`.
-- After within `DHASH_REUSED` of another issue's photo → `AFTER_REUSED_FROM_OTHER_ISSUE`, with the issueKey in the detail.
+- After within `DHASH_IDENTICAL` of another work item's photo → `AFTER_REUSED_FROM_OTHER_ISSUE` (hard), with the issueKey in the detail. Further away but within `DHASH_REUSED` → `after_similar_to_other_issue` (soft; `AFTER_SIMILAR_TO_OTHER_ISSUE` is exported from forensics.js, not part of `FLAGS`). Photos uploaded to the other work item after this after photo are ignored, and a photo of an earlier work item this one is a recurrence of (`recurrence: true`) is flagged only when it is near-identical.
 - After capturedAt earlier than issueCreated by more than 1h → `AFTER_CAPTURED_BEFORE_TICKET`.
 - After capturedAt earlier than before.capturedAt → `AFTER_CAPTURED_BEFORE_BEFORE`.
 - GPS distance > `GPS_MAX_METERS` → `GPS_MISMATCH`.
-- No EXIF on after → `NO_EXIF`.
+- After has neither a capture time nor a GPS position → `NO_EXIF`.
 - Time zones: `readExif` also returns `capturedAtZoned` (true when the camera recorded `OffsetTimeOriginal`), copied onto the PhotoRef. A zone-less time is the camera's wall clock read as UTC, so the ticket check allows 1h + 14h for it, and the before/after check allows 14h when exactly one side is zoned. A time-zone gap can never cause a false hard flag.
 - Optional `alignmentScore` (panel ghost-overlay NCC, 0..1) below `MIN_ALIGNMENT_SCORE` (0.35, exported from forensics.js) → `LOW_ALIGNMENT` (soft). `captureSource: 'camera'|'file'` only changes the wording.
 
@@ -132,7 +132,7 @@ combine({ flags, samePlace, samePlaceConfidence, defectResolved, resolvedConfide
 5. If all three are 'yes' and min(confidences) ≥ threshold, with no soft flags or at most one → pass.
 6. Otherwise → uncertain.
 
-`claimSupported === 'no'` with all other answers 'yes' → uncertain, with the reason "photo doesn't support the resolution claim".
+`claimSupported === 'no'` with all other answers 'yes' → uncertain, with the reason "The after photo doesn't match the comment".
 
 ## src/pipeline/analyze.js — orchestration (network via jira/claude modules)
 ```js
@@ -141,7 +141,7 @@ verifyFix({ issue, baseline, beforeMeta, afterMeta, resolutionComment, otherPhot
   -> Promise<Verdict>   // runs forensics; if hard flag -> skip model; else pairPrompt -> crop both (before: baseline.defectBox, after: afterRegionBox) -> cropComparePrompt -> claimPrompt -> combine
                         // maps remainingDefectBox from crop coords back to after-image coords
 ```
-Both functions degrade without a key or when Claude fails: the verdict is `uncertain` with the reason "AI analysis unavailable".
+Both functions degrade without a key or when Claude fails. `verifyFix` returns `uncertain` whose first reason is `VISUAL_CHECK_UNAVAILABLE` from verdict.js ("The visual check is unavailable right now, so a reviewer will decide"); a hard flag still fails first. `analyzeBaseline` returns a baseline whose `analysisError` starts with `AI_UNAVAILABLE` ("AI analysis unavailable").
 
 Backward-compatible additions (implemented):
 - `analyzeBaseline` / `verifyFix` accept precomputed `beforeRef`/`beforeImage`/`afterRef`/`afterImage` so jobs don't download twice; `analyzeBaseline` takes `model` (jobs pass `resolveModel(mode)` from claude.js, which honours `GHOSTLINE_MODEL_LIVE`/`GHOSTLINE_MODEL_AUDIT`).
@@ -336,4 +336,4 @@ forge logs -e development --since 30m | grep "\[ghostline\] verify"     # queue 
 forge logs -e development --since 2h  | grep "\[ghostline\] audit item" # per-item audit timings
 ```
 
-"AI analysis unavailable" on a work item: find its `verify` line, then the `claude` lines just before it. A run of `status=429` means rate limits (see #79), `status=timeout` a slow or hung request, and a `fallback` line means the primary model failed first.
+"The visual check is unavailable right now" on a work item (older verdicts say "AI analysis unavailable"): find its `verify` line, then the `claude` lines just before it. A run of `status=429` means rate limits (see #79), `status=timeout` a slow or hung request, and a `fallback` line means the primary model failed first.
