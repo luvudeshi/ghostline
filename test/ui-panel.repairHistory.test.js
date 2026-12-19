@@ -7,21 +7,21 @@ import {
   hiddenCountOf,
   hiddenText,
   historyKey,
-  rootCauseView,
+  keysOf,
+  loadingShape,
   showsLedger,
   visitNumber,
   visitsOf,
 } from '../static/panel/src/lib/repairHistory.js';
 
-const visit = (issueKey, extra = {}) => ({ issueKey, resolvedAt: '2026-12-01T10:00:00Z', claim: 'Fitted a clamp.', heldDays: 6, ...extra });
+// As the resolver answers: the technician's words arrive already cleaned and in straight quotes.
+const visit = (issueKey, extra = {}) => ({ issueKey, resolvedAt: '2026-12-01T10:00:00Z', claim: '"Fitted a clamp."', heldDays: 6, ...extra });
 const history = (extra = {}) => ({
   visits: [visit('FAC-3', { heldDays: 37 }), visit('FAC-7')],
   hiddenCount: 0,
   truncated: false,
   current: { issueKey: 'FAC-12', reportedAt: '2026-12-18T09:00:00Z' },
   spanDays: 46,
-  rootCause: null,
-  canEscalate: true,
   ...extra,
 });
 
@@ -76,9 +76,17 @@ describe('ui-panel repairHistory heldText and claimOf', () => {
     for (const bad of [null, undefined, -1, NaN, 'long']) expect(heldText(bad)).toBeNull();
   });
 
-  it("trims the technician's words to one line, or null", () => {
-    expect(claimOf({ claim: '  Fitted a clamp\n over the joint.  ' })).toBe('Fitted a clamp over the joint.');
-    for (const bad of [{}, { claim: '' }, { claim: '   ' }, { claim: 42 }, null]) expect(claimOf(bad)).toBeNull();
+  it("takes the resolver's straight quotes off the technician's words (the panel sets curly ones)", () => {
+    expect(claimOf({ claim: '"Fitted a clamp over the joint."' })).toBe('Fitted a clamp over the joint.');
+    expect(claimOf({ claim: '  "Fitted a clamp."  ' })).toBe('Fitted a clamp.');
+    // Inner quotes are the resolver's single ones and stay; only the outer pair goes.
+    expect(claimOf({ claim: "\"Said 'fixed' and left.\"" })).toBe("Said 'fixed' and left.");
+    // Unquoted text (an older resolver) is used as it is.
+    expect(claimOf({ claim: 'Fitted a clamp.' })).toBe('Fitted a clamp.');
+  });
+
+  it('is null when there are no words, even inside quotes', () => {
+    for (const bad of [{}, { claim: '' }, { claim: '   ' }, { claim: '""' }, { claim: '"  "' }, { claim: '"' }, { claim: 42 }, null]) expect(claimOf(bad)).toBeNull();
   });
 });
 
@@ -95,36 +103,12 @@ describe('ui-panel repairHistory what to draw', () => {
     expect(hiddenText(history({ hiddenCount: 3 }))).toBe("3 earlier repairs are on work items you can't see.");
   });
 
-  it('offers the root-cause button only to a user who may open one, with a visit to link', () => {
-    expect(rootCauseView(history())).toEqual({ kind: 'offer' });
-    expect(rootCauseView(history({ canEscalate: false }))).toBeNull();
-    expect(rootCauseView(history({ visits: [], hiddenCount: 2 }))).toBeNull();
-  });
-
-  it('links the root-cause work item once one exists, whatever canEscalate says', () => {
-    const rootCause = { issueKey: 'FAC-13', summary: 'Repeat failure: leak', statusName: 'In Progress', done: false };
-    expect(rootCauseView(history({ rootCause }))).toEqual({ kind: 'tracked', issueKey: 'FAC-13', statusName: 'In Progress', done: false });
-    expect(rootCauseView(history({ rootCause: { issueKey: 'FAC-13', statusName: null, done: true } }))).toEqual({
-      kind: 'tracked',
-      issueKey: 'FAC-13',
-      statusName: null,
-      done: true,
-    });
-  });
-
-  it('never names a root-cause work item this user cannot see', () => {
-    expect(rootCauseView(history({ rootCause: { hidden: true } }))).toEqual({ kind: 'hidden' });
-    expect(rootCauseView(history({ rootCause: { hidden: true, issueKey: 'SEC-1' } }))).toEqual({ kind: 'hidden' });
-    expect(rootCauseView(history({ rootCause: {} }))).toEqual({ kind: 'hidden' });
-  });
-
   it('draws nothing for an error, a missing answer or an empty one', () => {
     expect(hasHistory(history())).toBe(true);
     expect(hasHistory(history({ visits: [], hiddenCount: 1 }))).toBe(true);
-    expect(hasHistory(history({ visits: [], rootCause: { hidden: true } }))).toBe(true);
     expect(hasHistory(null)).toBe(false);
     expect(hasHistory({ error: 'Jira took too long to respond.', visits: [visit('FAC-7')] })).toBe(false);
-    expect(hasHistory(history({ visits: [], canEscalate: false }))).toBe(false);
+    expect(hasHistory(history({ visits: [] }))).toBe(false);
   });
 });
 
@@ -140,5 +124,27 @@ describe('ui-panel repairHistory historyKey', () => {
     expect(historyKey([])).toBe('');
     expect(historyKey(null)).toBe('');
     expect(historyKey([null, {}, ''])).toBe('');
+  });
+});
+
+describe('ui-panel repairHistory room kept while loading', () => {
+  it('reads the keys this work item repeats, one each', () => {
+    expect(keysOf([{ issueKey: 'FAC-7', distance: 6 }, 'FAC-3', { issueKey: 'FAC-7' }, null, {}])).toEqual(['FAC-7', 'FAC-3']);
+    expect(keysOf(undefined)).toEqual([]);
+  });
+
+  it('keeps one line for a single earlier work item, named', () => {
+    expect(loadingShape([{ issueKey: 'FAC-7' }])).toEqual({ ledger: false, issueKey: 'FAC-7' });
+  });
+
+  it('keeps a row per earlier work item and one for this one', () => {
+    expect(loadingShape([{ issueKey: 'FAC-7' }, { issueKey: 'FAC-3' }])).toEqual({ ledger: true, rows: 3 });
+    // Never more rows than the resolver returns (six visits and this work item).
+    expect(loadingShape(Array.from({ length: 9 }, (_, i) => ({ issueKey: `FAC-${i + 1}` })))).toEqual({ ledger: true, rows: 7 });
+  });
+
+  it('keeps nothing when the work item repeats nothing', () => {
+    expect(loadingShape([])).toBeNull();
+    expect(loadingShape(null)).toBeNull();
   });
 });

@@ -1,9 +1,9 @@
 /**
  * Repair history: pure helpers for the visit ledger under the "Came back" strip
  * (components/RepairHistory.jsx). The resolver's answer (getRepairHistory, src/resolvers/panelHistory.js) is
- * `{ visits, hiddenCount, truncated, current, spanDays, rootCause, canEscalate }`: `visits` are the earlier
- * work items at this spot that this user may see, oldest first, each with the technician's own words
- * (`claim`) and how long that repair held (`heldDays`).
+ * `{ visits, hiddenCount, truncated, current, spanDays }`: `visits` are the earlier work items at this spot
+ * that this user may see, oldest first, each with the technician's own words (`claim`, already cleaned and
+ * quoted by the resolver) and how long that repair held (`heldDays`).
  */
 
 /** The earlier visits this user may see, oldest first. Never throws on a malformed answer. */
@@ -41,10 +41,16 @@ export function heldText(days) {
   return `Held ${d} ${d === 1 ? 'day' : 'days'}`;
 }
 
-/** The technician's words on a visit, trimmed; null when there were none. */
+/**
+ * The technician's words on a visit, without the resolver's straight quotes (the panel sets its own
+ * curly ones around them); null when there were none. The text inside is used as it came: the resolver
+ * has already folded it to one clean line.
+ */
 export function claimOf(visit) {
-  const s = typeof visit?.claim === 'string' ? visit.claim.replace(/\s+/g, ' ').trim() : '';
-  return s || null;
+  const s = typeof visit?.claim === 'string' ? visit.claim.trim() : '';
+  const inner = s.length >= 2 && s.startsWith('"') && s.endsWith('"') ? s.slice(1, -1).trim() : s;
+  // Nothing but quote marks is nothing said.
+  return /[^\s"']/.test(inner) ? inner : null;
 }
 
 /**
@@ -62,30 +68,33 @@ export function hiddenText(history) {
   return n === 1 ? "1 earlier repair is on a work item you can't see." : `${n} earlier repairs are on work items you can't see.`;
 }
 
-/**
- * What the root-cause row says: `{ kind: 'tracked', issueKey, statusName, done }`, `{ kind: 'hidden' }`,
- * `{ kind: 'offer' }` (this user may open one) or null (nothing to say).
- */
-export function rootCauseView(history) {
-  const rc = history?.rootCause;
-  if (rc && typeof rc === 'object') {
-    if (rc.hidden || !rc.issueKey) return { kind: 'hidden' };
-    return { kind: 'tracked', issueKey: String(rc.issueKey), statusName: rc.statusName ? String(rc.statusName) : null, done: Boolean(rc.done) };
-  }
-  if (history?.canEscalate && visitsOf(history).length) return { kind: 'offer' };
-  return null;
-}
-
 /** True when the section has anything to draw. */
 export function hasHistory(history) {
-  return Boolean(history && !history.error && (visitsOf(history).length || hiddenCountOf(history) || rootCauseView(history)));
+  return Boolean(history && !history.error && (visitsOf(history).length || hiddenCountOf(history)));
 }
 
 /** One key for a set of earlier work items, whatever their order: the lookup is repeated when it changes. */
 export function historyKey(items) {
-  return (Array.isArray(items) ? items : [])
-    .map((r) => String((typeof r === 'string' ? r : r?.issueKey) ?? '').trim())
-    .filter(Boolean)
-    .sort()
-    .join('|');
+  return keysOf(items).sort().join('|');
+}
+
+/** The keys in `state.recurrenceOf` (objects or bare keys), one each. */
+export function keysOf(items) {
+  const out = [];
+  for (const r of Array.isArray(items) ? items : []) {
+    const k = String((typeof r === 'string' ? r : r?.issueKey) ?? '').trim();
+    if (k && !out.includes(k)) out.push(k);
+  }
+  return out;
+}
+
+/**
+ * The room to keep while the history loads, from what the panel already knows (the keys this work item
+ * repeats): `{ ledger: true, rows }` for two or more (a row each, plus this work item's), else
+ * `{ ledger: false, issueKey }` for the one-line form. The chain can turn out longer; it is rarely shorter.
+ */
+export function loadingShape(items) {
+  const keys = keysOf(items);
+  if (!keys.length) return null;
+  return keys.length >= 2 ? { ledger: true, rows: Math.min(keys.length, 6) + 1 } : { ledger: false, issueKey: keys[0] };
 }

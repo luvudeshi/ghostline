@@ -43,7 +43,7 @@ The site is a private Atlassian site: ask in [#28](https://github.com/luvudeshi/
 
 | Surface | Forge module | What it does |
 |---|---|---|
-| **Issue panel** | `jira:issuePanel` | Shows the before photo with the reported problem marked. **Capture after photo** opens a live camera with the ghost overlay and an alignment meter (file upload as fallback). After the check you get the verdict, the three answers, **Wipe** and **Ghost** compare views, and the close-up crops Ghostline compared. When the spot was closed as fixed before, the panel lists every earlier visit in the technician's own words with how long each repair held, and one click opens a linked root-cause work item. |
+| **Issue panel** | `jira:issuePanel` | Shows the before photo with the reported problem marked. **Capture after photo** opens a live camera with the ghost overlay and an alignment meter (file upload as fallback). After the check you get the verdict, the three answers, **Wipe** and **Ghost** compare views, and the close-up crops Ghostline compared. When the spot was closed as fixed before, the panel lists every earlier visit in the technician's own words with how long each repair held. |
 | **Status lozenge** | `jira:issueContext` | Verified / Not fixed / Needs review, on every work item. |
 | **Done gate** | `jira:workflowValidator` | Blocks Done until the after photo passes, or a reviewer approves it. The `ghostline-exempt` label bypasses it in an emergency. |
 | **JQL** | `jira:entityProperty` | `ghostlineStatus = fail` and so on, for filters and dashboards. |
@@ -100,7 +100,7 @@ npm run smoke:ui                           # headless smoke test of every UI sce
 Each UI runs on its own with mock data, so no Jira is needed:
 
 ```bash
-npm --prefix static/panel run dev:mock    # ?scenario=empty|needs-baseline|baselined|verifying|pass|fail|uncertain|override_pass|copied|nokey|context|sample|sample-review|cameback  (&gate=off|unenforced|unknown, &unsure=allow, sample: &case=live-01..08, cameback: &visits=4, &rootcause=open|closed|hidden|denied)
+npm --prefix static/panel run dev:mock    # ?scenario=empty|needs-baseline|baselined|verifying|pass|fail|uncertain|override_pass|copied|nokey|context|sample|sample-review|cameback  (&gate=off|unenforced|unknown, &unsure=allow, sample: &case=live-01..08, cameback: &visits=4, &history=hidden|error|slow)
 npm --prefix static/audit run dev:mock    # ?scenario=empty|running|done|review
 npm --prefix static/gadget run dev:mock   # ?scenario=demo|empty|noconfig|error|slow  (&mode=edit)
 npm --prefix static/admin run dev:mock    # ?scenario=default|fresh|nokey|forbidden|slow|broken

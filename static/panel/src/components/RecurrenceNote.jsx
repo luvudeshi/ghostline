@@ -178,7 +178,7 @@ export function RecurrenceNote({ recurrenceOf, beforeId = null }) {
       <RecurrenceText items={items} />
       {closest && pending ? <CameBackStripLoading issueKey={closest} beforeId={beforeId} /> : null}
       {closest && !pending && canShowStrip(info) ? <CameBackStrip earlier={info} beforeId={beforeId} /> : null}
-      {/* Every earlier visit to the spot in the technicians' words, and the root-cause work item (or the button that opens one). */}
+      {/* Every earlier visit to the spot, in the technicians' words, with how long each repair held. */}
       <RepairHistory items={items} />
     </div>
   );

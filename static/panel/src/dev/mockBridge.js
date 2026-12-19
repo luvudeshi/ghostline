@@ -21,10 +21,8 @@
  *             to this user) and &recur=error keep the plain sentence; &recur=slow holds the lookup for 20 s.
  *             Under the strip, the repair history of the spot (getRepairHistory): two earlier visits here, one
  *             on the fail scenario. &visits=4 walks a longer chain, &history=hidden hides one earlier visit,
- *             &history=error fails the lookup (the section is left out). &rootcause=open | closed | hidden
- *             shows a root-cause work item already linked, &rootcause=denied a user who may not create work
- *             items (no button), &rootcause=error a create that Jira refuses, &rootcause=warn one that Jira
- *             would not label.
+ *             &history=error fails the lookup (the section is left out) and &history=slow holds it for 20 s
+ *             (the section keeps its room meanwhile).
  *
  *   empty   no photos yet: what to do next, and the link to the sample data on the Ghostline Audit page
  *   sample  an open sample work item from "Load sample data" (live-02, the real sample photos) waiting for its
@@ -368,7 +366,8 @@ async function mockCrop(make, box, edge = 384) {
   return { image: { dataUrl: c.toDataURL('image/jpeg', 0.7), width: c.width, height: c.height }, frac };
 }
 
-// Repair history of the pipe joint (getRepairHistory): each earlier visit in the technician's own words.
+// Repair history of the pipe joint (getRepairHistory): each earlier visit in the technician's own words,
+// quoted the way the resolver returns them (quoteUserText).
 const MOCK_VISITS = [
   {
     issueKey: 'FAC-1',
@@ -377,7 +376,7 @@ const MOCK_VISITS = [
     resolvedAt: iso(119 * 86400000),
     assignee: 'Priya Nair',
     verdictStatus: 'pass',
-    claim: 'Replaced the flange gasket and re-torqued the bolts.',
+    claim: '"Replaced the flange gasket and re-torqued the bolts."',
   },
   {
     issueKey: 'FAC-3',
@@ -386,7 +385,7 @@ const MOCK_VISITS = [
     resolvedAt: iso(46 * 86400000),
     assignee: 'Dana Lee',
     verdictStatus: 'pass',
-    claim: 'Tightened the flange bolts and dried the joint. No drip after 10 minutes.',
+    claim: '"Tightened the flange bolts and dried the joint. No drip after 10 minutes."',
   },
   {
     issueKey: 'FAC-7',
@@ -396,16 +395,9 @@ const MOCK_VISITS = [
     resolvedAt: iso(7 * 86400000),
     assignee: 'Marco Ruiz',
     verdictStatus: 'pass',
-    claim: 'Fitted a repair clamp over the joint.',
+    claim: '"Fitted a repair clamp over the joint."',
   },
 ];
-const ROOT_CAUSE_MODES = {
-  open: { issueKey: 'FAC-13', summary: 'Repeat failure: Chilled water return leaking at the flanged joint (CHW-PR-112)', statusName: 'In Progress', done: false },
-  closed: { issueKey: 'FAC-13', summary: 'Repeat failure: Chilled water return leaking at the flanged joint (CHW-PR-112)', statusName: 'Done', done: true },
-  hidden: { hidden: true },
-};
-sim.rootCause = ROOT_CAUSE_MODES[params.get('rootcause')] || null;
-
 const uploads = new Map();
 let nextId = 2000;
 const delay = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -475,9 +467,10 @@ const handlers = {
   async getRepairHistory() {
     await delay(300);
     const mode = params.get('history');
+    if (mode === 'slow') await delay(20000);
     if (mode === 'error') return { error: 'Jira took too long to respond.' };
     const direct = new Set((sim.recurrenceOf || []).map((r) => r.issueKey));
-    if (!direct.size) return { visits: [], hiddenCount: 0, truncated: false, current: { issueKey, reportedAt: before.created }, spanDays: null, rootCause: null, canEscalate: false };
+    if (!direct.size) return { visits: [], hiddenCount: 0, truncated: false, current: { issueKey, reportedAt: before.created }, spanDays: null };
     // &visits=4: FAC-1 is reached through FAC-3's own record, not through this work item's.
     const known = MOCK_VISITS.filter((v) => direct.has(v.issueKey) || (params.get('visits') === '4' && v.issueKey === 'FAC-1'));
     const shown = mode === 'hidden' ? known.filter((v) => v.issueKey !== 'FAC-3') : known;
@@ -486,26 +479,13 @@ const handlers = {
       return { ...v, heldDays: Math.max(0, Math.floor((Date.parse(next) - Date.parse(v.resolvedAt)) / 86400000)) };
     });
     const first = visits.length ? Math.min(...visits.map((v) => Date.parse(v.reportedAt))) : null;
-    const rc = sim.rootCause;
     return {
       visits,
       hiddenCount: known.length - shown.length,
       truncated: false,
       current: { issueKey, reportedAt: before.created },
       spanDays: first == null ? null : Math.floor((Date.parse(before.created) - first) / 86400000),
-      rootCause: rc,
-      canEscalate: Boolean(visits.length) && !rc && params.get('rootcause') !== 'denied',
     };
-  },
-  async openRootCause() {
-    await delay(900);
-    const mode = params.get('rootcause');
-    if (!(sim.recurrenceOf || []).length) return { error: 'No earlier repair of this spot is recorded on this work item.' };
-    if (mode === 'error') return { error: 'Jira did not create the work item: Field "Team" is required.' };
-    if (sim.rootCause) return sim.rootCause.hidden ? { hidden: true, created: false } : { issueKey: sim.rootCause.issueKey, created: false };
-    sim.rootCause = { issueKey: 'FAC-13', summary: 'Repeat failure: Chilled water return leaking at the flanged joint (CHW-PR-112)', statusName: 'To Do', done: false };
-    console.info('[mock] openRootCause', sim.rootCause.issueKey);
-    return { issueKey: 'FAC-13', created: true, issueType: 'Problem', linked: (sim.recurrenceOf || []).length + 1, ...(mode === 'warn' ? { warnings: ['labels'] } : {}) };
   },
   async getCrops() {
     const v = sim.verdict;
