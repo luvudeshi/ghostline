@@ -1,44 +1,44 @@
 import { router } from '@forge/bridge';
-import { UnlockIcon } from './Icons.jsx';
+import { LockIcon, UnlockIcon } from './Icons.jsx';
+import { gateNote } from '../lib/gateNote.js';
 
-/** The admin page: its setup checklist has the step that adds the Done gate to a workflow. */
+/** The admin page ("Ghostline settings"): the Done gate projects, and the setup checklist step that adds the rule. */
 const ADMIN_PAGE = { target: 'module', moduleKey: 'ghostline-admin' };
 
-/** The one sentence the panel uses wherever Jira will not stop Done on this project. */
-export const GATE_OFF_TEXT = 'The Done gate isn’t on this project’s workflow yet, so Jira won’t stop Done here.';
-
 /**
- * `gate` comes with getState: `{ on: true | false | null, projectKey }`. Only a definite `false` changes
- * the wording; `null` (unknown, or an older backend without the field) keeps the usual text.
+ * The one Done gate note (lib/gateNote.js decides the words): blocked only where Jira will block it,
+ * "Checked, never blocked" on a project the settings leave out, "Not blocking yet" where no workflow
+ * here has the rule, and Done allowed on an unsure check when the settings let those through.
+ * @param {{ gate?: object|null, outcome: 'pass'|'fail'|'uncertain'|'baseline', alreadyDone?: boolean }} props
  */
-export const gateIsOff = (gate) => gate?.on === false;
-
-/**
- * Shown in place of any "Done is blocked" wording when the gate is off: the panel must not promise a
- * block that Jira will not enforce.
- * @param {{ lead?: string|null }} props lead: a sentence that still holds and comes first
- *   (for example "Sent to the review queue.")
- */
-export function GateOffNote({ lead = null }) {
-  const openChecklist = () => {
+export function GateNote({ gate = null, outcome, alreadyDone = false }) {
+  const note = gateNote({ gate, outcome, alreadyDone });
+  if (!note) return null;
+  const openSettings = () => {
     router.open(ADMIN_PAGE).catch(() => {});
   };
   return (
-    <div className="gl-note gl-gate gl-gate-off">
-      <span className="gl-note-icon">
-        <UnlockIcon />
-      </span>
+    <div className={`gl-note gl-gate gl-gate-${note.tone}`}>
+      <span className="gl-note-icon">{note.icon === 'lock' ? <LockIcon /> : <UnlockIcon />}</span>
       <p>
-        {lead ? `${lead} ` : null}
-        {GATE_OFF_TEXT}
-        <span className="gl-subtle">
-          {' '}
-          A Jira admin can add it from the{' '}
-          <button type="button" className="gl-link" onClick={openChecklist}>
-            setup checklist
-          </button>
-          .
-        </span>
+        {note.text}
+        {note.fix ? (
+          <span className="gl-subtle">
+            {' '}
+            {note.fix.before}
+            <button type="button" className="gl-link" onClick={openSettings}>
+              {note.fix.label}
+            </button>
+            .
+          </span>
+        ) : null}
+        {note.bypass ? (
+          <span className="gl-subtle">
+            {' '}
+            In an emergency, the &ldquo;ghostline-exempt&rdquo; label lets Done through, and the bypass stays visible on the
+            work item.
+          </span>
+        ) : null}
       </p>
     </div>
   );

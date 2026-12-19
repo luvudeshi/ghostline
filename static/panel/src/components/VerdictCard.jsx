@@ -1,14 +1,14 @@
 import { useState } from 'react';
 import { router, view } from '@forge/bridge';
 import { RecurrenceNote } from './RecurrenceNote.jsx';
-import { GateOffNote, gateIsOff } from './GateNote.jsx';
+import { GateNote } from './GateNote.jsx';
 import { CompareStage } from './CompareStage.jsx';
 import { ComparedCrops, comparedCaption } from './ComparedCrops.jsx';
 import { CloseUp, Photo, cropRect, usePhoto } from './Photo.jsx';
 import { splitReasons } from '../lib/reasons.js';
 import { ReviewStamp } from './ReviewStamp.jsx';
 import { Button, PunchList, PunchRow, certaintyWord, printCaption, toneState } from './ui.jsx';
-import { CameraIcon, LockIcon, OpenIcon, RefreshIcon, UnlockIcon, VerdictGlyph } from './Icons.jsx';
+import { CameraIcon, OpenIcon, RefreshIcon, VerdictGlyph } from './Icons.jsx';
 import { formatWhen } from './format.js';
 import { QUESTIONS, STATUS, TERMINAL_STATUSES, currentReview, flagText, hardFlagsOf, statusMeta, verdictAnswer } from '../lib/status.js';
 
@@ -316,31 +316,9 @@ export function VerdictCard({ state, photos, gate = null, onCloseVerified, closi
               </div>
             ) : null}
             <RecurrenceNote recurrenceOf={state?.recurrenceOf} beforeId={beforeId} />
-            {/* Only promise a block Jira will enforce: with the gate off this project (gate.on === false)
-                nothing stops Done, so the blocked wording and the bypass hint give way to saying so. */}
-            {!isPass && gateIsOff(gate) ? (
-              <GateOffNote lead={isUncertain ? 'Sent to the review queue.' : null} />
-            ) : (
-              <div className={`gl-note gl-gate gl-gate-${isPass ? 'open' : isUncertain ? 'held' : 'blocked'}`}>
-                <span className="gl-note-icon">{isPass ? <UnlockIcon /> : <LockIcon />}</span>
-                <p>
-                  {isPass && alreadyDone
-                    ? 'Closed as verified. The evidence comment is on the work item.'
-                    : isPass
-                      ? 'Done is allowed.'
-                      : isUncertain
-                        ? 'Sent to the review queue. Done stays blocked until a reviewer approves.'
-                        : 'Done is blocked until an after photo shows the fix.'}
-                  {isUncertain ? (
-                    <span className="gl-subtle">
-                      {' '}
-                      In an emergency, the &ldquo;ghostline-exempt&rdquo; label lets Done through, and the bypass stays
-                      visible on the work item.
-                    </span>
-                  ) : null}
-                </p>
-              </div>
-            )}
+            {/* Only promise a block Jira will enforce (lib/gateNote.js): blocked, checked but never blocked,
+                not blocking yet, or allowed on an unsure check, in the settings page's words. */}
+            <GateNote gate={gate} outcome={isPass ? 'pass' : isUncertain ? 'uncertain' : 'fail'} alreadyDone={alreadyDone} />
           </div>
         </div>
       </div>
