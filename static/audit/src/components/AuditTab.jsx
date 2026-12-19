@@ -16,6 +16,7 @@ import {
   runProgress,
   sortItems,
 } from '../lib/report.js';
+import { IMPACT_METHOD, estimateRepeatVisits, repeatVisitsCopy } from '../lib/impact.js';
 import { AssigneeChart, Ruler } from './AssigneeChart.jsx';
 import { ItemDetail } from './ItemDetail.jsx';
 import { RecurrenceChains, ReusedClusters } from './Insights.jsx';
@@ -424,6 +425,7 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview, filter 
                 )}
                 {counts.skipped > 0 && ` ${counts.skipped} could not be checked; the reasons are in the table.`}
               </p>
+              {!active && <RepeatVisits stillBroken={counts.fail} />}
               <ReportedVsVerified counts={counts} audited={audited} />
             </>
           ) : (
@@ -619,6 +621,27 @@ function RowChips({ item }) {
       {chips.slice(0, MAX_CHIPS)}
       {more > 0 && <span className="worklist__more">+{more} more</span>}
     </span>
+  );
+}
+
+/**
+ * The business case in one quiet line under the headline (#77): still-broken work items (Not fixed and Rejected,
+ * never Needs review) times the sourced visits-per-missed-fix benchmark. Always "estimated", always with the
+ * multiplication and the source on screen; the disclosure says where the number comes from. Hidden at 0.
+ */
+function RepeatVisits({ stillBroken }) {
+  const copy = repeatVisitsCopy(estimateRepeatVisits({ stillBroken }));
+  if (!copy) return null;
+  return (
+    <div className="headline__impact impact">
+      <p className="impact__line" data-gl-numeric>
+        <span className="impact__lead">{copy.lead}</span>: {copy.math}
+      </p>
+      <details className="impact__how">
+        <summary>How is this estimated?</summary>
+        <p className="impact__method">{IMPACT_METHOD.join(' ')}</p>
+      </details>
+    </div>
   );
 }
 

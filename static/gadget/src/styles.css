@@ -541,6 +541,20 @@ ul {
   font: var(--gl-font-h3);
   color: var(--gl-text);
 }
+/* #77 estimated repeat visits: a 12/500 caption tucked under the claim (8px, not the lead's 16px gap), the
+ * estimate in ink and the derivation and source subtle. No new colour. */
+.impact {
+  max-width: 52ch;
+  margin-top: calc(var(--gl-space-2) - var(--gl-space-4));
+  font: var(--gl-font-caption);
+  color: var(--gl-text-subtle);
+  font-variant-numeric: tabular-nums;
+  text-wrap: pretty;
+}
+.impact__lead {
+  font-weight: var(--gl-weight-semibold);
+  color: var(--gl-text);
+}
 
 /* ---------- by month: 24px columns, v2 order bottom to top, 1px baseline ---------- */
 .trend {

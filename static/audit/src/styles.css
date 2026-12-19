@@ -720,12 +720,67 @@ kbd {
   margin-top: var(--gl-space-5);
 }
 
+/*
+ * Estimated repeat visits (#77): one quiet line under the lede, the estimate in 14/600 ink and the derivation in
+ * 14/400 subtle, then a text-button disclosure naming the source. No new colour, no box: it is a footnote to the
+ * headline, not a second headline.
+ */
+.impact {
+  max-width: 60ch;
+  margin-top: var(--gl-space-4);
+}
+
+.impact__line {
+  font: var(--gl-font-body);
+  color: var(--gl-text-subtle);
+  font-variant-numeric: tabular-nums;
+  text-wrap: pretty;
+}
+
+.impact__lead {
+  font-weight: var(--gl-weight-semibold);
+  color: var(--gl-text);
+}
+
+.impact__how {
+  margin-top: var(--gl-space-1);
+}
+
+.impact__how > summary {
+  display: inline;
+  list-style: none;
+  font: var(--gl-font-body);
+  font-weight: var(--gl-weight-medium);
+  color: var(--gl-link);
+  cursor: pointer;
+  text-decoration: underline 1px;
+  text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
+  text-underline-offset: 3px;
+  transition: text-decoration-color var(--gl-dur-quick) var(--gl-ease-out);
+}
+
+.impact__how > summary::-webkit-details-marker {
+  display: none;
+}
+
+.impact__how > summary:hover {
+  text-decoration-color: currentColor;
+}
+
+.impact__method {
+  margin-top: var(--gl-space-2);
+  font: var(--gl-font-body);
+  color: var(--gl-text-subtle);
+  text-wrap: pretty;
+}
+
 @container app (min-width: 1024px) {
   .headline__grid--pair {
     grid-template-columns: minmax(0, 1fr) minmax(360px, 440px);
     grid-template-areas:
       'title pair'
-      'lede .';
+      'lede .'
+      'impact .';
     column-gap: var(--gl-space-7);
     align-items: last baseline;
   }
@@ -734,6 +789,9 @@ kbd {
   }
   .headline__grid--pair > .headline__lede {
     grid-area: lede;
+  }
+  .headline__grid--pair > .headline__impact {
+    grid-area: impact;
   }
   .headline__grid--pair > .pair-bars {
     grid-area: pair;
