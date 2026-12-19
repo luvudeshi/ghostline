@@ -12,7 +12,7 @@ export class ApiError extends Error {
 
 const FRIENDLY = [
   [/payload.*(too large|exceed)|413/i, 'The photo is too large to send. Try again; it will be compressed further.'],
-  [/timed? ?out|timeout/i, 'Jira took too long to respond. Please try again.'],
+  [/timed? ?out|timeout/i, 'Jira took too long to respond. Try again.'],
   [/network|failed to fetch/i, 'Network problem talking to Jira. Check your connection and try again.'],
 ];
 

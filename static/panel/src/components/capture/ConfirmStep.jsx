@@ -58,7 +58,7 @@ export function ConfirmStep({
     ? 'Lined up with the before photo.'
     : poor
       ? `This photo is from a different angle.${move ? ` To line it up, ${move.charAt(0).toLowerCase()}${move.slice(1)}` : ''} Ghostline will still check it, but a mismatched angle is more likely to need review.`
-      : `Nearly lined up.${move ? ` To line it up, ${move.charAt(0).toLowerCase()}${move.slice(1)}` : ''} Ghostline will check it as it is, or you can retake it.`;
+      : `Nearly lined up.${move ? ` To line it up, ${move.charAt(0).toLowerCase()}${move.slice(1)}` : ''} Ghostline will check it as it is, or you can ${shot.source === 'file' ? 'choose another photo' : 'retake it'}.`;
 
   return (
     <div className="gl-capture-grid gl-capture-body">

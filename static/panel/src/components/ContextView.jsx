@@ -1,16 +1,22 @@
 import { Lozenge, PunchList, PunchRow, certaintyWord, toneState } from './ui.jsx';
 import { Photo } from './Photo.jsx';
-import { QUESTIONS, hardFlagsOf, statusMeta, screenFor, verdictAnswer } from '../lib/status.js';
+import { QUESTIONS, currentReview, hardFlagsOf, statusMeta, screenFor, verdictAnswer } from '../lib/status.js';
+import { splitReasons } from '../lib/reasons.js';
 import { sentenceCase } from './format.js';
 
 /** Compact view for the `jira:issueContext` module (right-hand context panel, about 300px wide). */
 export function ContextView({ data }) {
   const state = data?.state;
   const status = state?.status || 'none';
-  const meta = statusMeta(status);
   const verdict = state?.verdict;
   const baseline = state?.baseline;
   const screen = screenFor(data);
+  // The lozenge follows the screen, as the panel's header does: a before photo being read is not "No before photo".
+  const shown = screen === 'needs-baseline' || screen === 'baselining' ? 'analysing' : status;
+  const meta = statusMeta(shown);
+  // A reviewer's decision speaks for the shown status, not the model's reason or certainty.
+  const review = currentReview(state);
+  const verifying = screen === 'verifying';
   const confidence = state?.confidence ?? verdict?.confidence;
   const vstate = toneState(meta.tone);
   const next =
@@ -25,8 +31,12 @@ export function ContextView({ data }) {
             : screen === 'needs-baseline'
               ? 'Open the Ghostline panel to read the before photo.'
               : null;
-  const afterId = verdict?.after?.attachmentId;
+  // While a new after photo is being checked, show it, without the old verdict's mark.
+  const afterId = verifying ? (data?.photos?.after?.id ?? verdict?.after?.attachmentId) : verdict?.after?.attachmentId;
   const beforeId = baseline?.before?.attachmentId;
+  // The previous verdict's answers do not belong to the after photo being checked now.
+  const answered = verifying ? null : verdict;
+  const lead = answered ? splitReasons(verdict.reasons, verdict.verdict, verdict.flags).lead : null;
   const kind = vstate === 'pass' ? 'pass' : vstate === 'fail' ? 'fail' : 'uncertain';
   const afterBox = (kind === 'fail' && verdict?.remainingDefectBox) || verdict?.afterRegionBox || verdict?.remainingDefectBox;
   // The empty after frame takes the before photo's shape, so the pair reads at a glance.
@@ -57,8 +67,8 @@ export function ContextView({ data }) {
               attachmentId={afterId}
               role="after"
               rule={vstate}
-              space={verdict?.after?.analysedSize}
-              marks={afterBox ? [{ box: afterBox, kind }] : []}
+              space={verifying ? undefined : verdict?.after?.analysedSize}
+              marks={!verifying && afterBox ? [{ box: afterBox, kind }] : []}
               maxHeight={240}
               maxEdge={512}
               caption="After"
@@ -72,7 +82,7 @@ export function ContextView({ data }) {
           )}
         </div>
       ) : null}
-      {verdict ? (
+      {answered ? (
         <PunchList label="Answers">
           {QUESTIONS.map((q) => {
             const m = verdictAnswer(verdict, q.key);
@@ -84,8 +94,15 @@ export function ContextView({ data }) {
           })}
         </PunchList>
       ) : null}
-      {verdict?.reasons?.[0] ? <p className="gl-context-reason">{verdict.reasons[0]}</p> : null}
-      {certaintyWord(confidence) && verdict && !hardFlagsOf(verdict).length ? (
+      {review ? (
+        <p className="gl-context-reason">
+          {review.decision === 'approve' ? 'A reviewer approved this fix.' : 'A reviewer rejected this fix.'}
+          {review.note ? ` ${review.note}` : ''}
+        </p>
+      ) : lead ? (
+        <p className="gl-context-reason">{lead}</p>
+      ) : null}
+      {!review && certaintyWord(confidence) && answered && !hardFlagsOf(answered).length ? (
         <p className="gl-subtle" data-gl-numeric>
           Certainty: {certaintyWord(confidence)} {Math.round(Number(confidence))}%
         </p>

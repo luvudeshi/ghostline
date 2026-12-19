@@ -1,9 +1,10 @@
 import { useState } from 'react';
-import { router } from '@forge/bridge';
+import { router, view } from '@forge/bridge';
 import { RecurrenceNote } from './RecurrenceNote.jsx';
 import { CompareStage } from './CompareStage.jsx';
-import { ComparedCrops } from './ComparedCrops.jsx';
+import { ComparedCrops, comparedCaption } from './ComparedCrops.jsx';
 import { CloseUp, Photo, cropRect, usePhoto } from './Photo.jsx';
+import { splitReasons } from '../lib/reasons.js';
 import { ReviewStamp } from './ReviewStamp.jsx';
 import { Button, PunchList, PunchRow, certaintyWord, printCaption, toneState } from './ui.jsx';
 import { CameraIcon, LockIcon, OpenIcon, RefreshIcon, UnlockIcon, VerdictGlyph } from './Icons.jsx';
@@ -92,8 +93,13 @@ export function VerdictCard({ state, photos, onCloseVerified, closing, alreadyDo
   const beforeMarks = baseline?.defectBox ? [{ box: baseline.defectBox, kind: 'reported', label: 'Reported' }] : [];
   const afterMarks = afterBox ? [{ box: afterBox, kind: markKindForAfter, label: TAG_TEXT[markKindForAfter] }] : [];
 
+  // One shape for every close-up pair on this screen (the loading pair, the client close-ups and the stored
+  // crops), known before any photo loads, so the column never changes height while they arrive: the stored
+  // before crop's region when the verdict has it, else the reported area's padded crop in the before photo.
+  const pairAspect = aspectOf(verdict?.analysis?.beforeCropRegion) || aspectOf(baseline?.defectBox && beforeSpace ? cropRect(baseline.defectBox, beforeSpace, beforeSpace) : null);
   // Close-ups at the same scale: the after crop takes the before crop's shape.
-  const beforeCrop = beforePhoto.image && baseline?.defectBox ? cropRect(baseline.defectBox, beforeSpace, beforePhoto.image) : null;
+  const beforeCrop =
+    beforePhoto.image && baseline?.defectBox ? cropRect(baseline.defectBox, beforeSpace, beforePhoto.image, { aspect: pairAspect }) : null;
   const afterCrop =
     afterPhoto.image && afterBox && beforeCrop
       ? cropRect(afterBox, afterSpace, afterPhoto.image, { aspect: beforeCrop.w / beforeCrop.h })
@@ -109,6 +115,7 @@ export function VerdictCard({ state, photos, onCloseVerified, closing, alreadyDo
     verdict?.analysis && typeof verdict.analysis === 'object'
       ? Boolean(verdict.analysis.afterCropRegion)
       : Boolean(verdict) && verdict.model !== 'none' && verdict.analysis !== null && !stoppedEarly;
+  const cropsMarked = verdict?.verdict === 'fail' && Boolean(verdict?.remainingDefectBox);
   const photoChecksState = hardFlags.length ? 'fail' : flags.length ? 'uncertain' : 'pass';
   const rows = [];
   if (verdict) {
@@ -122,8 +129,7 @@ export function VerdictCard({ state, photos, onCloseVerified, closing, alreadyDo
             const t = flagText(f);
             return (
               <li key={`${t.label}-${i}`}>
-                <strong>{t.label}.</strong> {t.help}
-                {t.detail && /\d/.test(t.detail) ? <span className="gl-subtle"> ({t.detail})</span> : null}
+                <strong>{t.label}.</strong> {t.text}
               </li>
             );
           })}
@@ -141,7 +147,9 @@ export function VerdictCard({ state, photos, onCloseVerified, closing, alreadyDo
   }
   const markDelay = animate ? `calc(${ROW_STAGGER} * ${rows.length + 1})` : '0ms';
   const isOverride = status === STATUS.OVERRIDDEN_PASS || status === STATUS.OVERRIDDEN_FAIL;
-  const sentence = isOverride ? VERDICT_TEXT[status] : reasons[0] || VERDICT_TEXT[status] || '';
+  // The model's own observation leads; lines that restate a punch-list answer (with their certainty) stay out.
+  const { lead, why } = splitReasons(reasons, verdict?.verdict, flags);
+  const sentence = isOverride ? VERDICT_TEXT[status] : lead || VERDICT_TEXT[status] || '';
   const certainty = certaintyWord(confidence);
   // The answer that set the verdict gets the larger glyph in the punch list. A reviewer's decision is set by
   // the reviewer, not by any one answer.
@@ -169,8 +177,19 @@ export function VerdictCard({ state, photos, onCloseVerified, closing, alreadyDo
     />
   );
 
-  const openQueue = () => {
-    router.open({ target: 'module', moduleKey: 'ghostline-audit' }).catch(() => {});
+  // The audit page's review queue tab, on this work item's project (static/audit/src/lib/route.js).
+  const openQueue = async () => {
+    let project = null;
+    try {
+      const ctx = await view.getContext();
+      project = ctx?.extension?.project?.key || String(ctx?.extension?.issue?.key || '').split('-')[0] || null;
+    } catch {
+      // Outside Jira: open the queue without a project.
+    }
+    const qs = new URLSearchParams();
+    if (project) qs.set('project', project);
+    qs.set('tab', 'review');
+    router.open({ target: 'module', moduleKey: 'ghostline-audit', path: `/?${qs}` }).catch(() => {});
   };
 
   return (
@@ -180,10 +199,13 @@ export function VerdictCard({ state, photos, onCloseVerified, closing, alreadyDo
     >
       <div className="gl-split gl-verdict-split">
         <div className="gl-hero">
-          {afterPhoto.image || beforePhoto.image ? (
+          {/* The stage (and its Wipe/Ghost row) is there from the first frame, with a loading mat the print's
+              size, so nothing moves when the photos arrive. Photo covers only a missing or unreadable photo. */}
+          {afterPhoto.image || beforePhoto.image || (afterId ? afterPhoto.loading : beforeId ? beforePhoto.loading : false) ? (
             <CompareStage
               before={{ image: beforePhoto.image, space: beforeSpace }}
               after={{ image: afterPhoto.image, space: afterSpace }}
+              expectCompare={Boolean(beforeId && afterId && String(beforeId) !== String(afterId))}
               beforeMarks={beforeMarks}
               afterMarks={afterMarks}
               animate={animate}
@@ -208,7 +230,15 @@ export function VerdictCard({ state, photos, onCloseVerified, closing, alreadyDo
 
         <div className="gl-split-detail">
           {/* The model's own crops when stored; the client-side close-ups otherwise. */}
-          <ComparedCrops afterId={verdict ? afterId : null} verdictKey={verdict?.createdAt} vstate={vstate} expected={cropsExpected}>
+          <ComparedCrops
+            afterId={verdict ? afterId : null}
+            verdictKey={verdict?.createdAt}
+            vstate={vstate}
+            expected={cropsExpected}
+            pairAspect={pairAspect}
+            region={verdict?.analysis?.afterCropRegion}
+            marked={cropsMarked}
+          >
           {beforeCrop && afterCrop ? (
             <figure className="gl-closeups">
               <div className="gl-closeup-pair">
@@ -222,7 +252,10 @@ export function VerdictCard({ state, photos, onCloseVerified, closing, alreadyDo
                   alt="Close-up of the reported area, after"
                 />
               </div>
-              <figcaption className="gl-caption">Close-up of the reported area, before and after</figcaption>
+              {/* Standing in for the stored crops while they load, the close-ups carry their caption too. */}
+              <figcaption className="gl-caption">
+                {cropsExpected ? comparedCaption(cropsMarked) : 'Close-up of the reported area, before (left) and after (right)'}
+              </figcaption>
             </figure>
           ) : null}
           </ComparedCrops>
@@ -248,11 +281,11 @@ export function VerdictCard({ state, photos, onCloseVerified, closing, alreadyDo
             </PunchList>
           ) : null}
 
-          {reasons.length > 1 ? (
+          {why.length ? (
             <div className="gl-why">
               <h3 className="gl-h3">Why</h3>
               <ul>
-                {reasons.slice(1).map((r, i) => (
+                {why.map((r, i) => (
                   <li key={i}>{r}</li>
                 ))}
               </ul>
@@ -323,7 +356,7 @@ export function VerdictCard({ state, photos, onCloseVerified, closing, alreadyDo
         ) : null}
         {verdict?.evidenceAttachmentId ? (
           <Button appearance="link" aria-expanded={showEvidence} onClick={() => setShowEvidence((v) => !v)}>
-            {showEvidence ? 'Hide evidence image' : 'Show evidence image'}
+            {showEvidence ? 'Hide result card' : 'Show result card'}
           </Button>
         ) : null}
         {/* A reviewer's decision on this after photo stands (the resolver refuses to re-run it): a new
@@ -335,7 +368,7 @@ export function VerdictCard({ state, photos, onCloseVerified, closing, alreadyDo
         )}
         {isPass ? (
           <Button appearance="link" icon={<CameraIcon />} onClick={onRecapture}>
-            New after photo
+            Capture after photo again
           </Button>
         ) : null}
       </div>
@@ -346,7 +379,7 @@ export function VerdictCard({ state, photos, onCloseVerified, closing, alreadyDo
           maxEdge={1568}
           role="after"
           rule={vstate}
-          caption="Evidence image, as attached to the work item"
+          caption="Result card, as attached to the work item"
         />
       ) : null}
 
@@ -357,6 +390,14 @@ export function VerdictCard({ state, photos, onCloseVerified, closing, alreadyDo
       ) : null}
     </section>
   );
+}
+
+/** Width over height of a box or crop rectangle, or null. */
+function aspectOf(r) {
+  if (!r) return null;
+  const w = r.w ?? (r.x2 - r.x1);
+  const h = r.h ?? (r.y2 - r.y1);
+  return w > 0 && h > 0 ? w / h : null;
 }
 
 function statusWord(state) {
