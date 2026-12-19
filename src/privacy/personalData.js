@@ -15,8 +15,8 @@
 // The default reporting cycle is 7 days; a run inside the cycle is skipped, so no account is reported
 // more often than that.
 //
-// Needs the `report:personal-data` scope (not in manifest.yml yet: adding a scope makes every site
-// re-consent, see the PR for #128). Without it the API answers 401/403: the run records that and stops.
+// Needs the `report:personal-data` scope. Installations must consent to the version that adds it.
+// Without that permission the API answers 401/403: the run records that and stops.
 import { privacy } from '@forge/api';
 import { kvs, WhereConditions } from '@forge/kvs';
 import { listReviewerAccounts, eraseReviewerAccount } from '../store/sql.js';

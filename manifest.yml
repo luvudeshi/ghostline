@@ -117,7 +117,7 @@ modules:
         - avi:jira:deleted:issue
 
   # Weekly Atlassian personal data report; closed accounts are erased (src/privacy/personalData.js).
-  # Needs the report:personal-data scope (not added yet, see #128); until then each run logs the refusal.
+  # Needs the report:personal-data scope. Installations must consent to the new major version.
   scheduledTrigger:
     - key: ghostline-personal-data-report
       function: personal-data-report
@@ -424,6 +424,7 @@ permissions:
     # One-click sample data creates the demo project (POST /rest/api/3/project, src/resolvers/sampleData.js)
     - manage:jira-project
     - storage:app
+    - report:personal-data
     - read:object:jira
     - write:object:jira
     - delete:object:jira
