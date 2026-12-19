@@ -130,6 +130,8 @@ function HistoryLoading({ shape }) {
               <p className="gl-history-what">{blank}</p>
               {i < shape.rows - 1 ? <p className="gl-quote">{blank}</p> : null}
             </div>
+            {/* The line "Held 6 days" moves under the words on a phone: its room is kept there too. */}
+            {i < shape.rows - 1 ? <span className="gl-history-held">{blank}</span> : null}
           </li>
         ))}
       </ol>

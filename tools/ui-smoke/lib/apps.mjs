@@ -194,15 +194,21 @@ export const INTERACTIONS = [
     url: 'scenario=cameback&history=slow',
     async run(page, t) {
       const history = page.getByRole('region', { name: 'Repair history of this spot' });
-      await history.waitFor({ state: 'visible', timeout: 8000 });
-      if ((await history.getAttribute('aria-busy')) !== 'true') throw new Error('the section is not marked busy while it loads');
-      const loading = await history.boundingBox();
-      await page.goto(page.url().replace('&history=slow', ''), { waitUntil: 'load' });
-      await history.getByText('Visit 3 to this spot in 46 days.').waitFor({ timeout: 8000 });
-      const loaded = await history.boundingBox();
-      // The same rows, each with room for two lines of the technician's words: the same height.
-      if (Math.abs(loaded.height - loading.height) > 2) throw new Error(`the section jumps by ${Math.round(loaded.height - loading.height)}px when the history arrives (${Math.round(loading.height)} -> ${Math.round(loaded.height)})`);
-      t.step(`placeholder ${Math.round(loading.height)}px, ledger ${Math.round(loaded.height)}px`);
+      const slow = page.url();
+      // At the desktop width, and on a phone in portrait, where "Held 6 days" moves under the words.
+      for (const width of [1280, 375]) {
+        await page.setViewportSize({ width, height: 900 });
+        await page.goto(slow, { waitUntil: 'load' });
+        await history.waitFor({ state: 'visible', timeout: 8000 });
+        if ((await history.getAttribute('aria-busy')) !== 'true') throw new Error('the section is not marked busy while it loads');
+        const loading = await history.boundingBox();
+        await page.goto(slow.replace('&history=slow', ''), { waitUntil: 'load' });
+        await history.getByText('Visit 3 to this spot in 46 days.').waitFor({ timeout: 8000 });
+        const loaded = await history.boundingBox();
+        // The same rows, each with room for two lines of the technician's words: the same height.
+        if (Math.abs(loaded.height - loading.height) > 2) throw new Error(`at ${width}px the section jumps by ${Math.round(loaded.height - loading.height)}px when the history arrives (${Math.round(loading.height)} -> ${Math.round(loaded.height)})`);
+        t.step(`${width}px: placeholder ${Math.round(loading.height)}px, ledger ${Math.round(loaded.height)}px`);
+      }
     },
   },
   {
