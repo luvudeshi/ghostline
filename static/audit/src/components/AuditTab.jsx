@@ -625,12 +625,6 @@ function RowChips({ item }) {
 }
 
 /**
- * Reported vs verified, as paired bars on a ruler (Blueline v2 2.4, 2.5). Reported is solid graphite: every checked
- * work item was closed as Done. Verified runs Verified, Needs review, Still broken, so the gap sits at the right
- * end, and a drafted dimension line under it measures the gap from the verified end to the reported end.
- * Values sit at the bar ends. The dimension drawing is aria-hidden; the figure's label carries the numbers.
- */
-/**
  * The business case in one quiet line under the headline (#77): still-broken work items (Not fixed and Rejected,
  * never Needs review) times the sourced visits-per-missed-fix benchmark. Always "estimated", always with the
  * multiplication and the source on screen; the disclosure says where the number comes from. Hidden at 0.
@@ -651,6 +645,12 @@ function RepeatVisits({ stillBroken }) {
   );
 }
 
+/**
+ * Reported vs verified, as paired bars on a ruler (Blueline v2 2.4, 2.5). Reported is solid graphite: every checked
+ * work item was closed as Done. Verified runs Verified, Needs review, Still broken, so the gap sits at the right
+ * end, and a drafted dimension line under it measures the gap from the verified end to the reported end.
+ * Values sit at the bar ends. The dimension drawing is aria-hidden; the figure's label carries the numbers.
+ */
 function ReportedVsVerified({ counts, audited }) {
   const gapPoints = Math.round(((counts.fail + counts.uncertain) / audited) * 100);
   const w = (n) => `${(n / audited) * 100}%`;
