@@ -153,7 +153,10 @@ export function aggregateFixRate({ doneIssues = [], doneCount, activeCount, live
     const mk = monthKey(issue.fields?.resolutiondate);
     if (mk && months.has(mk)) months.get(mk)[bucket]++;
 
-    const name = issue.fields?.assignee?.displayName || audit?.assignee || 'Unassigned';
+    // Same rule as the audit and the still-broken tiles (closedBy: contractor label, then assignee), so a row opens
+    // the audit filtered to the same name. Fall back to the audit's name when the work item names nobody.
+    const byClose = issue.fields ? closedBy(issue.fields) : 'Unassigned';
+    const name = byClose !== 'Unassigned' ? byClose : audit?.assignee || 'Unassigned';
     const row = people.get(name) ?? { name, done: 0, ...emptyCounts() };
     row.done++;
     row[bucket]++;

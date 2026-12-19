@@ -8,6 +8,8 @@
   <!-- A small lightbox plate (#95): the mark, then the gadget's signature drop drawn small. -->
   <rect width="64" height="64" rx="6" fill="#1A242B"/>
   <rect width="64" height="64" rx="6" fill="url(#gl-dots)"/>
+  <!-- the tile's 14% white edge, so the plate holds on Jira dark surfaces -->
+  <rect x="0.5" y="0.5" width="63" height="63" rx="5.5" stroke="#FFFFFF" stroke-opacity="0.14"/>
   <rect x="10" y="10" width="10" height="10" stroke="#7CCBE6" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter"/>
   <rect x="14" y="14" width="10" height="10" stroke="#FFFFFF" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter"/>
   <rect x="14" y="38" width="40" height="5" fill="#E4ECEF"/>

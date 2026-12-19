@@ -11,6 +11,11 @@ import { downloadAttachment, downloadAttachmentThumbnail, downloadAttachmentHead
 
 /** Originals above this are not downloaded whole; the thumbnail is used (EXIF from a Range read). */
 export const MAX_ORIGINAL_BYTES = 15 * 1024 * 1024;
+/**
+ * Originals with more pixels than this (read from the JPEG/PNG header, before any decode) use the
+ * thumbnail too: a 48 MP phone JPEG is often under MAX_ORIGINAL_BYTES but decodes to ~430 MB in jimp.
+ */
+export const MAX_ORIGINAL_PIXELS = 24_000_000;
 /** Requested thumbnail bound; >= THRESHOLDS.MAX_IMAGE_EDGE so the analysed image is not upscaled. */
 export const THUMBNAIL_EDGE = 1600;
 /** Bytes read from the start of an oversized original for EXIF (JPEG APP1 / HEIC meta sit up front). */
@@ -38,7 +43,71 @@ export function sniffImageFormat(buf) {
   return null;
 }
 
-const THUMBNAIL_ONLY_MIME = /^image\/(heic|heif|heic-sequence|heif-sequence|webp|avif)$/;
+// JPEG start-of-frame markers (SOF0-SOF15 minus DHT C4, JPG C8 and DAC CC): they carry the frame size.
+const JPEG_SOF = new Set([0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf]);
+
+function jpegDimensions(b) {
+  let i = 2;
+  while (i + 4 <= b.length) {
+    if (b[i] !== 0xff) return null; // not at a marker: malformed, give up
+    const marker = b[i + 1];
+    if (marker === 0xff) {
+      i += 1; // fill byte before a marker
+      continue;
+    }
+    // Standalone markers have no length field (TEM, RSTn); SOI again is unexpected but harmless.
+    if (marker === 0x01 || marker === 0xd8 || (marker >= 0xd0 && marker <= 0xd7)) {
+      i += 2;
+      continue;
+    }
+    if (marker === 0xd9 || marker === 0xda) return null; // EOI / start of scan before any frame header
+    const len = b.readUInt16BE(i + 2);
+    if (len < 2) return null;
+    if (JPEG_SOF.has(marker)) {
+      if (i + 9 > b.length || len < 7) return null;
+      const height = b.readUInt16BE(i + 5);
+      const width = b.readUInt16BE(i + 7);
+      return width > 0 && height > 0 ? { width, height } : null;
+    }
+    i += 2 + len;
+  }
+  return null;
+}
+
+/**
+ * Pixel size from the file header, without decoding: JPEG (first SOFn frame) and PNG (IHDR).
+ * Anything else, or a short / malformed header, gives null (callers keep their old behaviour).
+ * Never throws. Width x height is the stored size; EXIF rotation does not change the pixel count.
+ * @returns {{width:number, height:number}|null}
+ */
+export function readImageDimensions(buf) {
+  try {
+    const format = sniffImageFormat(buf);
+    if (!format) return null;
+    const b = Buffer.isBuffer(buf) ? buf : Buffer.from(buf);
+    if (format === 'jpeg') return jpegDimensions(b);
+    if (format === 'png') {
+      if (b.length < 24 || b.toString('latin1', 12, 16) !== 'IHDR') return null;
+      const width = b.readUInt32BE(16);
+      const height = b.readUInt32BE(20);
+      return width > 0 && height > 0 ? { width, height } : null;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/** Error for a photo that holds no usable pixels (0 bytes, truncated, corrupt). `code` is 'UNREADABLE_PHOTO'. */
+function unreadablePhoto(meta, id, what, cause) {
+  const name = meta?.filename ? String(meta.filename) : `attachment ${id}`;
+  const err = new Error(`Unreadable photo: ${name} ${what}`);
+  err.code = 'UNREADABLE_PHOTO';
+  if (cause) err.cause = cause;
+  return err;
+}
+
+const THUMBNAIL_ONLY_MIME =/^image\/(heic|heif|heic-sequence|heif-sequence|webp|avif)$/;
 const THUMBNAIL_ONLY_EXT = /\.(heic|heif|webp|avif)$/i;
 
 /** True when the attachment's declared type (MIME or extension) is one jimp cannot decode (HEIC / HEIF / WebP). */
@@ -58,6 +127,7 @@ const errMsg = (e) => (e && e.message ? e.message : String(e));
  *
  *  - HEIC / HEIF / WebP (declared MIME/extension or sniffed bytes) -> Jira thumbnail;
  *  - size > MAX_ORIGINAL_BYTES (from meta.size or Content-Length) -> Jira thumbnail;
+ *  - JPEG/PNG header > MAX_ORIGINAL_PIXELS (checked before decoding) -> Jira thumbnail;
  *  - `decode` given and it throws on the original (e.g. a JPEG flavour jimp cannot read) -> thumbnail.
  *
  * EXIF is always taken from the ORIGINAL bytes (thumbnails have none): `exifBytes` is the original,
@@ -65,11 +135,14 @@ const errMsg = (e) => (e && e.message ? e.message : String(e));
  * is used as before (so decode errors keep their specific "HEIC cannot be decoded" message).
  *
  * @param {string|number|{id?:string, attachmentId?:string, filename?:string, mimeType?:string, size?:number}} metaOrId
- * @param {{decode?:(buf:Buffer)=>Promise<any>, maxOriginalBytes?:number, thumbnailEdge?:number}} [opts]
+ * An empty original, or one that cannot be decoded with no usable thumbnail, throws an Error whose
+ * `code` is 'UNREADABLE_PHOTO' and whose message starts with "Unreadable photo:".
+ *
+ * @param {{decode?:(buf:Buffer)=>Promise<any>, maxOriginalBytes?:number, maxOriginalPixels?:number, thumbnailEdge?:number}} [opts]
  *   `decode` (e.g. image.normalize) runs on the chosen bytes; its result is returned as `decoded`.
  * @returns {Promise<{buffer:Buffer, mimeType:string, source:'original'|'thumbnail', exifBytes:Buffer|null, decoded?:any, reason?:string}>}
  */
-export async function downloadAttachmentDecodable(metaOrId, { decode, maxOriginalBytes = MAX_ORIGINAL_BYTES, thumbnailEdge = THUMBNAIL_EDGE } = {}) {
+export async function downloadAttachmentDecodable(metaOrId, { decode, maxOriginalBytes = MAX_ORIGINAL_BYTES, maxOriginalPixels = MAX_ORIGINAL_PIXELS, thumbnailEdge = THUMBNAIL_EDGE } = {}) {
   const meta = metaOrId && typeof metaOrId === 'object' ? metaOrId : { id: metaOrId };
   const id = String(meta.attachmentId ?? meta.id ?? '');
   if (!id) throw new Error('attachment has no id');
@@ -104,12 +177,18 @@ export async function downloadAttachmentDecodable(metaOrId, { decode, maxOrigina
     if (err?.code === 'TOO_LARGE') {
       return thumbnail(`original is ${err.bytes} bytes`, await headForExif(), null);
     }
+    if (/ is empty$/.test(errMsg(err))) throw unreadablePhoto(meta, id, 'is empty (0 bytes)', err);
     throw err;
   }
 
   const format = sniffImageFormat(original);
   if ((format && !SERVER_DECODABLE.has(format)) || (!format && isThumbnailOnlyFormat(meta))) {
     return thumbnail(`${format || 'declared ' + (meta.mimeType || meta.filename)} is not decodable on the server`, original, original);
+  }
+  // Pixel guard: the header says how big the decode would be. Unknown size -> decode as before.
+  const dims = readImageDimensions(original);
+  if (dims && dims.width * dims.height > maxOriginalPixels) {
+    return thumbnail(`original is ${dims.width}x${dims.height} pixels`, original, original);
   }
 
   const mimeType = MIME_OF[format] || meta.mimeType || 'application/octet-stream';
@@ -118,13 +197,20 @@ export async function downloadAttachmentDecodable(metaOrId, { decode, maxOrigina
     const decoded = await decode(original);
     return { buffer: original, mimeType, source: 'original', exifBytes: original, decoded };
   } catch (decodeErr) {
+    // 0 bytes and truncated / corrupt files end here: a clear 'unreadable photo' error, never a hang.
+    const unreadable = () => unreadablePhoto(meta, id, `could not be read; it may be truncated or damaged (${errMsg(decodeErr)})`, decodeErr);
     let viaThumb;
     try {
       viaThumb = await downloadAttachmentThumbnail(id, { width: thumbnailEdge, height: thumbnailEdge });
     } catch {
-      throw decodeErr; // keep the original, more specific decode error
+      throw unreadable(); // keeps the original, more specific decode error in its message
     }
-    const decoded = await decode(viaThumb.buffer);
+    let decoded;
+    try {
+      decoded = await decode(viaThumb.buffer);
+    } catch {
+      throw unreadable();
+    }
     return {
       buffer: viaThumb.buffer,
       mimeType: viaThumb.mimeType,

@@ -14,6 +14,9 @@
  *   fresh-loaded   the sample data is in GHST, no audit yet (guide on step 2)
  *   fresh-audited  the sample data is in GHST and audited (guide as one line, pointing at the live work items)
  *
+ * &truncated=812 (any scenario with a run): the run was capped at the admin's "most work items per audit" and
+ *                left out the rest, like src/jobs/audit.js records it (run.truncatedFrom = eligible before the cap).
+ *
  * Route (the dashboard gadget's deep link, read through view.createHistory below; scenario/twg stay in the URL):
  *   ?scenario=done&project=FAC&assignee=Northside%20HVAC%20Ltd&status=broken   (status: broken | review | verified |
  *   flagged | reused | came-back | not-checked; tab: review | calibration)
@@ -567,6 +570,7 @@ function snapshot(sim) {
     recurrences: summary.recurrences.length,
     startedAt: new Date(sim.startMs).toISOString(),
     finishedAt: state === 'done' ? new Date(sim.startMs + sim.queuedMs + sim.durationMs).toISOString() : null,
+    ...(state !== 'queued' && Number(params.get('truncated')) > eligible ? { truncatedFrom: Number(params.get('truncated')) } : {}),
   };
   return { run, items: done.map((i) => toWire(i, keys)), summary };
 }

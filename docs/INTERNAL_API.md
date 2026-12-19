@@ -15,7 +15,7 @@ getIssue(issueKey, fields = ['summary','description','reporter','assignee','crea
 getIssueAsUser(issueKey) -> Promise<object|null> // api.asUser(); null if the user can't see it (authorization check for Rovo actions)
 getState(issueKey) -> Promise<GhostlineIssueState|null>          // GET issue property 'ghostline'
 setState(issueKey, patch) -> Promise<GhostlineIssueState>        // read-merge-write, sets updatedAt
-addComment(issueKey, adfDoc) -> Promise<{id}>
+addComment(issueKey, adfDoc, { internal = false } = {}) -> Promise<{id}>  // internal: true adds the comment property sd.public.comment {internal:true}: an internal note on a Jira Service Management request, no effect on software and business projects
 addLabels(issueKey, labels[]) / removeLabels(issueKey, labels[])
 transitionToDone(issueKey) -> Promise<{ok:boolean, error?:string}>  // finds the transition whose to.statusCategory.key === 'done'
 searchJql(jql, fields[], maxResults=100) -> Promise<object[]>       // POST /rest/api/3/search/jql, follows nextPageToken, caps at 1000
@@ -79,16 +79,16 @@ toDataUrl(buffer, mimeType) -> string
 
 ## src/pipeline/forensics.js (pure)
 ```js
-runForensics({ before: PhotoRef, after: PhotoRef, issueCreated: string, otherPhotos: {issueKey, attachmentId, dhash}[] })
+runForensics({ before: PhotoRef, after: PhotoRef, issueCreated: string, otherPhotos: {issueKey, attachmentId, dhash, created?, recurrence?}[], thresholds?, alignmentScore?, captureSource? })
   -> { code, hard, detail }[]     // codes from FLAGS
 ```
 Rules:
 - Hamming(before, after) ≤ `DHASH_IDENTICAL` → `AFTER_IDENTICAL_TO_BEFORE`.
-- After within `DHASH_REUSED` of another issue's photo → `AFTER_REUSED_FROM_OTHER_ISSUE`, with the issueKey in the detail.
+- After within `DHASH_IDENTICAL` of another work item's photo → `AFTER_REUSED_FROM_OTHER_ISSUE` (hard), with the issueKey in the detail. Further away but within `DHASH_REUSED` → `after_similar_to_other_issue` (soft; `AFTER_SIMILAR_TO_OTHER_ISSUE` is exported from forensics.js, not part of `FLAGS`). Photos uploaded to the other work item after this after photo are ignored, and a photo of an earlier work item this one is a recurrence of (`recurrence: true`) is flagged only when it is near-identical.
 - After capturedAt earlier than issueCreated by more than 1h → `AFTER_CAPTURED_BEFORE_TICKET`.
 - After capturedAt earlier than before.capturedAt → `AFTER_CAPTURED_BEFORE_BEFORE`.
 - GPS distance > `GPS_MAX_METERS` → `GPS_MISMATCH`.
-- No EXIF on after → `NO_EXIF`.
+- After has neither a capture time nor a GPS position → `NO_EXIF`.
 - Time zones: `readExif` also returns `capturedAtZoned` (true when the camera recorded `OffsetTimeOriginal`), copied onto the PhotoRef. A zone-less time is the camera's wall clock read as UTC, so the ticket check allows 1h + 14h for it, and the before/after check allows 14h when exactly one side is zoned. A time-zone gap can never cause a false hard flag.
 - Optional `alignmentScore` (panel ghost-overlay NCC, 0..1) below `MIN_ALIGNMENT_SCORE` (0.35, exported from forensics.js) → `LOW_ALIGNMENT` (soft). `captureSource: 'camera'|'file'` only changes the wording.
 
@@ -132,7 +132,7 @@ combine({ flags, samePlace, samePlaceConfidence, defectResolved, resolvedConfide
 5. If all three are 'yes' and min(confidences) ≥ threshold, with no soft flags or at most one → pass.
 6. Otherwise → uncertain.
 
-`claimSupported === 'no'` with all other answers 'yes' → uncertain, with the reason "photo doesn't support the resolution claim".
+`claimSupported === 'no'` with all other answers 'yes' → uncertain, with the reason "The after photo doesn't match the comment".
 
 ## src/pipeline/analyze.js — orchestration (network via jira/claude modules)
 ```js
@@ -141,7 +141,7 @@ verifyFix({ issue, baseline, beforeMeta, afterMeta, resolutionComment, otherPhot
   -> Promise<Verdict>   // runs forensics; if hard flag -> skip model; else pairPrompt -> crop both (before: baseline.defectBox, after: afterRegionBox) -> cropComparePrompt -> claimPrompt -> combine
                         // maps remainingDefectBox from crop coords back to after-image coords
 ```
-Both functions degrade without a key or when Claude fails: the verdict is `uncertain` with the reason "AI analysis unavailable".
+Both functions degrade without a key or when Claude fails. `verifyFix` returns `uncertain` whose first reason is `VISUAL_CHECK_UNAVAILABLE` from verdict.js ("The visual check is unavailable right now, so a reviewer will decide"); a hard flag still fails first. `analyzeBaseline` returns a baseline whose `analysisError` starts with `AI_UNAVAILABLE` ("AI analysis unavailable").
 
 Backward-compatible additions (implemented):
 - `analyzeBaseline` / `verifyFix` accept precomputed `beforeRef`/`beforeImage`/`afterRef`/`afterImage` so jobs don't download twice; `analyzeBaseline` takes `model` (jobs pass `resolveModel(mode)` from claude.js, which honours `GHOSTLINE_MODEL_LIVE`/`GHOSTLINE_MODEL_AUDIT`).
@@ -238,14 +238,23 @@ reportPersonalData({ now?, force?, report? }) -> { accounts, reported, closed, u
 ```js
 baseline.js  runBaseline({ issueKey })                     // QUEUES.BASELINE
 verify.js    runVerify({ issueKey, afterAttachmentId?, mode: 'live'|'audit', auditRunId? })  // QUEUES.VERIFY
-audit.js     startAudit({ projectKey, days }) -> AuditRun  (called from resolver/action; enqueues batches)
-             runAuditBatch({ auditRunId, issueKeys[] })     // QUEUES.AUDIT, ≤10 keys per event
+audit.js     startAudit({ projectKey, days }) -> AuditRun  (called from resolver/action; enqueues one event per work item, or hands the scan to the queue when it takes over START_SCAN_BUDGET_MS = 12 s)
+             runAuditBatch({ auditRunId, issueKeys[] })     // QUEUES.AUDIT, AUDIT_BATCH_SIZE = 1 key per event; also takes { auditRunId, scan } and { auditRunId, sweep }
 effects.js   applyVerdictEffects(issueKey, state)           // comments, evidence PNG, labels (live mode only)
+             isServiceRequest(issueKey) -> Promise<true|false|null>  // project type 'service_desk'? null when it can't be read; never throws
+             buildRequesterReply(baseline) -> ADF                    // the one public sentence a requester gets on PASS
+             requesterSafeLabel(label) -> string                     // the defect label as the reply may quote it, '' when it must not be quoted
+             repliesToRequester(state) -> boolean                    // only a fresh PASS; never FAIL, Needs review or a reviewer's decision
 enqueue.js   enqueueBaseline(issueKey) ; enqueueVerify(issueKey, opts) ; enqueueAuditBatches(runId, keys)
+             enqueueAuditScan(runId, projectKey, days) ; enqueueAuditSweep(runId, onlyIssueKeys, round = 1)   // both on QUEUES.AUDIT
 ```
 - `enqueueVerify` opts: `{ afterAttachmentId?, mode?, auditRunId?, alignmentScore?, captureSource? }`; the verify event body carries the same fields.
 - `runVerify` also reads `state.capture = {attachmentId, alignmentScore, source, at}` (written by panel `uploadAfterPhoto`) when the event has no score, so re-runs and audits keep the alignment check.
+- `applyVerdictEffects` on a Jira Service Management request (`fields.project.projectTypeKey === 'service_desk'`): the evidence comment is posted as an internal note, and a PASS also posts one short public reply (action `public-reply`; a refused reply is listed in `errors` and stops nothing else). FAIL, UNCERTAIN and reviewer decisions post no public reply. The reply quotes the baseline's defect label only when the untrusted-text guard (`src/rovo/untrusted.js`) would leave it unchanged and it holds no link, address, mention, markup, work item key or long number; otherwise it says "the after photo shows the fix". When the project type can't be read, the evidence comment is still marked internal and no reply is sent.
 - `runAuditBatch` records `verdict: 'skipped'` for items `runVerify` could not judge (`ok:false`); they are excluded from rates.
+- Audit concurrency: every event of one run shares the concurrency key `audit-<runId>` with limit `auditConcurrencyLimit()` (src/jobs/enqueue.js): the Forge variable `GHOSTLINE_AUDIT_CONCURRENCY` (whole number, clamped to 1..8; default `AUDIT_CONCURRENCY` = 4). A low-tier Anthropic key can set 1 or 2 (`forge variables set GHOSTLINE_AUDIT_CONCURRENCY 2`, then redeploy).
+- Audit rate limits (#79): when `verifyFix` could not ask the model because Anthropic answered 429 (rate limit) or 529 (overloaded), the verdict carries `analysis.rateLimit = { status, retryAfterSec }`. In audit mode `auditOne` then writes no `audit_items` row and no issue property (no review-queue entry): `auditJob` returns `new InvocationError({ retryAfter, retryReason: InvocationErrorCode.FUNCTION_RETRY_REQUEST })` (`retryAfter` = the API's retry-after, 1..900 s, else 30-60 s with jitter), so Forge redelivers the event. Work items of the event already recorded for the run are not verified again. On the delivery with `event.retryContext.retryCount` = `MAX_RATE_LIMIT_RETRIES` (3) the item is recorded `skipped` with the reason "Skipped: rate limited", never `uncertain`. Each decision logs one line: `[ghostline] audit <runId> <KEY>: Anthropic HTTP 429 (rate limited), retry n/3 in Ns` (or `retries used up, recorded as skipped`). Other model failures keep the uncertain row and review-queue entry.
+- Live mode keeps the uncertain verdict for a rate limit; for a 429 its first reason is `RATE_LIMITED_REASON` ("Anthropic is rate limiting this key, try again in a minute", src/pipeline/analyze.js), followed by the usual "The visual check is unavailable right now…" line.
 
 ## Resolver API (Custom UI `invoke(name, payload)`)
 The issue key comes from `req.context.extension.issue.key`.
@@ -343,4 +352,4 @@ forge logs -e development --since 30m | grep "\[ghostline\] verify"     # queue 
 forge logs -e development --since 2h  | grep "\[ghostline\] audit item" # per-item audit timings
 ```
 
-"AI analysis unavailable" on a work item: find its `verify` line, then the `claude` lines just before it. A run of `status=429` means rate limits (see #79), `status=timeout` a slow or hung request, and a `fallback` line means the primary model failed first.
+"The visual check is unavailable right now" on a work item (older verdicts say "AI analysis unavailable"): find its `verify` line, then the `claude` lines just before it. A run of `status=429` means rate limits (see #79), `status=timeout` a slow or hung request, and a `fallback` line means the primary model failed first.

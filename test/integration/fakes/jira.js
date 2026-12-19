@@ -8,7 +8,7 @@
  *   GET  /rest/api/3/issue/{key}/properties/{prop}
  *   PUT  /rest/api/3/issue/{key}/properties/{prop}         (32 KB limit, like Jira)
  *   GET  /rest/api/3/issue/{key}/changelog                 (who changed what; recorded from emitted update events)
- *   POST /rest/api/3/issue/{key}/comment
+ *   POST /rest/api/3/issue/{key}/comment                   (body + optional properties; JSM internal notes, see pushComment)
  *   POST /rest/api/3/issue/{key}/attachments               (multipart/form-data, X-Atlassian-Token)
  *   GET  /rest/api/3/attachment/content/{id}               (bytes)
  *   GET  /rest/api/3/attachment/{content|thumbnail}/{id}    (manual media redirect)
@@ -394,7 +394,7 @@ export class FakeJira {
         updated: created,
         resolutiondate: status === 'done' ? spec.resolutiondate || new Date().toISOString() : null,
         status: clone(STATUSES[status]),
-        project: { id: project.id, key: project.key, name: project.name },
+        project: { id: project.id, key: project.key, name: project.name, projectTypeKey: project.projectTypeKey || 'software' },
         labels: [...(spec.labels || [])],
         attachment: [],
         comment: { comments: [], maxResults: 0, total: 0, startAt: 0 },
@@ -534,7 +534,13 @@ export class FakeJira {
     issue.fields.updated = new Date(Math.max(now, prev + 1)).toISOString();
   }
 
-  pushComment(issue, accountId, body, created) {
+  /**
+   * `properties`: comment properties as POSTed (`[{ key, value }]`). On a Jira Service Management project
+   * (`addProject(key, name, { projectTypeKey: 'service_desk' })`) every comment carries `jsdPublic`, and
+   * `sd.public.comment { internal: true }` makes it an internal note (`jsdPublic: false`), as Jira does.
+   */
+  pushComment(issue, accountId, body, created, properties = null) {
+    const props = Array.isArray(properties) ? clone(properties) : [];
     const c = {
       self: `${BASE}/rest/api/3/issue/${issue.id}/comment/${this.nextCommentId}`,
       id: String(this.nextCommentId++),
@@ -543,6 +549,10 @@ export class FakeJira {
       created: created || new Date().toISOString(),
       updated: created || new Date().toISOString(),
     };
+    if (props.length) c.properties = props;
+    if (issue.fields.project?.projectTypeKey === 'service_desk') {
+      c.jsdPublic = !props.some((pr) => pr?.key === 'sd.public.comment' && pr?.value?.internal === true);
+    }
     issue.fields.comment.comments.push(c);
     issue.fields.comment.total = issue.fields.comment.comments.length;
     issue.fields.comment.maxResults = issue.fields.comment.total;
@@ -689,7 +699,10 @@ export class FakeJira {
       const b = body();
       if (!b.body || b.body.type !== 'doc') return jiraError(400, 'Comment body must be an ADF document.');
       assertAdf(b.body);
-      const c = this.pushComment(issue, actor, b.body);
+      if (b.properties !== undefined && !(Array.isArray(b.properties) && b.properties.every((pr) => pr && typeof pr.key === 'string' && 'value' in pr))) {
+        return jiraError(400, 'Comment properties must be a list of { key, value }.');
+      }
+      const c = this.pushComment(issue, actor, b.body, undefined, b.properties);
       return json(201, clone(c));
     }
 

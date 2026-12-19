@@ -338,7 +338,9 @@ describe('usage counters', () => {
       return 'done';
     });
     expect(result).toBe('done');
-    expect(setSpy).toHaveBeenCalledTimes(1);
+    // One usage shard per job, plus the month's running spend total for the budget guard (#80).
+    expect(setSpy.mock.calls.filter(([k]) => k.startsWith('usage:'))).toHaveLength(1);
+    expect(setSpy.mock.calls.filter(([k]) => k.startsWith('spend:'))).toHaveLength(1);
     const u = await getUsage();
     expect(u.current).toMatchObject({ verifications: 1, calls: 4, inputTokens: 4000, avgLatencyMs: 5000 });
     setSpy.mockRestore();

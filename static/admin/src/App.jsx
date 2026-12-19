@@ -28,11 +28,13 @@ function editable(s) {
 
 /** Sections with editable fields, and the part of the draft each one owns (for per-section Save buttons). */
 const FORENSIC_KEYS = ['dhashIdentical', 'dhashReused', 'dhashRecurrence', 'gpsMaxMeters'];
+const SPEND_KEYS = ['monthlyBudgetUsd', 'maxAuditItems'];
 const EDITABLE_SECTIONS = {
   enforcement: (d) => d.enforcement,
   thresholds: (d) => d.thresholds.passMinConfidence,
   forensics: (d) => FORENSIC_KEYS.map((k) => d.thresholds[k]),
   models: (d) => d.models,
+  usage: (d) => SPEND_KEYS.map((k) => d.thresholds[k]),
 };
 
 /** Inline Save / Discard controls (normal document flow: the admin-page iframe is sized to its content). */
@@ -75,7 +77,7 @@ export function validateDraft(d, limits) {
 /** Map server validation messages onto fields (anything unmatched shows in the save bar). */
 function serverErrorsToFields(messages = []) {
   const out = {};
-  const keys = ['passMinConfidence', 'dhashIdentical', 'dhashReused', 'dhashRecurrence', 'gpsMaxMeters', 'uncertainPolicy'];
+  const keys = ['passMinConfidence', 'dhashIdentical', 'dhashReused', 'dhashRecurrence', 'gpsMaxMeters', 'monthlyBudgetUsd', 'maxAuditItems', 'uncertainPolicy'];
   for (const msg of messages) {
     const k = keys.find((key) => msg.includes(key));
     if (k) out[k] = msg;
@@ -452,7 +454,18 @@ function Settings() {
               />
               <ForensicsSection draft={draft} setDraft={editDraft} data={data} errors={errors} aside={sectionSave('forensics')} />
               <ModelsSection draft={draft} setDraft={editDraft} data={data} aside={sectionSave('models')} />
-              <UsageSection usage={usage} usageError={usageError} loading={usageLoading} onReload={loadUsage} modelOptions={data.modelOptions} />
+              <UsageSection
+                usage={usage}
+                usageError={usageError}
+                loading={usageLoading}
+                onReload={loadUsage}
+                modelOptions={data.modelOptions}
+                draft={draft}
+                setDraft={editDraft}
+                data={data}
+                errors={errors}
+                saveAside={sectionSave('usage')}
+              />
               <p className="foot">
                 <span className="foot__mark">
                   <GhostMark size={16} />

@@ -11,9 +11,9 @@ A single `rovo:mcp` module (`ghostline-mcp`) publishes the same Forge `action` m
 
 | Tool | Inputs | What it gives an agent |
 |---|---|---|
-| `verify-fix` | `issueKey`, `force?` | Runs the full proof-of-fix pipeline on a work item (forensics, then Claude vision localize → crop → compare, then claim check). Waits up to ~40s and returns the verdict. |
-| `get-fix-evidence` | `issueKey` | The stored verdict: pass, fail or uncertain, the confidence, answers to *same place? / defect gone? / matches the resolution comment?*, forensic flags and reasons. |
-| `run-fix-audit` | `projectKey`, `days?`, `force?` | Starts a retroactive audit of resolved work items that have photos. It runs in background queues for up to 900s per batch. If an audit covering the window finished in the last hour, it returns that run instead (`reused: true`) unless `force` is set. |
+| `verify-fix` | `issueKey`, `force?` | Runs the full proof-of-fix pipeline on a work item (photo checks, then Claude vision localize → crop → compare, then claim check; a hard photo-check flag fails it without the vision step). Waits up to ~40s and returns the verdict, or `pending: true` if the check is still running. |
+| `get-fix-evidence` | `issueKey` | The stored verdict: pass, fail or uncertain, the confidence, answers to *same place? / defect gone? / matches the resolution comment?*, photo-check flags and reasons. |
+| `run-fix-audit` | `projectKey`, `days?`, `force?` | Starts a retroactive audit of resolved work items that have photos, over the last 180 days unless `days` is given (rounded up to 30, 90, 180 or 365). Needs Administer Projects on the project. It runs in background queues for up to 900s per batch. If an audit is already running, it returns that run. If one covering the window finished in the last hour, it returns that run instead (`reused: true`) unless `force` is set. |
 | `get-audit-report` | `projectKey` | Headline **still-broken rate**, counts, results by assignee or vendor, reused-photo clusters and recurrence chains. |
 | `list-review-queue` | `projectKey?` | Uncertain verifications waiting for a human. |
 | `find-recurrences` | `issueKey` | Earlier "fixed" work items for the same asset, found by perceptual-hash similarity. |
@@ -24,7 +24,7 @@ A single `rovo:mcp` module (`ghostline-mcp`) publishes the same Forge `action` m
 Every tool:
 - returns compact JSON designed for LLM reasoning: verdict codes, numbers, work item keys and short reasons, with no image bytes;
 - authorizes **as the calling user** (`asUser` issue/project access) before it reads or triggers anything;
-- returns `{error}` instead of failing opaquely (no access, no photos, AI unavailable, no audit yet).
+- returns `{error}` instead of failing opaquely (no access, no photos, no audit yet, or a verification job that failed). When the vision model can't be reached, that is not an error: the photo checks still run and, unless a hard flag already failed it, the verdict is `uncertain` with the reason "The visual check is unavailable right now", so a reviewer decides.
 
 ## Why it matters to third-party agents
 
@@ -78,7 +78,7 @@ Tool calls: `find-recurrences {issueKey:"GHST-<n>"}`, then `get-fix-evidence` on
 
 [`mcp/SKILL.md`](../mcp/SKILL.md) follows the Agent Skills spec (`name: ghostline-mcp`) and is MIT licensed ([`mcp/README.md`](../mcp/README.md)). It teaches any agent:
 - when to call which tool, and in what order (cheap reads before expensive runs, polling audits instead of guessing);
-- what each verdict, status and forensic flag means, including that flags describe *what* happened, not intent;
+- what each verdict, status and photo-check flag means, including that flags describe *what* happened, not intent;
 - how to compute derived metrics, such as real fix rate per vendor with a minimum sample size;
 - a consistent answer format: key + verdict + confidence, reasons, then one next step.
 

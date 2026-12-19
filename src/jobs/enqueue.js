@@ -15,8 +15,21 @@ function queue(key) {
  * 900s consumer never runs out of time part-way through a batch.
  */
 export const AUDIT_BATCH_SIZE = 1;
-/** Audit events of one run processed at the same time. */
+/** Audit events of one run processed at the same time (default; Forge variable GHOSTLINE_AUDIT_CONCURRENCY). */
 export const AUDIT_CONCURRENCY = 4;
+export const AUDIT_CONCURRENCY_MAX = 8;
+
+/**
+ * Audit events of one run processed at the same time: GHOSTLINE_AUDIT_CONCURRENCY (whole number,
+ * clamped to 1..AUDIT_CONCURRENCY_MAX), else AUDIT_CONCURRENCY. A low-tier Anthropic key can set 1-2
+ * so a first audit does not burst into rate limits.
+ */
+export function auditConcurrencyLimit(env = process.env) {
+  const raw = env?.GHOSTLINE_AUDIT_CONCURRENCY;
+  const n = typeof raw === 'string' && raw.trim() ? Math.round(Number(raw)) : NaN;
+  if (!Number.isFinite(n)) return AUDIT_CONCURRENCY;
+  return Math.max(1, Math.min(AUDIT_CONCURRENCY_MAX, n));
+}
 const MAX_EVENTS_PER_PUSH = 50; // @forge/events limit
 
 /** Concurrency key: at most one baseline/verify job per issue runs at a time. */
@@ -86,7 +99,7 @@ export function chunk(list, size) {
  * Concurrency key shared by every event of one audit run: a large project is audited a few work
  * items at a time instead of starting hundreds of consumers against the model API at once.
  */
-export const auditConcurrency = (runId) => ({ key: `audit-${String(runId).replace(/[^A-Za-z0-9_-]/g, '_')}`, limit: AUDIT_CONCURRENCY });
+export const auditConcurrency = (runId) => ({ key: `audit-${String(runId).replace(/[^A-Za-z0-9_-]/g, '_')}`, limit: auditConcurrencyLimit() });
 
 async function pushAuditEvents(events, runId) {
   const q = queue(QUEUES.AUDIT);

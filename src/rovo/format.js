@@ -405,9 +405,21 @@ export function auditHeadline(projectKey, run, summary, ranked = []) {
   return line;
 }
 
+/**
+ * One sentence when the run was capped at the admin's "most work items per audit" (src/jobs/audit.js
+ * stores truncatedFrom = the eligible count before the cap), else ''.
+ */
+export function auditTruncationText(run) {
+  const of = Number(run?.truncatedFrom);
+  const audited = Number(run?.eligible);
+  if (!Number.isInteger(of) || !Number.isInteger(audited) || audited <= 0 || of <= audited) return '';
+  return `Audited the ${audited} most recent of ${of} Done work items with a before and an after photo.`;
+}
+
 /** 2-5 line human summary of an audit. */
 export function auditSummaryText({ projectKey, run, summary, ranked, worst, clusters, chains }) {
-  const lines = [`${projectKey}${run?.days ? `, last ${run.days} days` : ''}: ${auditHeadline(projectKey, run, summary, ranked)}`];
+  const capped = auditTruncationText(run);
+  const lines = [`${projectKey}${run?.days ? `, last ${run.days} days` : ''}: ${auditHeadline(projectKey, run, summary, ranked)}${capped ? ` ${capped}` : ''}`];
   if (!summary?.judged) {
     lines.push(run?.state === 'error' ? 'Next: start a fresh audit with run-fix-audit.' : 'Next: ask for the report again in a few minutes.');
     return lines.join('\n');
