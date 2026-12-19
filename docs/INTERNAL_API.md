@@ -238,10 +238,11 @@ reportPersonalData({ now?, force?, report? }) -> { accounts, reported, closed, u
 ```js
 baseline.js  runBaseline({ issueKey })                     // QUEUES.BASELINE
 verify.js    runVerify({ issueKey, afterAttachmentId?, mode: 'live'|'audit', auditRunId? })  // QUEUES.VERIFY
-audit.js     startAudit({ projectKey, days }) -> AuditRun  (called from resolver/action; enqueues batches)
-             runAuditBatch({ auditRunId, issueKeys[] })     // QUEUES.AUDIT, ≤10 keys per event
+audit.js     startAudit({ projectKey, days }) -> AuditRun  (called from resolver/action; enqueues one event per work item, or hands the scan to the queue when it takes over START_SCAN_BUDGET_MS = 12 s)
+             runAuditBatch({ auditRunId, issueKeys[] })     // QUEUES.AUDIT, AUDIT_BATCH_SIZE = 1 key per event; also takes { auditRunId, scan } and { auditRunId, sweep }
 effects.js   applyVerdictEffects(issueKey, state)           // comments, evidence PNG, labels (live mode only)
 enqueue.js   enqueueBaseline(issueKey) ; enqueueVerify(issueKey, opts) ; enqueueAuditBatches(runId, keys)
+             enqueueAuditScan(runId, projectKey, days) ; enqueueAuditSweep(runId, onlyIssueKeys, round = 1)   // both on QUEUES.AUDIT
 ```
 - `enqueueVerify` opts: `{ afterAttachmentId?, mode?, auditRunId?, alignmentScore?, captureSource? }`; the verify event body carries the same fields.
 - `runVerify` also reads `state.capture = {attachmentId, alignmentScore, source, at}` (written by panel `uploadAfterPhoto`) when the event has no score, so re-runs and audits keep the alignment check.
