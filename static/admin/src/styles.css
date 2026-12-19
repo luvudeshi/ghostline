@@ -86,6 +86,11 @@ strong {
   margin-top: var(--gl-space-3);
 }
 
+/* When the actions wrap at narrow widths, the settings link lines up with the button's left edge. */
+.getstarted__actions .btn--link {
+  padding-inline: 0;
+}
+
 /* Header grammar (v2 3.1): identity left, context right, then a 1px rule. */
 .masthead {
   display: grid;
