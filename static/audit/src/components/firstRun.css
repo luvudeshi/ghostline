@@ -89,7 +89,7 @@
   padding: var(--gl-mark-tag-pad);
   border-radius: var(--gl-mark-tag-radius);
   background: var(--gl-scrim);
-  color: var(--gl-mark-label-text);
+  color: var(--gl-mark-registered); /* on-photo role tag, as .compare__tag (BLUELINE_V2 §2.2) */
   font: var(--gl-weight-semibold) var(--gl-size-12) / var(--gl-leading-12) var(--gl-family-body);
 }
 

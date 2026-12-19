@@ -10,7 +10,8 @@ const DRAW_DELAY_MS = 300;
  * The guide's hero picture: the live-02 before and after as two prints on a lightbox plate, the unfixed crack
  * marked. The After marks mount already drawing, 300 ms after the after photo has loaded, so they are never on
  * screen before their draw-in; the timer ref keeps a re-render from scheduling it twice and `draw` never goes back
- * to false, so the CSS animation never replays.
+ * to false, so the CSS animation never replays. If after.jpg fails to load, the After marks never appear: there is
+ * nothing for them to frame.
  */
 export function GuideSpecimen() {
   const [draw, setDraw] = useState(false);
@@ -22,7 +23,8 @@ export function GuideSpecimen() {
     timer.current = setTimeout(() => setDraw(true), DRAW_DELAY_MS);
   };
   useEffect(() => {
-    if (imgRef.current?.complete) arm(); // a cached photo can load before React attaches onLoad
+    // a cached photo can load before React attaches onLoad; `complete` is also true for a broken image, hence naturalWidth
+    if (imgRef.current?.complete && imgRef.current.naturalWidth) arm();
     return () => {
       clearTimeout(timer.current);
       timer.current = null;
