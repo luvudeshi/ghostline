@@ -135,6 +135,16 @@
   font: var(--gl-weight-semibold) var(--gl-size-12) / var(--gl-leading-12) var(--gl-family-body);
 }
 
+/* The after brackets come in once the trace has gone (its 300ms hold + 220ms fade), so "Checking here" never
+   draws over the "Before, traced" tag. */
+.gl-vafter .gl-marks {
+  animation: gl-vafter-in var(--gl-dur-state) var(--gl-ease-out) 520ms both;
+}
+
+@keyframes gl-vafter-in {
+  from { opacity: 0; }
+}
+
 /* The after brackets ink to the answer colour over 220ms. */
 .gl-vafter .gl-mark-ink {
   transition: stroke var(--gl-dur-state) var(--gl-ease-out);
@@ -148,5 +158,9 @@
   .gl-vruler-label,
   .gl-vafter .gl-mark-ink {
     transition: none;
+  }
+
+  .gl-vafter .gl-marks {
+    animation: none;
   }
 }
