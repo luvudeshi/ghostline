@@ -232,6 +232,23 @@ describe('audit, review queue and recurrence actions', () => {
     expect(m.enqueue.enqueueAuditBatches).toHaveBeenCalledWith('run-7', ['FAC-12']);
   });
 
+  it('run-fix-audit right after a finished run returns that run instead of starting a new one', async () => {
+    const finishedAt = new Date(Date.now() - 60_000).toISOString();
+    m.sql.getLatestAuditRun.mockResolvedValue({ id: 'run-6', projectKey: 'FAC', days: 180, state: 'done', total: 16, eligible: 16, processed: 16, startedAt: finishedAt, finishedAt });
+    const res = await rovoActions({ projectKey: 'FAC' }, { moduleKey: 'run-fix-audit' });
+    expect(res).toMatchObject({ runId: 'run-6', state: 'done', reused: true });
+    expect(res.message).toMatch(/fresh audit of FAC finished .* get-audit-report .* force=true/);
+    expect(m.sql.createAuditRun).not.toHaveBeenCalled();
+    // A narrower finished run, an old one, or force=true still starts a new run.
+    m.sql.createAuditRun.mockResolvedValue({ id: 'run-8', projectKey: 'FAC', days: 365, state: 'queued' });
+    expect((await rovoActions({ projectKey: 'FAC', days: 365 }, { moduleKey: 'run-fix-audit' })).reused).toBe(false);
+    expect((await rovoActions({ projectKey: 'FAC', force: true }, { moduleKey: 'run-fix-audit' })).reused).toBe(false);
+    const old = new Date(Date.now() - 2 * 3600_000).toISOString();
+    m.sql.getLatestAuditRun.mockResolvedValue({ id: 'run-5', projectKey: 'FAC', days: 180, state: 'done', startedAt: old, finishedAt: old });
+    expect((await rovoActions({ projectKey: 'FAC' }, { moduleKey: 'run-fix-audit' })).reused).toBe(false);
+    expect(m.sql.createAuditRun).toHaveBeenCalledTimes(3);
+  });
+
   it('get-audit-report summarizes the latest run as percentages', async () => {
     m.sql.getLatestAuditRun.mockResolvedValue({ id: 'run-7', state: 'done', days: 180, total: 10, eligible: 4, processed: 4 });
     m.sql.listAuditItems.mockResolvedValue([
@@ -457,6 +474,31 @@ describe('decide-review (separation of duties enforced server-side)', () => {
     expect(lines[1]).toBe('Reviewer note: "Checked on site".');
     expect(lines.length).toBeLessThanOrEqual(5);
     expect(res.untrustedFields).toEqual(expect.arrayContaining(['title', 'review.note', 'reasons[]', 'defect.label']));
+  });
+
+  it("accepts the user's wording when the first word is a decision ('Approve.', 'Reject: ...', 'Accept')", async () => {
+    const { parseDecision } = await import('../src/rovo/actions.js');
+    expect(parseDecision('Approve.')).toBe('approve');
+    expect(parseDecision('approve it')).toBe('approve');
+    expect(parseDecision('Accept')).toBe('approve');
+    expect(parseDecision('Approved!')).toBe('approve');
+    expect(parseDecision('Reject: the stain is still there')).toBe('reject');
+    expect(parseDecision('reject.')).toBe('reject');
+    expect(parseDecision('Declined')).toBe('reject');
+    for (const bad of ['maybe', 'not approve', 'yes please', '', null, 'constructor', 'toString']) expect(parseDecision(bad)).toBeNull();
+    const res = await rovoActions({ issueKey: 'FAC-12', decision: 'Reject: the stain is still there' }, ctx());
+    expect(res.error).toBeUndefined();
+    expect(res).toMatchObject({ status: 'override_fail', decision: 'reject' });
+  });
+
+  it('on an already-Done work item (audit review queue): closed-aware wording, no gate or evidence claims', async () => {
+    m.jira.getIssueAsUser.mockResolvedValue({ key: 'FAC-12', fields: { summary: 'Leak', project: { key: 'FAC' }, status: { name: 'Done', statusCategory: { key: 'done' } } } });
+    const res = await rovoActions({ issueKey: 'FAC-12', decision: 'approve' }, ctx());
+    expect(res.error).toBeUndefined();
+    expect(res.message).toBe('Fix approved by reviewer. The work item is already closed; the audit now counts it as fixed.');
+    expect(res.closed).toBeUndefined();
+    expect(res.summary.split('\n').at(-1)).toBe('Next: nothing to do; the work item is closed and the audit counts it as fixed.');
+    expect(res.summary).not.toMatch(/Done stays blocked|Done is allowed|can be closed|evidence image is attached/);
   });
 
   it('rejects a bad decision and a missing principal before touching anything', async () => {

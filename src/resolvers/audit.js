@@ -389,7 +389,7 @@ export async function applyReview({ issueKey, decision, note, reviewerAccountId,
   const [state, job, issue] = await Promise.all([
     getState(issueKey),
     Promise.resolve().then(() => getJob(issueKey)).catch(() => null),
-    Promise.resolve().then(() => getIssue(issueKey, ['assignee', 'attachment', 'labels'])).catch(() => null),
+    Promise.resolve().then(() => getIssue(issueKey, ['assignee', 'attachment', 'labels', 'status'])).catch(() => null),
   ]);
   if (!state?.verdict) throw new UserError('There is no Ghostline verdict on this work item to review.');
   // A verification that died (consumer killed, push failed) must not lock the item out of review.
@@ -438,7 +438,16 @@ export async function applyReview({ issueKey, decision, note, reviewerAccountId,
   await setState(issueKey, { status, review, priorStatus: null });
 
   // Side effects are best-effort: the decision itself is already stored.
-  const outcome = decision === 'approve' ? 'Fix approved. Done is allowed.' : 'Fix rejected. Done stays blocked until a new after photo shows the fix.';
+  // An audited Done work item from the review queue: the Done gate has nothing left to block.
+  const closed = issue?.fields?.status?.statusCategory?.key === 'done';
+  const outcome =
+    decision === 'approve'
+      ? closed
+        ? 'Fix approved. The work item is already closed; the audit now counts it as fixed.'
+        : 'Fix approved. Done is allowed.'
+      : closed
+        ? 'Fix rejected. The work item is already closed: reopen it so the work is redone.'
+        : 'Fix rejected. Done stays blocked until a new after photo shows the fix.';
   const verdictWord = { [VERDICT.PASS]: 'Verified', [VERDICT.FAIL]: 'Not fixed', [VERDICT.UNCERTAIN]: 'Needs review' }[model.verdict] || 'Needs review';
   const pct = Number(model.confidence);
   const paragraphs = [
@@ -498,21 +507,36 @@ export function activeRun(run, now = Date.now()) {
   return (run.state === 'running' && age < RUN_REUSE_MS) || (run.state === 'queued' && age < QUEUED_REUSE_MS);
 }
 
+/** How long a finished run counts as fresh for Rovo/MCP run-fix-audit (no silent re-run on top of it). */
+export const RECENT_DONE_MS = 60 * 60 * 1000;
+
+/** True when `run` finished within RECENT_DONE_MS and covers at least `days` (already snapped). */
+export function recentDoneRun(run, days, now = Date.now()) {
+  if (!run || run.state !== 'done') return false;
+  const age = now - Date.parse(run.finishedAt ?? '');
+  return Number.isFinite(age) && age >= 0 && age < RECENT_DONE_MS && Number(run.days) >= days;
+}
+
 /**
  * Starts an audit for the calling user (security review): each run spends model calls on every Done
  * item and replaces the report everyone sees, so it needs reviewer authority (project admin or Jira
  * admin), `days` is snapped to the UI's windows, and a project has at most one active run (an active
- * run is returned instead of starting a parallel one).
+ * run is returned instead of starting a parallel one). `reuseRecentDone` (Rovo/MCP only) also
+ * returns a run that finished within the last hour and covers the window, so an agent never restarts
+ * an audit that just finished (a new run blanks the report everywhere until it has results); the UI's
+ * "Run audit" button keeps re-running on purpose.
  */
-export async function startAuditAuthorized(projectKey, days) {
+export async function startAuditAuthorized(projectKey, days, { reuseRecentDone = false } = {}) {
   const key = await assertProjectAccess(projectKey);
   if (!(await canReview({ projectKey: key }))) {
     throw new UserError(`Starting an audit needs the Administer Projects permission on ${key}. Ask a project admin to run it; you can still read the latest report.`);
   }
   await ensureSchema();
+  const windowDays = snapAuditDays(days);
   const latest = await getLatestAuditRun(key).catch(() => null);
   if (activeRun(latest)) return { projectKey: key, run: latest };
-  return { projectKey: key, run: await startAudit({ projectKey: key, days: snapAuditDays(days) }) };
+  if (reuseRecentDone && recentDoneRun(latest, windowDays)) return { projectKey: key, run: latest, reused: true };
+  return { projectKey: key, run: await startAudit({ projectKey: key, days: windowDays }) };
 }
 
 export async function handleStartAudit(req) {

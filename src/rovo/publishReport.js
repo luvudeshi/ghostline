@@ -1,6 +1,6 @@
 // Rovo / MCP action `publish-audit-report`: publishes the latest Ghostline audit of a project as a
 // Confluence "Fix Quality Report" page (created, or updated in place if today's page exists).
-import { listSpaces, publishReport } from '../confluence/publish.js';
+import { confluenceStatus, listSpaces, publishReport } from '../confluence/publish.js';
 
 const MAX_SPACE_CHOICES = 20;
 
@@ -42,6 +42,9 @@ async function askForSpace(projectKey) {
 export async function publishAuditReport(payload = {}) {
   const projectKey = String(payload?.projectKey ?? payload?.context?.jira?.projectKey ?? '').trim().toUpperCase();
   if (!projectKey) throw new Error('Provide a Jira project key such as FAC.');
+  // The manifest ships Jira-only: say so as an error instead of asking the user for a space key.
+  const status = await confluenceStatus();
+  if (!status.enabled) return { error: 'Confluence publishing is not enabled on this Jira-only install. Share the get-audit-report summary and links instead.' };
   const spaceKey = String(payload?.spaceKey ?? '').trim() || null;
   if (!spaceKey) return askForSpace(projectKey);
   const parentId = payload?.parentId != null && String(payload.parentId).trim() ? String(payload.parentId).trim() : null;
