@@ -33,6 +33,7 @@ import {
   hasReusedFlag,
   reusedFromKeys,
   recurrenceKeys,
+  withTruncation,
 } from '../jobs/audit.js';
 import { safe, UserError, userHasPermissions, loadImageDataUrl } from './panel.js';
 import { effectiveCalibration, decisionsSince } from '../settingsCalibration.js';
@@ -242,7 +243,7 @@ export async function visibleAuditView(items, links = [], cache = createAccessCa
 
 export async function buildAuditReport(projectKey, { cache = createAccessCache() } = {}) {
   await ensureSchema();
-  const run = await getLatestAuditRun(projectKey);
+  const run = await withTruncation(await getLatestAuditRun(projectKey)); // + truncatedFrom when the run was capped
   if (!run) return { run: null, items: [], summary: summarizeAudit([]) };
   const [rows, allLinks] = await Promise.all([listAuditItems(run.id), recordedRecurrenceLinks(projectKey)]);
   const { items, links } = await visibleAuditView(dedupeItems(rows).map(normalizeItem), allLinks, cache);
