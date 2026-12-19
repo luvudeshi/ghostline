@@ -13,6 +13,7 @@ import {
   sampleCandidates,
 } from '../lib/firstRun.js';
 import { SAMPLE_MANIFEST_URL, parseManifest, scenarioMeta, sleep } from '../lib/samplePlan.js';
+import { GuideSpecimen } from './GuideSpecimen.jsx';
 import { VerdictGlyph } from './Icons.jsx';
 import { IssueKey, Spinner } from './ui.jsx';
 import './firstRun.css';
@@ -294,22 +295,7 @@ export function FirstRunGuide({ mode, info, derived, suggestions, gate = null, p
       </div>
 
       <div className="guide__grid">
-        <figure className="guide-pair" aria-label="A sample repair">
-          <div className="guide-pair__photos">
-            <span className="guide-pair__photo">
-              <img src="./sample/live-02/before.jpg" alt="Before: a diagonal crack in a wall beside an asset tag" loading="lazy" />
-              <span className="guide-pair__cap">Before</span>
-            </span>
-            <span className="guide-pair__photo">
-              <img src="./sample/live-02/after.jpg" alt="After: the same wall, the crack still visible" loading="lazy" />
-              <span className="guide-pair__cap">After</span>
-            </span>
-          </div>
-          <figcaption>
-            The technician wrote &ldquo;Crack filled and painted.&rdquo; The crack is still there. You&rsquo;ll verify this one yourself in
-            step 3.
-          </figcaption>
-        </figure>
+        <GuideSpecimen />
 
         <ol className="guide-steps">
           <li className={`guide-step guide-step--${step.sample.state}`}>
