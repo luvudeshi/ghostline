@@ -323,7 +323,9 @@ function simulateStages(v, totalMs, onDone) {
     [0.08, () => job('forensics', {})],
     [0.18, () => job('same-place', { forensics: f })],
     [0.45, () => job('fixed', { forensics: f, samePlace: v.samePlace, samePlaceReason: note(v, 'Same place') })],
-    [0.7, () => job('fixed', { forensics: f, samePlace: v.samePlace, samePlaceReason: note(v, 'Same place'), claimSupported: v.claimSupported })],
+    // The close-up lands before the claim check, as analyze.js reports it: stage `claim` with defectResolved, so
+    // the after brackets ink to the answer colour on screen.
+    [0.7, () => job('claim', { forensics: f, samePlace: v.samePlace, samePlaceReason: note(v, 'Same place'), defectResolved: v.defectResolved, observation: note(v, 'Fixed') })],
     [0.88, () => job('deciding', { forensics: f, samePlace: v.samePlace, samePlaceReason: note(v, 'Same place'), claimSupported: v.claimSupported, defectResolved: v.defectResolved, observation: note(v, 'Fixed') })],
   ];
   for (const [at, fn] of steps) setTimeout(fn, totalMs * at);
