@@ -113,6 +113,7 @@ Workflow "Done" ────────▶ done-gate (reads property only)     
 | Rovo agent | `rovo:agent` `fix-auditor` | `prompts/fix-auditor.txt` |
 | Rovo skill | `rovo:skill` `ghostline-verifier` | `skills/ghostline-verifier/SKILL.md` |
 | MCP server | `rovo:mcp` `ghostline-mcp` | the same 9 actions; open-source client skill in `mcp/SKILL.md` |
+| Teamwork Graph evidence (each verdict as one `atlassian:document` tied to its work item, for Rovo Search and Chat) | `graph:connector` `ghostline-evidence-connector` | `src/graph/publish.js` (called after verdicts and reviews), `backfill.js`, `connection.js`; `connector.js` (`twgConnectionChange`) handles connect and disconnect |
 | Shared shapes | n/a | `src/contracts.js` |
 
 ## 3. Data flows
