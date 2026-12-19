@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { view } from '@forge/bridge';
 import { api, DEFAULT_DAYS } from './api.js';
-import { FixRateView } from './components/FixRateView.jsx';
+import { FixRateError, FixRateView } from './components/FixRateView.jsx';
 import { ConfigForm } from './components/ConfigForm.jsx';
 import { DraftPair } from './components/DraftPair.jsx';
 
@@ -47,6 +47,8 @@ function Shell({ children }) {
   return <main className="gadget">{children}</main>;
 }
 
+const AUDIT_POLL_MS = 10000;
+
 function ViewMode({ projectKey, days }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
@@ -55,9 +57,11 @@ function ViewMode({ projectKey, days }) {
   const load = useCallback(async () => {
     if (!projectKey) return;
     setLoading(true);
-    setError(null);
+    // Keep any error on screen while the retry runs (it fades in place); clear it only once data arrives.
     try {
-      setData(await api.getFixRate(projectKey, days));
+      const d = await api.getFixRate(projectKey, days);
+      setData(d);
+      setError(null);
     } catch (e) {
       setError(e?.message || 'Could not load the fix rate.');
     } finally {
@@ -69,6 +73,29 @@ function ViewMode({ projectKey, days }) {
     load();
   }, [load]);
 
+  // While an audit runs, re-read quietly every 10s so results appear as work items are checked (the audit page polls
+  // the same way). Not load(): that would dim the view every poll and one network blip would swap it for the error.
+  // Each new `data` (or a failed read, via pollMiss) schedules the next read; it stops once the run is done or failed.
+  const auditBusy = ['queued', 'running'].includes(data?.auditRun?.state);
+  const [pollMiss, setPollMiss] = useState(0);
+  useEffect(() => {
+    if (!auditBusy || !projectKey) return undefined;
+    let cancelled = false;
+    const t = setTimeout(async () => {
+      try {
+        const next = await api.getFixRate(projectKey, days);
+        if (!cancelled) setData(next);
+      } catch {
+        // keep the last good data and try again next time
+        if (!cancelled) setPollMiss((n) => n + 1);
+      }
+    }, AUDIT_POLL_MS);
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+    };
+  }, [auditBusy, data, pollMiss, projectKey, days]);
+
   if (!projectKey) {
     return (
       <div className="state state--setup">
@@ -79,24 +106,7 @@ function ViewMode({ projectKey, days }) {
       </div>
     );
   }
-  if (error) {
-    return (
-      <div className="state state--error" role="alert">
-        <div className="note">
-          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" className="note__glyph">
-            <circle cx="8" cy="8" r="6.25" fill="none" stroke="currentColor" strokeWidth="1.5" strokeDasharray="3 2" />
-          </svg>
-          <p>
-            Fix rate didn't load. {error}
-          </p>
-          <button type="button" className="btn" onClick={load}>Try again</button>
-        </div>
-        <div className="state__ghost">
-          <DraftPair />
-        </div>
-      </div>
-    );
-  }
+  if (error) return <FixRateError projectKey={projectKey} days={days} message={error} refreshing={loading} onRetry={load} />;
   if (!data) return <Skeleton />;
   return <FixRateView data={data} refreshing={loading} onRefresh={load} />;
 }
