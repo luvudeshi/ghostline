@@ -234,6 +234,10 @@ ul {
     padding-left: var(--gl-space-6);
     border-left: 1px solid var(--gl-border);
   }
+  /* While loading the side column is empty: keep its width, not a lone rule beside nothing. */
+  .fr__side:empty {
+    border-left-color: transparent;
+  }
 }
 
 /* =====================================================================================================
@@ -799,9 +803,6 @@ ul {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-  }
-  .worst__when {
-    font-weight: var(--gl-weight-medium);
   }
 }
 @container gadget (min-width: 868px) {
