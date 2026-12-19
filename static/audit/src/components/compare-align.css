@@ -88,3 +88,29 @@
   font: var(--gl-font-caption);
   color: var(--gl-plate-text-subtle);
 }
+
+/*
+ * Wipe and Ghost entry (#100), on a user switch only, the same motion as the panel's: the ghost trace fades in to
+ * the slider's value, and the cut line sweeps from all-before to its rest over the gadget's drop curve. The React position stays at rest, so aria-valuenow does not chatter.
+ */
+.compare__ghost.is-entering {
+  animation: compare-ghost-in var(--gl-dur-moment) var(--gl-ease-out) backwards;
+}
+
+@keyframes compare-ghost-in {
+  from { opacity: 0; }
+}
+
+@property --wipe {
+  syntax: '<percentage>';
+  inherits: true;
+  initial-value: 50%;
+}
+
+.compare__stage--wipe.is-sweeping {
+  animation: compare-wipe-sweep var(--gl-dur-drop) var(--gl-ease-drop) backwards;
+}
+
+@keyframes compare-wipe-sweep {
+  from { --wipe: 100%; }
+}

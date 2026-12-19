@@ -31,9 +31,9 @@ export function useAttachmentImage(attachmentId, maxEdge = 1024) {
  * The before photo as a blueline print: grayscale, multiplied with non-photo blue, so it reads as a tracing
  * of the scene rather than a second photograph. Used for the ghost in compare views and on wall tiles.
  */
-export function BluelinePrint({ src, opacity, className = '', fit = 'contain', position }) {
+export function BluelinePrint({ src, opacity, className = '', fit = 'contain', position, onAnimationEnd }) {
   return (
-    <span className={`blueline ${className}`} style={opacity == null ? undefined : { opacity }} aria-hidden="true">
+    <span className={`blueline ${className}`} style={opacity == null ? undefined : { opacity }} aria-hidden="true" onAnimationEnd={onAnimationEnd}>
       <img src={src} alt="" style={position ? { objectFit: fit, objectPosition: position } : { objectFit: fit }} draggable="false" />
     </span>
   );
@@ -88,6 +88,9 @@ function useImageRatio(src) {
 
 const clamp01 = (n) => Math.max(0, Math.min(1, n));
 
+// The wipe sweep animates the registered --wipe; without CSS.registerProperty it would jump, so it rests (#100).
+const CAN_SWEEP = typeof CSS !== 'undefined' && typeof CSS.registerProperty === 'function';
+
 /**
  * A box in the analysed image's pixel space ({x1,y1,x2,y2} over size {width,height}) as an inset of the stage,
  * accounting for the letterbox that object-fit: contain adds when the photo and the stage differ in shape.
@@ -112,7 +115,7 @@ function regionInset(box, size, imgRatio, stageRatio) {
 }
 
 /** Region marks for one photo, laid over the stage. `regions` is [{box, size, kind, tone, tag}]. */
-function RegionLayer({ regions, imgRatio, stageRatio, side }) {
+function RegionLayer({ regions, imgRatio, stageRatio, side, tagMaxX = 1 }) {
   const marks = (regions || [])
     .map((m) => ({ ...m, inset: regionInset(m.box, m.size, imgRatio, stageRatio) }))
     .filter((m) => m.inset);
@@ -120,7 +123,7 @@ function RegionLayer({ regions, imgRatio, stageRatio, side }) {
   return (
     <span className={`compare__layer compare__layer--${side}`} aria-hidden="true">
       {marks.map((m, i) => (
-        <Marks key={i} kind={m.kind || 'brackets'} tone={m.tone || 'ghost'} inset={m.inset} tag={m.tag} dashed={m.dashed} />
+        <Marks key={i} kind={m.kind || 'brackets'} tone={m.tone || 'ghost'} inset={m.inset} tag={m.tag} dashed={m.dashed} tagMaxX={tagMaxX} />
       ))}
     </span>
   );
@@ -132,6 +135,12 @@ export function ImagePair({ beforeId, afterId, maxEdge = 1024, compact = false, 
   const both = !!(before.data && after.data);
   const [mode, setMode] = useState('wipe');
   const [ghost, setGhost] = useState(45);
+  // Wipe and Ghost animate in only when the user picks them (#100): never on mount or a new review-queue item.
+  const [entering, setEntering] = useState(null);
+  // The entry animation clears itself; a child's animationend bubbling up (a mark drawing) must not.
+  const endEntry = (e) => {
+    if (e.target === e.currentTarget) setEntering(null);
+  };
   const effective = both ? mode : 'side';
   const beforeRatio = useImageRatio(before.data?.dataUrl);
   const afterRatio = useImageRatio(after.data?.dataUrl);
@@ -139,6 +148,9 @@ export function ImagePair({ beforeId, afterId, maxEdge = 1024, compact = false, 
   const ratio = beforeRatio || afterRatio || 4 / 3;
   const beforeMarks = <RegionLayer regions={regions?.before} imgRatio={beforeRatio} stageRatio={ratio} side="before" />;
   const afterMarks = <RegionLayer regions={regions?.after} imgRatio={afterRatio} stageRatio={ratio} side="after" />;
+  // In the Wipe the before layer is cut at the line: its tags stop at the default cut (not the live position, so they
+  // don't jump while the line is dragged).
+  const beforeMarksWipe = <RegionLayer regions={regions?.before} imgRatio={beforeRatio} stageRatio={ratio} side="before" tagMaxX={0.5} />;
 
   const afterTone = verdict && verdict !== 'skipped' ? verdict : 'none';
 
@@ -173,10 +185,13 @@ export function ImagePair({ beforeId, afterId, maxEdge = 1024, compact = false, 
           ratio={ratio}
           afterTone={afterTone}
           stageRef={stageRef}
-          beforeMarks={beforeMarks}
+          beforeMarks={beforeMarksWipe}
           afterMarks={afterMarks}
           registration={registration}
           view={view}
+          entering={entering === 'wipe' ? entering : null}
+          onTouch={() => setEntering(null)}
+          onEntered={endEntry}
         />
       )}
 
@@ -186,7 +201,7 @@ export function ImagePair({ beforeId, afterId, maxEdge = 1024, compact = false, 
             <Registered registration={registration}>
               <img src={after.data.dataUrl} alt="After photo with the before photo traced over it" className="compare__img" draggable="false" />
             </Registered>
-            <BluelinePrint src={before.data.dataUrl} opacity={ghost / 100} className="compare__ghost" />
+            <BluelinePrint src={before.data.dataUrl} opacity={ghost / 100} className={`compare__ghost${entering === 'ghost' ? ' is-entering' : ''}`} onAnimationEnd={endEntry} />
             {beforeMarks}
             <Registered registration={registration} marks>
               {afterMarks}
@@ -241,7 +256,12 @@ export function ImagePair({ beforeId, afterId, maxEdge = 1024, compact = false, 
               className="segmented__btn"
               aria-pressed={effective === id}
               disabled={!both && id !== 'side'}
-              onClick={() => setMode(id)}
+              onClick={() => {
+                if (id !== effective && id === 'ghost') setEntering('ghost');
+                else if (id !== effective && id === 'wipe' && CAN_SWEEP) setEntering('wipe');
+                else setEntering(null);
+                setMode(id);
+              }}
               title={!both && id !== 'side' ? 'Needs both photos' : undefined}
             >
               <Icon />
@@ -301,7 +321,7 @@ function Framed({ view, children }) {
 }
 
 /** One frame, both photos, the after photo clipped at the cut line. role=slider on the grip. */
-function Wipe({ before, after, ratio, afterTone, stageRef, beforeMarks = null, afterMarks = null, registration = null, view = null }) {
+function Wipe({ before, after, ratio, afterTone, stageRef, beforeMarks = null, afterMarks = null, registration = null, view = null, entering = null, onTouch = () => {}, onEntered = () => {} }) {
   const [pos, setPos] = useState(50);
   const frame = useRef(null);
   const dragging = useRef(false);
@@ -314,6 +334,7 @@ function Wipe({ before, after, ratio, afterTone, stageRef, beforeMarks = null, a
 
   const onPointerDown = (e) => {
     if (e.button !== undefined && e.button !== 0) return;
+    onTouch();
     dragging.current = true;
     e.currentTarget.setPointerCapture?.(e.pointerId);
     setFromX(e.clientX);
@@ -324,6 +345,7 @@ function Wipe({ before, after, ratio, afterTone, stageRef, beforeMarks = null, a
   };
 
   const onKeyDown = (e) => {
+    onTouch();
     const step = e.shiftKey ? 10 : 2;
     let next = null;
     if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') next = pos - step;
@@ -343,7 +365,10 @@ function Wipe({ before, after, ratio, afterTone, stageRef, beforeMarks = null, a
 
   return (
     <div
-      className={`compare__stage compare__stage--wipe compare__stage--${afterTone}`}
+      className={`compare__stage compare__stage--wipe compare__stage--${afterTone}${
+        entering === 'wipe' ? ' is-sweeping' : ''
+      }`}
+      onAnimationEnd={onEntered}
       style={{ aspectRatio: ratio, '--wipe': `${pos}%` }}
       ref={setRefs}
       onPointerDown={onPointerDown}

@@ -119,6 +119,8 @@ export function normalizeItem(item) {
     flags,
     reasons: parseList(item.reasons).map(String),
     recurrenceOf: recurrenceKeys(item)[0] ?? null,
+    // The technician's resolution comment (AuditItemEvidence.claim); null for rows written before it was stored.
+    claim: typeof item.evidence?.claim === 'string' && item.evidence.claim ? item.evidence.claim : null,
   };
 }
 
@@ -221,9 +223,19 @@ export async function visibleAuditView(items, links = [], cache = createAccessCa
   const kept = items
     .filter((i) => can(i.issueKey))
     .map((i) => ({ ...i, recurrenceOf: i.recurrenceOf && can(i.recurrenceOf) ? i.recurrenceOf : null }));
-  const flags = await redactInvisibleKeys(kept.map((i) => i.flags ?? []), { cache });
+  // The technician's quoted comment is free text too ("Same leak as SEC-12"): hidden keys in it are redacted like flag details.
+  const redacted = await redactInvisibleKeys(
+    kept.map((i) => ({ flags: i.flags ?? [], claim: i.claim ?? null, evidenceClaim: i.evidence?.claim ?? null })),
+    { cache },
+  );
   return {
-    items: kept.map((i, n) => ({ ...i, flags: flags[n] })),
+    items: kept.map((i, n) => {
+      const r = redacted[n];
+      const out = { ...i, flags: r.flags };
+      if ('claim' in i) out.claim = r.claim;
+      if (typeof i.evidence?.claim === 'string') out.evidence = { ...i.evidence, claim: r.evidenceClaim };
+      return out;
+    }),
     links: (links || []).filter((l) => can(l?.issueKey) && can(l?.of)),
   };
 }
@@ -296,7 +308,7 @@ export function reviewQueueJql(projectKey) {
 export async function fetchReviewQueue(projectKey) {
   const key = projectKey ? await assertProjectAccess(projectKey) : null;
   // `labels` too: a lagging JQL index can still return a live-check item.
-  const issues = ((await searchJql(reviewQueueJql(key), ['summary', 'project', 'labels'], REVIEW_QUEUE_LIMIT)) ?? []).filter((i) => !isLivecheckIssue(i));
+  const issues = ((await searchJql(reviewQueueJql(key), ['summary', 'project', 'labels', 'status'], REVIEW_QUEUE_LIMIT)) ?? []).filter((i) => !isLivecheckIssue(i));
   const access = new Map();
   if (key) access.set(key, true);
   const projectKeys = [...new Set(issues.map((i) => i.fields?.project?.key ?? i.key.split('-')[0]))];
@@ -319,6 +331,8 @@ export async function fetchReviewQueue(projectKey) {
       issueKey: issue.key,
       summary: issue.fields?.summary ?? '',
       projectKey: issue.fields?.project?.key ?? issue.key.split('-')[0],
+      // An audit item is already closed as Done: the review settles its verdict, it does not unblock anything.
+      open: issue.fields?.status?.statusCategory?.key !== 'done',
       verdict: verdict?.verdict ?? VERDICT.UNCERTAIN,
       confidence: verdict?.confidence ?? state?.confidence ?? null,
       reasons: verdict?.reasons ?? [],
@@ -356,9 +370,14 @@ export async function recordReviewOnAudit(projectKey, issueKey, status, review) 
   return true;
 }
 
-/** Applies a reviewer decision: issue property, SQL calibration row, comment, labels, photo index. */
-export async function applyReview({ issueKey, decision, note, reviewerAccountId }) {
+/**
+ * Applies a reviewer decision: issue property, SQL calibration row, comment, labels, photo index.
+ * `strictSeparation` (the Rovo / MCP decide-review action): a named reviewer is required and nobody,
+ * a Jira admin included, may decide on a fix they are the assignee of or took the after photo for.
+ */
+export async function applyReview({ issueKey, decision, note, reviewerAccountId, strictSeparation = false }) {
   if (typeof issueKey !== 'string' || !ISSUE_KEY_RE.test(issueKey)) throw new UserError('A valid issueKey is required.');
+  if (strictSeparation && !reviewerAccountId) throw new UserError('Ghostline could not tell who is reviewing, so nothing was changed. Sign in as the reviewer and try again.');
   if (decision !== 'approve' && decision !== 'reject') throw new UserError("decision must be 'approve' or 'reject'.");
   const cleanNote = typeof note === 'string' ? note.trim().slice(0, MAX_NOTE) : '';
   // Reviewer authority (security review): a project admin or Jira admin, never just an editor. The
@@ -372,7 +391,7 @@ export async function applyReview({ issueKey, decision, note, reviewerAccountId 
   const [state, job, issue] = await Promise.all([
     getState(issueKey),
     Promise.resolve().then(() => getJob(issueKey)).catch(() => null),
-    Promise.resolve().then(() => getIssue(issueKey, ['assignee', 'attachment', 'labels'])).catch(() => null),
+    Promise.resolve().then(() => getIssue(issueKey, ['assignee', 'attachment', 'labels', 'status'])).catch(() => null),
   ]);
   if (!state?.verdict) throw new UserError('There is no Ghostline verdict on this work item to review.');
   // A verification that died (consumer killed, push failed) must not lock the item out of review.
@@ -390,7 +409,7 @@ export async function applyReview({ issueKey, decision, note, reviewerAccountId 
   const afterId = String(state.verdict?.after?.attachmentId ?? '');
   const uploader = afterId ? (issue?.fields?.attachment ?? []).find((a) => String(a?.id) === afterId)?.author?.accountId : null;
   const assignee = issue?.fields?.assignee?.accountId ?? null;
-  if (reviewerAccountId && !jiraAdmin && (reviewerAccountId === assignee || reviewerAccountId === uploader)) {
+  if (reviewerAccountId && (!jiraAdmin || strictSeparation) && (reviewerAccountId === assignee || reviewerAccountId === uploader)) {
     throw new UserError("You can't review your own fix. Ask another reviewer: the assignee and whoever took the after photo can't approve it.");
   }
 
@@ -421,7 +440,16 @@ export async function applyReview({ issueKey, decision, note, reviewerAccountId 
   await setState(issueKey, { status, review, priorStatus: null });
 
   // Side effects are best-effort: the decision itself is already stored.
-  const outcome = decision === 'approve' ? 'Fix approved. Done is allowed.' : 'Fix rejected. Done stays blocked until a new after photo shows the fix.';
+  // An audited Done work item from the review queue: the Done gate has nothing left to block.
+  const closed = issue?.fields?.status?.statusCategory?.key === 'done';
+  const outcome =
+    decision === 'approve'
+      ? closed
+        ? 'Fix approved. The work item is already closed; the audit now counts it as fixed.'
+        : 'Fix approved. Done is allowed.'
+      : closed
+        ? 'Fix rejected. The work item is already closed: reopen it so the work is redone.'
+        : 'Fix rejected. Done stays blocked until a new after photo shows the fix.';
   const verdictWord = { [VERDICT.PASS]: 'Verified', [VERDICT.FAIL]: 'Not fixed', [VERDICT.UNCERTAIN]: 'Needs review' }[model.verdict] || 'Needs review';
   const pct = Number(model.confidence);
   const paragraphs = [
@@ -481,21 +509,36 @@ export function activeRun(run, now = Date.now()) {
   return (run.state === 'running' && age < RUN_REUSE_MS) || (run.state === 'queued' && age < QUEUED_REUSE_MS);
 }
 
+/** How long a finished run counts as fresh for Rovo/MCP run-fix-audit (no silent re-run on top of it). */
+export const RECENT_DONE_MS = 60 * 60 * 1000;
+
+/** True when `run` finished within RECENT_DONE_MS and covers at least `days` (already snapped). */
+export function recentDoneRun(run, days, now = Date.now()) {
+  if (!run || run.state !== 'done') return false;
+  const age = now - Date.parse(run.finishedAt ?? '');
+  return Number.isFinite(age) && age >= 0 && age < RECENT_DONE_MS && Number(run.days) >= days;
+}
+
 /**
  * Starts an audit for the calling user (security review): each run spends model calls on every Done
  * item and replaces the report everyone sees, so it needs reviewer authority (project admin or Jira
  * admin), `days` is snapped to the UI's windows, and a project has at most one active run (an active
- * run is returned instead of starting a parallel one).
+ * run is returned instead of starting a parallel one). `reuseRecentDone` (Rovo/MCP only) also
+ * returns a run that finished within the last hour and covers the window, so an agent never restarts
+ * an audit that just finished (a new run blanks the report everywhere until it has results); the UI's
+ * "Run audit" button keeps re-running on purpose.
  */
-export async function startAuditAuthorized(projectKey, days) {
+export async function startAuditAuthorized(projectKey, days, { reuseRecentDone = false } = {}) {
   const key = await assertProjectAccess(projectKey);
   if (!(await canReview({ projectKey: key }))) {
     throw new UserError(`Starting an audit needs the Administer Projects permission on ${key}. Ask a project admin to run it; you can still read the latest report.`);
   }
   await ensureSchema();
+  const windowDays = snapAuditDays(days);
   const latest = await getLatestAuditRun(key).catch(() => null);
   if (activeRun(latest)) return { projectKey: key, run: latest };
-  return { projectKey: key, run: await startAudit({ projectKey: key, days: snapAuditDays(days) }) };
+  if (reuseRecentDone && recentDoneRun(latest, windowDays)) return { projectKey: key, run: latest, reused: true };
+  return { projectKey: key, run: await startAudit({ projectKey: key, days: windowDays }) };
 }
 
 export async function handleStartAudit(req) {

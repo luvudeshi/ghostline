@@ -4,11 +4,12 @@
 export const APPS = {
   panel: {
     port: 6173,
-    scenarios: ['empty', 'needs-baseline', 'baselined', 'verifying', 'pass', 'fail', 'uncertain', 'override_pass', 'nokey', 'context', 'sample'],
+    scenarios: ['empty', 'needs-baseline', 'baselined', 'verifying', 'pass', 'fail', 'fail&gate=off', 'fail&gate=unenforced', 'uncertain', 'uncertain&unsure=allow', 'override_pass', 'cameback', 'nokey', 'context', 'sample', 'sample-review'],
   },
   audit: {
     port: 6174,
-    scenarios: ['empty', 'running', 'done', 'review', 'fresh', 'fresh-loaded', 'fresh-audited'],
+    // `&gate=manual`: Ghostline cannot add the Done gate (shared workflow), so the guide shows the four clicks.
+    scenarios: ['empty', 'running', 'done', 'review', 'fresh', 'fresh-loaded', 'fresh-audited', 'fresh-loaded&gate=manual'],
   },
   gadget: {
     port: 6175,
@@ -18,12 +19,12 @@ export const APPS = {
   },
   admin: {
     port: 6176,
-    scenarios: ['default', 'fresh', 'nokey', 'forbidden', 'slow', 'broken'],
+    scenarios: ['default', 'getstarted', 'fresh&module=getstarted', 'fresh', 'nokey', 'forbidden', 'slow', 'broken'],
   },
 };
 
 /** Extra settle time (ms) for scenarios whose mock deliberately answers slowly. */
-export const SETTLE = { 'gadget:slow': 3200, 'admin:slow': 2400, default: 900 };
+export const SETTLE = { 'gadget:slow': 3200, 'admin:slow': 2400, 'panel:sample-review': 3000, default: 900 };
 
 /**
  * Console errors a scenario is expected to produce (the mock simulates a failure on purpose).
@@ -124,6 +125,79 @@ export const INTERACTIONS = [
     },
   },
   {
+    app: 'panel',
+    name: 'sample after photo through the line-up review',
+    url: 'scenario=sample',
+    async run(page, t) {
+      const offer = page.getByRole('button', { name: 'Use the sample after photo' });
+      await offer.click();
+      const verify = page.getByRole('button', { name: 'Verify with this photo' });
+      await verify.waitFor({ state: 'visible', timeout: 8000 });
+      // The before photo sits over the sample after photo as a ghost, with a score and the caption.
+      await page.locator('img.gl-ghost').waitFor({ state: 'visible', timeout: 4000 });
+      const score = Number(await page.getByRole('meter', { name: 'Alignment' }).getAttribute('aria-valuenow'));
+      if (!(score > 0)) throw new Error(`no alignment score on the review step (${score})`);
+      await page.getByText('Sample after photo (taken by the technician). Ghost = the before photo.').waitFor({ timeout: 2000 });
+      t.step(`review step open, ghost on, alignment ${score}%`);
+      await t.a11y('sample review');
+      await t.shot('review');
+      // Back returns to the baseline view with the offer still there.
+      await page.getByRole('button', { name: 'Back', exact: true }).click();
+      await offer.waitFor({ state: 'visible', timeout: 4000 });
+      t.step('Back returns to the baseline view');
+      await offer.click();
+      await verify.waitFor({ state: 'visible', timeout: 8000 });
+      // Verify must go through the sample resolver (it posts the repair note), never the plain upload.
+      const calls = [];
+      page.on('console', (m) => /\[mock\] (sampleUseAfterPhoto|uploadAfterPhoto)/.test(m.text()) && calls.push(m.text()));
+      await verify.click();
+      await page.getByText(/verifying fix|checking|comparing/i).first().waitFor({ timeout: 8000 });
+      if (!calls.some((c) => c.includes('sampleUseAfterPhoto')) || calls.some((c) => c.includes('uploadAfterPhoto'))) {
+        throw new Error(`Verify did not use the sample resolver (${calls.join(' | ') || 'no call seen'})`);
+      }
+      t.step('verification started through sampleUseAfterPhoto');
+    },
+  },
+  {
+    app: 'panel',
+    name: 'sample tour links and dismiss',
+    // live-04 is the second stop (Reused photo): live-02 (GHST-18) before it, live-03 (GHST-19) after it.
+    url: 'scenario=sample&case=live-04',
+    async run(page, t) {
+      const tour = page.getByRole('complementary', { name: 'Sample tour' });
+      await tour.waitFor({ state: 'visible', timeout: 8000 });
+      await tour.getByText('Sample 2 of 8').waitFor({ timeout: 2000 });
+      await tour.getByText('Reused photo.').waitFor({ timeout: 2000 });
+      const opened = [];
+      page.on('console', async (m) => {
+        if (!/\[mock\] router\.(navigate|open)/.test(m.text())) return;
+        opened.push(await m.args()[1]?.jsonValue().catch(() => null));
+      });
+      const lastKey = async () => {
+        await page.waitForTimeout(150);
+        return opened.at(-1)?.issueKey ?? null;
+      };
+      const next = tour.getByRole('button', { name: 'Next sample' });
+      await next.waitFor({ state: 'visible', timeout: 4000 });
+      await next.click();
+      const nextKey = await lastKey();
+      if (nextKey !== 'GHST-19') throw new Error(`Next sample opened ${nextKey}, expected GHST-19`);
+      await tour.getByRole('button', { name: 'Previous' }).click();
+      const prevKey = await lastKey();
+      if (prevKey !== 'GHST-18') throw new Error(`Previous opened ${prevKey}, expected GHST-18`);
+      t.step('Next sample opens GHST-19, Previous opens GHST-18');
+      await t.a11y('sample tour');
+      await t.shot('tour');
+      // Dismissed: gone now, and still gone after a reload (remembered in this browser).
+      await tour.getByRole('button', { name: 'Hide the sample tour' }).click();
+      await tour.waitFor({ state: 'detached', timeout: 2000 });
+      await page.reload({ waitUntil: 'networkidle' });
+      await page.getByRole('button', { name: 'Use the sample after photo' }).waitFor({ state: 'visible', timeout: 8000 });
+      if (await tour.count()) throw new Error('the sample tour came back after it was dismissed');
+      t.step('dismissed, and stays hidden after a reload');
+    },
+  },
+  {
     app: 'audit',
     name: 'tabs + sample data card',
     url: 'scenario=done',
@@ -181,6 +255,26 @@ export const INTERACTIONS = [
     },
   },
   {
+    app: 'audit',
+    name: 'guide: the Done gate blocks a fake fix',
+    url: 'scenario=fresh-loaded&gate=off',
+    async run(page, t) {
+      const add = page.getByRole('button', { name: 'Add Done gate' });
+      await add.waitFor({ state: 'visible', timeout: 8000 });
+      await add.click();
+      await page.getByText(/Jira asks Ghostline before any work item in GHST moves to Done/).waitFor({ timeout: 8000 });
+      t.step('Add Done gate turns the gate on');
+      const move = page.getByRole('button', { name: 'Move to Done' });
+      await move.waitFor({ state: 'visible', timeout: 8000 });
+      await move.click();
+      await page.getByText(/^Ghostline: Done is blocked/).waitFor({ timeout: 10000 });
+      await page.getByText(/Jira refused to move/).first().waitFor({ timeout: 2000 });
+      t.step("Move to Done shows Jira's refusal");
+      await t.a11y('gate-blocked');
+      await t.shot('gate-blocked');
+    },
+  },
+  {
     app: 'admin',
     name: 'save with invalid value',
     url: 'scenario=default',
@@ -198,6 +292,70 @@ export const INTERACTIONS = [
       t.step(`inline error shown, not saved, focus on ${focused}`);
       await t.a11y('invalid-save');
       await t.shot('invalid-save');
+    },
+  },
+  {
+    app: 'admin',
+    name: 'fresh install never says Done is blocked',
+    url: 'scenario=fresh',
+    async run(page, t) {
+      // Setup has answered (no workflow has the rule) once the checklist marks its next step.
+      await page.locator('.punch__row.is-next').waitFor({ timeout: 8000 });
+      await page.locator('.scope__list').waitFor({ timeout: 8000 });
+      await page.getByText('No workflow has the Done gate rule yet, so nothing is blocked.').waitFor({ timeout: 3000 });
+      const claims = await page.getByText(/Done blocked until verified|Blocks Done until the fix is verified/).count();
+      if (claims) throw new Error(`${claims} "Done blocked" claim(s) with no rule on any workflow`);
+      t.step('no blocking claims; the gate says nothing is blocked yet');
+    },
+  },
+  {
+    app: 'admin',
+    name: 'calibration follows the Done gate projects',
+    url: 'scenario=default',
+    async run(page, t) {
+      const rows = page.locator('.calib__row');
+      await rows.first().waitFor({ timeout: 8000 });
+      await page.locator('label.seg__opt', { hasText: 'Every project with the rule' }).click();
+      await page.waitForFunction(() => document.querySelectorAll('.calib__row').length === 5, null, { timeout: 5000 });
+      t.step('every project: 5 calibration rows');
+      await page.locator('label.seg__opt', { hasText: 'Selected projects' }).click();
+      for (let n = await page.locator('.scope__row input:checked').count(); n > 0; n--) await page.locator('.scope__row input:checked').first().uncheck();
+      await page.getByText('Choose at least one project for the Done gate to see its calibration.').waitFor({ timeout: 5000 });
+      if (await rows.count()) throw new Error('calibration rows still shown with no project chosen');
+      t.step('no project: hint, no stale rows');
+      await page.locator('.savebar').getByRole('button', { name: 'Save changes' }).click();
+      await page.waitForFunction(() => document.activeElement?.matches('.scope__row input[aria-invalid="true"]'), null, { timeout: 5000 });
+      t.step('save with no project focuses the project list');
+    },
+  },
+  {
+    app: 'admin',
+    name: 'reset confirm keeps the row layout',
+    url: 'scenario=default',
+    async run(page, t) {
+      const row = page.locator('.calib__row').first();
+      await row.waitFor({ timeout: 8000 });
+      const before = await row.locator('.calib__story').evaluate((e) => e.getBoundingClientRect().width);
+      await row.getByRole('button', { name: /Reset calibration for/ }).click();
+      await row.locator('.confirm-inline').waitFor({ timeout: 3000 });
+      const after = await row.locator('.calib__story').evaluate((e) => e.getBoundingClientRect().width);
+      // The confirmation takes its own line: the story keeps (or gains) its width instead of being squeezed.
+      if (after < before - 1) throw new Error(`story column shrank from ${before}px to ${after}px`);
+      t.step('confirm sits under the row');
+      await row.getByRole('button', { name: 'Cancel' }).click();
+    },
+  },
+  {
+    app: 'admin',
+    name: 'usage refresh shows progress',
+    url: 'scenario=default',
+    async run(page, t) {
+      const usage = page.locator('#usage');
+      await usage.locator('table').first().waitFor({ timeout: 8000 });
+      await usage.getByRole('button', { name: 'Refresh', exact: true }).click();
+      await usage.getByRole('button', { name: /Refreshing/ }).waitFor({ timeout: 1000 });
+      await usage.getByRole('button', { name: 'Refresh', exact: true }).waitFor({ timeout: 5000 });
+      t.step('Refreshing, then Refresh');
     },
   },
   {

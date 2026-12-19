@@ -23,6 +23,7 @@ import {
   withRetry,
 } from '../lib/samplePlan.js';
 import { GhostMark, IssueKey, ProgressBar, Spinner } from './ui.jsx';
+import { SampleReset } from './SampleReset.jsx';
 import './sample.css';
 
 const DEFAULT_KEY = 'GHST';
@@ -116,6 +117,7 @@ export function SampleDataInstaller({ projects = [], currentProjectKey, onClose,
   const [tick, setTick] = useState(0);
   const [auditState, setAuditState] = useState('idle'); // idle | starting | started
   const [afterBusy, setAfterBusy] = useState({});
+  const [gate, setGate] = useState(null); // sampleEnableGate answer for the demo project: {on, manual?}
   const stopRef = useRef(false);
 
   useEffect(() => {
@@ -169,8 +171,21 @@ export function SampleDataInstaller({ projects = [], currentProjectKey, onClose,
     }
     if (r?.pending) throw new Error(`Jira is taking too long to create project ${newKey}. Try again, or pick an existing project.`);
     const key = r?.project?.key || newKey;
-    setProjectNote(r?.created ? `Created ${r.project?.style ? `${r.project.style} ` : ''}project ${key}.` : `Using existing project ${key}.`);
+    const made = r?.created ? `Created ${r.project?.style ? `${r.project.style} ` : ''}project ${key}.` : `Using existing project ${key}.`;
+    setProjectNote(made);
     onProjectReady?.(key, { created: Boolean(r?.created) });
+    // The Done gate goes on before any sample closes (closing uses ghostline-exempt), and only on the demo
+    // project: one this installer just created, or GHST. An existing project typed in here is left alone.
+    if (!r?.created && key !== DEFAULT_KEY) return key;
+    const g = await call('sampleEnableGate', { projectKey: key }).catch((e) => ({ on: null, manual: { reason: e.message } }));
+    setGate(g);
+    setProjectNote(
+      g?.on
+        ? `${made} The Done gate is on for ${key}.`
+        : g?.manual?.kind === 'pending' || g?.manual?.kind === 'enforce'
+          ? `${made} ${g.manual.reason}`
+          : `${made} The Done gate is not on yet: ${g?.manual?.reason || 'Ghostline could not add it.'} Getting started shows how to add it.`,
+    );
     return key;
   }
 
@@ -220,6 +235,7 @@ export function SampleDataInstaller({ projects = [], currentProjectKey, onClose,
     if (!manifest) return;
     stopRef.current = false;
     setFatal(null);
+    if (!(projectKey && onlyFailed)) setGate(null);
     setPhase('running');
     setFinishedAt(null);
     setStartedAt(Date.now());
@@ -337,8 +353,7 @@ export function SampleDataInstaller({ projects = [], currentProjectKey, onClose,
           <div>
             <h2>Sample data</h2>
             <p className="muted small">
-              Realistic facilities tickets with before/after photos, so you can try Ghostline without taking any photos.
-              {manifest?.source === 'placeholder' && ' (Placeholder photos generated for testing.)'}
+              Realistic facilities work items with before and after photos, so you can try Ghostline without taking any photos.
             </p>
           </div>
         </div>
@@ -360,7 +375,7 @@ export function SampleDataInstaller({ projects = [], currentProjectKey, onClose,
               <input type="radio" name="sample-target" checked={target === 'new'} onChange={() => setTarget('new')} />
               <span className="sample-target__body">
                 <strong>Create a demo project</strong>
-                <span className="muted small">Recommended. Keeps sample tickets out of your real projects. Needs Jira admin rights.</span>
+                <span className="muted small">Recommended. Keeps sample work items out of your real projects. Needs Jira admin rights.</span>
                 {target === 'new' && (
                   <span className="sample-target__fields">
                     <span className="field">
@@ -386,7 +401,7 @@ export function SampleDataInstaller({ projects = [], currentProjectKey, onClose,
               <input type="radio" name="sample-target" checked={target === 'existing'} onChange={() => setTarget('existing')} disabled={!projects.length} />
               <span className="sample-target__body">
                 <strong>Use an existing project</strong>
-                <span className="muted small">Any project where you can create work items. Sample tickets are labelled ghostline-sample.</span>
+                <span className="muted small">Any project where you can create work items. Sample work items are labeled ghostline-sample.</span>
                 {target === 'existing' && (
                   <select className="select" value={existingKey} onChange={(e) => setExistingKey(e.target.value)}>
                     {projects.map((p) => (
@@ -404,13 +419,13 @@ export function SampleDataInstaller({ projects = [], currentProjectKey, onClose,
             <label className="sample-check">
               <input type="checkbox" checked={withHistory} onChange={(e) => setWithHistory(e.target.checked)} />
               <span>
-                <strong>{counts.history || 16} closed tickets</strong> with before and after photos, for the retroactive audit
+                <strong>{counts.history || 16} closed work items</strong> with before and after photos, for the retroactive audit
               </span>
             </label>
             <label className="sample-check">
               <input type="checkbox" checked={withLive} onChange={(e) => setWithLive(e.target.checked)} />
               <span>
-                <strong>{counts.live || 8} open tickets</strong> with a before photo, to verify a fix live in the Ghostline panel
+                <strong>{counts.live || 8} open work items</strong> with a before photo, to verify a fix live in the Ghostline panel
               </span>
             </label>
             {manifest && <ScenarioLegend cases={manifest.cases} />}
@@ -427,6 +442,10 @@ export function SampleDataInstaller({ projects = [], currentProjectKey, onClose,
             </button>
             <span className="muted small">Takes 1 to 3 minutes. Safe to run again: anything already loaded is skipped.</span>
           </div>
+          {/* Used live samples from an earlier run: put them back to their before photo. */}
+          {(target === 'existing' ? existingKey : existingGhst ? newKey : null) && (
+            <SampleReset projectKey={target === 'existing' ? existingKey : newKey} toast={toast} />
+          )}
         </>
       )}
 
@@ -482,7 +501,7 @@ export function SampleDataInstaller({ projects = [], currentProjectKey, onClose,
             )}
             {phase === 'done' && !fatal && projectKey && withHistory && (
               <button type="button" className="btn btn--primary" onClick={runAudit} disabled={auditState !== 'idle'}>
-                {auditState === 'waiting' ? 'Waiting for Jira search to catch up…' : auditState === 'starting' ? 'Starting audit…' : auditState === 'started' ? 'Audit running below' : `Run audit on ${projectKey} now`}
+                {auditState === 'waiting' ? 'Waiting for Jira search' : auditState === 'starting' ? 'Starting audit' : auditState === 'started' ? 'Audit running' : 'Run audit'}
               </button>
             )}
             {phase === 'done' && (
@@ -496,8 +515,11 @@ export function SampleDataInstaller({ projects = [], currentProjectKey, onClose,
             <div className="sample-live">
               <h3>Try a live verification</h3>
               <p className="muted small">
-                Open a ticket, then in the <strong>Ghostline</strong> panel capture an after photo (or attach the sample after photo here) and press
-                Verify. Then try moving it to Done: the proof-of-fix check blocks tickets that aren’t really fixed.
+                Open a work item, then in the <strong>Ghostline</strong> panel capture an after photo (or attach the sample after photo here) and
+                select Verify fix.{' '}
+                {gate?.on
+                  ? `Then try moving it to Done: the Done gate on ${projectKey} blocks work items that aren’t really fixed.`
+                  : 'Moving it to Done is only blocked once the Done gate is on the workflow. Getting started shows how to add it.'}
               </p>
               <ul className="sample-live__list">
                 {liveRows.map((r) => {
@@ -526,6 +548,7 @@ export function SampleDataInstaller({ projects = [], currentProjectKey, onClose,
               </ul>
             </div>
           )}
+          {phase === 'done' && !fatal && projectKey && liveRows.length > 0 && <SampleReset projectKey={projectKey} toast={toast} />}
         </>
       )}
     </section>
@@ -562,7 +585,7 @@ function SampleRow({ row }) {
   return (
     <li className={`sample-row sample-row--${row.state}`}>
       <span className="sample-row__icon">{icon}</span>
-      <span className="sample-row__key">{row.issueKey ? <IssueKey issueKey={row.issueKey} /> : <span className="muted small">{row.case.id}</span>}</span>
+      <span className="sample-row__key">{row.issueKey ? <IssueKey issueKey={row.issueKey} /> : <span className="muted small" aria-label="Key not assigned yet">–</span>}</span>
       <span className="sample-row__summary">
         {row.case.meta.summary}
         {row.error && <span className="sample-row__error">{row.error}</span>}

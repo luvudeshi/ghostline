@@ -30,9 +30,10 @@ Built for **Codegeist 2026**:
 | **Demo site** | https://one-atlas-l1q1g.atlassian.net |
 | **Ghostline Audit page** | [Open in Jira](https://one-atlas-l1q1g.atlassian.net/jira/apps/48cba205-2753-4edb-90e6-8dad3a7321b4/7123f02c-1128-4e97-9654-baecd40b2acf) |
 | **Demo project** | `FAC`. Open any work item and find the **Ghostline** panel. The Done gate is on the company-managed workflow. |
-| **Deployed** | Ghostline `3.5.0` (development), from [`49062d8`](https://github.com/luvudeshi/ghostline/commit/49062d89f817d8216ec223cd854afff93c26af09). [Automatic deployment](https://github.com/luvudeshi/ghostline/actions/workflows/deploy-dev.yml) awaits Forge repository secrets. |
+| **Deployed** | Ghostline `3.6.0` (development), from [`593baeb`](https://github.com/luvudeshi/ghostline/commit/593baeba333ad9a7263c4c9044ab6f4cf452a8a3). [Automatic deployment](https://github.com/luvudeshi/ghostline/actions/workflows/deploy-dev.yml) awaits Forge repository secrets. |
 | **Production** | Ghostline `2.0.0` from [`49062d8`](https://github.com/luvudeshi/ghostline/commit/49062d89f817d8216ec223cd854afff93c26af09). Judge install link pending [#17](https://github.com/luvudeshi/ghostline/issues/17). |
-| **Sample data** | Audit page, then **Sample data**. One click creates a `GHST` project with 24 work items covering every scenario. |
+| **Legal and support** | [Privacy Policy](docs/legal/PRIVACY.md) · [Terms of Use](docs/legal/TERMS.md) · [Ghostline support](https://github.com/luvudeshi/ghostline/issues) |
+| **Sample data** | Audit page, then **Sample data**. One click creates a `GHST` project with 24 work items covering every scenario, and turns the Done gate on for `GHST`'s own workflow. The Getting started guide ends with **Move to Done** on a sample that isn't fixed, and shows Jira's refusal. **Reset live samples** puts used live samples back to their before photo (after photos, evidence images and verdicts removed, reopened if Done) so the demo can run again. |
 
 The site is a private Atlassian site: ask in [#28](https://github.com/luvudeshi/ghostline/issues/28) for an invite. Judges get their own install link; see [docs/JUDGES.md](docs/JUDGES.md).
 
@@ -46,10 +47,10 @@ The site is a private Atlassian site: ask in [#28](https://github.com/luvudeshi/
 | **Status lozenge** | `jira:issueContext` | Verified / Not fixed / Needs review, on every work item. |
 | **Done gate** | `jira:workflowValidator` | Blocks Done until the after photo passes, or a reviewer approves it. The `ghostline-exempt` label bypasses it in an emergency. |
 | **JQL** | `jira:entityProperty` | `ghostlineStatus = fail` and so on, for filters and dashboards. |
-| **Audit page** | `jira:globalPage` | Retroactive audit with a sentence headline, reported-vs-verified bars, a breakdown by person, a "came back" timeline, reused-photo clusters, a photo wall, an evidence view, the review queue and calibration. |
+| **Audit page** | `jira:globalPage` | Retroactive audit with a sentence headline, reported-vs-verified bars, a breakdown by person, a "came back" timeline, reused-photo clusters, a photo wall that quotes what each technician wrote under the photo, an evidence view that sets the claim against the photos, the review queue and calibration. |
 | **Dashboard gadget** | `jira:dashboardGadget` | "Real fix rate" with the drop from reported to verified, and the 3 worst still-broken photos. Clicks deep-link into the audit. |
-| **Admin page** | `jira:adminPage` | Setup checklist, API connection test, which projects the Done gate applies to, the pass bar (a drag ruler that shows what would pass), photo-check thresholds, model choice and usage. |
-| **Rovo agent "Fix Auditor"** | `rovo:agent` and `action` ×8 | Verify a fix, explain a verdict, run or read an audit, list the review queue, find recurrences, publish a report. |
+| **Admin page** | `jira:adminPage` | Setup checklist, API connection test, which projects the Done gate applies to, the pass bar (a drag ruler that shows what would pass), photo-check thresholds, model choice and usage. Right after install, **Apps -> Manage apps -> Ghostline -> Get started** opens a welcome page with the setup checklist and one button that loads the sample data and starts the tour. |
+| **Rovo agent "Fix Auditor"** | `rovo:agent` and `action` ×9 | Verify a fix, explain a verdict, run or read an audit, list the review queue, find recurrences, approve or reject a review (Confluence report publishing is off on this install). |
 | **MCP server** | `rovo:mcp` | The same actions for Claude Code and other MCP clients. See [docs/BONUS_MCP.md](docs/BONUS_MCP.md). |
 | **Teamwork Graph** | `graph:connector` | Publishes each verdict as evidence linked to its work item. See [docs/BONUS_TWG.md](docs/BONUS_TWG.md). |
 | **Background jobs** | `trigger` and `consumer` | Baseline on create, verify on new after photo, audit batches, recurrence sweep. |
@@ -61,7 +62,7 @@ Storage is split three ways:
 
 Vision runs on the Anthropic API: `claude-opus-5-5` for live checks and `claude-sonnet-5-5` for bulk audits. The key is an encrypted Forge variable, so judges need no key.
 
-**Privacy:** Ghostline sends work item photos and text to `api.anthropic.com` for analysis. Nothing else leaves Atlassian.
+**Privacy:** Ghostline sends re-encoded before/after photos and close-up crops, relevant work-item text (summary, description and repair comment), model findings, and recent reviewer decisions and notes to the Anthropic API (api.anthropic.com) for repair verification. Recurrence checks can also send an earlier work item's after photo with the current before photo and relevant summary and baseline details. The latest version minimizes account IDs and raw GPS positions from new and rewritten work-item properties. See the [Privacy Policy](docs/legal/PRIVACY.md) for retention and optional integrations.
 
 ---
 
@@ -99,7 +100,7 @@ npm run smoke:ui                           # headless smoke test of every UI sce
 Each UI runs on its own with mock data, so no Jira is needed:
 
 ```bash
-npm --prefix static/panel run dev:mock    # ?scenario=empty|needs-baseline|baselined|verifying|pass|fail|uncertain|override_pass|nokey|context
+npm --prefix static/panel run dev:mock    # ?scenario=empty|needs-baseline|baselined|verifying|pass|fail|uncertain|override_pass|copied|nokey|context|sample|sample-review|cameback  (&gate=off|unenforced|unknown, &unsure=allow, sample: &case=live-01..08)
 npm --prefix static/audit run dev:mock    # ?scenario=empty|running|done|review
 npm --prefix static/gadget run dev:mock   # ?scenario=demo|empty|noconfig|error|slow  (&mode=edit)
 npm --prefix static/admin run dev:mock    # ?scenario=default|fresh|nokey|forbidden|slow|broken

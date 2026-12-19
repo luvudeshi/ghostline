@@ -3,6 +3,7 @@ import { ReviewStamp } from './ReviewStamp.jsx';
 import { Button, printCaption } from './ui.jsx';
 import { CameraIcon, UploadIcon } from './Icons.jsx';
 import { RecurrenceNote } from './RecurrenceNote.jsx';
+import { GateNote } from './GateNote.jsx';
 import { sentenceCase } from './format.js';
 
 /**
@@ -11,7 +12,7 @@ import { sentenceCase } from './format.js';
  * before leaving the office. The waiting stamp under the reported problem shows the three outcomes the
  * check can end in, before any of them is inked.
  */
-export function BaselineView({ state, photos, onCapture, onVerifyAttached, verifyBusy }) {
+export function BaselineView({ state, photos, gate = null, onCapture, onVerifyAttached, verifyBusy }) {
   const baseline = state?.baseline;
   const before = baseline?.before;
   const beforeId = before?.attachmentId || photos?.before?.id;
@@ -90,7 +91,9 @@ export function BaselineView({ state, photos, onCapture, onVerifyAttached, verif
           />
 
           <div className="gl-notes">
-            <RecurrenceNote recurrenceOf={state?.recurrenceOf} />
+            <RecurrenceNote recurrenceOf={state?.recurrenceOf} beforeId={beforeId} />
+            {/* Said before the after photo is taken too, so nobody expects a block this project won't give. */}
+            <GateNote gate={gate} outcome="baseline" />
           </div>
         </div>
       </div>

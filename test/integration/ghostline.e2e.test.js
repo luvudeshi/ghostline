@@ -19,7 +19,7 @@ vi.mock('@forge/events', () => import('./fakes/forge.js').then((m) => m.forgeEve
 vi.mock('@forge/teamwork-graph', () => import('./fakes/forge.js').then((m) => m.forgeTeamworkGraphModule()));
 
 const { world, resetWorld, asUserContext } = await import('./fakes/forge.js');
-const { APP_ACCOUNT_ID } = await import('./fakes/jira.js');
+const { APP_ACCOUNT_ID, attachmentMediaId } = await import('./fakes/jira.js');
 const { photoSet, scene, decodeBitmap, darkRegion, crackBox, SAFE_SEEDS } = await import('./fakes/images.js');
 const app = await import('../../src/index.js');
 const { clientConfig } = await import('../../src/pipeline/claude.js');
@@ -295,12 +295,25 @@ describe('Ghostline e2e (real handlers, fake Forge + Jira + Claude)', () => {
     expect(card.bitmap.width).toBeGreaterThan(640);
 
     // Comment + labels.
-    const texts = world.jira.commentTexts(issue.key);
-    const verdictComment = texts.find((t) => t.startsWith('Ghostline: Verified'));
+    const verdictComment = world.jira
+      .comments(issue.key)
+      .map((c) => c.body)
+      .find((body) => body.content[0]?.attrs?.panelType === 'success');
     expect(verdictComment).toBeTruthy();
-    expect(verdictComment).toContain('Same place? Yes');
-    expect(verdictComment.trim().endsWith('Checked by Ghostline with photo checks and Claude vision.')).toBe(true);
-    expect(verdictComment).toContain(evidence[0].filename);
+    expect(verdictComment.content[0].content[0].content[0]).toMatchObject({ type: 'text', text: 'Verified.' });
+    expect(verdictComment.content[1]).toMatchObject({
+      type: 'mediaSingle',
+      attrs: { layout: 'center' },
+      content: [{ type: 'media', attrs: { type: 'file', id: attachmentMediaId(evidence[0].id), collection: '' } }],
+    });
+    expect(verdictComment.content[2].content.filter((n) => n.type === 'status').map((n) => n.attrs)).toEqual([
+      { text: 'Yes', color: 'green' },
+      { text: 'Yes', color: 'green' },
+      { text: 'Yes', color: 'green' },
+    ]);
+    expect(verdictComment.content.at(-1).content[0].text).toMatch(
+      /^Sure, \d+%\. Checked by Ghostline with photo checks and Claude vision, .+ UTC\.$/,
+    );
     expect(world.jira.comments(issue.key).at(-1).author.accountId).toBe(APP_ACCOUNT_ID);
     expect(labels(issue.key)).toContain('ghostline-verified');
     expect(labels(issue.key)).not.toContain('ghostline-fail');
@@ -363,7 +376,7 @@ describe('Ghostline e2e (real handlers, fake Forge + Jira + Claude)', () => {
 
     expect(labels(issue.key)).toContain('ghostline-fail');
     expect(labels(issue.key)).not.toContain('ghostline-verified');
-    expect(world.jira.commentTexts(issue.key).some((t) => t.startsWith('Ghostline: Not fixed'))).toBe(true);
+    expect(world.jira.comments(issue.key).some((c) => c.body.content[0]?.attrs?.panelType === 'error')).toBe(true);
     expect(world.jira.issue(issue.key).fields.attachment.some((a) => a.filename.startsWith('ghostline-evidence-'))).toBe(true);
 
     const g = await gate(issue.key);
@@ -458,6 +471,19 @@ describe('Ghostline e2e (real handlers, fake Forge + Jira + Claude)', () => {
     expect(s.verdict.verdict).toBe('uncertain');
     expect(s.verdict.reasons).toContain('Ghostline is unsure (55%), but this project needs 70% to verify a fix');
     expect(labels(issue.key)).toContain('ghostline-review');
+    // #96: a Needs review verdict gets the evidence card too, shown inline in the comment.
+    const evidence = world.jira.issue(issue.key).fields.attachment.filter((a) => a.filename.startsWith('ghostline-evidence-'));
+    expect(evidence).toHaveLength(1);
+    expect(s.verdict.evidenceAttachmentId).toBe(evidence[0].id);
+    const reviewComment = world.jira
+      .comments(issue.key)
+      .map((c) => c.body)
+      .find((body) => body.content[0]?.attrs?.panelType === 'warning');
+    expect(reviewComment.content[0].content[0].content[0]).toMatchObject({ type: 'text', text: 'Needs review.' });
+    expect(reviewComment.content[1]).toMatchObject({
+      type: 'mediaSingle',
+      content: [{ type: 'media', attrs: { type: 'file', id: attachmentMediaId(evidence[0].id), collection: '' } }],
+    });
     const g = await gate(issue.key);
     expect(g.result).toBe(false);
     expect(g.errorMessage).toBe('Ghostline: Done is blocked because the fix is waiting for a reviewer. It is in the review queue on the Ghostline audit page.');
@@ -473,7 +499,9 @@ describe('Ghostline e2e (real handlers, fake Forge + Jira + Claude)', () => {
     expect(r).toEqual({ ok: true, status: 'override_pass' });
     const s2 = state(issue.key);
     expect(s2.status).toBe('override_pass');
-    expect(s2.review).toMatchObject({ reviewerAccountId: REVIEWER, decision: 'approve', note: 'Panel replaced; crack gone on site.' });
+    expect(s2.review).toMatchObject({ decision: 'approve', note: 'Panel replaced; crack gone on site.' });
+    // #128: who reviewed stays in Forge SQL (reportable), never in the user-readable property.
+    expect(s2.review).not.toHaveProperty('reviewerAccountId');
     expect(labels(issue.key)).not.toContain('ghostline-review');
     expect(world.jira.commentTexts(issue.key).some((t) => t.startsWith('Ghostline review:'))).toBe(true);
     expect(await gate(issue.key)).toEqual({ result: true });

@@ -1,5 +1,8 @@
 import { CrossIcon, InfoIcon, SpinnerIcon, VerdictGlyph, WarningIcon } from './Icons.jsx';
+import { useState } from 'react';
 import { formatWhen } from './format.js';
+import { handoffScope, wasShown } from '../lib/handoff.js';
+import './handoff.css';
 
 /** Status tone (lib/status.js) to the design system's verdict state. */
 export const TONE_STATE = {
@@ -128,14 +131,17 @@ export function ConfidenceBar({ value, tone = 'neutral' }) {
 export function PunchRow({ state = 'idle', label, children, index = 0, animate = false, glyphTitle, decisive = false }) {
   // The answer that decided the verdict is drawn with a 20px glyph; the rest stay at 16px.
   const size = decisive ? 20 : 16;
+  // Already answered the same way on the verifying screen: keep the glyph, only fade the new words in (#94).
+  const [handed] = useState(() => animate && wasShown(handoffScope(), label, state));
+  const inking = animate && !handed;
   return (
     <li
-      className={`gl-punch-row gl-state-${state}${animate ? ' gl-ink-in' : ''}${decisive ? ' is-decisive' : ''}`}
+      className={`gl-punch-row gl-state-${state}${inking ? ' gl-ink-in' : ''}${handed ? ' is-handed' : ''}${decisive ? ' is-decisive' : ''}`}
       style={{ '--i': index }}
     >
       <span className="gl-punch-glyph">
-        {animate ? <VerdictGlyph state="pending" size={size} className="gl-punch-pending" /> : null}
-        <VerdictGlyph state={state} size={size} title={glyphTitle} className={animate ? 'gl-punch-final' : ''} />
+        {inking ? <VerdictGlyph state="pending" size={size} className="gl-punch-pending" /> : null}
+        <VerdictGlyph state={state} size={size} title={glyphTitle} className={inking ? 'gl-punch-final' : ''} />
       </span>
       <span className="gl-punch-label">{label}</span>
       <span className="gl-punch-answer">{children}</span>

@@ -3,6 +3,9 @@ import { api } from '../api.js';
 
 // Attachments are immutable, so data URLs can be cached for the life of the panel.
 const cache = new Map();
+// Loaded results, so a component mounting after the load (the verdict after the verifying screen) has the
+// photo on its first render instead of one frame of "Loading photo" (#94).
+const settled = new Map();
 
 export function loadImage(attachmentId, maxEdge = 1024) {
   const key = `${attachmentId}@${maxEdge}`;
@@ -12,7 +15,7 @@ export function loadImage(attachmentId, maxEdge = 1024) {
       return res;
     });
     // Do not cache failures: allow a retry.
-    p.catch(() => cache.delete(key));
+    p.then((res) => settled.set(key, res), () => cache.delete(key));
     cache.set(key, p);
   }
   return cache.get(key);
@@ -23,7 +26,10 @@ export function loadImage(attachmentId, maxEdge = 1024) {
  * @returns {{image: {dataUrl:string, width:number, height:number}|null, error: string|null, loading: boolean, retry: () => void}}
  */
 export function useImage(attachmentId, maxEdge = 1024) {
-  const [state, setState] = useState({ image: null, error: null, loading: Boolean(attachmentId) });
+  const [state, setState] = useState(() => {
+    const ready = attachmentId ? settled.get(`${attachmentId}@${maxEdge}`) : null;
+    return ready ? { image: { ...ready, id: attachmentId }, error: null, loading: false } : { image: null, error: null, loading: Boolean(attachmentId) };
+  });
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {

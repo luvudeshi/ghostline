@@ -208,6 +208,7 @@ Table `audit_item_evidence (run_id, issue_key, evidence TEXT, PRIMARY KEY(run_id
   answers:     { samePlace, defectResolved, claimSupported },      // 'yes'|'no'|'uncertain'|null
   confidences: { samePlace, defectResolved, claimSupported },      // 0..100 | null (null when the stored verdict has no analysis)
   defectLabel: string|null,
+  claim: string|null,                                             // optional: the technician's resolution comment (verdict.resolutionComment), whitespace collapsed, ≤280 chars; null = none. Absent in rows written before it was stored and in the shrunk fallback past the 16 KB cap
   before: { attachmentId, analysedSize:{width,height}|null, defectBox: BBox|null },
   after:  { attachmentId, analysedSize:{width,height}|null, afterRegionBox: BBox|null, remainingDefectBox: BBox|null },
   reasons: string[≤3], flags: [{code, hard, detail}] (≤8), model, verdictAt }
@@ -219,6 +220,19 @@ Calibration rule (`computeCalibration`, last 50 decisions):
 - `U = (0.5 - approvedShare) * 20`, used once ≥3 UNCERTAIN verdicts were reviewed (the review queue). Approving them means the model was too cautious, so the bar drops. Rejecting them means the caution was right, so the bar rises. They are never counted as disagreements.
 - With fewer than 3 decisions in total, use 70.
 - Audit items store a reviewer's decision as `override_pass` / `override_fail`. `listAuditItems` returns these as `verdict: 'pass' | 'fail'` with `override: true`.
+
+## src/privacy (#128)
+```
+minimizeState(state) -> state            // pure; applied by setState to every write of the `ghostline` property:
+                                         // photo records lose authorAccountId + gps, review loses reviewerAccountId,
+                                         // verdict.gpsDistanceMeters (whole metres | null) replaces the coordinates
+gpsDistance(a, b) -> number|null         // haversine, whole metres
+reportPersonalData({ now?, force?, report? }) -> { accounts, reported, closed, updated, erased, partial, error } | { skipped }
+                                         // weekly scheduledTrigger `personalDataReport`; reports review_decisions.reviewer_account_id,
+                                         // settings:v1.updatedBy, calibrationReset:*.by; `closed` -> erased (set to null). Needs scope
+                                         // report:personal-data. Skips a run inside the 7-day cycle (KVS privacy:report).
+```
+`onIssueDeleted` (trigger `avi:jira:deleted:issue`, `src/triggers/issueDeleted.js`) removes the work item's KVS `hash:*`, `crops:*`, `job`, `seal`, `upload` keys and recurrence links, its `review_decisions` / `audit_items` / `audit_item_evidence` rows (its audit runs drop it from `total` / `eligible` and are recounted) and its Teamwork Graph object.
 
 ## src/jobs/*.js (queue consumers; handler signature `async (event) => {}`; payload in `event.body`)
 ```js
@@ -239,27 +253,33 @@ The issue key comes from `req.context.extension.issue.key`.
 Panel (`panelResolver`):
 | name | payload | returns |
 |---|---|---|
-| `getState` | – | `{ issueKey, state, photos:{before, after}, job, hasApiKey, issueStatusCategory }` |
+| `getState` | – | `{ issueKey, state, photos:{before, after}, job, hasApiKey, issueStatusCategory, sampleCase, gate:{ on, projectKey, enforced, uncertainPolicy } }` |
 | `getImage` | `{ attachmentId, maxEdge? = 1024 }` | `{ dataUrl, width, height }`; `maxEdge <= 400` (`FAST_THUMB_EDGE`) uses Jira's rendered thumbnail instead of decoding the original (falls back to the original) |
+| `getRecurrence` | `{ earlierKey }` | "Came back": the earlier work item behind one entry of this item's `state.recurrenceOf`. `{ issueKey, summary, resolvedAt, assignee, verdictStatus, reportedAt, afterAttachmentId, afterThumb: { dataUrl, width, height } \| null }`, or `{ hidden: true }` when the user can't browse the earlier item (or it is gone); `{ error }` for a key that is not in `recurrenceOf` (nothing is read for it) |
 | `getCrops` | `{ afterAttachmentId? }` (default: the verdict's after photo) | `{ crops: null \| { afterAttachmentId, before:{dataUrl,width,height}, after:{dataUrl,width,height}, remainingDefectBox: {x1,y1,x2,y2} in 0..1 of the after crop \| null, reportedBox: baseline defect in 0..1 of the before crop \| null, createdAt } }` |
+| `sampleSiblings` | – | Sample tour: `{ projectKey, samples: [{ caseId, issueKey }] }`, the open ("live") sample work items of this work item's project, from one JQL search on the `ghostline-sample` label (first work item created per case). Keys and case ids only. `samples: []` for someone who can't browse the work item |
 | `requestBaseline` | – | `{ queued: true }` |
 | `uploadAfterPhoto` | `{ base64, mimeType, alignmentScore, source?: 'camera'\|'file', uploadId?: string }` | `{ attachmentId, queued: true, uploadId? }`; `{ attachmentId, queued: false, queueError }` when attached but not queued; with `uploadId` also `{ ..., duplicate: true }` (repeat) or `{ pending: true, uploadId, retryAfterMs }` (first send still running) |
 | `requestVerify` | `{ afterAttachmentId? }` | `{ queued: true }`; `{ error }` for an after photo a reviewer already decided (status `override_*`: the panel hides "Verify fix again" then) |
 | `closeAsVerified` | – | `{ ok, error? }` |
 
 `getState.job` carries the live verify progress (`stage`, `partial`, `startedAt`) while `state.status === 'verifying'`.
+
+`getRecurrence` reads the earlier item as the user first (`getIssueAsUser`), so a work item the viewer has no permission for is never described: the panel then keeps its one-line note. `resolvedAt` is the earlier item's `resolutiondate`, or `statuscategorychangedate` when it sits in a done status without one; `reportedAt` is this item's `created`; `verdictStatus` is Ghostline's status on the earlier item (`null` if it was never checked). The photo is the earlier verdict's after photo (`verdict.after.attachmentId`), else the after photo found by filename, at `FAST_THUMB_EDGE`; a photo that can't be loaded gives `afterThumb: null`, not an error.
+
+`getState.gate.on` says whether Jira really blocks Done for this work item: `true` (the validator is on the workflow its project and issue type use), `false` (it is not, or the admin setting does not enforce the project: the panel then never says "Done is blocked") or `null` (unknown: the panel keeps its usual wording). It comes from `gateOn(projectKey, { issueTypeId?, fresh? })` in `src/pipeline/gateStatus.js`, which never throws, gives up after 4 s, and caches per project in KVS `gate:<KEY>` (5 min for a known answer, 1 min for an unknown one). Other callers (the audit guide, the admin page) can import `gateOn` as it is; pass `{ fresh: true }` right after changing a workflow, or behind a "Re-check" button, to skip the cache and store the new answer. `getState.gate.enforced` is the admin setting for the project (`isEnforcedFor`, `false` = "Checked, never blocked", `null` when the settings could not be read) and `getState.gate.uncertainPolicy` is `'block'` or `'allow'` (an unsure check lets Done through, the fix staying in the review queue); the panel words the Done gate note from all three (`static/panel/src/lib/gateNote.js`, the same cases as the settings page's `static/admin/src/lib/gateCopy.js`).
 `state.review` belongs to the verdict it overrode: every new verdict the verify job writes (live verdict, no-before-photo, job failure) sets `review: null`; the panel shows a review only while the status is `override_pass`/`override_fail` (`currentReview()`).
 `getCrops` also returns `{ crops: null }` when the current verdict is the job's failure verdict (`model: 'none'`) or an unreadable photo (`analysis: null`): crops stored for that photo are from an earlier run.
 `uploadAfterPhoto` stores the photo as `ghostline-after-<ts>.jpg`, writes `state.capture`, and enqueues verify.
 - Idempotency (`uploadId`, optional, `[A-Za-z0-9-]{8,64}`, the panel sends `crypto.randomUUID()` once per captured photo and reuses it on "Try again"): the file is named `ghostline-after-<ts>-<uploadId>.jpg` and the result is stored in KVS `upload:<issueKey>` (`src/store/uploads.js`: `{ entries: [{ id, state: 'pending'|'done', attachmentId?, queued?, queueError?, at }] }`, newest 20, done records kept 1 h) before the reply. A repeat `uploadId` returns the stored result with `duplicate: true` (no second attachment, no second verify); a repeat within 25 s of a still-running first call returns `{ pending: true }` and the panel polls `getState` until `state.capture.attachmentId` shows the photo; with no record, an existing `ghostline-after-*` attachment whose filename embeds the `uploadId` counts as done (verify is queued for it only if the first call never did). Without `uploadId` the behaviour is unchanged.
-The panel writes a minimal EXIF block into captures (DateTimeOriginal in UTC with `OffsetTimeOriginal +00:00`; picked files keep their own date/GPS), so panel uploads are not flagged `NO_EXIF`.
+The panel writes a minimal EXIF block into captures (DateTimeOriginal in UTC with `OffsetTimeOriginal +00:00`; picked files keep their own date (their `OffsetTimeOriginal` when present, an unset `0000:00:00` clock is no date), never their GPS position, #128), so panel uploads with a capture time are not flagged `NO_EXIF`.
 
 Audit page (`auditResolver`):
 | name | payload | returns |
 |---|---|---|
 | `listProjects` | – | `[{key, name}]` |
 | `startAudit` | `{ projectKey, days = 180 }` | `{ run }` (run also carries `batches`) |
-| `getAuditReport` | `{ projectKey }` | `{ run, items, summary:{ stillBrokenRate, byAssignee:[{name, total, fail}], reusedClusters:[[issueKey]], recurrences:[{issueKey, of}] } }`; each item also has `evidence: AuditItemEvidence\|null` and `resolvedAt` (Jira resolution date ISO \| null; one cached JQL per run, best effort) |
+| `getAuditReport` | `{ projectKey }` | `{ run, items, summary:{ stillBrokenRate, byAssignee:[{name, total, fail}], reusedClusters:[[issueKey]], recurrences:[{issueKey, of}] } }`; each item also has `evidence: AuditItemEvidence\|null`, `claim: string\|null` (= `evidence.claim`; null for older rows) and `resolvedAt` (Jira resolution date ISO \| null; one cached JQL per run, best effort) |
 | `getAuditItem` | `{ projectKey, issueKey, runId? }` (default: latest run) | `{ run, item }`: one item with `evidence` for the drill-down (`item: null` if not in the run) |
 | `listReviewQueue` | `{ projectKey? }` | `[{ issueKey, summary, projectKey, verdict, confidence, reasons, flags, beforeId, afterId }]` (via JQL `ghostlineStatus = uncertain`; includes UNCERTAIN audit items: `auditOne` writes the issue property `{status:'uncertain', verdict, baseline}` for a work item with no live verdict of its own) |
 | `submitReview` | `{ issueKey, decision:'approve'|'reject', note }` | `{ ok }`; also marks the work item's row in the project's latest audit `override_pass`/`override_fail` (reason "Reviewer approved/rejected this fix…") and recounts the run |
@@ -288,9 +308,11 @@ Dashboard gadget (`gadgetResolver`, src/resolvers/gadget.js):
 - `getWorstThumb` reads the item server-side (never from the client): the newest run's row, else the newest finished run's, else the work item's live verdict when its status is `fail`/`override_fail`. `{ thumb: null }` when none of those is a FAIL with an after photo.
 
 ## Rovo actions (`rovoActions(payload, context)`)
-- Dispatch on `context.moduleKey`, which is one of the 8 action keys (`ACTION_KEYS`). Each returns compact JSON plus `summary` (2-5 human lines: verdict/headline, key evidence, `Next:` step) and `links` (work item key → Jira browse URL; site from the Rovo context URL, a non-gateway issue `self`, or cached `/serverInfo`; `{}` when unknown). Formatting lives in the pure-ish `src/rovo/format.js`.
+- Dispatch on `context.moduleKey`, which is one of the 9 action keys (`ACTION_KEYS`). Each returns compact JSON plus `summary` (2-5 human lines: verdict/headline, key evidence, `Next:` step), `untrustedFields` (JSON paths holding user-written text, cleaned by src/rovo/untrusted.js) and `links` (work item key → Jira browse URL; site from the Rovo context URL, a non-gateway issue `self`, or cached `/serverInfo`; `{}` when unknown). Formatting lives in the pure-ish `src/rovo/format.js`.
 - `get-audit-report` adds `worstContractor`, `assigneeRanking` (real fix rate = verified/audited, worst first, `lowSample` < 3 items last), `worstOffenders` (reason, hard flags explained), `reusedPhotoClusters` (with assignees), `recurrenceChains` (oldest → newest); `headline` names the worst contractor and partial runs. `list-review-queue` orders quickest decisions first.
 - `explain-verdict` (`issueKey`, GET): `{ narrative[], forensics[{check,result:'passed'|'flagged'|'not checkable',detail}], questions[{key,question,answer,confidence,reason,claims?,asked}], compared, decisionRule, reviewerChecklist[], reasons, gateOpen }`.
 - Authorize with `getIssueAsUser` / project browse as the user.
 - `publish-audit-report` (`projectKey`, `spaceKey?`) is handled in src/rovo/publishReport.js and returns `{ projectKey, url, pageId, title, spaceKey, action:'created'|'updated', version, message }`.
+- `get-fix-evidence` / `explain-verdict` on a work item with no live verdict (and no check running) answer from the latest audit row: `source:'audit'`, `auditRunId`, `auditDays`, `gateOpen:null`.
+- `decide-review` (`issueKey`, `decision` approve|reject, `note?`; actionVerb UPDATE): reviewer = `context.principal.accountId` ?? `context.accountId` (refused when absent), `canReview`, state seal must match, only `uncertain` items, then `applyReview({ strictSeparation:true })` (assignee / after-photo uploader refused, Jira admins included). Same decision again → `alreadyDecided:true`, nothing written; a different one → `{error}`.
 - `verify-fix` enqueues and waits up to 40s by polling state, then returns the current state. `run-fix-audit` returns a runId immediately.

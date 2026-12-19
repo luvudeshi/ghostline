@@ -201,7 +201,7 @@ export function planSteps(opts) {
     );
   }
   steps.push(
-    `7. decided item: a comment containing "${COMMENT_MARKER}" and (pass/fail) a ${EVIDENCE_PREFIX}*.png attachment`,
+    `7. decided item: a comment containing "${COMMENT_MARKER}" and (pass/fail/uncertain) a ${EVIDENCE_PREFIX}*.png attachment`,
     `8. JQL: key = <item> AND ghostlineStatus = "<status>" finds the item (entity property alias)`,
     `9. ${opts.audit ? 'print the manual audit steps' : 'audit: skipped (add --audit for the manual steps)'}`,
     opts.cleanup
@@ -365,7 +365,7 @@ export function adfToText(node) {
 
 /**
  * Step 7: evidence comment + attachment on a decided item. `issue` is GET issue with
- * fields=comment,attachment. Pass/fail must have both; uncertain only gets a comment by design.
+ * fields=comment,attachment. Pass, fail and uncertain must have both; an override gets only a comment, by design.
  */
 export function evidenceRow(item, state, issue) {
   const status = state?.status;
@@ -375,7 +375,7 @@ export function evidenceRow(item, state, issue) {
   const evidence = atts.filter((a) => String(a.filename ?? '').startsWith(EVIDENCE_PREFIX));
   const evId = state?.verdict?.evidenceAttachmentId;
   const linked = evId ? evidence.some((a) => String(a.id) === String(evId)) : false;
-  const wantsEvidence = [STATUS.PASS, STATUS.FAIL].includes(status);
+  const wantsEvidence = [STATUS.PASS, STATUS.FAIL, STATUS.UNCERTAIN].includes(status); // every live verdict gets the card (#96)
   const parts = [`comment ${hasComment ? 'yes' : 'NO'}`, `evidence ${evidence.length ? evidence.map((a) => a.filename).join(',') : 'none'}`];
   if (evId) parts.push(`property evidenceAttachmentId ${linked ? 'matches' : 'NOT attached'}`);
   if (!hasComment) return row('7 evidence', item, RESULT.FAIL, parts.join('; '));

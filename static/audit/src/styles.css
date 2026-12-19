@@ -720,12 +720,72 @@ kbd {
   margin-top: var(--gl-space-5);
 }
 
+/*
+ * Estimated repeat visits (#77): one quiet line under the lede, the estimate in 14/600 ink and the derivation in
+ * 14/400 subtle, then a text-button disclosure naming the source. No new colour, no box: it is a footnote to the
+ * headline, not a second headline.
+ */
+.impact {
+  max-width: 60ch;
+  margin-top: var(--gl-space-4);
+}
+
+/* Held room during a run: the estimate takes its place when the run ends, without moving the page. */
+.impact.is-reserved {
+  visibility: hidden;
+}
+
+.impact__line {
+  font: var(--gl-font-body);
+  color: var(--gl-text-subtle);
+  font-variant-numeric: tabular-nums;
+  text-wrap: pretty;
+}
+
+.impact__lead {
+  font-weight: var(--gl-weight-semibold);
+  color: var(--gl-text);
+}
+
+.impact__how {
+  margin-top: var(--gl-space-1);
+}
+
+.impact__how > summary {
+  display: inline;
+  list-style: none;
+  font: var(--gl-font-body);
+  font-weight: var(--gl-weight-medium);
+  color: var(--gl-link);
+  cursor: pointer;
+  text-decoration: underline 1px;
+  text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
+  text-underline-offset: 3px;
+  transition: text-decoration-color var(--gl-dur-quick) var(--gl-ease-out);
+}
+
+.impact__how > summary::-webkit-details-marker {
+  display: none;
+}
+
+.impact__how > summary:hover {
+  text-decoration-color: currentColor;
+}
+
+.impact__method {
+  margin-top: var(--gl-space-2);
+  font: var(--gl-font-body);
+  color: var(--gl-text-subtle);
+  text-wrap: pretty;
+}
+
 @container app (min-width: 1024px) {
   .headline__grid--pair {
     grid-template-columns: minmax(0, 1fr) minmax(360px, 440px);
     grid-template-areas:
       'title pair'
-      'lede .';
+      'lede .'
+      'impact .';
     column-gap: var(--gl-space-7);
     align-items: last baseline;
   }
@@ -734,6 +794,9 @@ kbd {
   }
   .headline__grid--pair > .headline__lede {
     grid-area: lede;
+  }
+  .headline__grid--pair > .headline__impact {
+    grid-area: impact;
   }
   .headline__grid--pair > .pair-bars {
     grid-area: pair;
@@ -1113,6 +1176,14 @@ kbd {
   opacity: 1;
 }
 
+/* While the Before hint and the ghost are up, the redline tag steps aside so the two never stack. The leader line,
+ * dot and brackets stay and still point at the region. visibility, not opacity: the tag's draw-in animation fills
+ * forwards and would override an opacity rule. */
+.tile:hover .marks__tag,
+.tile:focus-visible .marks__tag {
+  visibility: hidden;
+}
+
 .tile:focus-visible {
   outline: none;
 }
@@ -1136,6 +1207,15 @@ kbd {
 
 .tile__key {
   font-weight: var(--gl-weight-semibold);
+  color: var(--gl-plate-text);
+}
+
+/* What the technician wrote when closing it, in one line; the full comment is in the title and the evidence view. */
+.tile__claim {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-weight: var(--gl-weight-regular);
   color: var(--gl-plate-text);
 }
 
@@ -2017,6 +2097,27 @@ kbd {
   }
 }
 
+/* Too narrow for a row of prints: stack them, joined by a short vertical redline, so a wrapped row never starts
+ * with an orphaned connector. */
+@container app (max-width: 419px) {
+  .chain__line,
+  .chain__node {
+    flex-direction: column;
+  }
+  .chain__link {
+    width: 96px;
+    height: 24px;
+  }
+  .chain__link::before {
+    top: 0;
+    bottom: 0;
+    left: 50%;
+    right: auto;
+    border-top: 0;
+    border-left: 1px solid var(--gl-fail);
+  }
+}
+
 .cluster {
   display: flex;
   align-items: center;
@@ -2242,8 +2343,19 @@ kbd {
   padding: 0 0 var(--gl-space-4);
 }
 
+.worklist__detail > td > .detail {
+  /* Keep the opened evidence sheet out of the table's auto-layout column sizing, so opening a row doesn't resize the columns. */
+  box-sizing: border-box;
+  width: 0;
+  min-width: 100%;
+}
+
 .table-more {
   padding-top: var(--gl-space-3);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gl-space-3);
 }
 
 @container app (max-width: 759px) {
@@ -2324,6 +2436,7 @@ kbd {
 
 .detail__body {
   display: grid;
+  align-items: start;
   gap: var(--gl-space-5);
 }
 
@@ -2443,6 +2556,32 @@ kbd {
   min-width: 0;
 }
 
+/* "What the technician wrote": the claim quoted at reading size, its opening mark hung outside the text edge. */
+.claim {
+  max-width: var(--gl-measure);
+}
+
+.claim p {
+  text-indent: -0.4em;
+  font: var(--gl-weight-regular) var(--gl-size-16) / var(--gl-leading-16) var(--gl-family-body);
+  color: var(--gl-text);
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+
+.claim__answer {
+  margin: var(--gl-space-1) 0 0;
+  font: var(--gl-font-caption);
+  color: var(--gl-text-subtle);
+}
+
+.claim__answer .answer {
+  display: inline;
+  min-width: 0;
+  font: inherit;
+  font-weight: var(--gl-weight-semibold);
+}
+
 .punch__ok {
   display: inline-flex;
   align-items: center;
@@ -2516,10 +2655,12 @@ kbd {
     scroll-snap-type: x mandatory;
   }
   .review__list li {
+    display: flex;
     flex: 0 0 240px;
     scroll-snap-align: start;
   }
   .review__list .queue-row {
+    height: 100%;
     border: 1px solid var(--gl-border);
     border-radius: var(--gl-radius-control);
   }

@@ -5,7 +5,7 @@ import { ImagePair, Thumb } from './ImagePair.jsx';
 import { Marks } from './Marks.jsx';
 import { ConfidenceMeter, EmptyState, ErrorBanner, FlagChip, IssueKey, LoadingBlock, VerdictPill } from './ui.jsx';
 import { RefreshIcon, VerdictGlyph } from './Icons.jsx';
-import { certaintyWord, cleanDetail, flagWords } from './copy.js';
+import { certaintyWord, flagSentence, flagWords } from './copy.js';
 import { countersign, holdMs, prefersReducedMotion, skipsHold } from '../lib/reviewSign.js';
 import './review-sign.css';
 
@@ -30,7 +30,7 @@ const ANSWER_WORDS = {
 };
 const NOT_CHECKED = { word: 'Not checked', tone: 'skipped' };
 
-export function ReviewTab({ projectKey, projects, ready = true, toast, onCountChange }) {
+export function ReviewTab({ projectKey, projects, ready = true, toast, onCountChange, onDecided }) {
   const [scope, setScope] = useState(projectKey || '');
   const reqRef = useRef(0);
   const [queue, setQueue] = useState(null);
@@ -70,6 +70,8 @@ export function ReviewTab({ projectKey, projects, ready = true, toast, onCountCh
         rows.map((r) => ({
           ...normalizeItem(r),
           projectKey: r.projectKey || String(r.issueKey || '').split('-')[0],
+          // false: already closed as Done (an audit item), so a decision settles the verdict and gates nothing.
+          open: typeof r.open === 'boolean' ? r.open : null,
           defectLabel: r.defectLabel || r.baseline?.defectLabel || '',
           // The three questions the model answered: the reviewer sees which one was unclear.
           samePlace: r.samePlace ?? null,
@@ -101,6 +103,7 @@ export function ReviewTab({ projectKey, projects, ready = true, toast, onCountCh
   }, [queue, onCountChange]);
 
   const sorted = useMemo(() => (queue ? [...queue].sort(byCertainty) : []), [queue]);
+  const projectNames = useMemo(() => new Map((projects || []).map((p) => [p.key, p.name])), [projects]);
   const selected = sorted.find((q) => q.issueKey === selectedKey) || sorted[0] || null;
   const selectedIndex = selected ? sorted.indexOf(selected) : -1;
   // What the list and the detail draw: the queue, plus the countersigned item while it holds.
@@ -138,14 +141,18 @@ export function ReviewTab({ projectKey, projects, ready = true, toast, onCountCh
     try {
       const res = await api.submitReview(item.issueKey, decision, note);
       if (res && res.ok === false) throw new Error('The decision was not saved.');
+      onDecided?.(item.issueKey, decision);
       setNotes((n) => {
         const { [item.issueKey]: _drop, ...rest } = n;
         return rest;
       });
-      toast(
-        'success',
-        decision === 'approve' ? `Fix approved. ${item.issueKey} can now move to Done.` : `Fix rejected. ${item.issueKey} stays blocked.`,
-      );
+      // Only an open work item is gated; one already closed as Done (an audit item) just gets its verdict settled.
+      const approved = decision === 'approve';
+      const then =
+        item.open === false
+          ? ` ${item.issueKey} now counts as ${approved ? 'verified' : 'still broken'}.`
+          : ` ${item.issueKey} ${approved ? 'can now move to Done' : 'stays blocked'}.`;
+      toast('success', `${approved ? 'Fix approved.' : 'Fix rejected.'}${then}`);
     } catch (e) {
       // Not saved: no countersignature. Put the item back and open it, as before.
       if (leavingKey.current === item.issueKey) endHold();
@@ -252,7 +259,7 @@ export function ReviewTab({ projectKey, projects, ready = true, toast, onCountCh
         <EmptyState title="Nothing needs review.">
           <p>
             When Ghostline can't be sure a fix is real, because of an odd angle, glare or a photo without a capture time, it sends the work item here
-            instead of guessing. Your decision unblocks Done and tunes Ghostline for next time.
+            instead of guessing. Your decision settles the verdict and tunes Ghostline for next time.
           </p>
         </EmptyState>
       )}
@@ -286,7 +293,7 @@ export function ReviewTab({ projectKey, projects, ready = true, toast, onCountCh
                     <span className="queue-row__text">
                       <span className="queue-row__key">
                         {item.issueKey}
-                        {!scope && <span className="muted">, {item.projectKey}</span>}
+                        {!scope && projectNames.get(item.projectKey) && <span className="muted">, {projectNames.get(item.projectKey)}</span>}
                       </span>
                       <span className="queue-row__why">{whyLine(item)}</span>
                       {signed ? (
@@ -316,7 +323,7 @@ export function ReviewTab({ projectKey, projects, ready = true, toast, onCountCh
               onNoteChange={setNote}
               stageRef={stageRef}
               actionsRef={actions}
-              projectLabel={shown.projectKey}
+              projectLabel={projectNames.get(shown.projectKey) || shown.projectKey}
             />
           )}
         </div>
@@ -456,7 +463,7 @@ function ReviewDetail({ item, busy, signed = null, stillSign = false, onDecide, 
                   <li key={`${f.code}-${i}`}>
                     <FlagChip flag={f} />
                     <span>
-                      {flagWords(f).sentence} {cleanDetail(f.detail)}
+                      {flagSentence(f)}
                     </span>
                   </li>
                 ))}

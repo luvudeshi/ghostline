@@ -1,0 +1,165 @@
+/* "Reset live samples" (SampleReset.jsx), inside the sample data installer. Tokens from styles.css. */
+.sample-reset {
+  margin-top: var(--gl-space-4);
+  padding-top: var(--gl-space-4);
+  border-top: 1px solid var(--gl-border);
+}
+.sample-reset__bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gl-space-3) var(--gl-space-4);
+  flex-wrap: wrap;
+}
+.sample-reset__lede {
+  flex: 1 1 22rem;
+  min-width: 0;
+}
+.sample-reset__lede h3 {
+  margin: 0 0 2px;
+  font: var(--gl-font-body-strong);
+}
+.sample-reset__lede p {
+  margin: 0;
+  max-width: 68ch;
+  text-wrap: pretty;
+}
+.sample-reset__bar .btn {
+  flex: none;
+}
+
+.sample-reset__sheet {
+  margin-top: var(--gl-space-3);
+  padding: var(--gl-space-4);
+  border-radius: var(--gl-radius-container);
+  background: var(--gl-surface-sunken);
+  box-shadow: inset 0 0 0 1px var(--gl-border);
+}
+.sample-reset__sheet h4 {
+  margin: 0 0 var(--gl-space-3);
+  font: var(--gl-font-body-strong);
+  font-size: var(--gl-size-16);
+}
+.sample-reset__sheet h4:focus-visible {
+  outline: var(--gl-focus-ring);
+  outline-offset: 2px;
+}
+
+.sample-reset__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--gl-border);
+}
+.sample-reset__row {
+  display: grid;
+  grid-template-columns: 20px 78px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--gl-space-2) var(--gl-space-3);
+  padding: var(--gl-space-2) 0;
+  border-bottom: 1px solid var(--gl-border);
+  font: var(--gl-font-body);
+}
+.sample-reset__icon {
+  display: inline-flex;
+  justify-content: center;
+}
+/* Row glyphs say what happens to the work item, not a verdict: ink for done, subtle for nothing to do. */
+.sample-reset__row--reset .glyph {
+  color: var(--gl-text);
+}
+.sample-reset__row--ready .glyph,
+.sample-reset__row--busy .glyph {
+  color: var(--gl-text-subtlest);
+}
+.sample-reset__row--used .glyph {
+  color: var(--gl-text-subtle);
+}
+.sample-reset__row--ready .sample-reset__summary {
+  color: var(--gl-text-subtle);
+}
+.sample-reset__row--error .glyph {
+  color: var(--gl-fail);
+}
+.sample-reset__row--warning .glyph {
+  color: var(--gl-uncertain);
+}
+.sample-reset__summary {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sample-reset__result {
+  display: block;
+  white-space: normal;
+  font: var(--gl-font-caption);
+  color: var(--gl-text-subtle);
+}
+.sample-reset__result--error {
+  color: var(--gl-fail);
+}
+.sample-reset__result--warning {
+  color: var(--gl-uncertain);
+}
+.sample-reset__state {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--gl-space-2);
+  white-space: nowrap;
+}
+
+.sample-reset__what {
+  margin: var(--gl-space-3) 0 0;
+  max-width: 72ch;
+  text-wrap: pretty;
+}
+.sample-reset__note {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--gl-space-2);
+  margin: var(--gl-space-2) 0 0;
+  font: var(--gl-font-body);
+}
+.sample-reset__note .glyph {
+  flex: none;
+  margin-top: 2px;
+}
+.sample-reset__note--error {
+  color: var(--gl-fail);
+}
+.sample-reset__note--error .glyph {
+  color: var(--gl-fail);
+}
+.sample-reset__note--warning .glyph {
+  color: var(--gl-uncertain);
+}
+.sample-reset__actions {
+  display: flex;
+  align-items: center;
+  gap: var(--gl-space-2);
+  margin-top: var(--gl-space-4);
+}
+.sample-reset__actions:empty {
+  display: none;
+}
+
+@media (max-width: 600px) {
+  .sample-reset__row {
+    grid-template-columns: 20px 72px minmax(0, 1fr);
+    align-items: start;
+  }
+  .sample-reset__icon {
+    margin-top: 2px;
+  }
+  .sample-reset__state {
+    grid-column: 3;
+    justify-content: flex-start;
+    white-space: normal;
+    flex-wrap: wrap;
+  }
+  .sample-reset__summary {
+    white-space: normal;
+  }
+}

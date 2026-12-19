@@ -45,7 +45,7 @@ vi.mock('../src/jobs/verify.js', () => m.verify);
 vi.mock('../src/pipeline/recurrence.js', () => ({ findRecurrenceCandidates: vi.fn(async () => []) }));
 
 const store = await import('../src/store/sql.js');
-const { auditOne, buildItemEvidence } = await import('../src/jobs/audit.js');
+const { auditOne, buildItemEvidence, evidenceClaim, EVIDENCE_CLAIM_CHARS } = await import('../src/jobs/audit.js');
 const { auditResolver } = await import('../src/resolvers/audit.js');
 
 const call = (functionKey, payload) => auditResolver({ call: { functionKey, payload }, context: {} }, { principal: { accountId: 'acc' } });
@@ -88,6 +88,7 @@ describe('buildItemEvidence (pure)', () => {
       answers: { samePlace: 'yes', defectResolved: 'no', claimSupported: 'uncertain' },
       confidences: { samePlace: 93, defectResolved: 91, claimSupported: 0 },
       defectLabel: 'cracked floor tile',
+      claim: null,
       before: { attachmentId: '101', analysedSize: { width: 1568, height: 1045 }, defectBox: { x1: 100, y1: 120, x2: 400, y2: 380 } },
       after: {
         attachmentId: '202',
@@ -112,6 +113,27 @@ describe('buildItemEvidence (pure)', () => {
     // Falls back to the pair step's refined before box when the baseline has none.
     expect(buildItemEvidence({ verdict: VERDICT, baseline: { before: null } }).before.defectBox).toEqual({ x1: 1, y1: 1, x2: 5, y2: 5 });
     expect(buildItemEvidence({ verdict: null })).toBe(null);
+  });
+
+  it('stores the technician claim: whitespace collapsed, null without a comment', () => {
+    const claim = (resolutionComment) => buildItemEvidence({ verdict: { ...VERDICT, resolutionComment }, baseline: BASELINE }).claim;
+    expect(claim('Crack repaired and painted.')).toBe('Crack repaired and painted.');
+    expect(claim('  Replaced the tile.\n\n  Grouted   and sealed.\t')).toBe('Replaced the tile. Grouted and sealed.');
+    expect(claim(null)).toBe(null);
+    expect(claim('   \n ')).toBe(null);
+    expect(claim({ type: 'doc' })).toBe(null); // never an ADF object (analyze.js stores plain text)
+  });
+
+  it('trims a long claim to 280 characters at a word boundary with an ellipsis', () => {
+    const long = `${'Replaced the cracked tile, re-grouted the joints and sealed them. '.repeat(8)}Done.`;
+    const c = evidenceClaim(long);
+    expect(c.length).toBeLessThanOrEqual(EVIDENCE_CLAIM_CHARS);
+    expect(c.endsWith('\u2026')).toBe(true);
+    expect(long.startsWith(c.slice(0, -1))).toBe(true);
+    expect(c).not.toMatch(/[\s.,]\u2026$/);
+    // One unbroken run of text is cut hard rather than not at all.
+    expect(evidenceClaim('x'.repeat(400))).toBe(`${'x'.repeat(279)}\u2026`);
+    expect(evidenceClaim('y'.repeat(280))).toBe('y'.repeat(280));
   });
 });
 
@@ -149,6 +171,22 @@ describe('audit_item_evidence storage', () => {
     expect(sqlState.stmts[1].params).toEqual(['run-1', '']);
   });
 
+  it('auditOne stores the claim; the shrunk fallback past the size cap leaves it out', async () => {
+    m.jira.getIssue.mockResolvedValue({ key: 'FAC-7', fields: { summary: 'Cracked tile', attachment: [] } });
+    m.verify.runVerify.mockResolvedValue({ ok: true, verdict: { ...VERDICT, resolutionComment: 'Tile fixed.' }, baseline: BASELINE });
+    await auditOne('run-1', 'FAC-7');
+    const ev = sqlState.stmts.find((s) => s.query.includes('INSERT INTO audit_item_evidence'));
+    expect(JSON.parse(ev.params[2]).claim).toBe('Tile fixed.');
+
+    sqlState.stmts.length = 0;
+    const huge = { ...buildItemEvidence({ verdict: VERDICT }), claim: 'Tile fixed.', flags: Array.from({ length: 8 }, () => ({ code: 'x', hard: false, detail: 'd'.repeat(4000) })) };
+    await store.setAuditItemEvidence('run-1', 'FAC-7', huge);
+    const shrunk = JSON.parse(sqlState.stmts.find((s) => s.query.includes('INSERT INTO audit_item_evidence')).params[2]);
+    expect(shrunk.flags).toEqual([]);
+    expect('claim' in shrunk).toBe(false);
+    expect(shrunk.answers).toEqual(huge.answers);
+  });
+
   it('a skipped re-run clears stale evidence; omitting evidence leaves it alone', async () => {
     m.jira.getIssue.mockResolvedValue({ key: 'FAC-9', fields: { summary: 's', attachment: [] } });
     m.verify.runVerify.mockResolvedValue({ ok: false, error: 'no after photo' });
@@ -174,6 +212,32 @@ describe('audit resolvers', () => {
     const res = await call('getAuditReport', { projectKey: 'FAC' });
     expect(res.items[0].evidence.answers).toEqual({ samePlace: 'yes', defectResolved: 'no', claimSupported: 'uncertain' });
     expect(res.items[0].evidence.before.analysedSize).toEqual({ width: 1568, height: 1045 });
+    expect(res.items[0].claim).toBe(null);
+  });
+
+  it('getAuditReport exposes item.claim; older rows (no evidence, or evidence without a claim) load as null', async () => {
+    const withClaim = JSON.stringify(buildItemEvidence({ verdict: { ...VERDICT, resolutionComment: 'Crack repaired and painted.' }, baseline: BASELINE }));
+    const { claim: _c, ...old } = buildItemEvidence({ verdict: VERDICT, baseline: BASELINE });
+    sqlState.results.push(
+      [{ id: 'run-1', projectKey: 'FAC', days: 30, state: 'done', counts: '{}', startedAt: '2026-12-01' }],
+      [
+        { id: 1, runId: 'run-1', issueKey: 'FAC-5', verdict: 'fail', confidence: 88, flags: '[]', reasons: '[]' },
+        { id: 2, runId: 'run-1', issueKey: 'FAC-6', verdict: 'pass', confidence: 90, flags: '[]', reasons: '[]' },
+        { id: 3, runId: 'run-1', issueKey: 'FAC-7', verdict: 'pass', confidence: 90, flags: '[]', reasons: '[]' },
+      ],
+      [
+        { issueKey: 'FAC-5', evidence: withClaim },
+        { issueKey: 'FAC-6', evidence: JSON.stringify(old) },
+      ],
+    );
+    const res = await call('getAuditReport', { projectKey: 'FAC' });
+    expect(res.error).toBeUndefined();
+    const byKey = Object.fromEntries(res.items.map((i) => [i.issueKey, i]));
+    expect(byKey['FAC-5'].claim).toBe('Crack repaired and painted.');
+    expect(byKey['FAC-6'].claim).toBe(null);
+    expect(byKey['FAC-6'].evidence.answers.defectResolved).toBe('no');
+    expect(byKey['FAC-7'].claim).toBe(null);
+    expect(byKey['FAC-7'].evidence).toBe(null);
   });
 
   it('getAuditItem returns one item with evidence and rejects other projects', async () => {

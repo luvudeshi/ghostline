@@ -4,7 +4,9 @@ const m = vi.hoisted(() => ({
   requestJira: vi.fn(),
   jira: {
     getIssue: vi.fn(),
+    getIssueAsUser: vi.fn(),
     getState: vi.fn(),
+    searchJql: vi.fn(),
     setState: vi.fn(async (k, p) => p),
     transitionToDone: vi.fn(),
   },
@@ -12,6 +14,8 @@ const m = vi.hoisted(() => ({
   image: { normalize: vi.fn(), toDataUrl: vi.fn() },
   kvs: { getJob: vi.fn(), setJob: vi.fn() },
   enqueue: { enqueueBaseline: vi.fn(), enqueueVerify: vi.fn() },
+  gate: { gateOn: vi.fn() },
+  settings: { getSettings: vi.fn() },
 }));
 
 vi.mock('@forge/api', () => {
@@ -26,6 +30,8 @@ vi.mock('../src/pipeline/attachments.js', async (importOriginal) => ({ ...(await
 vi.mock('../src/pipeline/image.js', () => m.image);
 vi.mock('../src/store/kvs.js', () => m.kvs);
 vi.mock('../src/jobs/enqueue.js', () => m.enqueue);
+vi.mock('../src/pipeline/gateStatus.js', () => m.gate);
+vi.mock('../src/settings.js', async (importOriginal) => ({ ...(await importOriginal()), getSettings: m.settings.getSettings }));
 
 const { panelResolver, decodeUpload, MAX_UPLOAD_BYTES } = await import('../src/resolvers/panel.js');
 
@@ -54,6 +60,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   m.kvs.getJob.mockResolvedValue(null);
   m.jira.getState.mockResolvedValue(null);
+  m.gate.gateOn.mockResolvedValue(null);
+  m.settings.getSettings.mockResolvedValue(null);
   m.requestJira.mockImplementation(async (r) => {
     if (r.value.startsWith('/rest/api/3/mypermissions')) {
       const perms = new URLSearchParams(r.value.split('?')[1]).get('permissions').split(',');
@@ -87,6 +95,58 @@ describe('panel resolver', () => {
     m.jira.getIssue.mockResolvedValue(issue);
     const res = await call('getState');
     expect(res.issueStatusCategory).toBe('done');
+  });
+
+  it('getState says whether the Done gate is on for the work item\'s project and issue type', async () => {
+    const issue = issueWith([att('1', 'leak.jpg', '2026-12-01T10:01:00Z')]);
+    issue.fields.project = { key: 'FAC' };
+    issue.fields.issuetype = { id: '10004', name: 'Task' };
+    m.jira.getIssue.mockResolvedValue(issue);
+
+    m.gate.gateOn.mockResolvedValue(true);
+    expect((await call('getState')).gate).toEqual({ on: true, projectKey: 'FAC', enforced: null, uncertainPolicy: null });
+    expect(m.gate.gateOn).toHaveBeenLastCalledWith('FAC', { issueTypeId: '10004' });
+    // The issue type is asked for with the issue, so no second read is needed.
+    expect(m.jira.getIssue.mock.calls[0][1]).toContain('issuetype');
+
+    m.gate.gateOn.mockResolvedValue(false);
+    expect((await call('getState')).gate).toEqual({ on: false, projectKey: 'FAC', enforced: null, uncertainPolicy: null });
+  });
+
+  it('getState says whether the admin setting enforces the project and what an unsure check does', async () => {
+    const issue = issueWith([]);
+    issue.fields.project = { key: 'FAC' };
+    m.jira.getIssue.mockResolvedValue(issue);
+    m.gate.gateOn.mockResolvedValue(true);
+
+    // Defaults: every project, unsure checks blocked.
+    m.settings.getSettings.mockResolvedValue({ enforcement: { allProjects: true, projects: [], uncertainPolicy: 'block' } });
+    expect((await call('getState')).gate).toEqual({ on: true, projectKey: 'FAC', enforced: true, uncertainPolicy: 'block' });
+
+    // Chosen projects without FAC: checked, never blocked (gateOn answers false for it too).
+    m.gate.gateOn.mockResolvedValue(false);
+    m.settings.getSettings.mockResolvedValue({ enforcement: { allProjects: false, projects: ['OPS'], uncertainPolicy: 'allow' } });
+    expect((await call('getState')).gate).toEqual({ on: false, projectKey: 'FAC', enforced: false, uncertainPolicy: 'allow' });
+
+    // FAC chosen, unsure checks let through.
+    m.gate.gateOn.mockResolvedValue(true);
+    m.settings.getSettings.mockResolvedValue({ enforcement: { allProjects: false, projects: ['FAC'], uncertainPolicy: 'allow' } });
+    expect((await call('getState')).gate).toEqual({ on: true, projectKey: 'FAC', enforced: true, uncertainPolicy: 'allow' });
+  });
+
+  it('getState still answers when the settings read fails: enforcement and policy are then unknown', async () => {
+    m.jira.getIssue.mockResolvedValue(issueWith([]));
+    m.settings.getSettings.mockRejectedValue(new Error('KVS down'));
+    const res = await call('getState');
+    expect(res.issueKey).toBe('FAC-7');
+    expect(res.gate).toEqual({ on: null, projectKey: 'FAC', enforced: null, uncertainPolicy: null });
+  });
+
+  it('getState keeps gate.on null when the gate status is unknown, and falls back to the key prefix for the project', async () => {
+    m.jira.getIssue.mockResolvedValue(issueWith([]));
+    const res = await call('getState', undefined, 'fac-7');
+    expect(res.gate).toEqual({ on: null, projectKey: 'FAC', enforced: null, uncertainPolicy: null });
+    expect(m.gate.gateOn).toHaveBeenLastCalledWith('FAC', { issueTypeId: null });
   });
 
   it('getState without issue context returns an error object, never throws', async () => {
@@ -223,6 +283,155 @@ describe('panel resolver', () => {
     expect(res.width).toBe(512);
     expect(m.image.normalize.mock.calls[0][0].toString()).toBe('original');
     expect(m.image.normalize.mock.calls[1][0].toString()).toBe('n1024');
+  });
+
+  describe('getRecurrence ("came back")', () => {
+    /** FAC-7 (the panel's item) repeats GHST-4, which was closed as fixed on 12 Dec. */
+    const earlier = (over = {}) => ({
+      key: 'GHST-4',
+      fields: {
+        summary: 'Chilled water pipe leaking at the joint',
+        assignee: { accountId: 'tech-1', displayName: 'Dana Okafor' },
+        resolutiondate: '2026-12-12T15:30:00.000+0000',
+        status: { statusCategory: { key: 'done' } },
+        reporter: { accountId: 'rep' },
+        created: '2026-12-10T09:00:00.000+0000',
+        attachment: [att('40', 'leak.jpg', '2026-12-10T09:01:00Z'), att('41', 'ghostline-after-1.jpg', '2026-12-12T15:00:00Z', 'tech-1')],
+        ...over,
+      },
+    });
+    const arrange = ({ earlierIssue = earlier(), earlierState = { status: 'pass', verdict: { after: { attachmentId: '41' } } }, canBrowse = true } = {}) => {
+      m.jira.getState.mockImplementation(async (key) =>
+        key === 'FAC-7' ? { status: 'baselined', recurrenceOf: [{ issueKey: 'GHST-4', distance: 6 }, 'GHST-9'] } : key === 'GHST-4' ? earlierState : null,
+      );
+      m.jira.getIssueAsUser.mockResolvedValue(canBrowse ? { key: 'GHST-4' } : null);
+      m.jira.getIssue.mockImplementation(async (key) => (key === 'GHST-4' ? earlierIssue : key === 'FAC-7' ? { key, fields: { created: '2026-12-17T08:00:00.000+0000' } } : null));
+      m.att.downloadAttachment.mockResolvedValue(Buffer.from('raw'));
+      m.image.normalize.mockResolvedValue({ buffer: Buffer.from('jpg'), width: 400, height: 300, mimeType: 'image/jpeg' });
+      m.image.toDataUrl.mockReturnValue('data:image/jpeg;base64,THUMB');
+    };
+
+    it('returns the earlier work item with the after photo that closed it', async () => {
+      arrange();
+      const res = await call('getRecurrence', { earlierKey: 'ghst-4' });
+      expect(res).toEqual({
+        issueKey: 'GHST-4',
+        summary: 'Chilled water pipe leaking at the joint',
+        resolvedAt: '2026-12-12T15:30:00.000+0000',
+        assignee: 'Dana Okafor',
+        verdictStatus: 'pass',
+        reportedAt: '2026-12-17T08:00:00.000+0000',
+        afterAttachmentId: '41',
+        afterThumb: { dataUrl: 'data:image/jpeg;base64,THUMB', width: 400, height: 300 },
+      });
+      // Both the work item and its photo were checked as the user.
+      expect(m.jira.getIssueAsUser).toHaveBeenCalledWith('GHST-4');
+      expect(m.requestJira.mock.calls.some(([r]) => r.value === '/rest/api/3/attachment/41')).toBe(true);
+    });
+
+    it('refuses a key that is not in this work item\'s recurrenceOf, before reading anything about it', async () => {
+      arrange();
+      for (const earlierKey of ['GHST-5', 'FAC-7', 'HR-1']) {
+        expect((await call('getRecurrence', { earlierKey })).error).toMatch(/not recorded as an earlier fix/);
+      }
+      for (const earlierKey of [undefined, '', '../x', 'GHST-4; DROP', 41]) {
+        expect((await call('getRecurrence', { earlierKey })).error).toMatch(/Invalid earlierKey/);
+      }
+      expect(m.jira.getIssueAsUser).not.toHaveBeenCalled();
+      expect(m.jira.getIssue).not.toHaveBeenCalled();
+      expect(m.att.downloadAttachment).not.toHaveBeenCalled();
+    });
+
+    it('hides an earlier work item the user cannot browse: no summary, no photo', async () => {
+      arrange({ canBrowse: false });
+      expect(await call('getRecurrence', { earlierKey: 'GHST-4' })).toEqual({ hidden: true });
+      expect(m.jira.getIssue).not.toHaveBeenCalled();
+      expect(m.att.downloadAttachment).not.toHaveBeenCalled();
+      expect(m.requestJira.mock.calls.some(([r]) => r.value.startsWith('/rest/api/3/attachment/'))).toBe(false);
+    });
+
+    it('answers hidden when the earlier work item is gone', async () => {
+      arrange({ earlierIssue: null });
+      expect(await call('getRecurrence', { earlierKey: 'GHST-4' })).toEqual({ hidden: true });
+    });
+
+    it('falls back to the classified after photo when the earlier item was closed before Ghostline checked it', async () => {
+      arrange({ earlierState: null });
+      const res = await call('getRecurrence', { earlierKey: 'GHST-4' });
+      expect(res.verdictStatus).toBeNull();
+      expect(res.afterAttachmentId).toBe('41');
+      expect(res.afterThumb?.dataUrl).toBe('data:image/jpeg;base64,THUMB');
+    });
+
+    it('still answers, without a photo, when the photo is not visible to the user or cannot be read', async () => {
+      arrange();
+      m.requestJira.mockImplementation(async (r) => (r.value.startsWith('/rest/api/3/attachment/') ? jsonRes({}, 403) : jsonRes({}, 404)));
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const res = await call('getRecurrence', { earlierKey: 'GHST-4' });
+      expect(res).toMatchObject({ issueKey: 'GHST-4', assignee: 'Dana Okafor', afterAttachmentId: null, afterThumb: null });
+      expect(m.att.downloadAttachment).not.toHaveBeenCalled();
+    });
+
+    it('uses the day the item reached a done status when Jira has no resolution date', async () => {
+      arrange({ earlierIssue: earlier({ resolutiondate: null, statuscategorychangedate: '2026-12-12T16:00:00.000+0000' }) });
+      expect((await call('getRecurrence', { earlierKey: 'GHST-4' })).resolvedAt).toBe('2026-12-12T16:00:00.000+0000');
+      arrange({ earlierIssue: earlier({ resolutiondate: null, statuscategorychangedate: '2026-12-12T16:00:00.000+0000', status: { statusCategory: { key: 'indeterminate' } } }) });
+      expect((await call('getRecurrence', { earlierKey: 'GHST-4' })).resolvedAt).toBeNull();
+    });
+  });
+
+  describe('sampleSiblings (sample tour)', () => {
+    const sample = (key, ...labels) => ({ key, fields: { labels: ['ghostline-sample', ...labels] } });
+
+    it('lists the open sample work items of this project by case, keys only', async () => {
+      m.jira.searchJql.mockResolvedValue([
+        sample('GHST-4', 'ghostline-sample-history-04'),
+        sample('GHST-17', 'ghostline-sample-live-01'),
+        sample('GHST-18', 'ghostline-sample-live-02'),
+        sample('GHST-22', 'ghostline-sample-live-06'),
+      ]);
+      const res = await call('sampleSiblings', undefined, 'GHST-18');
+      expect(res).toEqual({
+        projectKey: 'GHST',
+        samples: [
+          { caseId: 'live-01', issueKey: 'GHST-17' },
+          { caseId: 'live-02', issueKey: 'GHST-18' },
+          { caseId: 'live-06', issueKey: 'GHST-22' },
+        ],
+      });
+      // One search, on the sample label, in this work item's project, reading labels only.
+      expect(m.jira.searchJql).toHaveBeenCalledTimes(1);
+      const [jql, fields] = m.jira.searchJql.mock.calls[0];
+      expect(jql).toBe('project = "GHST" AND labels = ghostline-sample ORDER BY created ASC');
+      expect(fields).toEqual(['labels']);
+    });
+
+    it('keeps the first work item created for a case and ignores items without a live case label', async () => {
+      m.jira.searchJql.mockResolvedValue([
+        sample('GHST-18', 'ghostline-sample-live-02'),
+        sample('GHST-31', 'ghostline-sample-live-02'), // loaded a second time
+        sample('GHST-40'), // the sample label alone
+        { key: 'GHST-41', fields: { labels: ['ghostline-sample-live-03'] } }, // a case label without the sample label
+        { key: 'GHST-42', fields: {} },
+        null,
+      ]);
+      const res = await call('sampleSiblings', undefined, 'GHST-18');
+      expect(res.samples).toEqual([{ caseId: 'live-02', issueKey: 'GHST-18' }]);
+    });
+
+    it('answers with an empty list, without searching, for someone who cannot browse the work item', async () => {
+      m.requestJira.mockImplementation(async () => permsRes([]));
+      const res = await call('sampleSiblings', undefined, 'GHST-18');
+      expect(res).toEqual({ projectKey: 'GHST', samples: [] });
+      expect(m.jira.searchJql).not.toHaveBeenCalled();
+    });
+
+    it('takes the project from the work item on screen, never from the payload', async () => {
+      m.jira.searchJql.mockResolvedValue([]);
+      const res = await call('sampleSiblings', { projectKey: 'SECRET', issueKey: 'SECRET-1' }, 'fac-7');
+      expect(res).toEqual({ projectKey: 'FAC', samples: [] });
+      expect(m.jira.searchJql.mock.calls[0][0]).toContain('project = "FAC"');
+    });
   });
 
   it('closeAsVerified only transitions verified issues', async () => {

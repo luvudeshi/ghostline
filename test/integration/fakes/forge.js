@@ -15,7 +15,7 @@
  */
 import { createRequire } from 'node:module';
 import path from 'node:path';
-import { FakeJira, APP_ACCOUNT_ID } from './jira.js';
+import { FakeJira, APP_ACCOUNT_ID, FAKE_APP_ID, FAKE_ENVIRONMENT_ID } from './jira.js';
 import { FakeClaude } from './claude.js';
 import { FakeSql } from './sql.js';
 import { FakeConfluence } from './confluence.js';
@@ -196,6 +196,17 @@ async function fakeFetch(url, init) {
   throw new Error(`FakeForge: egress to ${url} is not declared/faked`);
 }
 
+/** @forge/api getAppContext(): the ids FakeJira builds the app's extension keys from. */
+function getAppContext() {
+  return {
+    appAri: { appId: FAKE_APP_ID, toString: () => `ari:cloud:ecosystem::app/${FAKE_APP_ID}` },
+    environmentAri: { environmentId: FAKE_ENVIRONMENT_ID, toString: () => `ari:cloud:ecosystem::environment/${FAKE_APP_ID}/${FAKE_ENVIRONMENT_ID}` },
+    environmentType: 'DEVELOPMENT',
+    appVersion: '1.0.0',
+    moduleKey: 'fake-module',
+  };
+}
+
 export function forgeApiModule() {
   const api = {
     asApp: () => requester('app'),
@@ -210,6 +221,7 @@ export function forgeApiModule() {
     fetch: fakeFetch,
     asApp: api.asApp,
     asUser: api.asUser,
+    getAppContext,
     NeedsAuthenticationError,
   };
 }
