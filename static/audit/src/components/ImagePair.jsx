@@ -31,9 +31,9 @@ export function useAttachmentImage(attachmentId, maxEdge = 1024) {
  * The before photo as a blueline print: grayscale, multiplied with non-photo blue, so it reads as a tracing
  * of the scene rather than a second photograph. Used for the ghost in compare views and on wall tiles.
  */
-export function BluelinePrint({ src, opacity, className = '', fit = 'contain', position }) {
+export function BluelinePrint({ src, opacity, className = '', fit = 'contain', position, onAnimationEnd }) {
   return (
-    <span className={`blueline ${className}`} style={opacity == null ? undefined : { opacity }} aria-hidden="true">
+    <span className={`blueline ${className}`} style={opacity == null ? undefined : { opacity }} aria-hidden="true" onAnimationEnd={onAnimationEnd}>
       <img src={src} alt="" style={position ? { objectFit: fit, objectPosition: position } : { objectFit: fit }} draggable="false" />
     </span>
   );
@@ -137,11 +137,10 @@ export function ImagePair({ beforeId, afterId, maxEdge = 1024, compact = false, 
   const [ghost, setGhost] = useState(45);
   // Wipe and Ghost animate in only when the user picks them (#100): never on mount or a new review-queue item.
   const [entering, setEntering] = useState(null);
-  useEffect(() => {
-    if (!entering) return undefined;
-    const t = setTimeout(() => setEntering(null), 1100);
-    return () => clearTimeout(t);
-  }, [entering]);
+  // The entry animation clears itself; a child's animationend bubbling up (a mark drawing) must not.
+  const endEntry = (e) => {
+    if (e.target === e.currentTarget) setEntering(null);
+  };
   const effective = both ? mode : 'side';
   const beforeRatio = useImageRatio(before.data?.dataUrl);
   const afterRatio = useImageRatio(after.data?.dataUrl);
@@ -187,8 +186,9 @@ export function ImagePair({ beforeId, afterId, maxEdge = 1024, compact = false, 
           afterMarks={afterMarks}
           registration={registration}
           view={view}
-          entering={entering === 'wipe' || entering === 'wipe-late' ? entering : null}
+          entering={entering === 'wipe' ? entering : null}
           onTouch={() => setEntering(null)}
+          onEntered={endEntry}
         />
       )}
 
@@ -198,7 +198,7 @@ export function ImagePair({ beforeId, afterId, maxEdge = 1024, compact = false, 
             <Registered registration={registration}>
               <img src={after.data.dataUrl} alt="After photo with the before photo traced over it" className="compare__img" draggable="false" />
             </Registered>
-            <BluelinePrint src={before.data.dataUrl} opacity={ghost / 100} className={`compare__ghost${entering === 'ghost' ? ' is-entering' : ''}`} />
+            <BluelinePrint src={before.data.dataUrl} opacity={ghost / 100} className={`compare__ghost${entering === 'ghost' ? ' is-entering' : ''}`} onAnimationEnd={endEntry} />
             {beforeMarks}
             <Registered registration={registration} marks>
               {afterMarks}
@@ -255,7 +255,7 @@ export function ImagePair({ beforeId, afterId, maxEdge = 1024, compact = false, 
               disabled={!both && id !== 'side'}
               onClick={() => {
                 if (id !== effective && id === 'ghost') setEntering('ghost');
-                else if (id !== effective && id === 'wipe' && CAN_SWEEP) setEntering(fit && !slid ? 'wipe-late' : 'wipe');
+                else if (id !== effective && id === 'wipe' && CAN_SWEEP) setEntering('wipe');
                 else setEntering(null);
                 setMode(id);
               }}
@@ -318,7 +318,7 @@ function Framed({ view, children }) {
 }
 
 /** One frame, both photos, the after photo clipped at the cut line. role=slider on the grip. */
-function Wipe({ before, after, ratio, afterTone, stageRef, beforeMarks = null, afterMarks = null, registration = null, view = null, entering = null, onTouch = () => {} }) {
+function Wipe({ before, after, ratio, afterTone, stageRef, beforeMarks = null, afterMarks = null, registration = null, view = null, entering = null, onTouch = () => {}, onEntered = () => {} }) {
   const [pos, setPos] = useState(50);
   const frame = useRef(null);
   const dragging = useRef(false);
@@ -363,8 +363,9 @@ function Wipe({ before, after, ratio, afterTone, stageRef, beforeMarks = null, a
   return (
     <div
       className={`compare__stage compare__stage--wipe compare__stage--${afterTone}${
-        entering === 'wipe' ? ' is-sweeping' : entering === 'wipe-late' ? ' is-sweeping after-slide' : ''
+        entering === 'wipe' ? ' is-sweeping' : ''
       }`}
+      onAnimationEnd={onEntered}
       style={{ aspectRatio: ratio, '--wipe': `${pos}%` }}
       ref={setRefs}
       onPointerDown={onPointerDown}
