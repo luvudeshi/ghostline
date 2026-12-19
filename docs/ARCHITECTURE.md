@@ -24,7 +24,7 @@ flowchart LR
   subgraph Forge["Forge backend (nodejs24.x, 1024 MB)"]
     PR["panel-resolver ≤25s"]
     AR["audit-resolver ≤25s"]
-    RA["rovo-actions ≤55s<br/>(6 actions, asUser auth)"]
+    RA["rovo-actions ≤55s<br/>(9 actions, asUser auth)"]
     TR["triggers<br/>created / updated"]
     VG["done-gate<br/>workflow validator<br/>(reads property only)"]
     SL["status-lozenge"]
@@ -105,10 +105,10 @@ Workflow "Done" ────────▶ done-gate (reads property only)     
 | Recurrence candidates | n/a | `src/pipeline/recurrence.js` |
 | KVS store | n/a | `src/store/kvs.js` |
 | SQL store + calibration | `sql` `main` | `src/store/sql.js` |
-| Rovo actions (6) | `action` × 6 | `src/rovo/actions.js` (`rovoActions`, dispatch on `context.moduleKey`) |
+| Rovo actions (9) | `action` × 9 | `src/rovo/actions.js` (`rovoActions`, dispatch on `context.moduleKey`) |
 | Rovo agent | `rovo:agent` `fix-auditor` | `prompts/fix-auditor.txt` |
 | Rovo skill | `rovo:skill` `ghostline-verifier` | `skills/ghostline-verifier/SKILL.md` |
-| MCP server | `rovo:mcp` `ghostline-mcp` | the same 6 actions; open-source client skill in `mcp/SKILL.md` |
+| MCP server | `rovo:mcp` `ghostline-mcp` | the same 9 actions; open-source client skill in `mcp/SKILL.md` |
 | Shared shapes | n/a | `src/contracts.js` |
 
 ## 3. Data flows
