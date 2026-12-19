@@ -96,16 +96,14 @@ export function CompareStage({
   const [ghost, setGhost] = useState(0.45);
   // Wipe and Ghost animate in only when the user picks them (#100): never on mount.
   const [entering, setEntering] = useState(null);
-  useEffect(() => {
-    if (!entering) return undefined;
-    const t = setTimeout(() => setEntering(null), 1100);
-    return () => clearTimeout(t);
-  }, [entering]);
+  // The entry animation clears itself; a child's animationend bubbling up (a mark drawing) must not.
+  const endEntry = (e) => {
+    if (e.target === e.currentTarget) setEntering(null);
+  };
   const choose = (key) => {
-    // The sweep waits for the registration slide when that is about to play; decided now, not while it runs.
     if (key === mode) setEntering(null);
     else if (key === 'ghost') setEntering('ghost');
-    else if (key === 'wipe' && CAN_SWEEP) setEntering(fit && !slid ? 'wipe-late' : 'wipe');
+    else if (key === 'wipe' && CAN_SWEEP) setEntering('wipe');
     else setEntering(null);
     setMode(key);
   };
@@ -233,8 +231,9 @@ export function CompareStage({
               stageEl.current = node;
             }}
             className={`gl-compare-stage gl-rule-${rule || 'none'}${mode === 'wipe' ? ' is-wipe' : ''}${
-              entering === 'wipe' ? ' is-sweeping' : entering === 'wipe-late' ? ' is-sweeping after-slide' : ''
+              entering === 'wipe' ? ' is-sweeping' : ''
             }`}
+            onAnimationEnd={endEntry}
             style={{ aspectRatio: aspect, maxWidth: printWidth, '--wipe-pos': pos }}
             onPointerDown={
               mode === 'wipe'
@@ -276,7 +275,7 @@ export function CompareStage({
             {canCompare && mode === 'ghost' ? (
               <>
                 {/* The before photo as the blueline trace (the audit's recipe), under the verdict marks. */}
-                <div className={`gl-compare-ghost${entering === 'ghost' ? ' is-entering' : ''}`} style={{ opacity: ghost }}>
+                <div className={`gl-compare-ghost${entering === 'ghost' ? ' is-entering' : ''}`} style={{ opacity: ghost }} onAnimationEnd={endEntry}>
                   <Framed transform={viewTransform}>
                     <Layer shot={before} stage={size} marks={[]} alt="" />
                   </Framed>
