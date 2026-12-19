@@ -16,7 +16,7 @@ claude mcp add --transport http atlassian https://mcp.atlassian.com/v2/mcp
 
 Then start Claude Code, run `/mcp`, and sign in to each server with Atlassian OAuth. Pick the site where Ghostline is installed both times.
 
-Before Ghostline's tools show up, a site admin must turn them on: admin.atlassian.com → **Apps → Sites →** *site* **→ Connected apps → Ghostline → Tools**. On the Atlassian server, the org admin must allow the `read_jira` and `write_jira` permission groups (and `write_confluence` for the report page). Some of its tools, such as the issue link tools, are found at runtime through its `discover` tool; the command handles that.
+Before Ghostline's tools show up, a site admin must turn them on: admin.atlassian.com → **Apps → Sites →** *site* **→ Connected apps → Ghostline → Tools**. On the Atlassian server, the org admin must allow the `read_jira`, `search_jira` and `write_jira` permission groups (and `write_confluence` for the report page). Some of its tools, such as the issue link tools, are found at runtime through its `discover` tool; the command handles that.
 
 ## Install the command
 
@@ -29,9 +29,13 @@ Use `~/.claude/commands/` instead to have it in every project.
 ## Run it
 
 ```text
-/fix-audit-followup FAC
+/fix-audit-followup GHST label=ghostline-livecheck
 /fix-audit-followup FAC days=90 space=OPS
 ```
+
+Every work item it creates gets the label `ghostline-livecheck` unless `label=` names another, so later Ghostline audits ignore them. The first line is the exact command for the GHST demo run.
+
+One pass follows up the audit's top 5 failed items by confidence (the limit of `worstOffenders` in the audit report). The plan and the report say how many of the failed items that covers; the rest are on the Ghostline Audit page.
 
 ## Confirm before write
 

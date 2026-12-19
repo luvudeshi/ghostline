@@ -1,13 +1,13 @@
 ---
 description: Turn a Ghostline fix audit into "Re-inspect" work items with Atlassian's Rovo MCP server. Asks before any write.
-argument-hint: <PROJECT_KEY> [days=180] [space=<CONFLUENCE_SPACE_KEY>] [label=<LABEL>]
+argument-hint: <PROJECT_KEY> [days=180] [space=<CONFLUENCE_SPACE_KEY>] [label=ghostline-livecheck]
 ---
 
 # Fix audit follow-up
 
 Arguments: `$ARGUMENTS`
 
-The first argument is the Jira project key. Optional: `days=<n>` (audit window, default 180), `space=<KEY>` (also write a Confluence report into that space), `label=<LABEL>` (add this label to every work item you create). If there is no project key, ask for one and stop.
+The first argument is the Jira project key. Optional: `days=<n>` (audit window, default 180), `space=<KEY>` (also write a Confluence report into that space), `label=<LABEL>` (the label on every work item you create, default `ghostline-livecheck`, which keeps them out of later Ghostline audits). If there is no project key, ask for one and stop.
 
 This command uses two MCP servers in this session:
 - **ghostline** (Ghostline's `rovo:mcp` server). It reads and explains verdicts. It never writes to Jira.
@@ -31,36 +31,39 @@ Call `get-audit-report {projectKey}` on **ghostline**.
 - If a run exists but is not `done`, poll the same way.
 - Keep `run.id`, `headline`, `counts` and `links`.
 
-`worstOffenders` holds at most 5 still-broken items, highest confidence first. If `counts.fail` is larger than the number of items there, say so in the plan: only those items get follow-ups in this pass.
+`worstOffenders` is the list to follow up. Every item in it is a `fail` in this audit, highest confidence first, and it holds at most 5. This pass covers only those: say "<N> of <counts.fail> failed items; the rest are in the Ghostline Audit page" in the plan and in the final report, where N is the number of `worstOffenders` items.
 
 If `worstOffenders` is empty, report the `headline`, say there is nothing to follow up, and stop.
 
 ## Step 2: explain each failure
 
-For each `worstOffenders` item, call `explain-verdict {issueKey}` on **ghostline**.
+For each `worstOffenders` item, note from the audit row: `issueKey`, `title`, `assignee` (this is who closed it, shown as "Closed by"), `confidence`, `reason` and the `flags` codes. Then call `explain-verdict {issueKey}` on **ghostline** and decide by its `status`:
 
-Keep only items whose returned `status` is `fail` or `override_fail`. Skip the rest (for example `override_pass`, where a reviewer approved the fix after the audit) and list them in the plan as skipped, with their status.
+- `pass` or `override_pass`: a later result says the fix is there. Skip the item and list it in the plan as skipped, with its status.
+- `verifying`: a check is running on it right now. Skip it and list it as skipped.
+- `fail`, `override_fail` or `uncertain`: keep it. Use that `status`, its `decisionRule` and the first two `reviewerChecklist` lines.
+- `none` or `baselined`: keep it. The work item has no live verdict of its own (sample items are closed around the gate), so the audit row is the evidence: the status is `fail` and there is no decision rule or checklist.
 
-For each kept item, note: `issueKey`, `title`, `assignee` name, `status`, `confidence`, the `reason`, the flag codes, the `decisionRule`, the first two `reviewerChecklist` lines, and the item's browse URL from `links`.
+Keep the item's browse URL from `links`.
 
 Then, on **atlassian**:
 - Call `getAccessibleAtlassianResources` once to get the `cloudId` for the site.
 - Call `getJiraIssue` for each kept item to read its current assignee account id. If it is unassigned, the follow-up stays unassigned.
 - Find a link type for "relates to": call `discover` for listing issue link types, then run `listJiraIssueLinkTypes` through `executeRead`. Use `Relates` if it exists. If it does not, show the available names in the plan and ask which one to use.
-- Look for follow-ups from an earlier run: use the server's JQL search tool for `project = <KEY> AND summary ~ "\"Re-inspect: <issueKey>\""`. If an open one exists, skip that item and list the existing key in the plan.
+- Look for follow-ups from an earlier run: call `searchJiraIssuesUsingJql` with `project = <KEY> AND summary ~ "\"Re-inspect: <issueKey>\"" AND statusCategory != Done`. If an open one exists, skip that item and list the existing key in the plan.
 
 ## Step 3: show the plan and wait
 
-Show one table, then the exact text you will write:
+Start with the "<N> of <counts.fail> failed items" line from step 1. Then show one table, then the exact text you will write:
 
-| Original | Assignee | Status | Confidence | Main reason | Will create |
+| Original | Closed by | Status | Confidence | Main reason | Will create |
 |---|---|---|---|---|---|
 
 Under it:
 - the summary and description of each new work item (template below);
 - the comment for each original (template below);
 - the link type;
-- the label, if one was given;
+- the label;
 - the Confluence page title and space, only if `space=` was given;
 - the skipped items and why.
 
@@ -79,6 +82,7 @@ For each kept item, in order, on **atlassian**:
      Ghostline's fix audit (run <run.id>) found that <issueKey> was closed as Done but the photo evidence does not show the fix.
 
      Original: <browse URL>
+     Closed by: <Closed by name>
      Verdict: <status>, confidence <confidence>
      Reason: <reason>
      Flags: <flag codes, or "none">
@@ -87,8 +91,9 @@ For each kept item, in order, on **atlassian**:
 
      Created by the fix-audit-followup command. Ghostline does not change the original work item.
      ```
-   - **Assignee:** the original's assignee account id, if it had one. If `createJiraIssue` cannot set it, set only the assignee with `editJiraIssue` on the new item.
-   - **Labels:** the `label=` value, if given.
+     When step 2 kept the item from the audit row alone (`none` or `baselined`), replace the "How it was decided" and "Check on site" lines with one line: `From the retroactive audit (run <run.id>).`
+   - **Assignee:** the original's assignee account id, if it had one. If `createJiraIssue` cannot set it, set only the assignee with `editJiraIssue` on the new item. If the original has no Jira assignee, leave the new item unassigned; the "Closed by" line names who closed it.
+   - **Labels:** the label (`ghostline-livecheck` unless `label=` gave another).
 2. Link the new item to the original: `discover` the issue link tool, then run `createJiraIssueLink` through `executeWrite` with the link type from step 2.
 3. Comment on the original with `addOrEditJiraIssueComment`:
    ```
@@ -103,7 +108,7 @@ Skip this step unless the user passed `space=<KEY>`.
 
 Call `createConfluenceContent` on **atlassian** in that space, titled `Fix quality report: <PROJECT_KEY> <YYYY-MM-DD>`, with:
 - the `headline` and `counts`;
-- one row per follow-up: original key and link, assignee, status, confidence, reason, new key;
+- one row per follow-up: original key and link, closed by, status, confidence, reason, new key;
 - the skipped items and why.
 
 This page was in the plan the user approved in step 3. Do not create one otherwise.
@@ -112,6 +117,7 @@ This page was in the plan the user approved in step 3. Do not create one otherwi
 
 Finish with:
 - one line: "<N> re-inspection work items created in <PROJECT_KEY>, nothing was transitioned";
-- a table: original key → new key (as links), with the assignee;
+- the "<N> of <counts.fail> failed items; the rest are in the Ghostline Audit page" line;
+- a table: original key → new key (as links), with who closed the original;
 - the Confluence page URL, if one was created;
 - every skipped item and every error.
