@@ -356,9 +356,14 @@ export async function recordReviewOnAudit(projectKey, issueKey, status, review) 
   return true;
 }
 
-/** Applies a reviewer decision: issue property, SQL calibration row, comment, labels, photo index. */
-export async function applyReview({ issueKey, decision, note, reviewerAccountId }) {
+/**
+ * Applies a reviewer decision: issue property, SQL calibration row, comment, labels, photo index.
+ * `strictSeparation` (the Rovo / MCP decide-review action): a named reviewer is required and nobody,
+ * a Jira admin included, may decide on a fix they are the assignee of or took the after photo for.
+ */
+export async function applyReview({ issueKey, decision, note, reviewerAccountId, strictSeparation = false }) {
   if (typeof issueKey !== 'string' || !ISSUE_KEY_RE.test(issueKey)) throw new UserError('A valid issueKey is required.');
+  if (strictSeparation && !reviewerAccountId) throw new UserError('Ghostline could not tell who is reviewing, so nothing was changed. Sign in as the reviewer and try again.');
   if (decision !== 'approve' && decision !== 'reject') throw new UserError("decision must be 'approve' or 'reject'.");
   const cleanNote = typeof note === 'string' ? note.trim().slice(0, MAX_NOTE) : '';
   // Reviewer authority (security review): a project admin or Jira admin, never just an editor. The
@@ -390,7 +395,7 @@ export async function applyReview({ issueKey, decision, note, reviewerAccountId 
   const afterId = String(state.verdict?.after?.attachmentId ?? '');
   const uploader = afterId ? (issue?.fields?.attachment ?? []).find((a) => String(a?.id) === afterId)?.author?.accountId : null;
   const assignee = issue?.fields?.assignee?.accountId ?? null;
-  if (reviewerAccountId && !jiraAdmin && (reviewerAccountId === assignee || reviewerAccountId === uploader)) {
+  if (reviewerAccountId && (!jiraAdmin || strictSeparation) && (reviewerAccountId === assignee || reviewerAccountId === uploader)) {
     throw new UserError("You can't review your own fix. Ask another reviewer: the assignee and whoever took the after photo can't approve it.");
   }
 

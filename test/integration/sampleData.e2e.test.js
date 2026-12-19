@@ -375,3 +375,67 @@ describe('Sample-data installer e2e (UI plan -> audit resolver -> Jira -> trigge
     await drain();
   }, 60000);
 });
+
+describe('Rovo Fix Auditor conversation starters on a fresh judge site (GHST sample data only)', () => {
+  it('S9. every starter routes to tools that answer with data: audit report, worst offender explained, review queue', async () => {
+    const yaml = (await import('js-yaml')).default;
+    const mf = yaml.load(readFileSync(path.resolve(HERE, '../../manifest.yml'), 'utf8'));
+    const starters = mf.modules['rovo:agent'].find((a) => a.key === 'fix-auditor').conversationStarters;
+    expect(starters).toHaveLength(4);
+    // Nothing the installer does not create: no work item numbers (they depend on creation order), no other project.
+    for (const s of starters) {
+      expect(s, s).not.toMatch(/\b[A-Z][A-Z0-9_]+-\d+\b/);
+      for (const word of s.match(/\b[A-Z]{2,10}\b/g) ?? []) expect(word, s).toBe(DEFAULT_SAMPLE_PROJECT.key);
+    }
+
+    // The installer's history cases (the same picks as S1); history-04 is steered to Needs review so the
+    // review queue has an item, as on a real site where the audit queues its uncertain results.
+    const cases = HISTORY;
+    const steered = cases.find((c) => c.id === 'history-04').meta.summary;
+    world.claude.when(steered, { compare: { defectResolved: 'yes', resolvedConfidence: 55 } });
+    const out = await runInstaller({ cases, live: false });
+    expect(out.rows.filter((r) => r.error)).toEqual([]);
+    await drain();
+    // The installer starts the audit itself (SampleDataInstaller.jsx), as a site admin.
+    expect((await audit('startAudit', { projectKey: 'GHST', days: 30 }, ADMIN)).error).toBeUndefined();
+    await drain();
+
+    const ok = (r, tool) => {
+      expect(r.error, `${tool}: ${r.error}`).toBeUndefined();
+      expect(typeof r.summary, tool).toBe('string');
+      expect(r.summary.trim().length, tool).toBeGreaterThan(0);
+      expect(r.summary.split('\n').length, tool).toBeLessThanOrEqual(5);
+      expect(Array.isArray(r.untrustedFields), tool).toBe(true);
+      return r;
+    };
+    // 1. "Audit the Ghostline sample project (GHST): what share of Done work is really fixed?"
+    // 2. "Which contractor has the worst real fix rate in GHST?"
+    const report = ok(await h.rovo('get-audit-report', { projectKey: 'GHST' }, ADMIN), 'get-audit-report');
+    expect(report.run).toMatchObject({ state: 'done', processed: cases.length });
+    expect(report.headline).toMatch(/^\d+(\.\d)?% of \d+ audited Done work items still show the problem/);
+    // Every sample work item names its contractor, so the ranking has rows (the full sample set has
+    // enough items per contractor for a worst contractor; this subset is ranked as low-sample).
+    expect(report.assigneeRanking.map((r) => r.name)).toEqual(expect.arrayContaining(['Northside HVAC Ltd', 'Apex Building Services']));
+    // 3. "Which GHST work item has the strongest evidence the fix wasn't done, and why?"
+    expect(report.worstOffenders.length).toBeGreaterThan(0);
+    const worst = report.worstOffenders[0].issueKey;
+    const why = ok(await h.rovo('explain-verdict', { issueKey: worst }, ADMIN), 'explain-verdict');
+    expect(why).toMatchObject({ issueKey: worst, verdict: 'fail' });
+    expect(why.narrative.length).toBeGreaterThan(1);
+    // The audit is silent on the work item itself: the answer comes from the audit row, and says so.
+    expect(why).toMatchObject({ source: 'audit', gateOpen: null });
+    expect(why.summary.split('\n')[0]).toBe('Checked by the 30-day audit after it was closed as Done; there was no live check on this work item.');
+    expect(why.questions.length).toBe(3);
+    const evidence = ok(await h.rovo('get-fix-evidence', { issueKey: worst }, ADMIN), 'get-fix-evidence');
+    expect(evidence).toMatchObject({ issueKey: worst, status: 'fail', verdict: 'fail', source: 'audit' });
+    expect(evidence.summary).toMatch(/: Not fixed/);
+    // 4. "What's waiting in the Ghostline review queue?"
+    const queue = ok(await h.rovo('list-review-queue', {}, ADMIN), 'list-review-queue');
+    const steeredKey = byCase('GHST')['history-04'].key;
+    expect(queue.items.map((i) => i.issueKey)).toContain(steeredKey);
+    expect(queue.untrustedFields).toContain('items[].summary');
+    // The judge (who ran the installer) can decide a sample item: the after photo is the app's, nobody is assigned.
+    const decided = ok(await h.rovo('decide-review', { issueKey: steeredKey, decision: 'approve', note: 'Checked on site' }, ADMIN), 'decide-review');
+    expect(decided.status).toBe('override_pass');
+  }, 240000);
+});
