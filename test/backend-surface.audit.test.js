@@ -541,7 +541,7 @@ describe('audit resolver', () => {
     const res = await call('listReviewQueue', { projectKey: 'FAC' });
     expect(m.jira.searchJql).toHaveBeenCalledWith(
       'ghostlineStatus = uncertain AND project = "FAC" AND (labels IS EMPTY OR labels NOT IN ("ghostline-livecheck")) ORDER BY updated DESC',
-      ['summary', 'project', 'labels'],
+      ['summary', 'project', 'labels', 'status'],
       50,
     );
     expect(res).toEqual([
@@ -603,6 +603,19 @@ describe('audit resolver', () => {
     const res = await call('listReviewQueue', { projectKey: 'FAC' });
     expect(res.map((r) => r.issueKey)).toEqual(['FAC-4']);
     expect(m.jira.getState).not.toHaveBeenCalledWith('FAC-6');
+  });
+
+  it('listReviewQueue marks items already closed as Done as not open (no gate wording in the UI)', async () => {
+    m.jira.searchJql.mockResolvedValue([
+      { key: 'FAC-4', fields: { summary: 'Open one', project: { key: 'FAC' }, status: { statusCategory: { key: 'indeterminate' } } } },
+      { key: 'FAC-7', fields: { summary: 'Audited one', project: { key: 'FAC' }, status: { statusCategory: { key: 'done' } } } },
+    ]);
+    m.jira.getState.mockResolvedValue({ status: 'uncertain', verdict: { verdict: 'uncertain' } });
+    const res = await call('listReviewQueue', { projectKey: 'FAC' });
+    expect(res.map((r) => [r.issueKey, r.open])).toEqual([
+      ['FAC-4', true],
+      ['FAC-7', false],
+    ]);
   });
 
   it('submitReview reject adds ghostline-fail and survives side-effect failures', async () => {

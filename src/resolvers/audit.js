@@ -308,7 +308,7 @@ export function reviewQueueJql(projectKey) {
 export async function fetchReviewQueue(projectKey) {
   const key = projectKey ? await assertProjectAccess(projectKey) : null;
   // `labels` too: a lagging JQL index can still return a live-check item.
-  const issues = ((await searchJql(reviewQueueJql(key), ['summary', 'project', 'labels'], REVIEW_QUEUE_LIMIT)) ?? []).filter((i) => !isLivecheckIssue(i));
+  const issues = ((await searchJql(reviewQueueJql(key), ['summary', 'project', 'labels', 'status'], REVIEW_QUEUE_LIMIT)) ?? []).filter((i) => !isLivecheckIssue(i));
   const access = new Map();
   if (key) access.set(key, true);
   const projectKeys = [...new Set(issues.map((i) => i.fields?.project?.key ?? i.key.split('-')[0]))];
@@ -331,6 +331,8 @@ export async function fetchReviewQueue(projectKey) {
       issueKey: issue.key,
       summary: issue.fields?.summary ?? '',
       projectKey: issue.fields?.project?.key ?? issue.key.split('-')[0],
+      // An audit item is already closed as Done: the review settles its verdict, it does not unblock anything.
+      open: issue.fields?.status?.statusCategory?.key !== 'done',
       verdict: verdict?.verdict ?? VERDICT.UNCERTAIN,
       confidence: verdict?.confidence ?? state?.confidence ?? null,
       reasons: verdict?.reasons ?? [],

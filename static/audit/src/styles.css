@@ -730,6 +730,11 @@ kbd {
   margin-top: var(--gl-space-4);
 }
 
+/* Held room during a run: the estimate takes its place when the run ends, without moving the page. */
+.impact.is-reserved {
+  visibility: hidden;
+}
+
 .impact__line {
   font: var(--gl-font-body);
   color: var(--gl-text-subtle);
@@ -1169,6 +1174,14 @@ kbd {
 .tile:hover .tile__hint,
 .tile:focus-visible .tile__hint {
   opacity: 1;
+}
+
+/* While the Before hint and the ghost are up, the redline tag steps aside so the two never stack. The leader line,
+ * dot and brackets stay and still point at the region. visibility, not opacity: the tag's draw-in animation fills
+ * forwards and would override an opacity rule. */
+.tile:hover .marks__tag,
+.tile:focus-visible .marks__tag {
+  visibility: hidden;
 }
 
 .tile:focus-visible {
@@ -2084,6 +2097,27 @@ kbd {
   }
 }
 
+/* Too narrow for a row of prints: stack them, joined by a short vertical redline, so a wrapped row never starts
+ * with an orphaned connector. */
+@container app (max-width: 419px) {
+  .chain__line,
+  .chain__node {
+    flex-direction: column;
+  }
+  .chain__link {
+    width: 96px;
+    height: 24px;
+  }
+  .chain__link::before {
+    top: 0;
+    bottom: 0;
+    left: 50%;
+    right: auto;
+    border-top: 0;
+    border-left: 1px solid var(--gl-fail);
+  }
+}
+
 .cluster {
   display: flex;
   align-items: center;
@@ -2309,8 +2343,19 @@ kbd {
   padding: 0 0 var(--gl-space-4);
 }
 
+.worklist__detail > td > .detail {
+  /* Keep the opened evidence sheet out of the table's auto-layout column sizing, so opening a row doesn't resize the columns. */
+  box-sizing: border-box;
+  width: 0;
+  min-width: 100%;
+}
+
 .table-more {
   padding-top: var(--gl-space-3);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gl-space-3);
 }
 
 @container app (max-width: 759px) {
@@ -2391,6 +2436,7 @@ kbd {
 
 .detail__body {
   display: grid;
+  align-items: start;
   gap: var(--gl-space-5);
 }
 
@@ -2609,10 +2655,12 @@ kbd {
     scroll-snap-type: x mandatory;
   }
   .review__list li {
+    display: flex;
     flex: 0 0 240px;
     scroll-snap-align: start;
   }
   .review__list .queue-row {
+    height: 100%;
     border: 1px solid var(--gl-border);
     border-radius: var(--gl-radius-control);
   }

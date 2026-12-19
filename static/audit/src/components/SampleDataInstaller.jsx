@@ -353,8 +353,7 @@ export function SampleDataInstaller({ projects = [], currentProjectKey, onClose,
           <div>
             <h2>Sample data</h2>
             <p className="muted small">
-              Realistic facilities tickets with before/after photos, so you can try Ghostline without taking any photos.
-              {manifest?.source === 'placeholder' && ' (Placeholder photos generated for testing.)'}
+              Realistic facilities work items with before and after photos, so you can try Ghostline without taking any photos.
             </p>
           </div>
         </div>
@@ -376,7 +375,7 @@ export function SampleDataInstaller({ projects = [], currentProjectKey, onClose,
               <input type="radio" name="sample-target" checked={target === 'new'} onChange={() => setTarget('new')} />
               <span className="sample-target__body">
                 <strong>Create a demo project</strong>
-                <span className="muted small">Recommended. Keeps sample tickets out of your real projects. Needs Jira admin rights.</span>
+                <span className="muted small">Recommended. Keeps sample work items out of your real projects. Needs Jira admin rights.</span>
                 {target === 'new' && (
                   <span className="sample-target__fields">
                     <span className="field">
@@ -402,7 +401,7 @@ export function SampleDataInstaller({ projects = [], currentProjectKey, onClose,
               <input type="radio" name="sample-target" checked={target === 'existing'} onChange={() => setTarget('existing')} disabled={!projects.length} />
               <span className="sample-target__body">
                 <strong>Use an existing project</strong>
-                <span className="muted small">Any project where you can create work items. Sample tickets are labelled ghostline-sample.</span>
+                <span className="muted small">Any project where you can create work items. Sample work items are labeled ghostline-sample.</span>
                 {target === 'existing' && (
                   <select className="select" value={existingKey} onChange={(e) => setExistingKey(e.target.value)}>
                     {projects.map((p) => (
@@ -420,13 +419,13 @@ export function SampleDataInstaller({ projects = [], currentProjectKey, onClose,
             <label className="sample-check">
               <input type="checkbox" checked={withHistory} onChange={(e) => setWithHistory(e.target.checked)} />
               <span>
-                <strong>{counts.history || 16} closed tickets</strong> with before and after photos, for the retroactive audit
+                <strong>{counts.history || 16} closed work items</strong> with before and after photos, for the retroactive audit
               </span>
             </label>
             <label className="sample-check">
               <input type="checkbox" checked={withLive} onChange={(e) => setWithLive(e.target.checked)} />
               <span>
-                <strong>{counts.live || 8} open tickets</strong> with a before photo, to verify a fix live in the Ghostline panel
+                <strong>{counts.live || 8} open work items</strong> with a before photo, to verify a fix live in the Ghostline panel
               </span>
             </label>
             {manifest && <ScenarioLegend cases={manifest.cases} />}
@@ -502,7 +501,7 @@ export function SampleDataInstaller({ projects = [], currentProjectKey, onClose,
             )}
             {phase === 'done' && !fatal && projectKey && withHistory && (
               <button type="button" className="btn btn--primary" onClick={runAudit} disabled={auditState !== 'idle'}>
-                {auditState === 'waiting' ? 'Waiting for Jira search to catch up…' : auditState === 'starting' ? 'Starting audit…' : auditState === 'started' ? 'Audit running below' : `Run audit on ${projectKey} now`}
+                {auditState === 'waiting' ? 'Waiting for Jira search' : auditState === 'starting' ? 'Starting audit' : auditState === 'started' ? 'Audit running' : 'Run audit'}
               </button>
             )}
             {phase === 'done' && (
@@ -586,7 +585,7 @@ function SampleRow({ row }) {
   return (
     <li className={`sample-row sample-row--${row.state}`}>
       <span className="sample-row__icon">{icon}</span>
-      <span className="sample-row__key">{row.issueKey ? <IssueKey issueKey={row.issueKey} /> : <span className="muted small">{row.case.id}</span>}</span>
+      <span className="sample-row__key">{row.issueKey ? <IssueKey issueKey={row.issueKey} /> : <span className="muted small" aria-label="Key not assigned yet">–</span>}</span>
       <span className="sample-row__summary">
         {row.case.meta.summary}
         {row.error && <span className="sample-row__error">{row.error}</span>}
