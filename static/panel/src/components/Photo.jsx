@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useImage } from '../hooks/useImage.js';
 import { normalizeBox } from '../lib/geometry.js';
+import { cropRect, roleTagHitsMark } from '../lib/closeups.js';
 import { Button } from './ui.jsx';
 import { ImageIcon, SpinnerIcon } from './Icons.jsx';
 
@@ -233,10 +234,17 @@ export function RegionMarks({ width, height, space, marks = [], animate = false 
   );
 }
 
-/** Missing / failed / loading states share the vellum mat so the layout never jumps. */
-export function PhotoPlaceholder({ aspect = 4 / 3, error, onRetry, label, still = false }) {
+/**
+ * Missing / failed / loading states share the vellum mat so the layout never jumps. Given the print's
+ * `maxHeight`, the mat drops its own height cap: the caller sizes it like the print (aspect and max width).
+ */
+export function PhotoPlaceholder({ aspect = 4 / 3, error, onRetry, label, still = false, maxHeight = null }) {
   return (
-    <div className="gl-photo-empty" style={{ aspectRatio: aspect }} role={error ? 'alert' : 'status'}>
+    <div
+      className="gl-photo-empty"
+      style={{ aspectRatio: aspect, maxHeight: maxHeight ? 'none' : undefined }}
+      role={error ? 'alert' : 'status'}
+    >
       {error || still || !label ? <ImageIcon size={16} /> : <SpinnerIcon size={16} />}
       <span>{error || label || 'No photo'}</span>
       {error && onRetry ? (
@@ -279,14 +287,15 @@ export function Photo({
   const ruleCls = role === 'before' ? 'gl-rule-before' : `gl-rule-${rule || 'none'}`;
 
   return (
-    <figure className={`gl-photo ${className}`} style={image ? { maxWidth: `${Math.round(maxHeight * aspect)}px` } : undefined}>
+    // The figure is as wide as the print will be, loaded or not, so the mat and the print share one box.
+    <figure className={`gl-photo ${className}`} style={{ maxWidth: `${Math.round(maxHeight * aspect)}px` }}>
       <div className="gl-photo-mat">
         {!attachmentId && !src ? (
-          <PhotoPlaceholder aspect={aspect} label={emptyLabel} still />
+          <PhotoPlaceholder aspect={aspect} label={emptyLabel} still maxHeight={maxHeight} />
         ) : error ? (
-          <PhotoPlaceholder aspect={aspect} error={error} onRetry={retry} />
+          <PhotoPlaceholder aspect={aspect} error={error} onRetry={retry} maxHeight={maxHeight} />
         ) : loading || !image ? (
-          <PhotoPlaceholder aspect={aspect} label="Loading photo" />
+          <PhotoPlaceholder aspect={aspect} label="Loading photo" maxHeight={maxHeight} />
         ) : (
           <div
             ref={frameRef}
@@ -305,34 +314,13 @@ export function Photo({
 }
 
 
-/** Crop rectangle (image pixels) around a box in `space`, padded, optionally forced to an aspect. */
-export function cropRect(box, space, img, { pad = 0.35, aspect = null } = {}) {
-  if (!img?.width || !space?.width) return null;
-  const n = normalizeBox(box, space.width, space.height);
-  if (!n) return null;
-  const kx = img.width / space.width;
-  const ky = img.height / space.height;
-  let w = (n.x2 - n.x1) * kx;
-  let h = (n.y2 - n.y1) * ky;
-  const cx = ((n.x1 + n.x2) / 2) * kx;
-  const cy = ((n.y1 + n.y2) / 2) * ky;
-  w *= 1 + pad * 2;
-  h *= 1 + pad * 2;
-  if (aspect) {
-    if (w / h > aspect) h = w / aspect;
-    else w = h * aspect;
-  }
-  w = Math.min(w, img.width);
-  h = Math.min(h, img.height);
-  const x = Math.max(0, Math.min(img.width - w, cx - w / 2));
-  const y = Math.max(0, Math.min(img.height - h, cy - h / 2));
-  return { x, y, w, h, box: { x1: n.x1 * kx - x, y1: n.y1 * ky - y, x2: n.x2 * kx - x, y2: n.y2 * ky - y } };
-}
+export { cropRect };
 
 /** One close-up tile: the image scaled so `crop` fills the tile; marks redrawn in crop space. */
 export function CloseUp({ image, crop, role, rule, mark, alt }) {
   const [ref, size] = useElementSize();
   if (!image || !crop) return <PhotoPlaceholder aspect={crop ? crop.w / crop.h : 4 / 3} label={image ? null : 'Loading photo'} />;
+  const showTag = (role === 'before' || role === 'after') && !(mark && roleTagHitsMark(role, crop.box, crop, size));
   const ruleCls = role === 'before' ? 'gl-rule-before' : `gl-rule-${rule || 'none'}`;
   const style = {
     width: `${(image.width / crop.w) * 100}%`,
@@ -342,7 +330,7 @@ export function CloseUp({ image, crop, role, rule, mark, alt }) {
   return (
     <div ref={ref} className={`gl-closeup-frame ${ruleCls}`} style={{ aspectRatio: crop.w / crop.h }}>
       <img src={image.dataUrl} alt={alt} draggable={false} style={style} />
-      {role === 'before' || role === 'after' ? (
+      {showTag ? (
         <span className={`gl-onphoto-tag gl-onphoto-${role}`} aria-hidden="true">
           {role === 'before' ? 'Before' : 'After'}
         </span>

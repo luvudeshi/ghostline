@@ -1,0 +1,82 @@
+/**
+ * Close-up geometry (pure, unit-tested from the repo root): where a crop sits in its photo, how a stored crop
+ * fits a tile of the pair's shape, and when a tile's role tag would sit on its mark.
+ */
+import { normalizeBox } from './geometry.js';
+
+/** Crop rectangle (image pixels) around a box in `space`, padded, optionally forced to an aspect. */
+export function cropRect(box, space, img, { pad = 0.35, aspect = null } = {}) {
+  if (!img?.width || !space?.width) return null;
+  const n = normalizeBox(box, space.width, space.height);
+  if (!n) return null;
+  const kx = img.width / space.width;
+  const ky = img.height / space.height;
+  let w = (n.x2 - n.x1) * kx;
+  let h = (n.y2 - n.y1) * ky;
+  const cx = ((n.x1 + n.x2) / 2) * kx;
+  const cy = ((n.y1 + n.y2) / 2) * ky;
+  w *= 1 + pad * 2;
+  h *= 1 + pad * 2;
+  if (aspect) {
+    if (w / h > aspect) h = w / aspect;
+    else w = h * aspect;
+  }
+  w = Math.min(w, img.width);
+  h = Math.min(h, img.height);
+  let x = Math.max(0, Math.min(img.width - w, cx - w / 2));
+  let y = Math.max(0, Math.min(img.height - h, cy - h / 2));
+  // A crop that had to be cut to the photo's edge would lose the forced shape: grow the other side again and
+  // letterbox it (the bands show the mat), so the tiles of a pair stay the same height.
+  if (aspect && w > 0 && h > 0 && Math.abs(w / h - aspect) > 0.001) {
+    if (w / h < aspect) {
+      const nw = h * aspect;
+      x -= (nw - w) / 2;
+      w = nw;
+    } else {
+      const nh = w / aspect;
+      y -= (nh - h) / 2;
+      h = nh;
+    }
+  }
+  return { x, y, w, h, box: { x1: n.x1 * kx - x, y1: n.y1 * ky - y, x2: n.x2 * kx - x, y2: n.y2 * ky - y } };
+}
+
+/** Height of the role tag's band at the top of a tile: the role rule, the tag's inset, the tag and a margin. */
+const ROLE_TAG_BAND = 34;
+/** Horizontal room each role tag takes from its side of the tile, inset and margin included. */
+const ROLE_TAG_SPAN = { before: 70, after: 62 };
+
+/**
+ * Would the role tag sit on the mark's corner brackets? True when the mark's top edge is inside the tag's band
+ * and its corner on the tag's side is under the tag. Then the tag is left out: the role rule along the top
+ * edge and the left/right order (said in the caption) still tell the tiles apart.
+ */
+export function roleTagHitsMark(role, box, crop, size) {
+  if (!box || !crop?.w || !crop?.h || !size?.width || !size?.height) return false;
+  const kx = size.width / crop.w;
+  const ky = size.height / crop.h;
+  const top = Math.min(box.y1, box.y2) * ky;
+  if (top >= ROLE_TAG_BAND) return false;
+  if (role === 'before') return Math.min(box.x1, box.x2) * kx < ROLE_TAG_SPAN.before;
+  return Math.max(box.x1, box.x2) * kx > size.width - ROLE_TAG_SPAN.after;
+}
+
+/**
+ * A stored crop shown whole inside a tile of `aspect` (width / height), letterboxed rather than cut, so a
+ * mark near the crop's edge is never lost; `frac` is an optional box in fractions (0..1) of the crop.
+ * Both tiles of a pair get the same aspect, so they are the same height (x and y may be negative: bands).
+ */
+export function fitCrop(img, frac, aspect) {
+  let w = img.width;
+  let h = img.height;
+  if (aspect > 0 && w > 0 && h > 0) {
+    if (w / h < aspect) w = h * aspect;
+    else h = w / aspect;
+  }
+  const x = (img.width - w) / 2;
+  const y = (img.height - h) / 2;
+  const box = frac
+    ? { x1: frac.x1 * img.width - x, y1: frac.y1 * img.height - y, x2: frac.x2 * img.width - x, y2: frac.y2 * img.height - y }
+    : null;
+  return { x, y, w, h, box };
+}

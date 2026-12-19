@@ -95,6 +95,17 @@ const baseline = {
   createdAt: iso(86000000),
 };
 
+// Photo-check details as src/pipeline/forensics.js writes them (full sentences).
+const NO_EXIF_DETAIL = "The after photo has no capture time or location, so Ghostline can't date it. Screenshots, edited photos and some uploads lose this.";
+const GPS_DETAIL = 'The after photo was taken 140 m from the before photo. Ghostline allows up to 100 m.';
+const ALIGNMENT_DETAIL = 'The camera photo lined up with the ghost of the before photo at 31%, below the 35% needed, so it may show a different view.';
+
+/** The model's own words from a verdict's reasons ("Same place? …", "Fixed? …"), as the job's progress carries them. */
+function note(v, key) {
+  const r = (v.reasons || []).find((x) => x.startsWith(`${key}? `));
+  return r ? r.slice(key.length + 2) : undefined;
+}
+
 function verdictFor(kind, afterId = { fail: '1003', uncertain: '1005' }[kind] || '1002') {
   const after = { ...before, attachmentId: afterId, filename: `ghostline-after-${afterId}.jpg`, created: iso(60000) };
   const base = {
@@ -121,8 +132,9 @@ function verdictFor(kind, afterId = { fail: '1003', uncertain: '1005' }[kind] ||
       claimSupported: 'uncertain',
       afterRegionBox: null,
       remainingDefectBox: null,
-      reasons: ['The after photo is the same image as the before photo.'],
-      flags: [{ code: 'after_identical_to_before', hard: true, detail: 'dHash distance 0' }],
+      // Shaped like the real job's output: combine() puts the hard flag's sentence (forensics.js) first.
+      reasons: ['The after photo is the same picture as the before photo.'],
+      flags: [{ code: 'after_identical_to_before', hard: true, detail: 'The after photo is the same picture as the before photo.' }],
       analysis: {
         afterCropRegion: null,
         models: [],
@@ -138,7 +150,16 @@ function verdictFor(kind, afterId = { fail: '1003', uncertain: '1005' }[kind] ||
       samePlace: 'yes',
       defectResolved: 'yes',
       claimSupported: 'yes',
-      reasons: ['Same chilled water pipe, valve and asset tag CHW-PR-112 from nearly the same angle.', 'The joint has a new clamp and the wall and floor below it are dry.'],
+      // Shaped like the real job's output (src/pipeline/verdict.js combine() lines, then the analyze.js notes),
+      // so the preview goes through the same display code as production.
+      reasons: [
+        'The after photo shows the same place (sure, 93%)',
+        'The reported problem is gone (sure, 91%)',
+        'The after photo matches the comment (sure, 95%)',
+        'Same place? Same chilled water pipe, valve and asset tag CHW-PR-112 from nearly the same angle.',
+        'Fixed? The joint has a new clamp and the wall and floor below it are dry.',
+        'Matches the comment? A new clamp is fitted on the joint, as the comment says.',
+      ],
     };
   }
   if (kind === 'fail') {
@@ -150,8 +171,14 @@ function verdictFor(kind, afterId = { fail: '1003', uncertain: '1005' }[kind] ||
       defectResolved: 'no',
       claimSupported: 'no',
       remainingDefectBox: { x1: 215, y1: 300, x2: 590, y2: 725 },
-      reasons: ['Same chilled water pipe and asset tag CHW-PR-112, from a little further along the wall.', 'Water is still running down the wall below the new clamp and pooling on the floor.'],
-      flags: [{ code: 'no_exif', hard: false, detail: 'No capture time in the photo' }],
+      reasons: [
+        'The reported problem is still visible in the after photo (sure, 88%)',
+        NO_EXIF_DETAIL,
+        'Same place? Same chilled water pipe and asset tag CHW-PR-112, from a little further along the wall.',
+        'Fixed? Water is still running down the wall below the new clamp and pooling on the floor.',
+        'Matches the comment? The clamp is new, but the joint still leaks.',
+      ],
+      flags: [{ code: 'no_exif', hard: false, detail: NO_EXIF_DETAIL }],
     };
   }
   return {
@@ -161,10 +188,19 @@ function verdictFor(kind, afterId = { fail: '1003', uncertain: '1005' }[kind] ||
     samePlace: 'yes',
     defectResolved: 'uncertain',
     claimSupported: 'uncertain',
-    reasons: ['The after photo is too dark to see the wall below the joint; the leak cannot be confirmed gone.'],
+    reasons: [
+      "Ghostline can't tell if the reported problem is fixed",
+      "Ghostline can't tell if the after photo matches the comment",
+      '2 photo checks found something a reviewer should look at',
+      GPS_DETAIL,
+      ALIGNMENT_DETAIL,
+      'Same place? Same chilled water pipe and red valve wheel, though the photo is too dark to read the asset tag.',
+      'Fixed? The after photo is too dark to see the wall below the joint; the leak cannot be confirmed gone.',
+      'Matches the comment? Too dark to tell whether a new clamp is fitted.',
+    ],
     flags: [
-      { code: 'gps_mismatch', hard: false, detail: '140 m apart' },
-      { code: 'low_alignment', hard: false, detail: 'alignment 0.31' },
+      { code: 'gps_mismatch', hard: false, detail: GPS_DETAIL },
+      { code: 'low_alignment', hard: false, detail: ALIGNMENT_DETAIL },
     ],
   };
 }
@@ -196,7 +232,12 @@ function sampleFailVerdict(afterId, size) {
     samePlace: 'yes',
     defectResolved: 'no',
     claimSupported: 'no',
-    reasons: ['Same wall, asset tag WAL-3-302 and meeting room sign, from a slightly different angle.', 'The crack running from the door frame is still there at full length; only the end at the frame was filled.'],
+    reasons: [
+      'The reported problem is still visible in the after photo (sure, 90%)',
+      'Same place? Same wall, asset tag WAL-3-302 and meeting room sign, from a slightly different angle.',
+      'Fixed? The crack running from the door frame is still there at full length; only the end at the frame was filled.',
+      'Matches the comment? The comment says the crack was filled and painted, but most of it is still visible.',
+    ],
     flags: [],
     analysis: { afterCropRegion: { x1: 150, y1: 150, x2: 810, y2: 590 }, models: ['claude-opus-5-5'], unanswered: {} },
   };
@@ -222,7 +263,8 @@ if (scenario === 'fail') sim.recurrenceOf = [{ issueKey: 'FAC-7', distance: 9 }]
 if (scenario === 'override_pass') {
   Object.assign(sim, {
     status: 'override_pass',
-    verdict: verdictFor('uncertain'),
+    // Checked first, then reviewed: the stamp's Checked and Reviewed times read in a real order.
+    verdict: { ...verdictFor('uncertain'), createdAt: iso(900000) },
     review: { reviewerAccountId: 'u2', decision: 'approve', note: 'Checked on site, the joint and the wall below are dry.', at: iso(300000) },
   });
 }
@@ -239,9 +281,9 @@ function simulateStages(v, totalMs, onDone) {
   const steps = [
     [0.08, () => job('forensics', {})],
     [0.18, () => job('same-place', { forensics: f })],
-    [0.45, () => job('fixed', { forensics: f, samePlace: v.samePlace, samePlaceReason: v.reasons?.[0] })],
-    [0.7, () => job('fixed', { forensics: f, samePlace: v.samePlace, samePlaceReason: v.reasons?.[0], claimSupported: v.claimSupported })],
-    [0.88, () => job('deciding', { forensics: f, samePlace: v.samePlace, samePlaceReason: v.reasons?.[0], claimSupported: v.claimSupported, defectResolved: v.defectResolved, observation: v.reasons?.[1] })],
+    [0.45, () => job('fixed', { forensics: f, samePlace: v.samePlace, samePlaceReason: note(v, 'Same place') })],
+    [0.7, () => job('fixed', { forensics: f, samePlace: v.samePlace, samePlaceReason: note(v, 'Same place'), claimSupported: v.claimSupported })],
+    [0.88, () => job('deciding', { forensics: f, samePlace: v.samePlace, samePlaceReason: note(v, 'Same place'), claimSupported: v.claimSupported, defectResolved: v.defectResolved, observation: note(v, 'Fixed') })],
   ];
   for (const [at, fn] of steps) setTimeout(fn, totalMs * at);
   setTimeout(onDone, totalMs);
@@ -439,9 +481,10 @@ export async function invoke(name, payload) {
 
 export const view = {
   getContext: async () => ({
-    moduleKey: scenario === 'context' ? 'ghostline-status' : 'ghostline-panel',
+    // ?scenario=context, or &ctx=1 with any scenario: the issue-context module (ghostline-status).
+    moduleKey: scenario === 'context' || params.get('ctx') ? 'ghostline-status' : 'ghostline-panel',
     // The same work item getState answers for: the sample scenario is GHST-18, not FAC-12.
-    extension: { issue: { key: isSample ? 'GHST-18' : 'FAC-12' } },
+    extension: { issue: { key: isSample ? 'GHST-18' : 'FAC-12' }, project: { key: isSample ? 'GHST' : 'FAC' } },
   }),
   theme: { enable: async () => {} },
 };

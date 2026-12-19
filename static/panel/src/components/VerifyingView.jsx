@@ -130,7 +130,7 @@ export function VerifyingView({ since, previewUrl, afterId, beforeId, timedOut, 
           <div className="gl-title-strip">
             <ReviewStamp
               state="pending"
-              word={timedOut ? 'No result yet' : 'Checking the fix'}
+              word={timedOut ? 'No result yet' : 'Verifying fix'}
               reason={timedOut ? 'Your after photo is saved.' : 'Usually under a minute. You can leave this page.'}
               meta={
                 <>

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { events, showFlag, view } from '@forge/bridge';
 import { api } from './api.js';
 import {
@@ -121,8 +121,9 @@ export default function App() {
   // Side effects (auto-baseline, waiting + flags) belong to the panel only, once we know which view this is.
   const panelEffects = contextReady && !isContextView;
 
-  // Opening the panel while a verification is already running: attach to it.
-  useEffect(() => {
+  // Opening the panel while a verification is already running: attach to it. A layout effect, so the
+  // progress screen replaces the loading screen before the browser paints.
+  useLayoutEffect(() => {
     if (!panelEffects) return;
     if (screen === 'verifying' && !wait && mode === 'view') {
       setTimedOut(false);
@@ -219,7 +220,7 @@ export default function App() {
 
   // The job reports done as soon as the verdict is stored; the evidence card is uploaded a few seconds later
   // (src/jobs/effects.js writes state.verdict.evidenceAttachmentId). Keep polling lightly until it lands so
-  // "Show evidence image" appears without a refresh. Also covers opening the panel right after a verdict.
+  // "Show result card" appears without a refresh. Also covers opening the panel right after a verdict.
   const startEvidenceWait = useCallback((verdict) => {
     const key = verdict?.createdAt ?? 'unknown';
     if (evidenceTriedRef.current.has(key)) return;
@@ -341,6 +342,8 @@ export default function App() {
           ? data?.state?.verdict?.verdict || STATUS.UNCERTAIN
           : STATUS.BASELINED
       : rawStatus;
+  // The header's time is the reviewer's when a reviewer decided the shown status, and says so.
+  const review = currentReview(data?.state);
   const headerStatus = wait
     ? STATUS.VERIFYING
     : screen === 'needs-baseline' || screen === 'baselining'
@@ -390,6 +393,10 @@ export default function App() {
         job={data.job}
       />
     );
+  } else if (screen === 'verifying') {
+    // Still waiting for the context, or for the attach effect above to set `wait`: never show the verdict
+    // screen for a check that is still running.
+    body = <Skeleton aspect={16 / 9} label="Loading the check" />;
   } else if (screen === 'empty') {
     body = <EmptyState />;
   } else if (screen === 'needs-baseline' || screen === 'baselining') {
@@ -447,7 +454,8 @@ export default function App() {
         <Header
           status={headerStatus}
           refreshing={refreshing}
-          checkedAt={wait ? null : currentReview(data?.state)?.at || data?.state?.verdict?.createdAt}
+          checkedAt={wait ? null : review?.at || data?.state?.verdict?.createdAt}
+          reviewed={!wait && Boolean(review)}
           onRefresh={() => {
             setBaselineTimedOut(false);
             load();
@@ -456,7 +464,7 @@ export default function App() {
       )}
       {data && data.hasApiKey === false && !hideKeyNotice && mode !== 'capture' ? (
         <Banner tone="info" title="The visual check is off on this site" onDismiss={() => setHideKeyNotice(true)}>
-          Photo checks still run, but every result needs review until a Jira admin adds the Anthropic API key in Ghostline settings.
+          Photo checks still run, but every result needs review until the Claude API key is set. Ghostline settings shows how.
         </Banner>
       ) : null}
       {banner ? (
