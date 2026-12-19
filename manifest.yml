@@ -110,6 +110,18 @@ modules:
         - avi:jira:updated:issue
       filter:
         ignoreSelf: true
+    # A deleted work item's photo fingerprints, close-ups, review row and graph evidence are removed (#128).
+    - key: ghostline-issue-deleted
+      function: on-issue-deleted
+      events:
+        - avi:jira:deleted:issue
+
+  # Weekly Atlassian personal data report; closed accounts are erased (src/privacy/personalData.js).
+  # Needs the report:personal-data scope (not added yet, see #128); until then each run logs the refusal.
+  scheduledTrigger:
+    - key: ghostline-personal-data-report
+      function: personal-data-report
+      interval: week
 
   consumer:
     - key: baseline-consumer
@@ -338,6 +350,10 @@ modules:
       handler: index.onIssueCreated
     - key: on-issue-updated
       handler: index.onIssueUpdated
+    - key: on-issue-deleted
+      handler: index.onIssueDeleted
+    - key: personal-data-report
+      handler: index.personalDataReport
     - key: baseline-job
       handler: index.baselineJob
       timeoutSeconds: 300

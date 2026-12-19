@@ -499,7 +499,9 @@ describe('Ghostline e2e (real handlers, fake Forge + Jira + Claude)', () => {
     expect(r).toEqual({ ok: true, status: 'override_pass' });
     const s2 = state(issue.key);
     expect(s2.status).toBe('override_pass');
-    expect(s2.review).toMatchObject({ reviewerAccountId: REVIEWER, decision: 'approve', note: 'Panel replaced; crack gone on site.' });
+    expect(s2.review).toMatchObject({ decision: 'approve', note: 'Panel replaced; crack gone on site.' });
+    // #128: who reviewed stays in Forge SQL (reportable), never in the user-readable property.
+    expect(s2.review).not.toHaveProperty('reviewerAccountId');
     expect(labels(issue.key)).not.toContain('ghostline-review');
     expect(world.jira.commentTexts(issue.key).some((t) => t.startsWith('Ghostline review:'))).toBe(true);
     expect(await gate(issue.key)).toEqual({ result: true });

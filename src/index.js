@@ -7,6 +7,8 @@
 //   doneGate        jira:workflowValidator                                   (src/validator/doneGate.js)
 //   onIssueCreated  trigger avi:jira:created:issue / created:attachment      (src/triggers/issueCreated.js)
 //   onIssueUpdated  trigger avi:jira:updated:issue                           (src/triggers/issueUpdated.js)
+//   onIssueDeleted  trigger avi:jira:deleted:issue                           (src/triggers/issueDeleted.js)
+//   personalDataReport  scheduledTrigger, weekly                             (src/privacy/personalData.js)
 //   baselineJob     consumer ghostline-baseline                              (src/jobs/baseline.js)
 //   verifyJob       consumer ghostline-verify                                (src/jobs/verify.js)
 //   auditJob        consumer ghostline-audit                                 (src/jobs/audit.js)
@@ -23,6 +25,8 @@ import { auditJob as auditJobImpl } from './jobs/audit.js';
 import { doneGate as doneGateImpl, statusLozenge as statusLozengeImpl } from './validator/doneGate.js';
 import { onIssueCreated as onIssueCreatedImpl } from './triggers/issueCreated.js';
 import { onIssueUpdated as onIssueUpdatedImpl } from './triggers/issueUpdated.js';
+import { onIssueDeleted as onIssueDeletedImpl } from './triggers/issueDeleted.js';
+import { personalDataReport as personalDataReportImpl } from './privacy/personalData.js';
 import { baselineJob as baselineJobImpl } from './jobs/baseline.js';
 import { verifyJob as verifyJobImpl } from './jobs/verify.js';
 import { onConnectionChange as twgConnectionChangeImpl } from './graph/connector.js';
@@ -36,6 +40,8 @@ export const statusLozenge = statusLozengeImpl;
 export const doneGate = doneGateImpl;
 export const onIssueCreated = onIssueCreatedImpl;
 export const onIssueUpdated = onIssueUpdatedImpl;
+export const onIssueDeleted = onIssueDeletedImpl;
+export const personalDataReport = personalDataReportImpl;
 export const baselineJob = baselineJobImpl;
 export const verifyJob = verifyJobImpl;
 export const auditJob = auditJobImpl;

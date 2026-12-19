@@ -156,6 +156,52 @@ export async function recentReviews(projectKey, n = 6) {
 }
 
 /**
+ * Reviewer account IDs stored in review_decisions with the latest decision time of each, for the
+ * personal-data report (src/privacy/personalData.js). Keyset-paginated by id.
+ * @returns {Promise<Map<string, string>>} accountId -> latest decided_at (ISO)
+ */
+export async function listReviewerAccounts() {
+  const out = new Map();
+  let lastId = 0;
+  for (let pages = 0; pages * PAGE < MAX_ITEMS * 4; pages++) {
+    const rows = await run(
+      `SELECT id, reviewer_account_id AS accountId, decided_at AS \`at\` FROM review_decisions
+       WHERE reviewer_account_id IS NOT NULL AND id > ? ORDER BY id ASC LIMIT ${PAGE}`,
+      [lastId],
+    );
+    for (const r of rows) {
+      if (!r.accountId) continue;
+      const prev = out.get(r.accountId);
+      if (!prev || String(r.at) > prev) out.set(r.accountId, String(r.at));
+    }
+    if (rows.length < PAGE) break;
+    lastId = rows[rows.length - 1].id;
+  }
+  return out;
+}
+
+/** Erase a (closed) Atlassian account from review_decisions: the decision and note stay, who made it goes. */
+export async function eraseReviewerAccount(accountId) {
+  if (!accountId) return 0;
+  await ensureSchema();
+  const res = await sql.prepare('UPDATE review_decisions SET reviewer_account_id = ? WHERE reviewer_account_id = ?').bindParams(null, accountId).execute();
+  // Forge SQL answers DML with rows = { affectedRows, ... } (UpdateQueryResponse).
+  return Number(res?.rows?.affectedRows ?? res?.affectedRows ?? 0) || 0;
+}
+
+/** Forget every stored row of one (deleted) work item: its calibration decision and its audit rows. */
+export async function deleteIssueRows(issueKey) {
+  if (!issueKey) return { runs: [] };
+  const runs = [...new Set((await run('SELECT run_id AS runId FROM audit_items WHERE issue_key = ?', [issueKey])).map((r) => r.runId))];
+  await run('DELETE FROM review_decisions WHERE issue_key = ?', [issueKey]);
+  await run('DELETE FROM audit_item_evidence WHERE issue_key = ?', [issueKey]);
+  await run('DELETE FROM audit_items WHERE issue_key = ?', [issueKey]);
+  // The runs' totals are derived from their rows: recount so the report still adds up.
+  for (const id of runs) await recountAuditRun(id).catch((e) => console.warn(`[ghostline] could not recount audit run ${id}: ${e?.message ?? e}`));
+  return { runs };
+}
+
+/**
  * Does a reviewer decision agree with the model's PASS / FAIL call? Approving a model PASS or
  * rejecting a model FAIL is agreement. Decisions on an UNCERTAIN verdict are neither: the model made
  * no call, so they are scored by direction instead (see computeCalibration).
