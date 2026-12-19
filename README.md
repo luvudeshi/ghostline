@@ -30,8 +30,9 @@ Built for **Codegeist 2026**:
 | **Demo site** | https://one-atlas-l1q1g.atlassian.net |
 | **Ghostline Audit page** | [Open in Jira](https://one-atlas-l1q1g.atlassian.net/jira/apps/48cba205-2753-4edb-90e6-8dad3a7321b4/7123f02c-1128-4e97-9654-baecd40b2acf) |
 | **Demo project** | `FAC`. Open any work item and find the **Ghostline** panel. The Done gate is on the company-managed workflow. |
-| **Deployed** | Ghostline `3.5.0` (development), from [`49062d8`](https://github.com/luvudeshi/ghostline/commit/49062d89f817d8216ec223cd854afff93c26af09). [Automatic deployment](https://github.com/luvudeshi/ghostline/actions/workflows/deploy-dev.yml) awaits Forge repository secrets. |
+| **Deployed** | Ghostline `3.6.0` (development), from [`593baeb`](https://github.com/luvudeshi/ghostline/commit/593baeba333ad9a7263c4c9044ab6f4cf452a8a3). [Automatic deployment](https://github.com/luvudeshi/ghostline/actions/workflows/deploy-dev.yml) awaits Forge repository secrets. |
 | **Production** | Ghostline `2.0.0` from [`49062d8`](https://github.com/luvudeshi/ghostline/commit/49062d89f817d8216ec223cd854afff93c26af09). Judge install link pending [#17](https://github.com/luvudeshi/ghostline/issues/17). |
+| **Legal and support** | [Privacy Policy](docs/legal/PRIVACY.md) · [Terms of Use](docs/legal/TERMS.md) · [Ghostline support](https://github.com/luvudeshi/ghostline/issues) |
 | **Sample data** | Audit page, then **Sample data**. One click creates a `GHST` project with 24 work items covering every scenario, and turns the Done gate on for `GHST`'s own workflow. The Getting started guide ends with **Move to Done** on a sample that isn't fixed, and shows Jira's refusal. **Reset live samples** puts used live samples back to their before photo (after photos, evidence images and verdicts removed, reopened if Done) so the demo can run again. |
 
 The site is a private Atlassian site: ask in [#28](https://github.com/luvudeshi/ghostline/issues/28) for an invite. Judges get their own install link; see [docs/JUDGES.md](docs/JUDGES.md).
@@ -61,7 +62,7 @@ Storage is split three ways:
 
 Vision runs on the Anthropic API: `claude-opus-5-5` for live checks and `claude-sonnet-5-5` for bulk audits. The key is an encrypted Forge variable, so judges need no key.
 
-**Privacy:** Ghostline sends work item photos and text to `api.anthropic.com` for analysis. Nothing else leaves Atlassian. The Ghostline data on a work item keeps no account IDs and no GPS positions, only how far apart the two photos were taken.
+**Privacy:** Ghostline sends re-encoded before/after photos and close-up crops, relevant work-item text (summary, description and repair comment), model findings, and recent reviewer decisions and notes to the Anthropic API (api.anthropic.com) for repair verification. Recurrence checks can also send an earlier work item's after photo with the current before photo and relevant summary and baseline details. The latest version minimizes account IDs and raw GPS positions from new and rewritten work-item properties. See the [Privacy Policy](docs/legal/PRIVACY.md) for retention and optional integrations.
 
 ---
 

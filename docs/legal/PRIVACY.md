@@ -1,27 +1,27 @@
 # Ghostline privacy policy
 
-**Draft for team review — effective date: [publication date]**
+**Effective date: December 19, 2026**
 
-**App operator:** [approved operator name], the Ghostline Codegeist 2026 team
+**App operator:** Ghostline team (Codegeist 2026)
 
-**Privacy and support contact:** [team contact email]
+**Privacy and support contact:** [Ghostline support](https://github.com/luvudeshi/ghostline/issues)
 
 Ghostline helps facilities and maintenance teams use photos to check whether a reported problem was repaired. This policy describes the data processed when Ghostline is installed on a Jira Cloud site, including its optional Atlassian Rovo and Teamwork Graph features.
 
 ## What we process and why
 
-- **Jira work items and photos.** Ghostline reads before and after photo attachments, attachment identifiers and filenames, work item identifiers, project details, summary, description, status, labels, dates, and comments relevant to the repair. These support baseline analysis, verification, the Done gate, and audits of completed work.
-- **People and review decisions.** Ghostline reads reporter, assignee, attachment uploader, comment author and signed-in user's Atlassian account information as needed to identify which photo or comment belongs to a repair, enforce review permissions, display audit results, and record reviewer decisions. Audit records can store assignee display names. Review decisions and settings changes can store Atlassian account IDs, notes, decisions and dates.
-- **Photo metadata and fingerprints.** Where available, the app reads embedded capture times, time offsets, GPS coordinates and camera make/model. It uses photo metadata and perceptual image fingerprints to check whether the photos are consistent with the claimed repair, including potential reuse or recurrence. Photo references can retain capture time, location, uploader identifiers and fingerprints. Original attachments remain in Jira.
+- **Jira work items and photos.** Ghostline reads before and after photo attachments, attachment identifiers and filenames, work item identifiers, project details, summary, description, status, labels, dates, and comments relevant to the repair. It selects the repair comment from unrestricted comments, excluding app-authored comments and restricted or internal notes. These inputs support baseline analysis, verification, the Done gate, and audits of completed work.
+- **People and review decisions.** Ghostline reads the relevant Atlassian account identifiers for reporters, assignees, attachment uploaders, comment authors, reviewers, and administrators to match evidence to repairs, check review permissions, and record decisions. Audit records can store assignee display names or contractor labels. Review decisions and settings changes can store Atlassian account IDs, notes, decisions and dates. Ghostline does not use account email addresses or avatars in its repair checks.
+- **Photo metadata and fingerprints.** Where available, the app reads embedded capture times, time offsets, GPS coordinates and camera make/model. GPS is used to compare the distance between before and after photos. Camera make and model are read during parsing and dropped. The latest version stores the distance in metres and the location-check result in the work item, with no raw GPS coordinates or photo uploader account IDs written to new or rewritten Ghostline issue properties. Older properties can still contain precise latitude/longitude and account IDs until updated. Original Jira attachments can retain their embedded metadata. The camera stream stays in the browser, and only the captured photo is uploaded. The latest panel removes GPS metadata from both camera and file-picker uploads while preserving available capture time. Earlier versions could preserve GPS in file-picker uploads. Ghostline does not request the device's current location.
 - **Results and operations.** The app processes defect descriptions, model-generated findings and confidence estimates, photo-check flags, reviewer decisions, audit history, and recurrence links. It also records application settings, job and upload state, and aggregated model usage, estimated cost and latency for the administrator's usage view.
 
 The installing organization controls which work items, photos, and comments are used. Photos and text may contain information about people, their workplaces or locations. Use only content that your organization is authorized to process.
 
 ## What leaves Atlassian
 
-**Ghostline sends re-encoded before/after photos and close-up crops, relevant work-item text (summary, description and repair comment), model findings, and recent reviewer decisions and notes to the Anthropic API (api.anthropic.com) for repair verification.** Ghostline's configured backend egress is limited to that API.
+**Ghostline sends re-encoded before/after photos and close-up crops, relevant work-item text (summary, description and repair comment), model findings, and recent reviewer decisions and notes to the Anthropic API (api.anthropic.com) for repair verification.** Recurrence checks can also send an earlier work item's after photo with the current before photo and relevant summary and baseline details. Ghostline's configured backend egress is limited to that API.
 
-Anthropic receives image dimensions and the image pixels as re-encoded JPEG data. The app's separate GPS coordinates, captured-time fields, camera make/model, attachment identifiers, and Atlassian account IDs are not included as structured fields in the model prompts. The model can still see or infer personal information appearing in the image pixels or user-entered text, including names and locations.
+Anthropic receives image dimensions and the image pixels as re-encoded JPEG data. The image encoder removes embedded EXIF metadata. GPS coordinates, capture-time fields, camera make/model, attachment identifiers, Atlassian account IDs and profile names are not included as separate request fields. The model can still see or infer personal information appearing in image pixels or work-item text, including names and locations. Jira mentions in descriptions or comments are rendered as display text, which may contain a person's name. The app's administrator connection test sends the selected model identifier and API authentication to Anthropic.
 
 Anthropic processes this content under its commercial API agreement. Its own [Commercial Terms](https://www.anthropic.com/legal/commercial-terms), [commercial data retention guidance](https://privacy.claude.com/en/articles/7996866-how-long-do-you-store-my-organization-s-data), and [Privacy Policy](https://www.anthropic.com/legal/privacy) explain its practices. The Privacy Policy distinguishes its business offerings from individual services. The API workspace's configuration and applicable agreement govern submitted content.
 
@@ -37,9 +37,9 @@ When an administrator enables Ghostline's MCP tools, an authorized user may retr
 
 ## Where data is stored
 
-- In Jira work-item properties, Ghostline stores baseline and verification state, photo references and metadata, verdicts and reviewer decisions.
+- In Jira work-item properties, Ghostline stores baseline and verification state, photo references, capture times, fingerprints, verdicts and reviewer decisions. The latest version removes raw coordinates and account IDs from newly written properties. Existing properties from older versions are minimized when rewritten.
 - Ghostline also creates Jira evidence attachments, labels and comments, including links to related repairs.
-- Forge-hosted key-value storage holds settings, administrator identifiers associated with settings changes, photo fingerprints, recurrence links, job and upload records, and usage counters.
+- Forge-hosted key-value storage holds settings, administrator identifiers associated with settings changes, photo fingerprints, recurrence links, job and upload records, and usage counters. It also stores small JPEG copies of the two defect-area crops from live verification (up to 384 pixels on the longest edge in the initial encoding), so users can see the image regions compared by the model.
 - Forge SQL holds audit runs, work-item summaries, assignee names, evidence and reviewer decisions, including reviewer account IDs.
 - Browser local storage remembers the selected audit project, whether the first-run guide was dismissed, and the last selected report space. It can be cleared in the browser.
 
@@ -47,18 +47,20 @@ Atlassian may retain platform logs and metrics and the Ghostline team may access
 
 ## Retention and deletion
 
-Ghostline retains work-item verification data and audit history for as long as they are needed to provide those functions while the app remains installed. The current app does not establish an automatic deletion period for all historical records. Upload retry records have a one-hour validity period and expired entries are pruned when the corresponding records are updated.
+Ghostline retains work-item verification data and audit history to provide those functions while the app remains installed. Across historical records, there is no general automatic expiration period. Upload retry records have a one-hour validity period and expired entries are pruned when the corresponding records are updated. When a Jira work item is deleted, the latest app attempts to remove its associated photo fingerprints, stored crops, job and upload records, review and audit rows, recurrence links and Teamwork Graph evidence. Cleanup steps can fail independently, so contact support if data remains. Older app versions did not have this cleanup handler.
+
+For installations with the personal-data reporting permission, the latest version is designed to report retained reviewer and administrator account IDs and associated timestamps to Atlassian approximately weekly. When Atlassian reports a closed account, the app removes those identifiers from review records, settings and calibration records while leaving the anonymous decisions. Installations without the permission cannot perform that reporting. This process does not automatically erase personal information in free text, assignee display names, Jira content or older issue properties. See [Atlassian's user privacy guidance](https://developer.atlassian.com/platform/forge/user-privacy-guidelines/).
 
 After uninstalling, Atlassian applies its Forge-hosted data lifecycle. Retained app storage is initially soft-deleted, is unavailable to a replacement installation, and can be recovered only under Atlassian's eligibility and time limits. Atlassian currently specifies a 28-day storage retention period after uninstall and a 21-day recovery-request deadline. See [Forge-hosted storage lifecycle](https://developer.atlassian.com/platform/forge/storage-reference/hosted-storage-data-lifecycle/).
 
-Uninstalling Ghostline does not automatically remove evidence, comments or original attachments already written into Jira work items. Your Jira administrators manage this content according to their organization's retention arrangements. Browser preferences can be cleared separately. Anthropic's data processing and retention are governed by the linked commercial terms and API guidance.
+Uninstalling Ghostline does not automatically remove evidence attachments, comments, labels, links or original attachments already written into Jira work items. Your Jira administrators manage this content according to their organization's retention arrangements. For an enabled Teamwork Graph connection, disconnecting the connector removes its associated graph objects under Atlassian's [connector lifecycle](https://developer.atlassian.com/platform/forge/manifest-reference/modules/teamwork-graph-connector/). Browser preferences can be cleared separately. Anthropic's data processing and retention are governed by the linked commercial terms and API guidance.
 
 ## Your rights and choices
 
-Contact [team contact email] to request access, correction or deletion of personal information processed by Ghostline, or to ask about its handling. Where appropriate, also contact the administrator of the Jira site because that organization controls the underlying work items. We will assess the request and coordinate with the appropriate administrator or provider as needed and as required by applicable law.
+Contact [Ghostline support](https://github.com/luvudeshi/ghostline/issues) to request access, correction or deletion of personal information processed by Ghostline, or to ask about its handling. GitHub issues are public. For a private request, open a brief issue asking for a private contact channel without including personal data, photos or confidential work-item details. Where appropriate, also contact the administrator of the Jira site because that organization controls the underlying work items. We will assess requests and coordinate with the appropriate administrator or provider as needed and as required by applicable law.
 
 Authorized reviewers can approve or reject a Ghostline result. A verification may be incorrect, and a person's performance or a safety-critical decision should not depend solely on that result.
 
 ## Changes and contact
 
-Changes to this policy will be published with an updated effective date. Questions about this policy, data handling or the app can be sent to [team contact email].
+Changes to this policy will be published with an updated effective date. Questions about this policy, data handling or the app can be sent through [Ghostline support](https://github.com/luvudeshi/ghostline/issues).

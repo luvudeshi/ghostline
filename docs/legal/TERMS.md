@@ -1,10 +1,10 @@
 # Ghostline terms of use
 
-**Draft for team review — effective date: [publication date]**
+**Effective date: December 19, 2026**
 
-**App operator:** [approved operator name], the Ghostline Codegeist 2026 team
+**App operator:** Ghostline team (Codegeist 2026)
 
-**Support contact:** [team contact email]
+**Support contact:** [Ghostline support](https://github.com/luvudeshi/ghostline/issues)
 
 These terms govern use of Ghostline, a prototype Atlassian Forge app made for the Codegeist 2026 hackathon and evaluation. Installing or using the app on behalf of an organization requires authority to do so. By using Ghostline you agree to these terms to the extent permitted by applicable law.
 
@@ -50,4 +50,4 @@ The operator may suspend or stop offering the prototype if needed for maintenanc
 
 ## Contact
 
-For help, questions about these terms, or concerns about an automated result, contact [team contact email].
+For help, questions about these terms, or concerns about an automated result, contact [Ghostline support](https://github.com/luvudeshi/ghostline/issues). GitHub issues are public, so ask for a private contact channel before providing confidential or personal information.
