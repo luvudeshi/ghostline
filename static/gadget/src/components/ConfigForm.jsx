@@ -98,7 +98,7 @@ export function ConfigForm({ initial }) {
       </form>
       <aside className="config__preview" aria-label="Preview">
         <p className="config__scope">
-          {projectKey || '…'}, last {days} days
+          {projectKey || 'Your project'}, last {days} days
         </p>
         <DraftPair dimension />
         <p className="config__note">Ghostline fills this in from the project's audit.</p>

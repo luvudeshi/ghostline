@@ -811,9 +811,6 @@ ul {
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .worst__when {
-    font-weight: var(--gl-weight-medium);
-  }
 }
 @container gadget (min-width: 868px) {
   .worst__list {
