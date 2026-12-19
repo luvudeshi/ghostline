@@ -12,7 +12,8 @@
 // Confirmation is the same as the live baseline check (pipeline/recurrence.js confirmRecurrences):
 // near-identical hashes count outright, looser ones only with a Claude same-place "yes".
 import { STATUS, THRESHOLDS } from '../contracts.js';
-import { getIssue, getState, setState, addComment, linkIssues } from '../pipeline/jira.js';
+import { getIssue, getState, setState, linkIssues } from '../pipeline/jira.js';
+import { addTeamComment } from '../pipeline/teamComment.js';
 import { historyComment, siteBaseUrl } from '../pipeline/historyComment.js';
 import { listImageAttachments, classifyPhotos } from '../pipeline/attachments.js';
 import { downloadAttachmentDecodable } from '../pipeline/photoSource.js';
@@ -120,7 +121,8 @@ function linkedKeys(issue) {
 }
 
 async function announce(issue, issueKey, keys, linked = true) {
-  await addComment(issueKey, historyComment({ kind: 'came-back', keys, base: await siteBaseUrl(issue), linked }));
+  // For the team: an internal note on a service project (pipeline/teamComment.js).
+  await addTeamComment(issueKey, historyComment({ kind: 'came-back', keys, base: await siteBaseUrl(issue), linked }), { issue });
 }
 
 /** A model same-place check is only started with at least this long left before the deadline. */

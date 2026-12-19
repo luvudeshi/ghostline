@@ -613,6 +613,25 @@ describe('audit resolver', () => {
     expect(m.kvs.updateIssuePhotoStatus).toHaveBeenCalledWith('FAC-4', 'override_pass', { role: 'after' });
   });
 
+  it.each([
+    ['service_desk', { internal: true }],
+    ['software', undefined],
+  ])('#279 submitReview on a %s project posts the decision comment with options %o', async (projectTypeKey, options) => {
+    m.jira.getState.mockResolvedValue({ status: 'uncertain', baseline: { defectLabel: 'cracked tile' }, verdict: { verdict: 'uncertain', confidence: 61 } });
+    m.jira.getIssue.mockResolvedValue({ key: 'FAC-4', fields: { labels: [], attachment: [], assignee: null, status: { statusCategory: { key: 'indeterminate' } }, project: { key: 'FAC', projectTypeKey } } });
+    const res = await call('submitReview', { issueKey: 'FAC-4', decision: 'approve', note: 'Checked on site' });
+    expect(res).toEqual({ ok: true, status: 'override_pass' });
+    // The project comes with the one read the review already makes.
+    expect(m.jira.getIssue).toHaveBeenCalledWith('FAC-4', expect.arrayContaining(['project', 'labels', 'status']));
+    expect(m.jira.getIssue).not.toHaveBeenCalledWith('FAC-4', ['project']);
+    expect(m.jira.addComment).toHaveBeenCalledTimes(1);
+    const posted = m.jira.addComment.mock.calls[0];
+    expect(posted[0]).toBe('FAC-4');
+    // The reviewer's note and the model's certainty: what a requester must not read.
+    expect(JSON.stringify(posted[1])).toContain('Reviewer note: Checked on site');
+    expect(posted.slice(2)).toEqual(options ? [options] : []);
+  });
+
   it('submitReview on a live-check work item settles it but never records a calibration row', async () => {
     m.jira.getState.mockResolvedValue({ status: 'uncertain', verdict: { verdict: 'uncertain', confidence: 55 } });
     m.jira.getIssue.mockResolvedValueOnce({ key: 'FAC-4', fields: { labels: ['ghostline-livecheck'], attachment: [], assignee: null } });

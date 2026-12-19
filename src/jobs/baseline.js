@@ -2,7 +2,8 @@
 //   getIssue -> classify -> download/normalize -> dHash + EXIF -> PhotoRef -> analyzeBaseline (Claude)
 //   -> index the photo in KVS -> recurrence check against earlier verified fixes -> issue property.
 import { STATUS } from '../contracts.js';
-import { getIssue, getState, setState, addComment, linkIssues } from '../pipeline/jira.js';
+import { getIssue, getState, setState, linkIssues } from '../pipeline/jira.js';
+import { addTeamComment } from '../pipeline/teamComment.js';
 import { historyComment, siteBaseUrl } from '../pipeline/historyComment.js';
 import { listImageAttachments, classifyPhotos } from '../pipeline/attachments.js';
 import { downloadAttachmentDecodable } from '../pipeline/photoSource.js';
@@ -126,11 +127,13 @@ async function announceRecurrences(issue, issueKey, recurrences) {
       console.warn(`[ghostline] could not link ${issueKey} to ${k}: ${errMsg(e)}`);
     });
   }
-  await addComment(issueKey, historyComment({ kind: 'came-back', keys, base: await siteBaseUrl(issue), linked }));
+  // For the team: an internal note on a service project (pipeline/teamComment.js).
+  await addTeamComment(issueKey, historyComment({ kind: 'came-back', keys, base: await siteBaseUrl(issue), linked }), { issue });
 }
 
 async function warnRecycledBefore(issue, issueKey, suspects) {
-  await addComment(issueKey, historyComment({ kind: 'recycled', keys: suspects.map((s) => s.issueKey), base: await siteBaseUrl(issue) }));
+  // Says a photo was used before: never shown to the requester of a service project.
+  await addTeamComment(issueKey, historyComment({ kind: 'recycled', keys: suspects.map((s) => s.issueKey), base: await siteBaseUrl(issue) }), { issue });
 }
 
 const recKey = (r) => (typeof r === 'string' ? r : r?.issueKey);
