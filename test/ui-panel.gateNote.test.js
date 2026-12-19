@@ -94,4 +94,20 @@ describe('gateNote', () => {
     }
     expect(gateNote({ gate: on, outcome: 'pass', alreadyDone: true }).text).toBe(GATE_TEXT.closed);
   });
+
+  it('already Done (audited, from the review queue): no block left, no emergency hint, the review comment’s words', () => {
+    for (const gate of [on, { ...on, on: false }, { ...on, enforced: false }, null]) {
+      expect(gateNote({ gate, outcome: 'uncertain', alreadyDone: true })).toEqual({
+        tone: 'off', icon: 'unlock', text: GATE_TEXT.closedUnsure, fix: null, bypass: false,
+      });
+      expect(gateNote({ gate, outcome: 'fail', alreadyDone: true })).toEqual({
+        tone: 'off', icon: 'unlock', text: GATE_TEXT.closedFail, fix: null, bypass: false,
+      });
+    }
+    expect(GATE_TEXT.closedUnsure).toBe('Sent to the review queue. This work item is already closed.');
+    expect(GATE_TEXT.closedFail).toBe('This work item is already closed: reopen it so the work is redone.');
+    // Before any after photo, and on a pass, nothing changes.
+    expect(gateNote({ gate: on, outcome: 'baseline', alreadyDone: true })).toBe(null);
+    expect(gateNote({ gate: on, outcome: 'pass', alreadyDone: true }).text).toBe(GATE_TEXT.closed);
+  });
 });

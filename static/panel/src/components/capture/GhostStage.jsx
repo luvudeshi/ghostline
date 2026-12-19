@@ -160,7 +160,8 @@ export function AlignmentMeter({ score, hint, label = 'Alignment', live = true, 
         aria-valuetext={pct == null ? 'No reading yet' : `${pct}%${locked ? ', lined up' : ''}`}
       >
         <div className="gl-ruler-zone" style={{ left: `${GOOD_ALIGNMENT * 100}%` }}>
-          <span>Lined up</span>
+          {/* Once the index is in the zone it would cover the label; the readout above already says "lined up". */}
+          {s == null || s < GOOD_ALIGNMENT ? <span>Lined up</span> : null}
         </div>
         <div className="gl-ruler-ticks" />
         {pct != null ? <div className="gl-ruler-index" style={{ left: `${pct}%` }} /> : null}

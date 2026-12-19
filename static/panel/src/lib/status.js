@@ -47,7 +47,7 @@ export function statusMeta(status) {
 export const FLAG_TEXT = {
   after_identical_to_before: { label: 'Same photo as before', help: 'The after photo is the before photo again.' },
   after_reused_from_other_issue: {
-    label: 'Photo reused',
+    label: 'Reused photo',
     help: 'This after photo already appears on another work item.',
   },
   after_similar_to_other_issue: {
