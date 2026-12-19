@@ -120,15 +120,15 @@ describe('buildVerdictComment', () => {
     expect(blocks(doc)).toEqual([
       'Verified. The after photo shows "oil leak under pump 3" is fixed, in the same place.Done is allowed.',
       '',
-      'Same place? YES  Fixed? YES  Matches the comment? YES',
+      'Same place? Yes  Fixed? Yes  Matches the comment? Yes',
       'Why',
       ['Pump base is dry'],
       'Sure, 91%. Checked by Ghostline with photo checks and Claude vision, 17 Dec 2026, 10:42 UTC.',
     ]);
     expect(nodesOfType(doc, 'status').map((n) => n.attrs)).toEqual([
-      { text: 'YES', color: 'green' },
-      { text: 'YES', color: 'green' },
-      { text: 'YES', color: 'green' },
+      { text: 'Yes', color: 'green' },
+      { text: 'Yes', color: 'green' },
+      { text: 'Yes', color: 'green' },
     ]);
   });
   it('FAIL: error panel, filename fallback, mixed statuses, photo checks and next step', () => {
@@ -148,18 +148,18 @@ describe('buildVerdictComment', () => {
     expect(blocks(doc)).toEqual([
       'Not fixed. The after photo doesn\'t show "oil leak under pump 3" fixed yet.Done is blocked until a new after photo shows the fix.',
       'Evidence image: ghostline-evidence-FAC-1-not-fixed-1.png, attached to this work item.',
-      'Same place? YES  Fixed? NO  Matches the comment? UNSURE',
+      'Same place? Yes  Fixed? No  Matches the comment? Unsure',
       'Why',
       ['Oil is still visible'],
       'Photo checks',
-      ['Check The after photo was taken from a noticeably different angle than the before photo'],
+      ['Check The after photo was taken from a noticeably different angle than the before photo.'],
       'Next step: finish the repair, then capture a new after photo in the Ghostline panel, lined up with the ghost.',
       'Sure, 88%. Checked by Ghostline with photo checks and Claude vision, 17 Dec 2026, 10:42 UTC.',
     ]);
     expect(nodesOfType(doc, 'status').map((n) => n.attrs)).toEqual([
-      { text: 'YES', color: 'green' },
-      { text: 'NO', color: 'red' },
-      { text: 'UNSURE', color: 'yellow' },
+      { text: 'Yes', color: 'green' },
+      { text: 'No', color: 'red' },
+      { text: 'Unsure', color: 'yellow' },
       { text: 'Check', color: 'yellow' },
     ]);
   });
@@ -172,7 +172,7 @@ describe('buildVerdictComment', () => {
     expect(blocks(doc).slice(0, 3)).toEqual([
       "Needs review. Ghostline isn't sure the reported problem is fixed.Sent to the review queue. Done stays blocked until a reviewer approves.",
       '',
-      'Same place? YES  Fixed? YES  Matches the comment? UNSURE',
+      'Same place? Yes  Fixed? Yes  Matches the comment? Unsure',
     ]);
   });
 
@@ -271,7 +271,16 @@ describe('applyVerdictEffects', () => {
     const r = await applyVerdictEffects('FAC-1', mkState({ verdict: 'uncertain' }));
     expect(uploadAttachment).toHaveBeenCalledWith('FAC-1', expect.stringMatching(/^ghostline-evidence-FAC-1-needs-review-\d+\.png$/), expect.any(Buffer), 'image/png');
     expect(addLabels).toHaveBeenCalledWith('FAC-1', [LABELS.REVIEW]);
-    expect(r.actions).toEqual(['evidence', 'evidence-media', 'store-evidence-id', 'comment', 'remove-labels', 'add-labels']);
+    expect(r.actions).toEqual(['evidence', 'store-evidence-id', 'evidence-media', 'comment', 'remove-labels', 'add-labels']);
+  });
+
+  it('UNCERTAIN without a before photo skips evidence quietly and still comments', async () => {
+    const s = mkState({ verdict: 'uncertain' });
+    s.baseline = { ...baseline, before: null };
+    const r = await applyVerdictEffects('FAC-1', s);
+    expect(r.errors).toEqual([]);
+    expect(uploadAttachment).not.toHaveBeenCalled();
+    expect(r.actions).toEqual(['comment', 'remove-labels', 'add-labels']);
   });
 
   it('still comments with the filename fallback when the media id cannot be found', async () => {

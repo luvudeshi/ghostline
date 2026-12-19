@@ -28,9 +28,9 @@ const CONTEXT_MODULE_KEY = 'ghostline-status';
 const EVIDENCE_POLL_MS = 3000;
 const EVIDENCE_POLL_FOR_MS = 30000;
 
-/** Pass and fail verdicts get an evidence card (src/jobs/effects.js planEffects); uncertain ones never do. */
+/** Every verdict gets an evidence card (src/jobs/effects.js planEffects), uncertain ones only when both photos exist. */
 function awaitsEvidence(verdict) {
-  return Boolean(verdict) && (verdict.verdict === 'pass' || verdict.verdict === 'fail') && !verdict.evidenceAttachmentId;
+  return Boolean(verdict) && ['pass', 'fail', 'uncertain'].includes(verdict.verdict) && !verdict.evidenceAttachmentId;
 }
 
 function jobActive(job) {

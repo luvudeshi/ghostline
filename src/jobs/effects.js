@@ -23,7 +23,7 @@ export const LABELS = {
   REVIEW: 'ghostline-review',
 };
 
-const ANSWER_TEXT = { [ANSWER.YES]: 'YES', [ANSWER.NO]: 'NO', [ANSWER.UNCERTAIN]: 'UNSURE' };
+const ANSWER_TEXT = { [ANSWER.YES]: 'Yes', [ANSWER.NO]: 'No', [ANSWER.UNCERTAIN]: 'Unsure' };
 const ANSWER_COLOR = { [ANSWER.YES]: 'green', [ANSWER.NO]: 'red', [ANSWER.UNCERTAIN]: 'yellow' };
 const answerText = (a) => ANSWER_TEXT[a] || ANSWER_TEXT[ANSWER.UNCERTAIN];
 const errMsg = (e) => (e && e.message ? e.message : String(e));
@@ -129,7 +129,7 @@ export function buildVerdictComment(verdict, { baseline, evidenceFilename, evide
       bulletNodes(
         flags.map((f) => [
           { type: 'status', attrs: { text: f.hard ? 'Failed' : 'Check', color: f.hard ? 'red' : 'yellow' } },
-          text(` ${describeFlag(f)}`),
+          text(` ${sentence(describeFlag(f))}`),
         ]),
       ),
     );
@@ -225,7 +225,9 @@ export function planEffects(state) {
   if (v === VERDICT.FAIL) {
     return { verdict: v, evidence: true, comment: true, addLabels: [LABELS.FAIL], removeLabels: [LABELS.VERIFIED, LABELS.REVIEW] };
   }
-  return { verdict: VERDICT.UNCERTAIN, evidence: true, comment: true, addLabels: [LABELS.REVIEW], removeLabels: [LABELS.VERIFIED, LABELS.FAIL] };
+  // An uncertain run that stopped before a before photo existed has nothing to compare.
+  const evidence = Boolean(state?.baseline?.before?.attachmentId && state?.verdict?.after?.attachmentId);
+  return { verdict: VERDICT.UNCERTAIN, evidence, comment: true, addLabels: [LABELS.REVIEW], removeLabels: [LABELS.VERIFIED, LABELS.FAIL] };
 }
 
 /**
@@ -258,10 +260,11 @@ export async function applyVerdictEffects(issueKey, state, { summary = null } = 
     if (ev?.id) {
       evidenceAttachmentId = ev.id;
       evidenceFilename = ev.filename;
-      evidenceMediaId = await step('evidence-media', () => getAttachmentMediaId(ev.id));
+      // Store the id first so the panel's evidence image isn't delayed by the media-id lookup.
       await step('store-evidence-id', () =>
         setState(issueKey, { verdict: { ...state.verdict, evidenceAttachmentId: ev.id } }),
       );
+      evidenceMediaId = await step('evidence-media', () => getAttachmentMediaId(ev.id));
     }
   }
   await step('comment', () =>
