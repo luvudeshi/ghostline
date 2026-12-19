@@ -32,6 +32,7 @@ import {
   recurrenceView,
   auditHeadline,
   auditSummaryText,
+  auditTruncationText,
   reviewEase,
   reviewQueueSummary,
   recurrenceSummary,
@@ -320,7 +321,10 @@ async function runFixAudit(payload) {
         ? `Found ${run.total} Done work items; ${run.eligible} had a before and an after photo to audit.`
         : run.state === 'queued'
           ? `Audit started: Ghostline is finding the Done work items in ${projectKey} that have a before and an after photo. Ask for the audit report in a few minutes.`
-          : `Auditing ${run.eligible} of ${run.total} Done work items with a before and an after photo. Ask for the audit report in a few minutes.`,
+          : auditTruncationText(run)
+            ? `${auditTruncationText(run).replace(/^Audited/, 'Auditing')} Ask for the audit report in a few minutes.`
+            : `Auditing ${run.eligible} of ${run.total} Done work items with a before and an after photo. Ask for the audit report in a few minutes.`,
+    ...(run.truncatedFrom ? { truncatedFrom: run.truncatedFrom } : {}),
   };
 }
 
@@ -349,6 +353,7 @@ async function getAuditReport(payload) {
       days: run.days,
       total: run.total,
       eligible: run.eligible,
+      ...(run.truncatedFrom ? { truncatedFrom: run.truncatedFrom } : {}),
       processed: run.processed,
       startedAt: run.startedAt,
       finishedAt: run.finishedAt ?? null,

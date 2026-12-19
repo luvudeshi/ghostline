@@ -208,6 +208,35 @@ describe('startAudit', () => {
     expect(events.flatMap((e) => e.body.issueKeys)).not.toContain('FAC-90');
   });
 
+  it('#80: 400 eligible work items enqueue at most maxAuditItems (default 150), the most recent after photos', async () => {
+    m.sql.createAuditRun.mockResolvedValue({ id: 'run-400', projectKey: 'FAC', days: 3650, state: 'queued', total: 0, eligible: 0 });
+    const at = (n) => new Date(Date.UTC(2026, 0, 1) + n * 3600e3).toISOString();
+    const issues = Array.from({ length: 400 }, (_, i) => ({
+      key: `FAC-${i + 1}`,
+      fields: {
+        summary: `Issue ${i + 1}`,
+        reporter: { accountId: 'rep' },
+        created: '2025-12-01T10:00:00.000Z',
+        attachment: [att(`b${i}`, 'before.jpg', '2025-12-01T10:02:00.000Z', 'rep'), att(`a${i}`, 'after.jpg', at(i), 'tech')],
+      },
+    }));
+    m.jira.searchJql.mockResolvedValue(issues.reverse()); // the JQL returns newest-resolved first
+    const run = await startAudit({ projectKey: 'FAC', days: 3650 });
+    expect(run).toMatchObject({ total: 400, eligible: 150, truncatedFrom: 400, state: 'running' });
+    expect(m.sql.updateAuditRun).toHaveBeenCalledWith('run-400', { total: 400, eligible: 150, state: 'running' });
+    const keys = m.push.mock.calls.flatMap(([, events]) => events.flatMap((e) => e.body.issueKeys));
+    expect(keys).toHaveLength(150);
+    expect(new Set(keys)).toEqual(new Set(Array.from({ length: 150 }, (_, i) => `FAC-${251 + i}`)));
+  });
+
+  it('#80: capEligible keeps the tail (most recent) and reports the cut', () => {
+    expect(auditJobs.capEligible(['a', 'b', 'c'], 2)).toEqual({ keys: ['b', 'c'], truncatedFrom: 3 });
+    expect(auditJobs.capEligible(['a', 'b'], 2)).toEqual({ keys: ['a', 'b'], truncatedFrom: null });
+    expect(auditJobs.maxAuditItemsFrom({ thresholds: { maxAuditItems: 25 } })).toBe(25);
+    expect(auditJobs.maxAuditItemsFrom({ thresholds: { maxAuditItems: 'x' } })).toBe(150);
+    expect(auditJobs.maxAuditItemsFrom(null)).toBe(150);
+  });
+
   it('marks the run done immediately when nothing is eligible', async () => {
     m.sql.createAuditRun.mockResolvedValue({ id: 'run-2', projectKey: 'FAC', days: 30, state: 'queued' });
     m.jira.searchJql.mockResolvedValue([doneIssue(1, false)]);

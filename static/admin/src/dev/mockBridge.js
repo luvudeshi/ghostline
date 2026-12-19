@@ -5,6 +5,7 @@
  *   default | getstarted (the Get started module) | nokey | forbidden | fresh (nothing configured yet) | slow | broken (resolver errors)
  *   &module=getstarted opens the Get started module on any scenario, e.g. ?scenario=fresh&module=getstarted (a fresh install)
  *   | sqldown (reviewer history unreadable: each calibration row is an error, like the resolver reports it)
+ *   | budget (this month's AI spend is past 80% of the monthly budget: the warning row in Usage)
  */
 
 const params = new URLSearchParams(window.location.search);
@@ -20,13 +21,21 @@ const MODEL_OPTIONS = [
 const DEFAULTS = {
   version: 1,
   enforcement: { allProjects: true, projects: [], uncertainPolicy: 'block', exemptLabel: 'ghostline-exempt' },
-  thresholds: { passMinConfidence: 70, dhashIdentical: 4, dhashReused: 8, dhashRecurrence: 18, gpsMaxMeters: 75 },
+  thresholds: { passMinConfidence: 70, dhashIdentical: 4, dhashReused: 8, dhashRecurrence: 18, gpsMaxMeters: 75, monthlyBudgetUsd: 40, maxAuditItems: 150 },
   models: { live: null, audit: null }, // null = Forge variable / Ghostline default
   calibrationResets: {},
   updatedAt: null,
   updatedBy: null,
 };
-const LIMITS = { passMinConfidence: [50, 99], dhashIdentical: [0, 16], dhashReused: [0, 24], dhashRecurrence: [4, 32], gpsMaxMeters: [10, 5000] };
+const LIMITS = {
+  passMinConfidence: [50, 99],
+  dhashIdentical: [0, 16],
+  dhashReused: [0, 24],
+  dhashRecurrence: [4, 32],
+  gpsMaxMeters: [10, 5000],
+  monthlyBudgetUsd: [0, 10000],
+  maxAuditItems: [1, 1000],
+};
 const clone = (v) => JSON.parse(JSON.stringify(v));
 
 let settings =
@@ -161,11 +170,19 @@ const handlers = {
     const month = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}`;
     const prevD = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1));
     const prev = `${prevD.getUTCFullYear()}-${String(prevD.getUTCMonth() + 1).padStart(2, '0')}`;
+    // The spend guard's running total (src/pipeline/budget.js budgetStatus) against the saved budget.
+    const budget = (spentUsd) => {
+      const budgetUsd = settings.thresholds.monthlyBudgetUsd || 0;
+      const fraction = budgetUsd ? Math.round((spentUsd / budgetUsd) * 1000) / 1000 : null;
+      return { month, budgetUsd, spentUsd, fraction, warn: fraction != null && fraction >= 0.8, paused: fraction != null && fraction >= 1 };
+    };
     if (scenario === 'fresh') {
       const empty = (mo) => ({ month: mo, verifications: 0, auditItems: 0, calls: 0, avgLatencyMs: null, inputTokens: 0, outputTokens: 0, estimatedCostUsd: 0, costPerVerificationUsd: null, byModel: [], updatedAt: null });
-      return { current: empty(month), previous: empty(prev) };
+      return { current: empty(month), previous: empty(prev), budget: budget(0) };
     }
+    const spent = scenario === 'budget' ? 34.2 : 19.68;
     return {
+      budget: budget(spent),
       current: {
         month,
         verifications: 128,
@@ -174,7 +191,7 @@ const handlers = {
         avgLatencyMs: 23800,
         inputTokens: 2_910_000,
         outputTokens: 402_000,
-        estimatedCostUsd: 19.68,
+        estimatedCostUsd: spent,
         costPerVerificationUsd: 0.154,
         byModel: [
           { model: 'claude-opus-5-5', calls: 402, inputTokens: 2_500_000, outputTokens: 350_000, costUsd: 17.0 },

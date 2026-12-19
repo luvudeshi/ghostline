@@ -4,12 +4,12 @@
 export const APPS = {
   panel: {
     port: 6173,
-    scenarios: ['empty', 'needs-baseline', 'baselined', 'verifying', 'pass', 'fail', 'fail&gate=off', 'fail&gate=unenforced', 'uncertain', 'uncertain&unsure=allow', 'override_pass', 'cameback', 'nokey', 'context', 'sample', 'sample-review'],
+    scenarios: ['empty', 'needs-baseline', 'baselined', 'verifying', 'pass', 'fail', 'fail&gate=off', 'fail&gate=unenforced', 'uncertain', 'uncertain&unsure=allow', 'uncertain&closed=1', 'override_pass', 'cameback', 'nokey', 'context', 'sample', 'sample-review'],
   },
   audit: {
     port: 6174,
     // `&gate=manual`: Ghostline cannot add the Done gate (shared workflow), so the guide shows the four clicks.
-    scenarios: ['empty', 'running', 'done', 'review', 'fresh', 'fresh-loaded', 'fresh-audited', 'fresh-loaded&gate=manual'],
+    scenarios: ['empty', 'running', 'done', 'review', 'fresh', 'fresh-loaded', 'fresh-audited', 'fresh-loaded&gate=manual', 'done&truncated=812'],
   },
   gadget: {
     port: 6175,
@@ -19,7 +19,7 @@ export const APPS = {
   },
   admin: {
     port: 6176,
-    scenarios: ['default', 'getstarted', 'fresh&module=getstarted', 'fresh', 'nokey', 'forbidden', 'slow', 'broken'],
+    scenarios: ['default', 'getstarted', 'fresh&module=getstarted', 'fresh', 'nokey', 'forbidden', 'slow', 'broken', 'budget'],
   },
 };
 

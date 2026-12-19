@@ -9,8 +9,8 @@
 //     null   unknown (a lookup failed or the project's workflows could not be read): callers keep
 //            their existing wording
 //
-// Never throws. Answers are cached per project (KVS `gate:<KEY>`, and in memory while the function
-// is warm): 5 minutes for a known answer, 1 minute for an unknown one. A slow lookup gives up after
+// Never throws. Answers are cached per project in KVS `gate:<KEY>` (calls during a running lookup share
+// it in memory): 5 minutes for a known answer, 1 minute for an unknown one. A slow lookup gives up after
 // GATE_LOOKUP_TIMEOUT_MS so the panel never waits on Jira's workflow APIs. A caller that has just
 // changed a workflow (or offers a "Re-check" button) passes { fresh: true } to skip both caches.
 //
@@ -44,7 +44,7 @@ const JSON_GET = { headers: { Accept: 'application/json' } };
 
 export const gateCacheKey = (projectKey) => `gate:${projectKey}`;
 
-/** projectKey -> { at, promise }: one lookup per project per warm function instance. */
+/** projectKey -> { at, promise }: the lookup running for a project in this function instance. */
 const memo = new Map();
 
 /** Forget the in-memory answers (tests; KVS entries expire on their own). */
@@ -242,8 +242,14 @@ export async function gateOn(projectKey, { issueTypeId = null, fresh: skipCache 
 
     let held = skipCache ? null : memo.get(key);
     if (!held || !(now - held.at < GATE_UNKNOWN_CACHE_MS)) {
-      held = { at: now, promise: cachedGate(key, now, skipCache) };
-      memo.set(key, held);
+      const next = { at: now, promise: cachedGate(key, now, skipCache) };
+      held = next;
+      memo.set(key, next);
+      // The memo only joins calls to a lookup that is still running; the answer itself lives in KVS,
+      // so clearing `gate:<KEY>` (Get started turning the gate on, Check again) takes effect at once.
+      next.promise.finally(() => {
+        if (memo.get(key) === next) memo.delete(key);
+      }).catch(() => {});
     }
     let timer;
     const entry = await Promise.race([

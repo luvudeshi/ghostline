@@ -33,7 +33,7 @@ describe('fresh install (no workflow has the rule)', () => {
     const s = scopeCell(all, false, listKeys);
     expect(s.sub).toBe('Not blocking yet. Add the rule to a workflow');
     expect(s.tone).toBe('fail');
-    expect(unsureCell(all, false).value).toBe('Done blocked once the rule is on');
+    expect(unsureCell(all, false).value).toBe('Blocked once the rule is on');
     expect(unsureCell({ ...all, uncertainPolicy: 'allow' }, false).value).toBe('Done allowed');
   });
 });

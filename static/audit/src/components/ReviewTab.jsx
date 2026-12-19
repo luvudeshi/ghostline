@@ -30,7 +30,7 @@ const ANSWER_WORDS = {
 };
 const NOT_CHECKED = { word: 'Not checked', tone: 'skipped' };
 
-export function ReviewTab({ projectKey, projects, ready = true, toast, onCountChange, onDecided }) {
+export function ReviewTab({ projectKey, projects, ready = true, toast, onCountChange, onDecided, reloadToken = 0 }) {
   const [scope, setScope] = useState(projectKey || '');
   const reqRef = useRef(0);
   const [queue, setQueue] = useState(null);
@@ -97,6 +97,15 @@ export function ReviewTab({ projectKey, projects, ready = true, toast, onCountCh
   useEffect(() => {
     load();
   }, [load]);
+
+  // The queue changes outside this tab (an audit marks items Needs review, a fix is checked in a work item):
+  // reload when the token changes. Not on mount: the load above is already running.
+  const seenToken = useRef(reloadToken);
+  useEffect(() => {
+    if (reloadToken === seenToken.current) return;
+    seenToken.current = reloadToken;
+    load();
+  }, [reloadToken]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (queue) onCountChange?.(queue.length);

@@ -18,6 +18,7 @@ import {
 } from '../settings.js';
 import { effectiveCalibration } from '../settingsCalibration.js';
 import { searchJql } from '../pipeline/jira.js';
+import { budgetStatus } from '../pipeline/budget.js';
 
 export const ANTHROPIC_MODELS_URL = 'https://api.anthropic.com/v1/models';
 const ANTHROPIC_VERSION = '2023-06-01';
@@ -248,8 +249,10 @@ export async function handleTestConnection() {
   };
 }
 
+/** Usage counters plus `budget`: this month's spend against the site's monthly AI budget (never throws). */
 export async function handleGetUsage() {
-  return getUsage();
+  const [usage, budget] = await Promise.all([getUsage(), budgetStatus()]);
+  return { ...usage, budget };
 }
 
 export async function handleListProjects() {

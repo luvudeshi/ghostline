@@ -37,7 +37,7 @@ describe('getIssue / getIssueAsUser', () => {
     const issue = await jira.getIssue('FAC-1');
     expect(issue.fields.summary).toBe('Leak');
     expect(pathOf(appRequest.mock.calls[0])).toBe(
-      '/rest/api/3/issue/FAC-1?fields=summary%2Cdescription%2Creporter%2Cassignee%2Ccreated%2Cresolutiondate%2Cstatus%2Cproject%2Clabels%2Cattachment%2Ccomment',
+      '/rest/api/3/issue/FAC-1?fields=summary%2Cdescription%2Creporter%2Cassignee%2Ccreated%2Cresolutiondate%2Cstatus%2Cproject%2Cissuetype%2Clabels%2Cattachment%2Ccomment',
     );
   });
 

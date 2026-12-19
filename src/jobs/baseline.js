@@ -13,7 +13,8 @@ import { analyzeBaseline } from '../pipeline/analyze.js';
 import { resolveModel, hasApiKey } from '../pipeline/claude.js';
 import { modelForMode, recurrenceMaxDistance, withUsageScope } from '../settings.js';
 import { findRecurrenceCandidates, confirmRecurrences, modelSamePlaceConfirmer, recycledBeforeMatches, baselineShowsDefect } from '../pipeline/recurrence.js';
-import { indexPhoto, setJob, projectOf } from '../store/kvs.js';
+import { indexPhoto, setJob, getJob, projectOf } from '../store/kvs.js';
+import { createStageTimer, queueWaitMs, jobSummaryLine } from './timing.js';
 import { isLivecheckIssue } from '../pipeline/livecheck.js';
 
 /** Statuses a (re-)baseline may move back to BASELINED; later statuses are kept. */
@@ -153,12 +154,14 @@ export function mergeRecurrences(existing = [], detected = []) {
  *        `{kind:'verify', stage:'baseline'}` progress is not replaced by a `kind:'baseline'` record.
  * @returns {Promise<{ok:boolean, issueKey:string, state?:object, baseline?:object, recurrenceOf?:object[], skipped?:string, error?:string}>}
  */
-export async function runBaseline({ issueKey, issue: givenIssue, force = false, mode = 'live', recordJob = true } = {}) {
+export async function runBaseline({ issueKey, issue: givenIssue, force = false, mode = 'live', recordJob = true, timer } = {}) {
+  const mark = (stage) => timer?.mark(stage);
   if (!issueKey) return { ok: false, issueKey, error: 'issueKey is required' };
   const quiet = mode === 'audit';
   const record = recordJob ? (value) => setJob(issueKey, value) : async () => {};
   await record({ kind: 'baseline', state: 'running' }).catch(() => {});
   try {
+    mark('load');
     const issue = givenIssue || (await getIssue(issueKey));
     if (!issue) throw new Error(`Work item ${issueKey} was not found or the app cannot see it`);
     const current = await getState(issueKey);
@@ -174,7 +177,9 @@ export async function runBaseline({ issueKey, issue: givenIssue, force = false, 
       return { ok: true, issueKey, skipped: 'already-baselined', state: current, baseline: current.baseline, recurrenceOf: current.recurrenceOf || [] };
     }
 
+    mark('photo');
     const { ref: beforeRef, image: beforeImage } = await buildPhotoRef(before);
+    mark('analysis');
 
     let baseline;
     try {
@@ -194,6 +199,7 @@ export async function runBaseline({ issueKey, issue: givenIssue, force = false, 
     const livecheck = isLivecheckIssue(issue);
     let detected = [];
     const suspects = [];
+    mark('recurrence');
     try {
       if (!livecheck) detected = await detectRecurrences({ issue, issueKey, beforeRef: baseline.before, beforeImage, baseline, mode, suspects });
     } catch (e) {
@@ -207,6 +213,7 @@ export async function runBaseline({ issueKey, issue: givenIssue, force = false, 
     const announced = new Set((current?.recurrenceOf || []).map(recKey));
     const fresh = detected.filter((r) => !announced.has(r.issueKey));
 
+    mark('store');
     if (!livecheck) await indexPhoto({ projectKey, issueKey, attachmentId: beforeRef.attachmentId, role: 'before', dhash: baseline.before.dhash, status, created: beforeRef.created });
     const state = await setState(issueKey, { status, baseline, recurrenceOf });
 
@@ -235,5 +242,21 @@ export async function runBaseline({ issueKey, issue: givenIssue, force = false, 
 /** Queue consumer. Never throws (a retry would repeat paid model calls); failures are in the job record. */
 export const baselineJob = async (event) => {
   const { issueKey, force } = payloadOf(event);
-  return withUsageScope(() => runBaseline({ issueKey, force: Boolean(force) })); // usage written once per job
+  const startedAt = Date.now();
+  const timer = createStageTimer();
+  let queueWait = null;
+  try {
+    queueWait = queueWaitMs(await getJob(issueKey), startedAt);
+  } catch {
+    /* timing only */
+  }
+  let result;
+  try {
+    result = await withUsageScope(() => runBaseline({ issueKey, force: Boolean(force), timer })); // usage written once per job
+    return result;
+  } finally {
+    // One `[ghostline] baseline` timing line per job (#78). Inline baselines are a verify stage instead.
+    const verdict = result?.skipped ? `SKIPPED:${result.skipped}` : result?.ok ? 'BASELINED' : 'ERROR';
+    console.info(jobSummaryLine({ kind: 'baseline', issueKey, mode: 'live', queueWait, totalMs: Date.now() - startedAt, stages: timer.summary(), verdict }));
+  }
 };

@@ -35,8 +35,9 @@ export function GateNote({ gate = null, outcome, alreadyDone = false }) {
         {note.bypass ? (
           <span className="gl-subtle">
             {' '}
-            In an emergency, the &ldquo;ghostline-exempt&rdquo; label lets Done through, and the bypass stays visible on the
-            work item.
+            In an emergency, a project admin or reviewer can add the{' '}
+            <span className="gl-nowrap">&ldquo;ghostline-exempt&rdquo;</span> label to let Done through. The bypass stays
+            visible on the work item.
           </span>
         ) : null}
       </p>

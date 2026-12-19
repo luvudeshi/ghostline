@@ -10,6 +10,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { fetch } from '@forge/api';
 import { MODELS } from '../contracts.js';
 import { incrementUsage } from '../settings.js';
+import { withinBudget, BUDGET_PAUSED_REASON } from './budget.js';
 
 /**
  * Admin usage counters (tokens/cost per model). Awaited so the count is not lost when the Forge
@@ -72,7 +73,7 @@ export function timeLeftMs(now = Date.now()) {
 export class ClaudeUnavailableError extends Error {
   /**
    * @param {string} message
-   * @param {{reason?: 'no_key'|'refusal'|'exhausted'|'auth'|'bad_response'|'deadline', status?: number, cause?: unknown}} [info]
+   * @param {{reason?: 'no_key'|'refusal'|'exhausted'|'auth'|'bad_response'|'deadline'|'budget', status?: number, cause?: unknown}} [info]
    */
   constructor(message, info = {}) {
     super(message, info.cause ? { cause: info.cause } : undefined);
@@ -144,8 +145,58 @@ async function readErrorBody(res) {
   }
 }
 
-/** One HTTP round trip. Resolves to the parsed JSON object or throws AttemptError. */
-async function attempt({ model, system, content, schema, effort, maxTokens }) {
+/**
+ * One `[ghostline] claude` timing line per HTTP attempt, for `forge logs`. Only ids, counts and
+ * timings: never the key, prompt text or image bytes.
+ * @param {object} f
+ */
+function logAttempt({ model, n, status, ms, usage, retryAfter, reason, stage }) {
+  console.info(
+    `[ghostline] claude model=${model} attempt=${n} status=${status} ms=${ms}` +
+      ` in=${usage?.input_tokens ?? '-'} out=${usage?.output_tokens ?? '-'}` +
+      ` retryAfter=${retryAfter ?? '-'} reason=${reason || '-'} stage=${stage || '-'}`
+  );
+}
+
+/** HTTP status for the log line, or what went wrong before a status arrived. */
+function attemptStatus(err, probe) {
+  if (probe.status) return probe.status;
+  if (err?.reason === 'timeout') return 'timeout';
+  return 'network';
+}
+
+/**
+ * attempt() plus its timing line. A deadline stop sends no request, so it logs nothing.
+ * @param {object} args attempt() arguments plus `n` (1-based attempt number) and `stage`
+ */
+async function timedAttempt({ n, stage, ...args }) {
+  const probe = {};
+  const started = Date.now();
+  try {
+    const parsed = await attempt(args, probe);
+    logAttempt({ model: args.model, n, status: probe.status, ms: Date.now() - started, usage: parsed._meta?.usage, stage });
+    return parsed;
+  } catch (err) {
+    if (err?.reason !== 'deadline' || probe.sent) {
+      logAttempt({
+        model: args.model,
+        n,
+        status: attemptStatus(err, probe),
+        ms: Date.now() - started,
+        retryAfter: err?.retryAfter,
+        reason: err?.reason,
+        stage,
+      });
+    }
+    throw err;
+  }
+}
+
+/**
+ * One HTTP round trip. Resolves to the parsed JSON object or throws AttemptError.
+ * `probe` receives `sent` once the request goes out and the HTTP `status` once it answers.
+ */
+async function attempt({ model, system, content, schema, effort, maxTokens }, probe = {}) {
   const left = timeLeftMs();
   if (left < clientConfig.minAttemptMs) {
     throw new AttemptError('time budget for this job is used up', { retryable: false, fallbackable: false, reason: 'deadline' });
@@ -160,6 +211,7 @@ async function attempt({ model, system, content, schema, effort, maxTokens }) {
   };
 
   let res;
+  probe.sent = true;
   try {
     res = await fetch(ANTHROPIC_URL, {
       method: 'POST',
@@ -178,6 +230,7 @@ async function attempt({ model, system, content, schema, effort, maxTokens }) {
     throw new AttemptError(`network error: ${err?.message || err}`, { retryable: true });
   }
 
+  probe.status = res.status;
   if (!res.ok) {
     const status = res.status;
     const detail = await readErrorBody(res);
@@ -243,9 +296,11 @@ async function runModel(args) {
   let maxTokens = args.maxTokens;
   let grew = false;
   let lastErr;
+  let n = 0;
   for (let i = 0; i <= MAX_RETRIES; i += 1) {
+    n += 1;
     try {
-      return await attempt({ ...args, maxTokens });
+      return await timedAttempt({ ...args, maxTokens, n });
     } catch (err) {
       lastErr = err;
       if (err.reason === 'max_tokens' && !grew && maxTokens < MAX_TOKENS_CEILING) {
@@ -275,18 +330,23 @@ async function runModel(args) {
  * @param {object} args.schema      JSON schema for output_config.format
  * @param {'low'|'medium'|'high'|'xhigh'|'max'} [args.effort]
  * @param {number} [args.maxTokens]
+ * @param {string} [args.label]     pipeline stage for the timing logs (baseline, pair, compare, claim, recurrence)
  * @returns {Promise<object>}
  * @throws {ClaudeUnavailableError}
  */
-export async function callClaude({ model, system, content, schema, effort = 'high', maxTokens = 4000 } = {}) {
+export async function callClaude({ model, system, content, schema, effort = 'high', maxTokens = 4000, label } = {}) {
   if (!hasApiKey()) {
     throw new ClaudeUnavailableError('ANTHROPIC_API_KEY is not configured', { reason: 'no_key' });
   }
   if (!Array.isArray(content) || !content.length) throw new TypeError('callClaude: content must be a non-empty array');
   if (!schema || typeof schema !== 'object') throw new TypeError('callClaude: schema is required');
+  // Per-site monthly spend guard (pipeline/budget.js). It fails open: only a readable total at or over
+  // the budget stops the call, and nothing is retried or sent to the fallback model.
+  const budget = await withinBudget().catch(() => ({ ok: true }));
+  if (budget && budget.ok === false) throw new ClaudeUnavailableError(BUDGET_PAUSED_REASON, { reason: 'budget' });
 
   const primary = model || resolveModel('live');
-  const base = { system: system || '', content, schema, effort, maxTokens };
+  const base = { system: system || '', content, schema, effort, maxTokens, stage: label };
 
   let primaryErr;
   try {
@@ -298,6 +358,9 @@ export async function callClaude({ model, system, content, schema, effort = 'hig
   const canFallback =
     primaryErr.fallbackable !== false && MODELS.FALLBACK && MODELS.FALLBACK !== primary && timeLeftMs() >= clientConfig.minAttemptMs;
   if (canFallback) {
+    console.info(
+      `[ghostline] claude fallback from=${primary} to=${MODELS.FALLBACK} reason=${primaryErr.reason || primaryErr.status || '-'} stage=${label || '-'}`
+    );
     try {
       return recordUsage(await runModel({ ...base, model: MODELS.FALLBACK }));
     } catch (fallbackErr) {
