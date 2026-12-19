@@ -142,7 +142,6 @@ export function formatPct(p, digits = 0) {
   return `${p.toFixed(digits)}%`;
 }
 
-/** Normalise one audit item row into the shape the UI uses. */
 /**
  * What the technician wrote when closing the work item (`claim`, from AuditItemEvidence.claim), and whether the
  * audit recorded it at all (`claimRecorded`): rows written before claims were stored have no `claim` key, so the
@@ -155,6 +154,7 @@ export function itemClaim(raw) {
   return { claim, claimRecorded: Boolean(claim) || Boolean(ev && 'claim' in ev) };
 }
 
+/** Normalise one audit item row into the shape the UI uses. */
 export function normalizeItem(raw) {
   const flags = normalizeFlags(raw.flags);
   const reasons = normalizeReasons(raw.reasons);

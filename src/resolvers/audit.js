@@ -223,9 +223,19 @@ export async function visibleAuditView(items, links = [], cache = createAccessCa
   const kept = items
     .filter((i) => can(i.issueKey))
     .map((i) => ({ ...i, recurrenceOf: i.recurrenceOf && can(i.recurrenceOf) ? i.recurrenceOf : null }));
-  const flags = await redactInvisibleKeys(kept.map((i) => i.flags ?? []), { cache });
+  // The technician's quoted comment is free text too ("Same leak as SEC-12"): hidden keys in it are redacted like flag details.
+  const redacted = await redactInvisibleKeys(
+    kept.map((i) => ({ flags: i.flags ?? [], claim: i.claim ?? null, evidenceClaim: i.evidence?.claim ?? null })),
+    { cache },
+  );
   return {
-    items: kept.map((i, n) => ({ ...i, flags: flags[n] })),
+    items: kept.map((i, n) => {
+      const r = redacted[n];
+      const out = { ...i, flags: r.flags };
+      if ('claim' in i) out.claim = r.claim;
+      if (typeof i.evidence?.claim === 'string') out.evidence = { ...i.evidence, claim: r.evidenceClaim };
+      return out;
+    }),
     links: (links || []).filter((l) => can(l?.issueKey) && can(l?.of)),
   };
 }
