@@ -32,7 +32,7 @@ export function certaintyWord(pct) {
 /** Photo checks in plain words. `label` is 1 to 4 words for a tag, `sentence` is the explanation. */
 const FLAG_WORDS = {
   after_identical_to_before: {
-    label: 'Same photo as before',
+    label: 'Same photo',
     sentence: 'The after photo is the same picture as the before photo.',
   },
   after_reused_from_other_issue: {
@@ -70,6 +70,15 @@ export function flagWords(flag) {
   if (w) return w;
   const label = String(flag?.code || 'Photo check').replace(/_/g, ' ');
   return { label: label.charAt(0).toUpperCase() + label.slice(1), sentence: '' };
+}
+
+/**
+ * The one sentence a photo check shows: the server's detail when it has one (it names the other work item, the
+ * distance or the time, and already says what the generic sentence says), otherwise the generic sentence.
+ */
+export function flagSentence(flag) {
+  const d = cleanDetail(flag?.detail);
+  return d || flagWords(flag).sentence;
 }
 
 /** Detail strings from the server can carry hashes ("hash distance 2"); keep only the human part. */

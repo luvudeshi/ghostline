@@ -12,10 +12,15 @@ import React, { useLayoutEffect, useRef, useState } from 'react';
  *        lib/regions.js) when they have one, else they frame the photo itself: "this photo", not "this exact spot".
  * draw:  play the draw-in (stroke-dashoffset): brackets extend from their corners, then the tag fades in. `index`
  *        staggers it by --gl-stagger. Durations come from tokens, so reduced motion makes it instant.
+ * tagMaxX: where the tag must stop, as a fraction of the width (default 1). The Wipe's before layer passes the cut
+ *        line (0.5), so a tag that would cross it hangs left from the region's right corner instead of being sliced.
  */
-export function Marks({ kind = 'brackets', tone = 'fail', inset = { t: 0.12, r: 0.12, b: 0.12, l: 0.12 }, dashed = false, draw = false, index = 0, scallop, tag, tagGlyph }) {
+export function Marks({ kind = 'brackets', tone = 'fail', inset = { t: 0.12, r: 0.12, b: 0.12, l: 0.12 }, dashed = false, draw = false, index = 0, scallop, tag, tagGlyph, tagMaxX = 1 }) {
   const ref = useRef(null);
   const [size, setSize] = useState(null);
+  const tagRef = useRef(null);
+  const tagTextRef = useRef(null);
+  const [tagW, setTagW] = useState(0);
 
   useLayoutEffect(() => {
     const el = ref.current;
@@ -55,13 +60,34 @@ export function Marks({ kind = 'brackets', tone = 'fail', inset = { t: 0.12, r: 
   else if (showTag && region.y1 - TAG_GAP - TAG_H >= 4) place = 'above';
   const tagTop = !region ? 8 : place === 'below' ? region.y2 + TAG_GAP : place === 'above' ? region.y1 - TAG_GAP - TAG_H : region.y1 + 6;
   // A region in the right part of the frame hangs its tag from its right corner, so the tag never runs off the photo.
-  const tagRight = !!(size && region && region.x1 > size.w * 0.45);
-  const leaderX = region ? (tagRight ? region.x2 - 6 : region.x1 + 6) : 0;
+  // tagMaxX (the wipe line) is a second right edge: a tag that would cross it hangs left from the region's right
+  // corner when that fits, or, when the region itself runs past the line, ends at the line. Otherwise it is capped
+  // so the text ellipsizes instead of being sliced by the clip.
+  const limit = size ? tagMaxX * size.w : 0;
+  let anchorRight = null; // x of the tag's right edge; null: the tag starts at the region's left corner
+  if (region && size) {
+    const crosses = region.x2 > limit;
+    const tooLong = !!(showTag && tagW && region.x1 + tagW > limit);
+    if (!crosses && (region.x1 > size.w * 0.45 || (tooLong && region.x2 - tagW >= 0))) anchorRight = region.x2;
+    else if (crosses && tooLong && region.x1 < limit - 4) anchorRight = limit - 4;
+  }
+  const atCorner = region && anchorRight === region.x2;
+  const leaderX = region ? (atCorner ? region.x2 - 6 : region.x1 + 6) : 0;
   const leaderFrom = place === 'below' ? region?.y2 : region?.y1;
   const leaderTo = place === 'below' ? tagTop : tagTop + TAG_H;
   const leader = showTag && place !== 'inside' ? `M${leaderX} ${leaderFrom}V${leaderTo}` : null;
   const tagX = (inside) =>
-    tagRight ? { right: size.w - region.x2 + (inside ? 6 : 0) } : { left: region ? region.x1 + (inside ? 6 : 0) : 8 };
+    anchorRight !== null ? { right: size.w - anchorRight + (inside && atCorner ? 6 : 0) } : { left: region ? region.x1 + (inside ? 6 : 0) : 8 };
+  const tagMaxW = showTag ? Math.max(40, anchorRight !== null ? anchorRight - 4 : Math.min(size.w, limit) - region.x1 - 4) : 0;
+
+  // The tag's natural width (text not ellipsized), measured after layout so the flip above can use it.
+  useLayoutEffect(() => {
+    const el = tagRef.current;
+    const text = tagTextRef.current;
+    if (!el || !text) return;
+    const w = Math.ceil(el.offsetWidth - text.clientWidth + text.scrollWidth);
+    setTagW((cur) => (Math.abs(cur - w) < 1 ? cur : w));
+  });
 
   return (
     <span ref={ref} className={`marks marks--${tone} marks--${scale} ${draw ? 'marks--draw' : ''}`} style={style} aria-hidden="true">
@@ -84,9 +110,11 @@ export function Marks({ kind = 'brackets', tone = 'fail', inset = { t: 0.12, r: 
         </svg>
       )}
       {showTag && (
-        <span className="marks__tag" style={{ ...tagX(place === 'inside'), top: tagTop, maxWidth: tagRight ? region.x2 - 4 : size.w - region.x1 - 4 }}>
+        <span ref={tagRef} className="marks__tag" style={{ ...tagX(place === 'inside'), top: tagTop, maxWidth: tagMaxW }}>
           {tagGlyph}
-          <span className="marks__tag-text">{tag}</span>
+          <span ref={tagTextRef} className="marks__tag-text">
+            {tag}
+          </span>
         </span>
       )}
     </span>

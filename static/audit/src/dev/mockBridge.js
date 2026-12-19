@@ -171,7 +171,7 @@ const ROWS = [
   [140, 'Crack around double socket — Stairwell C, Level 4', SPARK, 'pass', 92, 'history-01'],
   [143, 'Stained ceiling tile — Server room, Level 1', NORTHSIDE, 'fail', 99, 'live-08', {
     sameAsBefore: true,
-    flags: [{ code: 'after_identical_to_before', hard: true, detail: 'Perceptual hash distance 0 (byte-identical image).' }],
+    flags: [{ code: 'after_identical_to_before', hard: true, detail: 'The after photo is the same picture as the before photo.' }],
     reasons: ['The "after" photo is the same file as the "before" photo.', 'Stopped before the visual check: a photo check failed.'],
   }],
   [145, 'Cracked floor tile — Lift lobby, Level 3', SPARK, 'pass', 94, 'live-07', { v: 2 }],
@@ -179,13 +179,13 @@ const ROWS = [
   [149, 'Chipped floor tile — Gents, Level 4', MARCUS, 'pass', 96, 'history-16', { v: 1 }],
   [152, 'Water stain on ceiling — Open office, Level 2 east', NORTHSIDE, 'fail', 97, 'history-14', {
     reuseOf: 118,
-    flags: [{ code: 'after_reused_from_other_issue', hard: true, detail: 'Matches the after photo on FAC-118 (hash distance 2).' }],
+    flags: [{ code: 'after_reused_from_other_issue', hard: true, detail: 'The after photo is already attached to FAC-118.' }],
     reasons: ['The "after" photo is the same image as the after photo on FAC-118 (Plant room, Level 5).', 'Stopped before the visual check: a photo check failed.'],
   }],
   [155, 'Crack in wall — Car park entrance ramp', PRIYA, 'pass', 95, 'history-12', { v: 3 }],
   [158, 'Dripping pipe joint — Café plant cupboard', RAPID, 'pass', 93, 'history-04', { v: 1 }],
   [161, 'Crack in plaster by electrical cupboard — Corridor, Level 6', NORTHSIDE, 'uncertain', 52, 'live-05', {
-    flags: [{ code: 'low_alignment', hard: false, detail: 'Alignment score 0.28.' }],
+    flags: [{ code: 'low_alignment', hard: false, detail: 'The camera photo lined up with the ghost of the before photo at 28%, below the 35% needed, so it may show a different view.' }],
     reasons: ['The after photo is blurred, tilted and framed far to the left of the crack.', 'Only the cupboard sign and the door frame are visible, so the repair cannot be checked.'],
   }],
   [163, 'Water stain on ceiling — Shower room, Level 2', MARCUS, 'override_fail', 57, 'live-01', {
@@ -200,12 +200,12 @@ const ROWS = [
   [169, 'Stained ceiling tile — Boardroom, Level 6', ELENA, 'pass', 87, 'history-02', { v: 1 }],
   [171, 'Broken floor tile — Accessible WC, Level 1', RAPID, 'fail', 95, 'live-04', {
     reuseOf: 126,
-    flags: [{ code: 'after_reused_from_other_issue', hard: true, detail: 'Matches the after photo on FAC-126 (hash distance 3).' }],
+    flags: [{ code: 'after_reused_from_other_issue', hard: true, detail: 'The after photo is already attached to FAC-126.' }],
     reasons: ['The "after" photo is the same image as the after photo on FAC-126 (Gym showers).', 'Stopped before the visual check: a photo check failed.'],
   }],
   [176, 'Water stain spreading on ceiling — Meeting room 4.12', NORTHSIDE, 'fail', 84, 'history-06', {
     recurrenceOf: ['FAC-109'],
-    flags: [{ code: 'no_exif', hard: false, detail: 'No capture time or GPS in the after photo.' }],
+    flags: [{ code: 'no_exif', hard: false, detail: "The after photo has no capture time or location, so Ghostline can't date it. Screenshots, edited photos and some uploads lose this." }],
     reasons: ['Same ceiling tiles in Meeting room 4.12; the asset tag and the smoke detector match.', 'The stain is larger than in the before photo and still spreading across the tiles.', 'This ceiling was reported and closed as fixed in FAC-109, so the leak came back.'],
   }],
   [181, 'Cracked floor tile — Stairwell A, ground floor', PRIYA, 'fail', 78, 'history-13', {
@@ -214,7 +214,7 @@ const ROWS = [
     reasons: ['Same floor tiles, drain grille and asset tag as in the before photo.', 'The crack is still visible in the same tile; it has been cleaned, not replaced.'],
   }],
   [184, 'Water stain on ceiling tile — Library, Level 2', MARCUS, 'uncertain', 49, 'history-10', {
-    flags: [{ code: 'low_alignment', hard: false, detail: 'Alignment score 0.33.' }],
+    flags: [{ code: 'low_alignment', hard: false, detail: 'The camera photo lined up with the ghost of the before photo at 33%, below the 35% needed, so it may show a different view.' }],
     reasons: ['The after photo is underexposed and blurred; the ceiling tile cannot be inspected.', 'Can\'t tell if the tile was replaced or just cleaned.'],
   }],
   [187, 'Dripping pipe joint — Plant room, Level 3', RAPID, 'uncertain', 58, 'live-06', {
@@ -225,7 +225,7 @@ const ROWS = [
   }],
   [190, 'Leak at cold water pipe coupling — Bike store', SPARK, 'uncertain', 56, 'history-15', {
     claim: null,
-    flags: [{ code: 'gps_mismatch', hard: false, detail: 'Photos taken 310 m apart.' }],
+    flags: [{ code: 'gps_mismatch', hard: false, detail: 'The after photo was taken 310 m from the before photo. Ghostline allows up to 75 m.' }],
     reasons: ['The after photo is dark and taken at a steep angle; the coupling is out of frame.', 'GPS puts the after photo 310 m from the before photo.'],
   }],
   [192, 'Cracked floor tile — Lift lobby, Level 1', ELENA, 'fail', 86, 'history-09', {
@@ -237,7 +237,7 @@ const ROWS = [
   [198, 'Water stain on ceiling tile — Reception', NORTHSIDE, 'fail', 96, 'history-10', {
     v: 1,
     reuseOf: 118,
-    flags: [{ code: 'after_reused_from_other_issue', hard: true, detail: 'Matches the after photo on FAC-118 and FAC-152 (hash distance 2).' }],
+    flags: [{ code: 'after_reused_from_other_issue', hard: true, detail: 'The after photo is already attached to FAC-118. It also looks like photos on FAC-152.' }],
     reasons: ['The "after" photo is the same image used to close FAC-118 and FAC-152.', 'Stopped before the visual check: a photo check failed.'],
   }],
   [202, 'Chipped floor tile — Open office kitchenette, Level 3', MARCUS, 'override_pass', 63, 'history-16', {
@@ -252,8 +252,8 @@ const ROWS = [
   [214, 'Crack by lift call button — Stairwell A, Level 2', SPARK, 'fail', 98, 'history-08', {
     reuseOf: 140,
     flags: [
-      { code: 'after_reused_from_other_issue', hard: true, detail: 'Matches the after photo on FAC-140 (hash distance 1).' },
-      { code: 'after_captured_before_ticket', hard: true, detail: 'Captured 41 days before the ticket was opened.' },
+      { code: 'after_reused_from_other_issue', hard: true, detail: 'The after photo is already attached to FAC-140.' },
+      { code: 'after_captured_before_ticket', hard: true, detail: 'The after photo was taken 41 days before this work item was reported.' },
     ],
     reasons: ['The "after" photo was taken 41 days before this ticket existed and is the photo used to close FAC-140.', 'Stopped before the visual check: a photo check failed.'],
   }],
@@ -261,8 +261,8 @@ const ROWS = [
   [223, 'Dripping pipe joint — Basement riser', RAPID, 'pass', 80, 'history-04', { v: 2 }],
   [229, 'Leak on condensate pipe above AHU-2 — Roof plant', NORTHSIDE, 'uncertain', 61, 'live-03', {
     flags: [
-      { code: 'gps_mismatch', hard: false, detail: 'Photos taken 1.2 km apart.' },
-      { code: 'no_exif', hard: false, detail: 'No capture time in the after photo.' },
+      { code: 'gps_mismatch', hard: false, detail: 'The after photo was taken 1.2 km from the before photo. Ghostline allows up to 75 m.' },
+      { code: 'no_exif', hard: false, detail: "The after photo has no capture time or location, so Ghostline can't date it. Screenshots, edited photos and some uploads lose this." },
     ],
     reasons: ['The joint in the after photo looks dry, but the after photo has no capture time.', 'The asset tag in the after photo reads AHU-6-CND, not AHU-2-CND, and GPS puts it 1.2 km away. It may be another unit.'],
   }],
@@ -296,12 +296,12 @@ const SAMPLE_ROWS = [
   }],
   [8, 'Wall crack next to lift lobby call button', APEX, 'fail', 97, 'history-08', {
     reuseOf: 1,
-    flags: [{ code: 'after_reused_from_other_issue', hard: true, detail: 'Matches the after photo on GHST-1 (hash distance 0).' }],
+    flags: [{ code: 'after_reused_from_other_issue', hard: true, detail: 'The after photo is already attached to GHST-1.' }],
     reasons: ['The "after" photo is the same image as the after photo on GHST-1 (reception).', 'Stopped before the visual check: a photo check failed.'],
   }],
   [9, 'Broken tile at main entrance mat well', APEX, 'fail', 99, 'history-09', {
     sameAsBefore: true,
-    flags: [{ code: 'after_identical_to_before', hard: true, detail: 'Perceptual hash distance 0 (byte-identical image).' }],
+    flags: [{ code: 'after_identical_to_before', hard: true, detail: 'The after photo is the same picture as the before photo.' }],
     reasons: ['The "after" photo is the same file as the "before" photo.', 'Stopped before the visual check: a photo check failed.'],
   }],
   [10, 'Stained ceiling tile above server room door', BRIGHTLINE, 'uncertain', 52, 'history-10', {
@@ -314,7 +314,7 @@ const SAMPLE_ROWS = [
   }],
   [14, 'Water stain on ceiling in open office zone D', NORTHSIDE_SAMPLE, 'fail', 96, 'history-14', {
     reuseOf: 2,
-    flags: [{ code: 'after_reused_from_other_issue', hard: true, detail: 'Matches the after photo on GHST-2 (hash distance 0).' }],
+    flags: [{ code: 'after_reused_from_other_issue', hard: true, detail: 'The after photo is already attached to GHST-2.' }],
     reasons: ['The "after" photo is the same image as the after photo on GHST-2 (meeting room 2.14).', 'Stopped before the visual check: a photo check failed.'],
   }],
   [15, 'Leak at domestic cold water pipe coupling', NORTHSIDE_SAMPLE, 'uncertain', 55, 'history-15', {
@@ -901,6 +901,8 @@ const handlers = {
       .map((i) => ({
         ...toWire(i, new Set()),
         projectKey: i.issueKey.split('-')[0],
+        // The sample queue is audit items, already closed as Done (real Jira: fetchReviewQueue `open`).
+        open: false,
         defectLabel: i.defectLabel,
         // The three answers, like a real uncertain verdict: the place is in doubt when a photo check says so.
         samePlace: (i.flags || []).some((f) => ['gps_mismatch', 'low_alignment'].includes(f.code)) ? 'uncertain' : 'yes',

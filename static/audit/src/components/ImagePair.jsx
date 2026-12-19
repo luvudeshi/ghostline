@@ -115,7 +115,7 @@ function regionInset(box, size, imgRatio, stageRatio) {
 }
 
 /** Region marks for one photo, laid over the stage. `regions` is [{box, size, kind, tone, tag}]. */
-function RegionLayer({ regions, imgRatio, stageRatio, side }) {
+function RegionLayer({ regions, imgRatio, stageRatio, side, tagMaxX = 1 }) {
   const marks = (regions || [])
     .map((m) => ({ ...m, inset: regionInset(m.box, m.size, imgRatio, stageRatio) }))
     .filter((m) => m.inset);
@@ -123,7 +123,7 @@ function RegionLayer({ regions, imgRatio, stageRatio, side }) {
   return (
     <span className={`compare__layer compare__layer--${side}`} aria-hidden="true">
       {marks.map((m, i) => (
-        <Marks key={i} kind={m.kind || 'brackets'} tone={m.tone || 'ghost'} inset={m.inset} tag={m.tag} dashed={m.dashed} />
+        <Marks key={i} kind={m.kind || 'brackets'} tone={m.tone || 'ghost'} inset={m.inset} tag={m.tag} dashed={m.dashed} tagMaxX={tagMaxX} />
       ))}
     </span>
   );
@@ -149,6 +149,9 @@ export function ImagePair({ beforeId, afterId, maxEdge = 1024, compact = false, 
   const ratio = beforeRatio || afterRatio || 4 / 3;
   const beforeMarks = <RegionLayer regions={regions?.before} imgRatio={beforeRatio} stageRatio={ratio} side="before" />;
   const afterMarks = <RegionLayer regions={regions?.after} imgRatio={afterRatio} stageRatio={ratio} side="after" />;
+  // In the Wipe the before layer is cut at the line: its tags stop at the default cut (not the live position, so they
+  // don't jump while the line is dragged).
+  const beforeMarksWipe = <RegionLayer regions={regions?.before} imgRatio={beforeRatio} stageRatio={ratio} side="before" tagMaxX={0.5} />;
 
   const afterTone = verdict && verdict !== 'skipped' ? verdict : 'none';
 
@@ -183,7 +186,7 @@ export function ImagePair({ beforeId, afterId, maxEdge = 1024, compact = false, 
           ratio={ratio}
           afterTone={afterTone}
           stageRef={stageRef}
-          beforeMarks={beforeMarks}
+          beforeMarks={beforeMarksWipe}
           afterMarks={afterMarks}
           registration={registration}
           view={view}
