@@ -50,7 +50,7 @@ Two items run in parallel. The **pass** item uses case `live-01` (a repaired wat
 | `4 after photo` | Attaches `after-<case>-<run>.jpg` (EXIF time is *now*), plus the case's resolution comment for the claim check. |
 | `5 verdict` | Starts the verification and polls until there is a verdict on **that** after photo. Reports the status, confidence, flags, reasons and time taken. |
 | `6 done gate` | Tries the Done transition. A non-pass must be refused with HTTP 400 `Ghostline: Done is blocked ...`. A pass must be allowed, but only with `--trigger panel` (see the limits below). |
-| `7 evidence` | Checks for a comment containing "Checked by Ghostline". A pass or fail also needs a `ghostline-evidence-*.png` attachment whose id matches `verdict.evidenceAttachmentId`. An uncertain verdict gets a comment only, by design. |
+| `7 evidence` | Checks for a comment containing "Checked by Ghostline". A pass, fail or uncertain verdict also needs a `ghostline-evidence-*.png` attachment whose id matches `verdict.evidenceAttachmentId`. An override gets a comment only, by design. |
 | `8 jql alias` | Checks that `key = <item> AND ghostlineStatus = "<status>"` finds the item, which shows the `jira:entityProperty` index works. Allows 90 s for indexing. |
 | `9 audit` | Always `SKIP`. With `--audit`, the tool prints the manual steps instead. |
 | `cleanup` | Default: removes `ghostline-exempt` and reopens anything left in Done, so the audit (Done items only) ignores the items. The items stay open with the label `ghostline-livecheck`. With `--cleanup`, the items are deleted. |
@@ -103,7 +103,7 @@ Check          Item         Result  Time  Detail
 5 verdict      pass/GHST-1  WARN    5s    API key missing -> uncertain 0% after 5s; The visual check is unavailable ...
 6 done gate    fail/GHST-2  PASS          blocked (400): Ghostline: Done is blocked because the fix is waiting for a reviewer.
 6 done gate    pass/GHST-1  SKIP          allow-on-pass not exercised: API key missing, so no pass verdict
-7 evidence     fail/GHST-2  PASS          comment yes; evidence none (uncertain: no evidence PNG by design)
+7 evidence     fail/GHST-2  PASS          comment yes; evidence ghostline-evidence-104.png; property evidenceAttachmentId matches
 8 jql alias    fail/GHST-2  PASS    0s    key = GHST-2 AND ghostlineStatus = "uncertain" -> found after 0s
 ...
 Overall: WARN  (15 pass, 2 warn, 0 fail, 2 skip)  run lctest  project GHST  items: pass GHST-1, fail GHST-2

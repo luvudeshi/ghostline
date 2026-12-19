@@ -6,7 +6,7 @@ vi.mock('@forge/api', async (importOriginal) => {
   return { ...real, default: { asApp: () => ({ requestJira: appRequest }), asUser: () => ({ requestJira: vi.fn() }) } };
 });
 
-const { isImage, toMeta, listImageAttachments, classifyPhotos, downloadAttachment, uploadAttachment } = await import(
+const { isImage, toMeta, listImageAttachments, classifyPhotos, downloadAttachment, uploadAttachment, getAttachmentMediaId, MEDIA_ID_TIMEOUT_MS } = await import(
   '../src/pipeline/attachments.js'
 );
 
@@ -204,5 +204,29 @@ describe('uploadAttachment', () => {
       headers: { 'content-type': appRequest.mock.calls[0][1].headers['Content-Type'] },
     }).formData();
     expect(form.get('file').name).toBe('a_b_c.jpg');
+  });
+});
+
+describe('getAttachmentMediaId', () => {
+  const MEDIA = '00000000-0000-4000-8000-000000000042';
+  const redirect = (location) => ({ status: 303, headers: { get: (h) => (h.toLowerCase() === 'location' ? location : null) } });
+
+  it('reads the media id from the content redirect without following it', async () => {
+    appRequest.mockResolvedValueOnce(redirect(`https://api.media.atlassian.com/file/${MEDIA}/binary?token=x`));
+    await expect(getAttachmentMediaId('42')).resolves.toBe(MEDIA);
+    expect(appRequest.mock.calls[0][1].redirect).toBe('manual');
+  });
+
+  it('gives up on a hung request after the timeout and tries the thumbnail (review #96)', async () => {
+    vi.useFakeTimers();
+    try {
+      appRequest.mockReturnValueOnce(new Promise(() => {})).mockReturnValueOnce(new Promise(() => {}));
+      const pending = getAttachmentMediaId('42');
+      await vi.advanceTimersByTimeAsync(MEDIA_ID_TIMEOUT_MS * 2);
+      await expect(pending).resolves.toBeNull();
+      expect(appRequest).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

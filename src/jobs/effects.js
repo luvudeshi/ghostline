@@ -1,9 +1,9 @@
-// Verdict effects for LIVE verifications: an evidence comment, an annotated side-by-side PNG and
-// labels that make the outcome visible (and searchable) in Jira.
+// Verdict effects for LIVE verifications: a Jira-native ADF verdict panel, an inline annotated
+// evidence card and labels that make the outcome visible (and searchable) in Jira.
 //
 //   PASS      -> "Verified" comment + evidence PNG, labels: +ghostline-verified, -ghostline-fail, -ghostline-review
 //   FAIL      -> "Not fixed" comment (Done is blocked) + PNG with the remaining defect boxed, labels: +ghostline-fail
-//   UNCERTAIN -> "Needs review" comment, labels: +ghostline-review
+//   UNCERTAIN -> "Needs review" comment + evidence PNG, labels: +ghostline-review
 //
 // Comment wording follows docs/design/DESIGN_SYSTEM.md (10e evidence comment, 11 microcopy).
 //
@@ -11,7 +11,7 @@
 // comment or labels from being written. The result lists what was done and what failed.
 import { VERDICT, ANSWER, STATUS } from '../contracts.js';
 import { addComment, addLabels, removeLabels, setState } from '../pipeline/jira.js';
-import { uploadAttachment } from '../pipeline/attachments.js';
+import { getAttachmentMediaId, uploadAttachment } from '../pipeline/attachments.js';
 import { downloadAttachmentDecodable } from '../pipeline/photoSource.js';
 import { sideBySide } from '../pipeline/image.js';
 import { publishEvidence } from '../graph/publish.js';
@@ -23,8 +23,9 @@ export const LABELS = {
   REVIEW: 'ghostline-review',
 };
 
-const ANSWER_TEXT = { [ANSWER.YES]: 'Yes', [ANSWER.NO]: 'No', [ANSWER.UNCERTAIN]: 'Unsure' };
-const answerText = (a) => ANSWER_TEXT[a] || 'Unsure';
+const ANSWER_TEXT = { [ANSWER.YES]: 'YES', [ANSWER.NO]: 'NO', [ANSWER.UNCERTAIN]: 'UNSURE' };
+const ANSWER_COLOR = { [ANSWER.YES]: 'green', [ANSWER.NO]: 'red', [ANSWER.UNCERTAIN]: 'yellow' };
+const answerText = (a) => ANSWER_TEXT[a] || ANSWER_TEXT[ANSWER.UNCERTAIN];
 const errMsg = (e) => (e && e.message ? e.message : String(e));
 
 // ---------------------------------------------------------------------------------------------
@@ -34,65 +35,88 @@ const errMsg = (e) => (e && e.message ? e.message : String(e));
 const text = (t, marks) => ({ type: 'text', text: String(t), ...(marks ? { marks } : {}) });
 const bold = (t) => text(t, [{ type: 'strong' }]);
 const para = (...nodes) => ({ type: 'paragraph', content: nodes.filter(Boolean) });
-const heading = (t, level = 3) => ({ type: 'heading', attrs: { level }, content: [text(t)] });
-const bullets = (items) => ({
-  type: 'bulletList',
-  content: items.map((i) => ({ type: 'listItem', content: [para(text(i))] })),
+const panel = (panelType, ...content) => ({ type: 'panel', attrs: { panelType }, content: content.filter(Boolean) });
+const status = (answer) => ({
+  type: 'status',
+  attrs: { text: answerText(answer), color: ANSWER_COLOR[answer] || ANSWER_COLOR[ANSWER.UNCERTAIN] },
 });
+const mediaSingle = (id) => ({
+  type: 'mediaSingle',
+  attrs: { layout: 'center' },
+  content: [{ type: 'media', attrs: { type: 'file', id, collection: '' } }],
+});
+const bulletNodes = (items) => ({
+  type: 'bulletList',
+  content: items.map((nodes) => ({ type: 'listItem', content: [para(...nodes)] })),
+});
+const bullets = (items) => bulletNodes(items.map((item) => [text(item)]));
 
-/** The three questions as a bulleted list (design system 10e). */
-function answersList(v) {
-  return bullets([
-    `Same place? ${answerText(v.samePlace)}`,
-    `Fixed? ${answerText(v.defectResolved)}`,
-    `Matches the comment? ${answerText(v.claimSupported)}`,
-  ]);
+/** The three answers on one physical line (design system 10e). */
+function answersRow(v) {
+  return para(
+    text('Same place? '),
+    status(v.samePlace),
+    text('  Fixed? '),
+    status(v.defectResolved),
+    text('  Matches the comment? '),
+    status(v.claimSupported),
+  );
 }
 
-const HEADINGS = {
-  [VERDICT.PASS]: 'Ghostline: Verified',
-  [VERDICT.FAIL]: 'Ghostline: Not fixed',
-  [VERDICT.UNCERTAIN]: 'Ghostline: Needs review',
+const VERDICT_COPY = {
+  [VERDICT.PASS]: { title: 'Verified.', panelType: 'success', evidenceSlug: 'verified' },
+  [VERDICT.FAIL]: { title: 'Not fixed.', panelType: 'error', evidenceSlug: 'not-fixed' },
+  [VERDICT.UNCERTAIN]: { title: 'Needs review.', panelType: 'warning', evidenceSlug: 'needs-review' },
 };
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const formatWhen = (value) => {
+  const date = new Date(value ?? '');
+  if (Number.isNaN(date.getTime())) return null;
+  const hh = String(date.getUTCHours()).padStart(2, '0');
+  const mm = String(date.getUTCMinutes()).padStart(2, '0');
+  return `${date.getUTCDate()} ${MONTHS[date.getUTCMonth()]} ${date.getUTCFullYear()}, ${hh}:${mm} UTC`;
+};
+const sentence = (value) => (/[.!?]$/.test(value) ? value : `${value}.`);
 
 /**
  * Build the ADF comment for a verdict.
  * @param {object} verdict   Verdict (contracts.js)
- * @param {{baseline?:object, evidenceFilename?:string|null}} [ctx]
+ * @param {{baseline?:object, evidenceFilename?:string|null, evidenceMediaId?:string|null}} [ctx]
  */
-export function buildVerdictComment(verdict, { baseline, evidenceFilename } = {}) {
+export function buildVerdictComment(verdict, { baseline, evidenceFilename, evidenceMediaId } = {}) {
   const v = verdict || {};
-  const kind = HEADINGS[v.verdict] ? v.verdict : VERDICT.UNCERTAIN;
+  const kind = VERDICT_COPY[v.verdict] ? v.verdict : VERDICT.UNCERTAIN;
+  const copy = VERDICT_COPY[kind];
   const pct = Number.isFinite(Number(v.confidence)) && v.confidence !== null ? Math.max(0, Math.min(100, Math.round(Number(v.confidence)))) : null;
-  const certainty = pct === null ? '' : ` (${certaintyText(pct)})`;
   const problem = baseline?.defectLabel ? `"${baseline.defectLabel}"` : 'the reported problem';
-  const content = [heading(HEADINGS[kind])];
+  const flags = (v.flags || []).filter((f) => f && f.code);
+  const hardFlags = flags.filter((f) => f.hard);
+  const stoppedEarly =
+    hardFlags.length > 0 && [v.samePlace, v.defectResolved, v.claimSupported].every((a) => answerText(a) === ANSWER_TEXT[ANSWER.UNCERTAIN]);
+  let physical;
 
-  if (kind === VERDICT.PASS) {
-    content.push(para(text(`The after photo shows ${problem} is fixed, in the same place${certainty}.`)));
+  if (stoppedEarly) {
+    physical = `A photo check stopped the run: ${sentence(describeFlag(hardFlags[0]).replace(/^./, (c) => c.toLowerCase()))}`;
+  } else if (kind === VERDICT.PASS) {
+    physical = `The after photo shows ${problem} is fixed, in the same place.`;
   } else if (kind === VERDICT.FAIL) {
-    content.push(
-      para(
-        text(`The after photo doesn't show ${problem} fixed yet${certainty}. `),
-        bold('Done is blocked'),
-        text(' until a new after photo shows the fix.'),
-      ),
-    );
+    physical = `The after photo doesn't show ${problem} fixed yet.`;
   } else {
-    content.push(
-      para(
-        text(`Ghostline isn't sure ${problem} is fixed${certainty}. `),
-        bold('Sent to the review queue.'),
-        text(' Done stays blocked until a reviewer approves.'),
-      ),
-    );
+    physical = `Ghostline isn't sure ${problem} is fixed.`;
   }
 
-  const flags = (v.flags || []).filter((f) => f && f.code);
-  const stoppedEarly =
-    flags.some((f) => f.hard) && [v.samePlace, v.defectResolved, v.claimSupported].every((a) => answerText(a) === ANSWER_TEXT[ANSWER.UNCERTAIN]);
+  let gateLine;
+  if (kind === VERDICT.PASS) gateLine = para(text('Done is allowed.'));
+  else if (kind === VERDICT.FAIL) gateLine = para(bold('Done is blocked'), text(' until a new after photo shows the fix.'));
+  else gateLine = para(bold('Sent to the review queue.'), text(' Done stays blocked until a reviewer approves.'));
+
+  const content = [panel(copy.panelType, para(bold(copy.title), text(` ${physical}`)), gateLine)];
+  if (evidenceMediaId) content.push(mediaSingle(evidenceMediaId));
+  else if (evidenceFilename) content.push(para(text('Evidence image: '), bold(evidenceFilename), text(', attached to this work item.')));
+
   if (stoppedEarly) content.push(para(text('Stopped before the visual check, because a photo check failed.')));
-  else content.push(answersList(v));
+  else content.push(answersRow(v));
 
   const reasons = (v.reasons || []).filter(Boolean).slice(0, 8);
   if (reasons.length) {
@@ -101,17 +125,24 @@ export function buildVerdictComment(verdict, { baseline, evidenceFilename } = {}
   }
   if (flags.length) {
     content.push(para(bold('Photo checks')));
-    content.push(bullets(flags.map((f) => `${f.hard ? '⛔' : '⚠️'} ${describeFlag(f)}`)));
-  }
-  if (evidenceFilename) {
-    const what = kind === VERDICT.FAIL ? 'It marks where the problem is still visible.' : 'It marks the reported problem on both photos.';
-    content.push(para(text('Evidence image: '), bold(evidenceFilename), text(`, attached to this work item. ${what}`)));
+    content.push(
+      bulletNodes(
+        flags.map((f) => [
+          { type: 'status', attrs: { text: f.hard ? 'Failed' : 'Check', color: f.hard ? 'red' : 'yellow' } },
+          text(` ${describeFlag(f)}`),
+        ]),
+      ),
+    );
   }
   if (kind === VERDICT.FAIL) {
-    content.push(para(text('Next step: finish the repair, then capture a new after photo in the Ghostline panel, lined up with the ghost.')));
+    content.push(para(bold('Next step:'), text(' finish the repair, then capture a new after photo in the Ghostline panel, lined up with the ghost.')));
   }
   const visualCheckRan = !stoppedEarly && v.model !== null && v.model !== 'none';
-  content.push(para(text(visualCheckRan ? 'Checked by Ghostline with photo checks and Claude vision.' : 'Checked by Ghostline with photo checks.')));
+  const checkedBy = visualCheckRan ? 'Checked by Ghostline with photo checks and Claude vision' : 'Checked by Ghostline with photo checks';
+  const certainty = pct === null ? null : certaintyText(pct).replace(/^./, (c) => c.toUpperCase());
+  const createdAt = formatWhen(v.createdAt);
+  const checkFooter = [checkedBy, createdAt].filter(Boolean).join(', ');
+  content.push(para(text(`${certainty ? `${certainty}. ` : ''}${checkFooter}.`)));
   return { type: 'doc', version: 1, content };
 }
 
@@ -172,7 +203,8 @@ export async function uploadEvidence(issueKey, state, { summary = null } = {}) {
     afterZoned: verdict?.after?.capturedAt ? verdict.after.capturedAtZoned === true : true,
     recurrenceOf: (state.recurrenceOf ?? []).map((r) => (typeof r === 'string' ? r : r?.issueKey)).filter(Boolean),
   });
-  const filename = `ghostline-evidence-${Date.now()}.png`;
+  const kind = VERDICT_COPY[verdict?.verdict] ? verdict.verdict : VERDICT.UNCERTAIN;
+  const filename = `ghostline-evidence-${issueKey}-${VERDICT_COPY[kind].evidenceSlug}-${Date.now()}.png`;
   const meta = await uploadAttachment(issueKey, filename, png, 'image/png');
   return { id: String(meta?.id ?? ''), filename };
 }
@@ -193,7 +225,7 @@ export function planEffects(state) {
   if (v === VERDICT.FAIL) {
     return { verdict: v, evidence: true, comment: true, addLabels: [LABELS.FAIL], removeLabels: [LABELS.VERIFIED, LABELS.REVIEW] };
   }
-  return { verdict: VERDICT.UNCERTAIN, evidence: false, comment: true, addLabels: [LABELS.REVIEW], removeLabels: [LABELS.VERIFIED, LABELS.FAIL] };
+  return { verdict: VERDICT.UNCERTAIN, evidence: true, comment: true, addLabels: [LABELS.REVIEW], removeLabels: [LABELS.VERIFIED, LABELS.FAIL] };
 }
 
 /**
@@ -220,17 +252,21 @@ export async function applyVerdictEffects(issueKey, state, { summary = null } = 
   };
 
   let evidenceFilename = null;
+  let evidenceMediaId = null;
   if (plan.evidence) {
     const ev = await step('evidence', () => uploadEvidence(issueKey, state, { summary }));
     if (ev?.id) {
       evidenceAttachmentId = ev.id;
       evidenceFilename = ev.filename;
+      evidenceMediaId = await step('evidence-media', () => getAttachmentMediaId(ev.id));
       await step('store-evidence-id', () =>
         setState(issueKey, { verdict: { ...state.verdict, evidenceAttachmentId: ev.id } }),
       );
     }
   }
-  await step('comment', () => addComment(issueKey, buildVerdictComment(state.verdict, { baseline: state.baseline, evidenceFilename })));
+  await step('comment', () =>
+    addComment(issueKey, buildVerdictComment(state.verdict, { baseline: state.baseline, evidenceFilename, evidenceMediaId })),
+  );
   if (plan.removeLabels.length) await step('remove-labels', () => removeLabels(issueKey, plan.removeLabels));
   if (plan.addLabels.length) await step('add-labels', () => addLabels(issueKey, plan.addLabels));
 

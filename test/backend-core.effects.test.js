@@ -8,6 +8,7 @@ vi.mock('../src/pipeline/jira.js', () => ({
 }));
 vi.mock('../src/pipeline/attachments.js', () => ({
   downloadAttachment: vi.fn(async (id) => Buffer.from(`img-${id}`)),
+  getAttachmentMediaId: vi.fn(async () => '12345678-1234-4234-8234-123456789abc'),
   uploadAttachment: vi.fn(async (key, filename) => ({ id: '999', filename })),
 }));
 vi.mock('../src/pipeline/image.js', () => ({
@@ -16,7 +17,7 @@ vi.mock('../src/pipeline/image.js', () => ({
 
 import { applyVerdictEffects, planEffects, buildVerdictComment, evidenceBoxes, LABELS, statusForVerdict } from '../src/jobs/effects.js';
 import { addComment, addLabels, removeLabels, setState } from '../src/pipeline/jira.js';
-import { uploadAttachment } from '../src/pipeline/attachments.js';
+import { getAttachmentMediaId, uploadAttachment } from '../src/pipeline/attachments.js';
 import { sideBySide } from '../src/pipeline/image.js';
 
 const baseline = {
@@ -38,14 +39,33 @@ const mkState = (over = {}) => ({
     afterRegionBox: { x1: 20, y1: 20, x2: 120, y2: 120 },
     remainingDefectBox: null,
     after: { attachmentId: '200', analysedSize: { width: 800, height: 600 } },
+    model: 'claude-sonnet-5-5',
+    createdAt: '2026-12-17T10:42:00Z',
     ...over,
   },
 });
 
 const allText = (doc) => JSON.stringify(doc);
 /** Top-level blocks as plain text: headings and paragraphs as one string, lists as arrays of items. */
-const nodeText = (n) => (n.text ?? '') + (n.content ?? []).map(nodeText).join('');
+const nodeText = (n) => (n.text ?? (n.type === 'status' ? n.attrs?.text ?? '' : '')) + (n.content ?? []).map(nodeText).join('');
 const blocks = (doc) => doc.content.map((n) => (n.type === 'bulletList' ? n.content.map(nodeText) : nodeText(n)));
+const nodesOfType = (node, type) => {
+  const found = [];
+  const visit = (value) => {
+    if (!value || typeof value !== 'object') return;
+    if (value.type === type) found.push(value);
+    for (const child of value.content || []) visit(child);
+  };
+  visit(node);
+  return found;
+};
+const expectNativeComment = (doc, { panelType, mediaId = null }) => {
+  expect(doc.content[0]).toMatchObject({ type: 'panel', attrs: { panelType } });
+  expect(nodesOfType(doc, 'media')).toEqual(
+    mediaId ? [{ type: 'media', attrs: { type: 'file', id: mediaId, collection: '' } }] : [],
+  );
+  expect(allText(doc)).not.toMatch(/Ghostline:|⛔|⚠️/);
+};
 
 describe('planEffects', () => {
   it('PASS: evidence, verified label, clears fail/review', () => {
@@ -56,9 +76,9 @@ describe('planEffects', () => {
     expect(p.evidence).toBe(true);
     expect(p.addLabels).toEqual([LABELS.FAIL]);
   });
-  it('UNCERTAIN: review label, no evidence', () => {
+  it('UNCERTAIN: review label and evidence', () => {
     const p = planEffects(mkState({ verdict: 'uncertain' }));
-    expect(p.evidence).toBe(false);
+    expect(p.evidence).toBe(true);
     expect(p.addLabels).toEqual([LABELS.REVIEW]);
   });
   it('maps verdicts to statuses', () => {
@@ -89,45 +109,100 @@ describe('evidenceBoxes', () => {
 });
 
 describe('buildVerdictComment', () => {
-  it('PASS: verdict word, one-sentence reason with certainty, the three answers, reasons, evidence and the checked-by line', () => {
-    const doc = buildVerdictComment(mkState().verdict, { baseline, evidenceFilename: 'ghostline-evidence-1.png' });
-    expect(doc.type).toBe('doc');
-    expect(doc.content[0]).toMatchObject({ type: 'heading', content: [{ text: 'Ghostline: Verified' }] });
+  it('PASS: success panel, inline media, one-line status answers and plain footer', () => {
+    const mediaId = '12345678-1234-4234-8234-123456789abc';
+    const doc = buildVerdictComment(mkState().verdict, {
+      baseline,
+      evidenceFilename: 'ghostline-evidence-FAC-1-verified-1.png',
+      evidenceMediaId: mediaId,
+    });
+    expectNativeComment(doc, { panelType: 'success', mediaId });
     expect(blocks(doc)).toEqual([
-      'Ghostline: Verified',
-      'The after photo shows "oil leak under pump 3" is fixed, in the same place (sure, 91%).',
-      ['Same place? Yes', 'Fixed? Yes', 'Matches the comment? Yes'],
+      'Verified. The after photo shows "oil leak under pump 3" is fixed, in the same place.Done is allowed.',
+      '',
+      'Same place? YES  Fixed? YES  Matches the comment? YES',
       'Why',
       ['Pump base is dry'],
-      'Evidence image: ghostline-evidence-1.png, attached to this work item. It marks the reported problem on both photos.',
-      'Checked by Ghostline with photo checks and Claude vision.',
+      'Sure, 91%. Checked by Ghostline with photo checks and Claude vision, 17 Dec 2026, 10:42 UTC.',
+    ]);
+    expect(nodesOfType(doc, 'status').map((n) => n.attrs)).toEqual([
+      { text: 'YES', color: 'green' },
+      { text: 'YES', color: 'green' },
+      { text: 'YES', color: 'green' },
     ]);
   });
-  it('FAIL says Done is blocked and lists photo checks in plain words', () => {
+  it('FAIL: error panel, filename fallback, mixed statuses, photo checks and next step', () => {
     const doc = buildVerdictComment(
-      mkState({ verdict: 'fail', confidence: 95, samePlace: 'uncertain', defectResolved: 'uncertain', claimSupported: 'uncertain', reasons: ['The after photo is the same picture as the before photo.'], flags: [{ code: 'after_identical_to_before', hard: true, detail: 'The after photo is the same picture as the before photo.' }] }).verdict,
+      mkState({
+        verdict: 'fail',
+        confidence: 88,
+        samePlace: 'yes',
+        defectResolved: 'no',
+        claimSupported: 'uncertain',
+        reasons: ['Oil is still visible'],
+        flags: [{ code: 'low_alignment', hard: false }],
+      }).verdict,
+      { baseline, evidenceFilename: 'ghostline-evidence-FAC-1-not-fixed-1.png' },
+    );
+    expectNativeComment(doc, { panelType: 'error' });
+    expect(blocks(doc)).toEqual([
+      'Not fixed. The after photo doesn\'t show "oil leak under pump 3" fixed yet.Done is blocked until a new after photo shows the fix.',
+      'Evidence image: ghostline-evidence-FAC-1-not-fixed-1.png, attached to this work item.',
+      'Same place? YES  Fixed? NO  Matches the comment? UNSURE',
+      'Why',
+      ['Oil is still visible'],
+      'Photo checks',
+      ['Check The after photo was taken from a noticeably different angle than the before photo'],
+      'Next step: finish the repair, then capture a new after photo in the Ghostline panel, lined up with the ghost.',
+      'Sure, 88%. Checked by Ghostline with photo checks and Claude vision, 17 Dec 2026, 10:42 UTC.',
+    ]);
+    expect(nodesOfType(doc, 'status').map((n) => n.attrs)).toEqual([
+      { text: 'YES', color: 'green' },
+      { text: 'NO', color: 'red' },
+      { text: 'UNSURE', color: 'yellow' },
+      { text: 'Check', color: 'yellow' },
+    ]);
+  });
+  it('UNCERTAIN: warning panel, inline media and review queue line', () => {
+    const mediaId = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+    const doc = buildVerdictComment(mkState({ verdict: 'uncertain', confidence: 55, claimSupported: 'uncertain' }).verdict, {
+      evidenceMediaId: mediaId,
+    });
+    expectNativeComment(doc, { panelType: 'warning', mediaId });
+    expect(blocks(doc).slice(0, 3)).toEqual([
+      "Needs review. Ghostline isn't sure the reported problem is fixed.Sent to the review queue. Done stays blocked until a reviewer approves.",
+      '',
+      'Same place? YES  Fixed? YES  Matches the comment? UNSURE',
+    ]);
+  });
+
+  it('hard-flag stop uses the photo-check reason, no visual lozenges and no still-visible claim', () => {
+    const doc = buildVerdictComment(
+      mkState({
+        verdict: 'fail',
+        confidence: 95,
+        samePlace: 'uncertain',
+        defectResolved: 'uncertain',
+        claimSupported: 'uncertain',
+        reasons: ['The after photo is the same picture as the before photo.'],
+        flags: [{ code: 'after_identical_to_before', hard: true, detail: 'The after photo is the same picture as the before photo.' }],
+        model: 'none',
+      }).verdict,
       { baseline },
     );
+    expectNativeComment(doc, { panelType: 'error' });
     expect(blocks(doc)).toEqual([
-      'Ghostline: Not fixed',
-      'The after photo doesn\'t show "oil leak under pump 3" fixed yet (sure, 95%). Done is blocked until a new after photo shows the fix.',
+      'Not fixed. A photo check stopped the run: the after photo is the same picture as the before photo.Done is blocked until a new after photo shows the fix.',
       'Stopped before the visual check, because a photo check failed.',
       'Why',
       ['The after photo is the same picture as the before photo.'],
       'Photo checks',
-      ['⛔ The after photo is the same picture as the before photo.'],
+      ['Failed The after photo is the same picture as the before photo.'],
       'Next step: finish the repair, then capture a new after photo in the Ghostline panel, lined up with the ghost.',
-      'Checked by Ghostline with photo checks.',
+      'Sure, 95%. Checked by Ghostline with photo checks, 17 Dec 2026, 10:42 UTC.',
     ]);
-    expect(allText(doc)).not.toContain('after_identical_to_before');
-  });
-  it('UNCERTAIN says it was sent to the review queue', () => {
-    const doc = buildVerdictComment(mkState({ verdict: 'uncertain', confidence: 55, claimSupported: 'uncertain' }).verdict, {});
-    expect(blocks(doc).slice(0, 3)).toEqual([
-      'Ghostline: Needs review',
-      "Ghostline isn't sure the reported problem is fixed (unsure, 55%). Sent to the review queue. Done stays blocked until a reviewer approves.",
-      ['Same place? Yes', 'Fixed? Yes', 'Matches the comment? Unsure'],
-    ]);
+    expect(nodesOfType(doc, 'status').map((n) => n.attrs)).toEqual([{ text: 'Failed', color: 'red' }]);
+    expect(allText(doc)).not.toMatch(/still visible|doesn't show .* fixed/);
   });
 });
 
@@ -139,7 +214,8 @@ describe('applyVerdictEffects', () => {
     expect(r.errors).toEqual([]);
     expect(r.evidenceAttachmentId).toBe('999');
     expect(sideBySide).toHaveBeenCalledWith(expect.objectContaining({ beforeSize: { width: 1000, height: 750 }, afterSize: { width: 800, height: 600 } }));
-    expect(uploadAttachment).toHaveBeenCalledWith('FAC-1', expect.stringMatching(/^ghostline-evidence-\d+\.png$/), expect.any(Buffer), 'image/png');
+    expect(uploadAttachment).toHaveBeenCalledWith('FAC-1', expect.stringMatching(/^ghostline-evidence-FAC-1-verified-\d+\.png$/), expect.any(Buffer), 'image/png');
+    expect(getAttachmentMediaId).toHaveBeenCalledWith('999');
     expect(setState).toHaveBeenCalledWith('FAC-1', { verdict: expect.objectContaining({ evidenceAttachmentId: '999' }) });
     expect(addComment).toHaveBeenCalledTimes(1);
     expect(removeLabels).toHaveBeenCalledWith('FAC-1', [LABELS.FAIL, LABELS.REVIEW]);
@@ -191,11 +267,19 @@ describe('applyVerdictEffects', () => {
     expect(setState).not.toHaveBeenCalled();
   });
 
-  it('UNCERTAIN adds the review label without evidence', async () => {
+  it('UNCERTAIN uploads evidence and adds the review label', async () => {
     const r = await applyVerdictEffects('FAC-1', mkState({ verdict: 'uncertain' }));
-    expect(uploadAttachment).not.toHaveBeenCalled();
+    expect(uploadAttachment).toHaveBeenCalledWith('FAC-1', expect.stringMatching(/^ghostline-evidence-FAC-1-needs-review-\d+\.png$/), expect.any(Buffer), 'image/png');
     expect(addLabels).toHaveBeenCalledWith('FAC-1', [LABELS.REVIEW]);
-    expect(r.actions).toEqual(['comment', 'remove-labels', 'add-labels']);
+    expect(r.actions).toEqual(['evidence', 'evidence-media', 'store-evidence-id', 'comment', 'remove-labels', 'add-labels']);
+  });
+
+  it('still comments with the filename fallback when the media id cannot be found', async () => {
+    getAttachmentMediaId.mockResolvedValueOnce(null);
+    await applyVerdictEffects('FAC-1', mkState());
+    const doc = addComment.mock.calls[0][1];
+    expect(nodesOfType(doc, 'media')).toEqual([]);
+    expect(nodeText(doc)).toContain('Evidence image: ghostline-evidence-FAC-1-verified-');
   });
 
   it('never throws when Jira calls fail', async () => {
