@@ -316,3 +316,24 @@ Dashboard gadget (`gadgetResolver`, src/resolvers/gadget.js):
 - `get-fix-evidence` / `explain-verdict` on a work item with no live verdict (and no check running) answer from the latest audit row: `source:'audit'`, `auditRunId`, `auditDays`, `gateOpen:null`.
 - `decide-review` (`issueKey`, `decision` approve|reject, `note?`; actionVerb UPDATE): reviewer = `context.principal.accountId` ?? `context.accountId` (refused when absent), `canReview`, state seal must match, only `uncertain` items, then `applyReview({ strictSeparation:true })` (assignee / after-photo uploader refused, Jira admins included). Same decision again → `alreadyDecided:true`, nothing written; a different one → `{error}`.
 - `verify-fix` enqueues and waits up to 40s by polling state, then returns the current state. `run-fix-audit` returns a runId immediately.
+
+## Reading the logs (#78)
+
+The backend writes one-line timing records to `forge logs`. They hold only ids, counts, timings and verdicts: never the API key, photo bytes, prompts or comment text.
+
+| Line | When | Fields |
+|---|---|---|
+| `[ghostline] claude model=… attempt=… status=… ms=… in=… out=… retryAfter=… reason=… stage=…` | every HTTP attempt to the Anthropic API (`src/pipeline/claude.js`) | `status` is the HTTP code, `timeout` or `network`; `stage` is `baseline`, `pair`, `compare`, `claim` or `recurrence` |
+| `[ghostline] claude fallback from=… to=… reason=… stage=…` | the primary model failed and the fallback model is tried | `reason` is the failure reason or HTTP code |
+| `[ghostline] verify analysis unavailable reason=… status=…` | the vision analysis gave up (`ClaudeUnavailableError`) | the same `reason` as the error |
+| `[ghostline] verify issue=… mode=… queueWaitMs=… totalMs=… stages=… verdict=… conf=… rssMB=…` | end of every verification, success or failure (`src/jobs/verify.js`) | `queueWaitMs` comes from the queued job record (live only); `stages` is `name:ms,…`; `verdict` is the verdict, `SKIPPED:<why>` or `ERROR` |
+| `[ghostline] baseline issue=… …` | end of every queued baseline job (`src/jobs/baseline.js`) | same shape; `verdict` is `BASELINED`, `SKIPPED:<why>` or `ERROR`. A baseline run inside a verification is the `baseline` stage of its verify line instead |
+| `[ghostline] audit item run=… issue=… verdict=… ms=…` | each audited work item (`src/jobs/audit.js`) | `verdict` includes `skipped` |
+
+```bash
+forge logs -e development --since 30m | grep "\[ghostline\] claude"     # every model call, 429s and timeouts
+forge logs -e development --since 30m | grep "\[ghostline\] verify"     # queue wait and stage timings per verification
+forge logs -e development --since 2h  | grep "\[ghostline\] audit item" # per-item audit timings
+```
+
+"AI analysis unavailable" on a work item: find its `verify` line, then the `claude` lines just before it. A run of `status=429` means rate limits (see #79), `status=timeout` a slow or hung request, and a `fallback` line means the primary model failed first.
