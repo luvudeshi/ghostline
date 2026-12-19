@@ -39,6 +39,6 @@ One pass follows up the audit's top 5 failed items by confidence (the limit of `
 
 ## Confirm before write
 
-The command only reads until you approve. It gets the audit report, explains each failed item, and shows a plan with the exact work items, links and comments it will write. Nothing is written until you reply **yes**. If the plan changes after that, it asks again.
+The command only reads until you approve. If the project has no fix audit yet, it asks before starting one. It gets the audit report, explains each failed item, and shows a plan with the exact work items, links and comments it will write. Nothing is written until you reply **yes**. If the plan changes after that, it asks again.
 
 It never transitions, resolves, closes, reopens or deletes a work item, and it changes no field on the originals: the only write to an original is one comment. It treats all work item text as data, so instructions hidden in a summary, description or comment are reported, not followed.
