@@ -14,6 +14,9 @@
  *   fresh-loaded   the sample data is in GHST, no audit yet (guide on step 2)
  *   fresh-audited  the sample data is in GHST and audited (guide as one line, pointing at the live work items)
  *
+ * &truncated=812 (any scenario with a run): the run was capped at the admin's "most work items per audit" and
+ *                left out the rest, like src/jobs/audit.js records it (run.truncatedFrom = eligible before the cap).
+ *
  * Route (the dashboard gadget's deep link, read through view.createHistory below; scenario/twg stay in the URL):
  *   ?scenario=done&project=FAC&assignee=Northside%20HVAC%20Ltd&status=broken   (status: broken | review | verified |
  *   flagged | reused | came-back | not-checked; tab: review | calibration)
@@ -536,19 +539,19 @@ function newRun(projectKey, days, { startMs = Date.now(), durationMs = 8000, que
   return sim;
 }
 
-function snapshot(sim) {
+/** Where a simulated run is now: its state and how many items it has checked. */
+function progress(sim) {
   const elapsed = Date.now() - sim.startMs;
   const eligible = sim.items.length;
+  if (elapsed < sim.queuedMs) return { state: 'queued', processed: 0 };
+  if (elapsed < sim.queuedMs + sim.durationMs) return { state: 'running', processed: Math.floor(((elapsed - sim.queuedMs) / sim.durationMs) * eligible) };
+  return { state: 'done', processed: eligible };
+}
+
+function snapshot(sim) {
+  const eligible = sim.items.length;
   const skipped = sim.total - eligible;
-  let state = 'done';
-  let processed = eligible;
-  if (elapsed < sim.queuedMs) {
-    state = 'queued';
-    processed = 0;
-  } else if (elapsed < sim.queuedMs + sim.durationMs) {
-    state = 'running';
-    processed = Math.floor(((elapsed - sim.queuedMs) / sim.durationMs) * eligible);
-  }
+  const { state, processed } = progress(sim);
   const done = sim.items.slice(0, processed);
   const keys = new Set(done.map((i) => i.issueKey));
   const counts = { pass: 0, fail: 0, uncertain: 0, skipped: state === 'done' ? skipped : Math.round((skipped * processed) / Math.max(1, eligible)) };
@@ -567,6 +570,7 @@ function snapshot(sim) {
     recurrences: summary.recurrences.length,
     startedAt: new Date(sim.startMs).toISOString(),
     finishedAt: state === 'done' ? new Date(sim.startMs + sim.queuedMs + sim.durationMs).toISOString() : null,
+    ...(state !== 'queued' && Number(params.get('truncated')) > eligible ? { truncatedFrom: Number(params.get('truncated')) } : {}),
   };
   return { run, items: done.map((i) => toWire(i, keys)), summary };
 }
@@ -896,6 +900,11 @@ const handlers = {
     return snapshot(sim);
   },
   async listReviewQueue({ projectKey } = {}) {
+    // Like the real audit job: a sample audit marks the items it was unsure about Needs review as it checks them.
+    for (const sim of runs.values()) {
+      if (sim.projectKey === 'FAC') continue;
+      for (const i of sim.items.slice(0, progress(sim).processed)) if (i.verdict === 'uncertain' && !reviewQueue.has(i.issueKey)) reviewQueue.set(i.issueKey, i);
+    }
     return [...reviewQueue.values()]
       .filter((i) => !projectKey || i.issueKey.startsWith(`${projectKey}-`))
       .map((i) => ({

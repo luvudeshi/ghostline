@@ -52,7 +52,7 @@ const drawnRuns = new Set();
  * `filter` / `onFilterChange`, `assignee` / `onAssigneeChange`. `revealList` changes when a deep link asks to show
  * the filtered list: the page scrolls to it once the report is in.
  */
-export function AuditTab({ projectKey, projectName, toast, onOpenReview, filter = 'all', onFilterChange, assignee = null, onAssigneeChange, revealList = 0, reloadToken = 0 }) {
+export function AuditTab({ projectKey, projectName, toast, onOpenReview, filter = 'all', onFilterChange, assignee = null, onAssigneeChange, revealList = 0, reloadToken = 0, onRunFinished }) {
   const [report, setReport] = useState(null); // { run, items, summary }
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
@@ -167,6 +167,10 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview, filter 
     const timers = [6000, 20000].map((ms) => setTimeout(() => load({ quiet: true }), ms));
     return () => timers.forEach(clearTimeout);
   }, [watchedDone, load]);
+  // The run marked items Needs review: let the review queue (and its tab count) catch up.
+  useEffect(() => {
+    if (watchedDone) onRunFinished?.();
+  }, [watchedDone]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (run?.days && WINDOWS.includes(Number(run.days))) setDays(Number(run.days));
@@ -377,6 +381,8 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview, filter 
   const visibleRows = filtered.slice(0, page * PAGE);
   const audited = headline.audited;
   const denom = Number(run.eligible) || Number(run.total) || 0;
+  // The run was capped at the admin's "most work items per audit" (src/jobs/audit.js records truncatedFrom).
+  const capped = Number(run.truncatedFrom) > Number(run.eligible) && Number(run.eligible) > 0;
   const wallDetail = openKey && openWhere === 'wall' ? itemsByKey.get(openKey) : null;
 
   let sentence;
@@ -460,6 +466,11 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview, filter 
             ))
           )}
         </div>
+        {capped && (
+          <p className="caption headline__scope" data-gl-numeric>
+            Audited the {run.eligible} most recent of {run.truncatedFrom} Done work items with both photos.
+          </p>
+        )}
       </section>
 
       {(findings.length > 0 || active) && (

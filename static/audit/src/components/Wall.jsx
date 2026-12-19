@@ -1,9 +1,9 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { BluelinePrint, useAttachmentImage } from './ImagePair.jsx';
-import { Marks } from './Marks.jsx';
-import { ClockIcon, LoopIcon, StackIcon, VerdictGlyph } from './Icons.jsx';
-import { agoWords, findingTag, verdictWord } from './copy.js';
-import { coverFrame, tileRegion } from '../lib/regions.js';
+import React, { useCallback, useEffect, useId, useState } from "react";
+import { BluelinePrint, useAttachmentImage } from "./ImagePair.jsx";
+import { Marks } from "./Marks.jsx";
+import { ClockIcon, LoopIcon, StackIcon, VerdictGlyph } from "./Icons.jsx";
+import { agoWords, findingTag, verdictWord } from "./copy.js";
+import { coverFrame, tileRegion } from "../lib/regions.js";
 
 const TILE_EDGE = 360;
 const ANIMATED = 12;
@@ -19,7 +19,8 @@ const LIGHTS_WAIT_MS = 4000;
 function findingGlyph(item) {
   const hard = item.flags.find((f) => f.hard);
   if (hard) {
-    if (/reused|identical|similar/.test(hard.code)) return <StackIcon size={12} />;
+    if (/reused|identical|similar/.test(hard.code))
+      return <StackIcon size={12} />;
     if (/captured_before/.test(hard.code)) return <ClockIcon size={12} />;
     return null;
   }
@@ -37,7 +38,14 @@ function findingGlyph(item) {
  * always there. Under each print, one line quotes what the technician wrote when closing it. Clicking opens the
  * evidence below the wall.
  */
-export function FindingWall({ items, openKey, onOpen, draw = false, limit = 16, id }) {
+export function FindingWall({
+  items,
+  openKey,
+  onOpen,
+  draw = false,
+  limit = 16,
+  id,
+}) {
   const [all, setAll] = useState(false);
   const [lit, setLit] = useState(!draw);
   // If `draw` turns on while the wall is mounted (another project's unseen finished audit), the moment plays then.
@@ -55,7 +63,10 @@ export function FindingWall({ items, openKey, onOpen, draw = false, limit = 16, 
   const playing = draw && !lit;
   const visible = all ? items : items.slice(0, limit);
   const waitFor = Math.min(ANIMATED, visible.length);
-  const onSettled = useCallback((key) => setSettled((cur) => (cur.has(key) ? cur : new Set(cur).add(key))), []);
+  const onSettled = useCallback(
+    (key) => setSettled((cur) => (cur.has(key) ? cur : new Set(cur).add(key))),
+    [],
+  );
   useEffect(() => {
     if (playing && !ready && settled.size >= waitFor) setReady(true);
   }, [playing, ready, settled, waitFor]);
@@ -69,19 +80,34 @@ export function FindingWall({ items, openKey, onOpen, draw = false, limit = 16, 
     const t = setTimeout(() => setLit(true), LIGHTS_ON_MS);
     return () => clearTimeout(t);
   }, [playing, ready]);
-  const phase = (i) => (!playing || i >= ANIMATED ? null : ready ? 'light' : 'dark');
+  const phase = (i) =>
+    !playing || i >= ANIMATED ? null : ready ? "light" : "dark";
   return (
-    <div className={`wall-wrap plate ${playing ? 'is-lighting' : ''}`} id={id}>
+    <div className={`wall-wrap plate ${playing ? "is-lighting" : ""}`} id={id}>
       <p className="plate__caption">Most certain first</p>
-      <ul className="wall" aria-label="Work items closed as Done that still show the problem">
+      <ul
+        className="wall"
+        aria-label="Work items closed as Done that still show the problem"
+      >
         {visible.map((it, i) => (
           <li key={it.issueKey} className="wall__cell">
-            <Tile item={it} open={openKey === it.issueKey} onOpen={onOpen} phase={phase(i)} index={i} onSettled={playing ? onSettled : null} />
+            <Tile
+              item={it}
+              open={openKey === it.issueKey}
+              onOpen={onOpen}
+              phase={phase(i)}
+              index={i}
+              onSettled={playing ? onSettled : null}
+            />
           </li>
         ))}
       </ul>
       {items.length > visible.length && (
-        <button type="button" className="plate__more" onClick={() => setAll(true)}>
+        <button
+          type="button"
+          className="plate__more"
+          onClick={() => setAll(true)}
+        >
           Show all {items.length}
         </button>
       )}
@@ -91,58 +117,103 @@ export function FindingWall({ items, openKey, onOpen, draw = false, limit = 16, 
 
 function Tile({ item, open, onOpen, phase, index, onSettled }) {
   const after = useAttachmentImage(item.afterId, TILE_EDGE);
-  const draw = phase === 'light';
+  const draw = phase === "light";
   const settled = !item.afterId || !!after.data || !!after.error;
   useEffect(() => {
     if (settled) onSettled?.(item.issueKey);
   }, [settled, onSettled, item.issueKey]);
   const [wantBefore, setWantBefore] = useState(false);
-  const before = useAttachmentImage(wantBefore ? item.beforeId : null, TILE_EDGE);
+  const before = useAttachmentImage(
+    wantBefore ? item.beforeId : null,
+    TILE_EDGE,
+  );
   const prefetch = () => !wantBefore && item.beforeId && setWantBefore(true);
-  const tone = item.verdict === 'uncertain' ? 'uncertain' : 'fail';
+  const tone = item.verdict === "uncertain" ? "uncertain" : "fail";
   // With a region box the tile is cropped around it (object-position) and the brackets sit on it; without one the
   // brackets frame the photo itself ("this photo"), as before.
   const region = tileRegion(item);
-  const imgRatio = after.data?.width && after.data?.height ? after.data.width / after.data.height : region?.ratio;
+  const imgRatio =
+    after.data?.width && after.data?.height
+      ? after.data.width / after.data.height
+      : region?.ratio;
   const frame = region ? coverFrame(region.frac, imgRatio, TILE_RATIO) : null;
-  const photoStyle = frame ? { objectPosition: frame.objectPosition } : undefined;
+  const photoStyle = frame
+    ? { objectPosition: frame.objectPosition }
+    : undefined;
   const closed = agoWords(item.resolvedAt);
+  // The button's accessible name is its visible caption (axe label-content-name-mismatch, #41); the
+  // longer sentence a screen reader needs rides along as the description.
+  const descId = useId();
+  const description = `${item.summary || "work item"}. ${verdictWord(item.verdict, item.override)}${closed ? `, closed as Done ${closed}` : ""}. Show evidence`;
 
   return (
-    <button
-      type="button"
-      className={`tile ${open ? 'is-open' : ''} ${phase ? `tile--${phase}` : ''}`}
-      style={draw ? { '--tile-i': index } : undefined}
-      aria-expanded={open}
-      aria-label={`${item.issueKey}, ${item.summary || 'work item'}. ${verdictWord(item.verdict, item.override)}${closed ? `, closed as Done ${closed}` : ''}.${item.claim ? ` The technician wrote: \u201c${item.claim}\u201d.` : ''} Show evidence`}
-      onClick={() => onOpen(item)}
-      onPointerEnter={prefetch}
-      onFocus={prefetch}
-    >
-      <span className="tile__photo">
-        {after.data ? (
-          <img src={after.data.dataUrl} alt="" draggable="false" style={photoStyle} />
-        ) : (
-          <span className="tile__state">{after.loading ? <VerdictGlyph verdict="pending" /> : 'No after photo'}</span>
-        )}
-        {before.data && <BluelinePrint src={before.data.dataUrl} fit="cover" position={frame?.objectPosition} className="tile__ghost" />}
-        {after.data && (
-          <Marks kind={tone === 'fail' ? 'brackets' : 'cloud'} tone={tone} inset={frame ? frame.inset : TILE_INSET} draw={draw} index={index} tag={findingTag(item)} tagGlyph={findingGlyph(item)} />
-        )}
-        <span className="tile__hint" aria-hidden="true">
-          Before
-        </span>
-      </span>
-      <span className="tile__caption">
-        <span className="tile__key">{item.issueKey}</span>
-        {item.claim && (
-          <span className="tile__claim" title={`\u201c${item.claim}\u201d`}>
-            &ldquo;{item.claim}&rdquo;
+    <>
+      <button
+        type="button"
+        className={`tile ${open ? "is-open" : ""} ${phase ? `tile--${phase}` : ""}`}
+        style={draw ? { "--tile-i": index } : undefined}
+        aria-expanded={open}
+        aria-describedby={descId}
+        onClick={() => onOpen(item)}
+        onPointerEnter={prefetch}
+        onFocus={prefetch}
+      >
+        <span className="tile__photo">
+          {after.data ? (
+            <img
+              src={after.data.dataUrl}
+              alt=""
+              draggable="false"
+              style={photoStyle}
+            />
+          ) : (
+            <span className="tile__state">
+              {after.loading ? (
+                <VerdictGlyph verdict="pending" />
+              ) : (
+                "No after photo"
+              )}
+            </span>
+          )}
+          {before.data && (
+            <BluelinePrint
+              src={before.data.dataUrl}
+              fit="cover"
+              position={frame?.objectPosition}
+              className="tile__ghost"
+            />
+          )}
+          {after.data && (
+            <Marks
+              kind={tone === "fail" ? "brackets" : "cloud"}
+              tone={tone}
+              inset={frame ? frame.inset : TILE_INSET}
+              draw={draw}
+              index={index}
+              tag={findingTag(item)}
+              tagGlyph={findingGlyph(item)}
+            />
+          )}
+          <span className="tile__hint" aria-hidden="true">
+            Before
           </span>
-        )}
-        <span className="tile__who">{closed ? `Done ${closed}, ${item.assignee}` : item.assignee}</span>
+        </span>
+        <span className="tile__caption">
+          <span className="tile__key">{item.issueKey}</span>
+          {item.claim && (
+            <span className="tile__claim" title={`\u201c${item.claim}\u201d`}>
+              &ldquo;{item.claim}&rdquo;
+            </span>
+          )}
+          <span className="tile__who">
+            {closed ? `Done ${closed}, ${item.assignee}` : item.assignee}
+          </span>
+        </span>
+      </button>
+      <span id={descId} className="gl-visually-hidden">
+        {description}
       </span>
-    </button>
+    </>
   );
 }
 
@@ -154,7 +225,12 @@ export function GhostWall({ count = 8 }) {
         <li key={i} className="wall__cell">
           <span className="tile tile--ghost">
             <span className="tile__photo">
-              <Marks kind="brackets" tone="ghost" dashed inset={{ t: 0.16, r: 0.16, b: 0.16, l: 0.16 }} />
+              <Marks
+                kind="brackets"
+                tone="ghost"
+                dashed
+                inset={{ t: 0.16, r: 0.16, b: 0.16, l: 0.16 }}
+              />
             </span>
           </span>
         </li>

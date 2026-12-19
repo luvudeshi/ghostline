@@ -17,7 +17,8 @@ import { enqueueAuditBatches, enqueueAuditScan, enqueueAuditSweep, AUDIT_BATCH_S
 import { runVerify } from './verify.js';
 import { withDeadline } from '../pipeline/claude.js';
 import { findRecurrenceCandidates } from '../pipeline/recurrence.js';
-import { getSettings, forensicThresholds } from '../settings.js';
+import { kvs } from '@forge/kvs';
+import { getSettings, forensicThresholds, LIMITS, DEFAULT_MAX_AUDIT_ITEMS } from '../settings.js';
 import { sweepRecurrences } from './recurrenceSweep.js';
 import { claimOnce } from '../store/kvs.js';
 import { closedBy } from '../pipeline/contractor.js';
@@ -172,8 +173,52 @@ export async function scanEligible(projectKey, days) {
   return { total: issues.length, eligibleKeys };
 }
 
+/** KVS key holding how many eligible work items a capped run left out (`{ truncatedFrom }`). */
+export const AUDIT_TRUNCATION_PREFIX = 'auditTruncated:';
+
+/** Pure: the admin's "most work items per audit" (settings.thresholds.maxAuditItems), within LIMITS. */
+export function maxAuditItemsFrom(settings) {
+  const [min, max] = LIMITS.maxAuditItems;
+  const v = Math.round(Number(settings?.thresholds?.maxAuditItems));
+  return Number.isFinite(v) && v >= min && v <= max ? v : DEFAULT_MAX_AUDIT_ITEMS;
+}
+
+/**
+ * Pure: keep at most `max` work items, the ones with the most recent AFTER photo. eligibleKeys are
+ * sorted oldest AFTER photo first (scanEligible), so the tail is kept and its order is unchanged.
+ * @returns {{keys:string[], truncatedFrom:number|null}} truncatedFrom = eligible count before the cap
+ */
+export function capEligible(eligibleKeys, max) {
+  const keys = Array.isArray(eligibleKeys) ? eligibleKeys : [];
+  if (!(max > 0) || keys.length <= max) return { keys, truncatedFrom: null };
+  return { keys: keys.slice(keys.length - max), truncatedFrom: keys.length };
+}
+
+/** Adds `truncatedFrom` to a run that was capped (stored in KVS: the audit_runs table has no column). Never throws. */
+export async function withTruncation(run) {
+  if (!run?.id || run.truncatedFrom != null) return run;
+  try {
+    const stored = await kvs.get(`${AUDIT_TRUNCATION_PREFIX}${run.id}`);
+    const n = Number(stored?.truncatedFrom);
+    return Number.isInteger(n) && n > 0 ? { ...run, truncatedFrom: n } : run;
+  } catch {
+    return run;
+  }
+}
+
 /** Records the scan result on the run and enqueues one audit event per work item. */
-async function launchScanned(run, { total, eligibleKeys }) {
+async function launchScanned(run, { total, eligibleKeys: scanned }) {
+  // One audit checks at most maxAuditItems work items (the most recent): a big project cannot use up
+  // the site's AI budget in one run. getSettings never throws (defaults on any problem).
+  const { keys: eligibleKeys, truncatedFrom } = capEligible(scanned, maxAuditItemsFrom(await getSettings()));
+  const capped = truncatedFrom ? { truncatedFrom } : {};
+  if (truncatedFrom) {
+    try {
+      await kvs.set(`${AUDIT_TRUNCATION_PREFIX}${run.id}`, { truncatedFrom, audited: eligibleKeys.length });
+    } catch (e) {
+      console.warn(`[ghostline] could not record the audit cap of ${run.id}:`, e?.message);
+    }
+  }
   const eligible = eligibleKeys.length;
   if (eligible === 0) {
     const finishedAt = new Date().toISOString();
@@ -182,7 +227,7 @@ async function launchScanned(run, { total, eligibleKeys }) {
   }
   await updateAuditRun(run.id, { total, eligible, state: 'running' });
   const { batches } = (await enqueueAuditBatches(run.id, eligibleKeys)) ?? {};
-  return { ...run, total, eligible, state: 'running', batches: batches ?? chunk(eligibleKeys).length };
+  return { ...run, total, eligible, state: 'running', ...capped, batches: batches ?? chunk(eligibleKeys).length };
 }
 
 async function failRun(runId, err, fallback) {
@@ -421,9 +466,19 @@ class RateLimitedError extends Error {}
  * A verdict that is only uncertain because of an Anthropic rate limit is not recorded (no row, no
  * review-queue entry): `{ rateLimited: true, issueKey, retryAfterSec }` asks the caller to redeliver the
  * event, and once `retryCount` reaches MAX_RATE_LIMIT_RETRIES the item is recorded as skipped instead.
+ * Logs one `[ghostline] audit item` timing line per item decision (#78); a redelivery request logs
+ * verdict=rate-limited-retry.
  * @param {{retryCount?: number}} [opts] the audit event's retryContext.retryCount
  */
 export async function auditOne(auditRunId, issueKey, { retryCount = 0 } = {}) {
+  const started = Date.now();
+  const item = await auditOneItem(auditRunId, issueKey, retryCount);
+  const verdict = item?.rateLimited ? 'rate-limited-retry' : item?.verdict ?? '-';
+  console.info(`[ghostline] audit item run=${auditRunId} issue=${issueKey} verdict=${verdict} ms=${Date.now() - started}`);
+  return item;
+}
+
+async function auditOneItem(auditRunId, issueKey, retryCount) {
   let issue = null;
   let pair = { before: null, after: null };
   try {

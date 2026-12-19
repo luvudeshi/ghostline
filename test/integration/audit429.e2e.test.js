@@ -20,6 +20,8 @@ const { MAX_RATE_LIMIT_RETRIES, rateLimitOf, retryDelaySec } = await import('../
 const { auditConcurrencyLimit, AUDIT_CONCURRENCY } = await import('../../src/jobs/enqueue.js');
 const { RATE_LIMITED_REASON } = await import('../../src/pipeline/analyze.js');
 const { VISUAL_CHECK_UNAVAILABLE } = await import('../../src/pipeline/verdict.js');
+const { BUDGET_PAUSED_REASON } = await import('../../src/pipeline/budget.js');
+const { spendKey } = await import('../../src/settings.js');
 
 h.installLifecycle();
 
@@ -187,6 +189,43 @@ describe('audit under an Anthropic rate limit (#79)', () => {
     const [job] = takeAuditEvents();
     expect(job.concurrency).toMatchObject({ limit: 1 });
   });
+
+  it('R7. a budget stop (#80) is not a rate limit: no redelivery, the uncertain row and review-queue entry with the budget reason', async () => {
+    const issue = await closedIssue('RLG', 45, 'mkrlbudget');
+    await world.kvs.set(spendKey(), { costUsd: 1e6 }); // far over any budget
+    expect((await audit('startAudit', { projectKey: 'RLG', days: 180 })).error).toBeUndefined();
+    const [job] = takeAuditEvents();
+    const before = world.fetchLog.filter((u) => u.startsWith('https://api.anthropic.com/')).length;
+    const res = await deliver(job, 0);
+    expect(res?._retry).toBeUndefined();
+    expect(world.fetchLog.filter((u) => u.startsWith('https://api.anthropic.com/')).length).toBe(before);
+    const [item] = (await report('RLG')).items;
+    expect(item).toMatchObject({ issueKey: issue.key, verdict: 'uncertain' });
+    expect(item.reasons).toContain(BUDGET_PAUSED_REASON);
+    expect(state(issue.key).status).toBe('uncertain');
+    expect(await reviewQueue('RLG')).toEqual([issue.key]);
+    world.queue.length = 0;
+  }, 90000);
+
+  it('R8. the per-item audit log line (#78) says rate-limited-retry on a redelivery request and skipped after the last retry', async () => {
+    const marker = 'mkrllog';
+    world.claude.when(marker, ALL_KINDS(429));
+    const issue = await closedIssue('RLH', 46, marker);
+    expect((await audit('startAudit', { projectKey: 'RLH', days: 180 })).error).toBeUndefined();
+    const [job] = takeAuditEvents();
+    const info = vi.spyOn(console, 'info');
+    const itemLines = () => info.mock.calls.map((c) => String(c[0])).filter((l) => l.startsWith('[ghostline] audit item ') && l.includes(`issue=${issue.key} `));
+    try {
+      expect((await deliver(job, 0))?._retry).toBe(true);
+      expect(itemLines()).toEqual([expect.stringContaining('verdict=rate-limited-retry ms=')]);
+      expect((await deliver(job, MAX_RATE_LIMIT_RETRIES))?._retry).toBeUndefined();
+      expect(itemLines()).toHaveLength(2);
+      expect(itemLines()[1]).toContain('verdict=skipped ms=');
+    } finally {
+      info.mockRestore();
+    }
+    world.queue.length = 0;
+  }, 90000);
 
   it('R6. pure helpers: rateLimitOf and retryDelaySec', () => {
     const v = (rateLimit, unanswered = { samePlace: 'model-unavailable' }) => ({ verdict: 'uncertain', analysis: { rateLimit, unanswered } });

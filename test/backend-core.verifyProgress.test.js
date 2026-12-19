@@ -172,3 +172,35 @@ describe('verify job: verdict released before the slow effects', () => {
     expect(db.jobLog.some((j) => j.stage === 'baseline')).toBe(true);
   });
 });
+
+describe('verify timing line (#78)', () => {
+  const verifyLines = (spy) => spy.mock.calls.map((c) => String(c[0])).filter((l) => l.startsWith('[ghostline] verify issue='));
+
+  it('logs one summary line on success, with queue wait and stages', async () => {
+    const { getJob } = await import('../src/store/kvs.js');
+    getJob.mockResolvedValueOnce({ kind: 'verify', state: 'queued', at: new Date(Date.now() - 1500).toISOString() });
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    db.state.set('FAC-1', { status: 'baselined', baseline });
+    await runVerify({ issueKey: 'FAC-1' });
+    const lines = verifyLines(info);
+    info.mockRestore();
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatch(/issue=FAC-1 mode=live queueWaitMs=(1[5-9]\d\d|[2-9]\d{3}) totalMs=\d+ /);
+    expect(lines[0]).toMatch(/stages=load:\d+,forensics:\d+,same-place:\d+,fixed:\d+,claim:\d+,deciding:\d+,effects:\d+ /);
+    expect(lines[0]).toMatch(/verdict=pass conf=90 rssMB=\d+$/);
+  });
+
+  it('logs one summary line on failure', async () => {
+    verifyFix.mockRejectedValueOnce(new Error('boom'));
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    db.state.set('FAC-1', { status: 'baselined', baseline });
+    const r = await runVerify({ issueKey: 'FAC-1' });
+    const lines = verifyLines(info);
+    info.mockRestore();
+    err.mockRestore();
+    expect(r.ok).toBe(false);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatch(/queueWaitMs=- .* verdict=ERROR:uncertain /);
+  });
+});

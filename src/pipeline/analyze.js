@@ -20,6 +20,7 @@ import { callClaude, hasApiKey, resolveModel, ClaudeUnavailableError } from './c
 import { baselinePrompt, pairPrompt, cropComparePrompt, claimPrompt } from './prompts.js';
 import { combine, DECISIVE_NO_CONFIDENCE } from './verdict.js';
 import { gpsDistance } from '../privacy/minimize.js';
+import { BUDGET_PAUSED_REASON } from './budget.js';
 
 export const AI_UNAVAILABLE = 'AI analysis unavailable';
 export const NO_RESOLUTION_COMMENT = 'no resolution comment';
@@ -210,7 +211,7 @@ async function baselineFromImage({ issue, ref, image, model }) {
       summary,
       description,
     });
-    const out = await callClaude({ model, ...p, effort: EFFORT.baseline, maxTokens: TOKENS.baseline });
+    const out = await callClaude({ model, ...p, effort: EFFORT.baseline, maxTokens: TOKENS.baseline, label: 'baseline' });
     const visible = [ANSWER.YES, ANSWER.NO, ANSWER.UNCERTAIN].includes(out.defectVisible) ? out.defectVisible : ANSWER.UNCERTAIN;
     return {
       ...base,
@@ -461,6 +462,7 @@ export async function verifyFix({
     const pair = useModel(
       await callClaude({
         model: modelName,
+        label: 'pair',
         ...pairPrompt({
           beforeB64: toBase64(pairBefore.buffer),
           afterB64: toBase64(pairAfter.buffer),
@@ -512,6 +514,7 @@ export async function verifyFix({
       let claimDone = !claimApplicable;
       const comparePromise = callClaude({
         model: modelName,
+        label: 'compare',
         ...cropComparePrompt({
           beforeCropB64: bcB64,
           afterCropB64: acB64,
@@ -538,6 +541,7 @@ export async function verifyFix({
       const claimPromise = claimApplicable
         ? callClaude({
             model: modelName,
+            label: 'claim',
             ...claimPrompt({
               resolutionComment: comment,
               defectLabel: bl.defectLabel,
@@ -601,9 +605,15 @@ export async function verifyFix({
     }
     progress('deciding');
   } catch (err) {
-    if (!(err instanceof ClaudeUnavailableError)) console.error('[ghostline] verify analysis failed', err);
+    if (err instanceof ClaudeUnavailableError) {
+      // Traceable in `forge logs`: which failure made the analysis unavailable (no prompt or key).
+      console.warn(`[ghostline] verify analysis unavailable reason=${err.reason} status=${err.status ?? '-'}`);
+    } else {
+      console.error('[ghostline] verify analysis failed', err);
+    }
     notes.length = 0;
-    notes.push(`Detail: ${errMessage(err)}`);
+    // The site's monthly AI budget is used up (pipeline/budget.js): say so in plain words.
+    notes.push(err instanceof ClaudeUnavailableError && err.reason === 'budget' ? BUDGET_PAUSED_REASON : `Detail: ${errMessage(err)}`);
     afterRegionBox = null;
     remainingDefectBox = null;
     // Nothing was compared: the verdict must not point at crops (the panel shows stored crops only

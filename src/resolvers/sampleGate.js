@@ -407,6 +407,9 @@ export async function handleSampleGateStatus(req) {
     throw new UserError(`Project ${key} was not found or you do not have access to it.`);
   }
   const g = await readGate(key);
+  // A fresh answer: drop the panel's cached one too (src/pipeline/gateStatus.js), so Check again
+  // updates the work item panel as well as this guide.
+  if (g.on !== null) await kvs.delete(gateCacheKey(key)).catch(() => {});
   if (g.on) return gateView(key, g);
   if (g.on === null) return manual(key, g, `Ghostline could not read the workflow of ${key} (${g.error}).`);
   if (g.rulesOn && !g.enforced) return manual(key, g, notEnforcedReason(key), 'enforce');
