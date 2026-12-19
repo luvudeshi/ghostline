@@ -398,6 +398,8 @@ export class FakeJira {
         issuelinks: [],
         issuetype: clone(spec.issuetype) || { id: '10001', name: 'Task', subtask: false },
         security: null, // no issue security level (Jira returns null when requested)
+        // When the status last moved to another category (Jira sets it on create and on such a move).
+        statuscategorychangedate: status === 'done' ? spec.resolutiondate || created : created,
         resolution: status === 'done' ? { id: '10000', name: 'Done' } : null,
       },
     };
@@ -611,6 +613,7 @@ export class FakeJira {
     }
     const from = issue.fields.status;
     issue.fields.status = clone(STATUSES[t.to]);
+    if (from.statusCategory?.key !== issue.fields.status.statusCategory?.key) issue.fields.statuscategorychangedate = new Date().toISOString();
     // Company-managed workflows set a resolution on Done; others only when the transition sends one.
     const resolved = t.to === 'done' && (resolution || cfg.resolutionOnDone);
     issue.fields.resolutiondate = resolved ? new Date().toISOString() : null;
