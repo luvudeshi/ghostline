@@ -224,6 +224,35 @@ describe('runBaseline', () => {
     expect(JSON.stringify(panel)).not.toContain('Linked as Relates'); // a warning is never linked
   });
 
+  // #279: both baseline comments are for the team. The project type comes from the issue the job already holds.
+  const inProjectType = (projectTypeKey) => {
+    const issue = mkIssue();
+    issue.fields.project = { key: 'FAC', projectTypeKey };
+    return issue;
+  };
+  it.each([
+    ['came back', 6, 'This problem came back.'],
+    ['before photo used before', 2, 'This before photo was used before.'],
+  ])('#279 the "%s" comment is an internal note on a service project and unchanged on a software one', async (_name, distance, heading) => {
+    getIssue.mockResolvedValue(inProjectType('service_desk'));
+    findRecurrenceCandidates.mockResolvedValueOnce([{ issueKey: 'FAC-0', attachmentId: '5', distance }]);
+    await runBaseline({ issueKey: 'FAC-1' });
+    expect(addComment).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(addComment.mock.calls[0][1])).toContain(heading);
+    expect(addComment.mock.calls[0][2]).toEqual({ internal: true });
+    // The type was on the issue the job read for the baseline: no read for the project alone.
+    expect(getIssue).not.toHaveBeenCalledWith('FAC-1', ['project']);
+
+    addComment.mockClear();
+    db.state.delete('FAC-1');
+    getIssue.mockResolvedValue(inProjectType('software'));
+    findRecurrenceCandidates.mockResolvedValueOnce([{ issueKey: 'FAC-0', attachmentId: '5', distance }]);
+    await runBaseline({ issueKey: 'FAC-1' });
+    expect(addComment).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(addComment.mock.calls[0][1])).toContain(heading);
+    expect(addComment.mock.calls[0]).toHaveLength(2);
+  });
+
   it('does not claim "Linked as Relates" when the link could not be made', async () => {
     getIssue.mockResolvedValue(mkIssue());
     findRecurrenceCandidates.mockResolvedValueOnce([{ issueKey: 'FAC-0', attachmentId: '5', distance: 6 }]);

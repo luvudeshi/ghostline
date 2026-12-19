@@ -144,6 +144,29 @@ describe('sweepRecurrences (after an audit run)', () => {
     expect(m.kvs.recordRecurrenceLinks).toHaveBeenCalledWith('FAC', [{ issueKey: 'FAC-20', of: 'FAC-3', distance: 6, method: 'hash' }]);
   });
 
+  it.each([
+    ['service_desk', { internal: true }],
+    ['software', undefined],
+  ])('#279 on a %s project the came-back comment is posted with options %o', async (projectTypeKey, options) => {
+    m.kvs.index = [
+      { issueKey: 'FAC-20', attachmentId: '50', role: 'before', dhash: H, status: 'baselined' },
+      { issueKey: 'FAC-3', attachmentId: '7', role: 'after', dhash: near, status: 'uncertain', created: '2026-10-30T00:00:00.000Z' },
+    ];
+    const item = open('FAC-20');
+    item.fields.project = { key: 'FAC', projectTypeKey };
+    m.jira.getIssue.mockImplementation(async (k) => (k === 'FAC-20' ? item : done()));
+    m.jira.getState.mockResolvedValue(baselined());
+    await sweepRecurrences({ projectKey: 'FAC' });
+    expect(m.jira.addComment).toHaveBeenCalledTimes(1);
+    const call = m.jira.addComment.mock.calls[0];
+    expect(call[0]).toBe('FAC-20');
+    expect(JSON.stringify(call[1])).toContain('This problem came back.');
+    // A service project: an internal note. A software project: the call as it always was, two arguments.
+    expect(call.slice(2)).toEqual(options ? [options] : []);
+    // The sweep read the project with the work item: no read for the project alone.
+    expect(m.jira.getIssue).not.toHaveBeenCalledWith('FAC-20', ['project']);
+  });
+
   it('announces without "Linked as Relates" when the Relates link fails', async () => {
     m.kvs.index = [
       { issueKey: 'FAC-20', attachmentId: '50', role: 'before', dhash: H, status: 'baselined' },

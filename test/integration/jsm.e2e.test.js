@@ -5,6 +5,8 @@
  *  - a PASS adds exactly one short public reply; FAIL adds none;
  *  - software and business projects (the GHST sample project is one or the other) keep posting one
  *    plain public comment, with no comment properties.
+ * #279: the same rule for Ghostline's other comments (came back, the review decision): internal notes
+ * on a service project, unchanged elsewhere.
  */
 import { describe, it, expect, vi } from 'vitest';
 
@@ -15,8 +17,9 @@ vi.mock('@forge/events', () => import('./fakes/forge.js').then((m) => m.forgeEve
 vi.mock('@forge/teamwork-graph', () => import('./fakes/forge.js').then((m) => m.forgeTeamworkGraphModule()));
 
 const h = await import('./harness.js');
-const { world, drain, state, labels, photosFor, baselinedIssue, uploadAfter, SAFE_SEEDS, TECH } = h;
+const { world, audit, drain, state, labels, photosFor, baselinedIssue, uploadAfter, SAFE_SEEDS, REPORTER, TECH } = h;
 const { APP_ACCOUNT_ID } = await import('./fakes/jira.js');
+const { scene } = await import('./fakes/images.js');
 
 h.installLifecycle();
 
@@ -114,5 +117,81 @@ describe('#73 Jira Service Management requests', () => {
     expect(mine[0].body.content[0]?.attrs?.panelType).toBe('success');
     expect(mine[0].properties).toBeUndefined();
     expect(mine[0].jsdPublic).toBeUndefined();
+  }, 60000);
+});
+
+describe('#279 the comments Ghostline writes for the team', () => {
+  /** A request that was verified and closed, then the same spot reported again: the second work item. */
+  async function reportedAgain(projectKey, seed) {
+    const p = await photosFor(seed);
+    const first = await baselinedIssue(projectKey, seed);
+    world.jira.addCommentAs(first.key, TECH, 'Replaced the cracked panel and sealed the edges.');
+    await uploadAfter(first.key, p.afterFixed);
+    await drain();
+    expect(state(first.key).status).toBe('pass');
+    expect((await world.jira.transitionAs(TECH, first.key, 'done')).status).toBeLessThan(300);
+    await drain();
+    const created = new Date().toISOString();
+    const second = world.jira.createIssue({
+      projectKey,
+      summary: 'Panel cracked again',
+      reporter: REPORTER,
+      assignee: TECH,
+      status: 'todo',
+      created,
+      attachments: [{ filename: 'IMG_again.jpg', bytes: await scene(seed, { crack: true, quality: 88, shift: 18, dy: 10, light: 0.35 }), created }],
+    });
+    await drain();
+    expect(state(second.key).recurrenceOf.map((r) => r.issueKey)).toEqual([first.key]);
+    return { first, second };
+  }
+  const cameBackNotes = (key) => appComments(key).filter((c) => /This problem came back\./.test(textOf(c.body)));
+
+  it('came back, on a service project: the history comment is an internal note, and the portal shows none of it', async () => {
+    world.jira.addProject('FACR', 'Facilities requests', { projectTypeKey: 'service_desk' });
+    const { first, second } = await reportedAgain('FACR', SAFE_SEEDS[26]);
+
+    const notes = cameBackNotes(second.key);
+    expect(notes).toHaveLength(1);
+    expect(notes[0].properties).toEqual([INTERNAL]);
+    expect(notes[0].jsdPublic).toBe(false);
+    // The requester of the second request reads nothing from Ghostline: no key of another request, no history.
+    const portal = portalComments(second.key).map((c) => textOf(c.body)).join('\n');
+    expect(portal).not.toContain(first.key);
+    expect(portal).not.toMatch(/came back|closed as fixed|Ghostline/i);
+    expect(portalComments(second.key).filter((c) => c.author.accountId === APP_ACCOUNT_ID)).toEqual([]);
+  }, 60000);
+
+  it('came back, on a software project: the history comment is posted as it always was', async () => {
+    world.jira.addProject('RECS', 'Facilities', { projectTypeKey: 'software' });
+    const { second } = await reportedAgain('RECS', SAFE_SEEDS[26]);
+
+    const notes = cameBackNotes(second.key);
+    expect(notes).toHaveLength(1);
+    expect(notes[0].properties).toBeUndefined();
+    expect(notes[0].jsdPublic).toBeUndefined();
+  }, 60000);
+
+  it('a review decision on a service project: the reviewer note and the certainty stay internal', async () => {
+    const seed = SAFE_SEEDS[2];
+    const p = await photosFor(seed);
+    const issue = await serviceRequest('FACV', seed, 'Fixed.');
+    await uploadAfter(issue.key, p.afterBroken);
+    await drain();
+    expect(state(issue.key).status).toBe('fail');
+    const before = appComments(issue.key).length;
+
+    const r = await audit('submitReview', { issueKey: issue.key, decision: 'reject', note: 'Still cracked on site. Send the technician back.' });
+    expect(r).toEqual({ ok: true, status: 'override_fail' });
+
+    const mine = appComments(issue.key);
+    expect(mine).toHaveLength(before + 1);
+    const decision = mine.at(-1);
+    expect(textOf(decision.body)).toMatch(/Ghostline review:.*Fix rejected\./);
+    expect(textOf(decision.body)).toContain('Reviewer note: Still cracked on site. Send the technician back.');
+    expect(decision.properties).toEqual([INTERNAL]);
+    expect(decision.jsdPublic).toBe(false);
+    // The portal still shows only the technician's own comment.
+    expect(portalComments(issue.key).map((c) => c.author.accountId)).toEqual([TECH]);
   }, 60000);
 });
