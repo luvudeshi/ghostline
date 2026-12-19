@@ -104,8 +104,12 @@ describe('gadget: copy', () => {
   it('the running-audit promise is kept: the view re-reads while the audit is queued or running', () => {
     expect(view).toMatch(/Results appear here as work items are/);
     expect(app).toMatch(/\['queued', 'running'\]\.includes\(data\?\.auditRun\?\.state\)/);
-    expect(app).toMatch(/setTimeout\(async \(\) => \{[\s\S]*api\.getFixRate\(projectKey, days\)[\s\S]*\}, AUDIT_POLL_MS\)/);
+    expect(app).toMatch(/setTimeout\(async \(\) => \{[\s\S]*api\.getFixRate\(projectKey, days\)[\s\S]*\}, stalled \? AUDIT_STALLED_POLL_MS : AUDIT_POLL_MS\)/);
     expect(app).toMatch(/clearTimeout\(t\)/);
+    // a run stuck in queued/running (consumer died) is still watched, but slowly, as the audit page does
+    expect(app).toMatch(/const AUDIT_STALL_MS = 20 \* 60 \* 1000;/);
+    // a successful quiet read clears an error left by a failed manual refresh
+    expect(app).toMatch(/setData\(next\);\s*\/\/[^\n]*\n\s*setError\(null\);/);
   });
 });
 

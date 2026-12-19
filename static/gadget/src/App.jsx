@@ -48,6 +48,10 @@ function Shell({ children }) {
 }
 
 const AUDIT_POLL_MS = 10000;
+// A run still queued/running this long after it started has likely stalled (the audit page's RUN_STALL_MS): keep
+// checking in case it recovers, but slowly, since each read runs the full fix-rate search.
+const AUDIT_STALL_MS = 20 * 60 * 1000;
+const AUDIT_STALLED_POLL_MS = 60000;
 
 function ViewMode({ projectKey, days }) {
   const [data, setData] = useState(null);
@@ -81,15 +85,21 @@ function ViewMode({ projectKey, days }) {
   useEffect(() => {
     if (!auditBusy || !projectKey) return undefined;
     let cancelled = false;
+    const started = Date.parse(data?.auditRun?.startedAt ?? '');
+    const stalled = Number.isFinite(started) && Date.now() - started > AUDIT_STALL_MS;
     const t = setTimeout(async () => {
       try {
         const next = await api.getFixRate(projectKey, days);
-        if (!cancelled) setData(next);
+        if (!cancelled) {
+          setData(next);
+          // fresh data supersedes a failed manual refresh shown meanwhile
+          setError(null);
+        }
       } catch {
         // keep the last good data and try again next time
         if (!cancelled) setPollMiss((n) => n + 1);
       }
-    }, AUDIT_POLL_MS);
+    }, stalled ? AUDIT_STALLED_POLL_MS : AUDIT_POLL_MS);
     return () => {
       cancelled = true;
       clearTimeout(t);
