@@ -440,7 +440,8 @@ export async function invoke(name, payload) {
 export const view = {
   getContext: async () => ({
     moduleKey: scenario === 'context' ? 'ghostline-status' : 'ghostline-panel',
-    extension: { issue: { key: 'FAC-12' } },
+    // The same work item getState answers for: the sample scenario is GHST-18, not FAC-12.
+    extension: { issue: { key: isSample ? 'GHST-18' : 'FAC-12' } },
   }),
   theme: { enable: async () => {} },
 };

@@ -3,7 +3,7 @@ import { view } from '@forge/bridge';
 import { api, DEFAULT_DAYS } from './api.js';
 import { FixRateView } from './components/FixRateView.jsx';
 import { ConfigForm } from './components/ConfigForm.jsx';
-import { GhostMark } from './components/GhostMark.jsx';
+import { DraftPair } from './components/DraftPair.jsx';
 
 /**
  * Jira dashboard gadget. Jira renders the same resource in two entry points:
@@ -71,22 +71,29 @@ function ViewMode({ projectKey, days }) {
 
   if (!projectKey) {
     return (
-      <div className="state">
-        <GhostMark size={32} />
+      <div className="state state--setup">
         <h2>Choose a project to measure</h2>
-        <p>
-          This gadget compares the work items Jira marks Done with the ones Ghostline verified from their before and
-          after photos. Open the gadget menu and choose <strong>Configure</strong> to pick a project.
-        </p>
+        <DraftPair dimension />
+        <p>Pick a project and this measures how many work items closed as Done really show the fix.</p>
+        <p className="state__hint">Open the gadget menu and choose Configure.</p>
       </div>
     );
   }
   if (error) {
     return (
       <div className="state state--error" role="alert">
-        <h2>Fix rate didn't load</h2>
-        <p>{error}</p>
-        <button type="button" className="btn" onClick={load}>Try again</button>
+        <div className="note">
+          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" className="note__glyph">
+            <circle cx="8" cy="8" r="6.25" fill="none" stroke="currentColor" strokeWidth="1.5" strokeDasharray="3 2" />
+          </svg>
+          <p>
+            Fix rate didn't load. {error}
+          </p>
+          <button type="button" className="btn" onClick={load}>Try again</button>
+        </div>
+        <div className="state__ghost">
+          <DraftPair />
+        </div>
       </div>
     );
   }
@@ -96,13 +103,17 @@ function ViewMode({ projectKey, days }) {
 
 function Skeleton() {
   return (
-    <div className="skeleton" aria-busy="true" aria-label="Loading fix rate">
-      <div className="sk sk--line" />
-      <div className="sk-pair">
-        <span className="sk-label" />
-        <span className="sk sk--bar" />
-        <span className="sk-label" />
-        <span className="sk sk--bar" />
+    <div className="fr" aria-busy="true" aria-label="Loading fix rate">
+      <header className="fr__head">
+        <span className="fr__scope fr__scope--loading">Loading the fix rate</span>
+        <span className="icon-btn icon-btn--outline" aria-hidden="true" />
+      </header>
+      <div className="fr__body">
+        <section className="fr__lead">
+          <DraftPair />
+        </section>
+        {/* an empty side column keeps the lead at its loaded width */}
+        <div className="fr__side" aria-hidden="true" />
       </div>
     </div>
   );

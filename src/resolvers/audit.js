@@ -119,6 +119,8 @@ export function normalizeItem(item) {
     flags,
     reasons: parseList(item.reasons).map(String),
     recurrenceOf: recurrenceKeys(item)[0] ?? null,
+    // The technician's resolution comment (AuditItemEvidence.claim); null for rows written before it was stored.
+    claim: typeof item.evidence?.claim === 'string' && item.evidence.claim ? item.evidence.claim : null,
   };
 }
 
@@ -221,9 +223,19 @@ export async function visibleAuditView(items, links = [], cache = createAccessCa
   const kept = items
     .filter((i) => can(i.issueKey))
     .map((i) => ({ ...i, recurrenceOf: i.recurrenceOf && can(i.recurrenceOf) ? i.recurrenceOf : null }));
-  const flags = await redactInvisibleKeys(kept.map((i) => i.flags ?? []), { cache });
+  // The technician's quoted comment is free text too ("Same leak as SEC-12"): hidden keys in it are redacted like flag details.
+  const redacted = await redactInvisibleKeys(
+    kept.map((i) => ({ flags: i.flags ?? [], claim: i.claim ?? null, evidenceClaim: i.evidence?.claim ?? null })),
+    { cache },
+  );
   return {
-    items: kept.map((i, n) => ({ ...i, flags: flags[n] })),
+    items: kept.map((i, n) => {
+      const r = redacted[n];
+      const out = { ...i, flags: r.flags };
+      if ('claim' in i) out.claim = r.claim;
+      if (typeof i.evidence?.claim === 'string') out.evidence = { ...i.evidence, claim: r.evidenceClaim };
+      return out;
+    }),
     links: (links || []).filter((l) => can(l?.issueKey) && can(l?.of)),
   };
 }
@@ -356,9 +368,14 @@ export async function recordReviewOnAudit(projectKey, issueKey, status, review) 
   return true;
 }
 
-/** Applies a reviewer decision: issue property, SQL calibration row, comment, labels, photo index. */
-export async function applyReview({ issueKey, decision, note, reviewerAccountId }) {
+/**
+ * Applies a reviewer decision: issue property, SQL calibration row, comment, labels, photo index.
+ * `strictSeparation` (the Rovo / MCP decide-review action): a named reviewer is required and nobody,
+ * a Jira admin included, may decide on a fix they are the assignee of or took the after photo for.
+ */
+export async function applyReview({ issueKey, decision, note, reviewerAccountId, strictSeparation = false }) {
   if (typeof issueKey !== 'string' || !ISSUE_KEY_RE.test(issueKey)) throw new UserError('A valid issueKey is required.');
+  if (strictSeparation && !reviewerAccountId) throw new UserError('Ghostline could not tell who is reviewing, so nothing was changed. Sign in as the reviewer and try again.');
   if (decision !== 'approve' && decision !== 'reject') throw new UserError("decision must be 'approve' or 'reject'.");
   const cleanNote = typeof note === 'string' ? note.trim().slice(0, MAX_NOTE) : '';
   // Reviewer authority (security review): a project admin or Jira admin, never just an editor. The
@@ -390,7 +407,7 @@ export async function applyReview({ issueKey, decision, note, reviewerAccountId 
   const afterId = String(state.verdict?.after?.attachmentId ?? '');
   const uploader = afterId ? (issue?.fields?.attachment ?? []).find((a) => String(a?.id) === afterId)?.author?.accountId : null;
   const assignee = issue?.fields?.assignee?.accountId ?? null;
-  if (reviewerAccountId && !jiraAdmin && (reviewerAccountId === assignee || reviewerAccountId === uploader)) {
+  if (reviewerAccountId && (!jiraAdmin || strictSeparation) && (reviewerAccountId === assignee || reviewerAccountId === uploader)) {
     throw new UserError("You can't review your own fix. Ask another reviewer: the assignee and whoever took the after photo can't approve it.");
   }
 

@@ -205,7 +205,7 @@ describe('live-check: result classification', () => {
     expect(gateRow('p', 'allow', blocked).result).toBe('FAIL');
   });
 
-  it('evidence rows need the Ghostline comment, plus the PNG on pass/fail', () => {
+  it('evidence rows need the Ghostline comment, plus the PNG on pass/fail/uncertain', () => {
     const comment = { body: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Checked by Ghostline with photo checks.' }] }] } };
     const png = { id: '9', filename: 'ghostline-evidence-1.png' };
     const issue = (comments, attachment) => ({ fields: { comment: { comments }, attachment } });
@@ -213,9 +213,12 @@ describe('live-check: result classification', () => {
     expect(evidenceRow('p', verdictState('fail'), issue([comment], [])).result).toBe('FAIL');
     expect(evidenceRow('p', verdictState('fail'), issue([], [png])).result).toBe('FAIL');
     expect(evidenceRow('p', verdictState('pass', { evidenceAttachmentId: '7' }), issue([comment], [png])).result).toBe('WARN');
-    const unc = evidenceRow('p', verdictState('uncertain'), issue([comment], []));
-    expect(unc.result).toBe('PASS');
-    expect(unc.detail).toMatch(/by design/);
+    // #96: a Needs review verdict carries the evidence card too.
+    expect(evidenceRow('p', verdictState('uncertain'), issue([comment], [])).result).toBe('FAIL');
+    expect(evidenceRow('p', verdictState('uncertain', { evidenceAttachmentId: '9' }), issue([comment], [png])).result).toBe('PASS');
+    const ovr = evidenceRow('p', verdictState('override_pass'), issue([comment], []));
+    expect(ovr.result).toBe('PASS');
+    expect(ovr.detail).toMatch(/by design/);
     expect(adfToText(comment.body)).toContain('Checked by Ghostline');
   });
 
@@ -333,8 +336,8 @@ function fakeJira({ verdicts = { pass: 'pass', fail: 'fail' }, apiKey = true, ba
     if (i.pendingVerdict != null && --i.pendingVerdict <= 0) {
       i.pendingVerdict = null;
       const v = apiKey ? verdicts[i.role] : 'uncertain';
-      const evidence = v === 'uncertain' ? null : String(++att);
-      if (evidence) i.attachment.push({ id: evidence, filename: `ghostline-evidence-${evidence}.png` });
+      const evidence = String(++att); // every live verdict gets the evidence card, uncertain included (#96)
+      i.attachment.push({ id: evidence, filename: `ghostline-evidence-${evidence}.png` });
       i.comments.push({ body: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Checked by Ghostline with photo checks.' }] }] } });
       i.state = {
         ...i.state,

@@ -8,7 +8,8 @@ export const APPS = {
   },
   audit: {
     port: 6174,
-    scenarios: ['empty', 'running', 'done', 'review', 'fresh', 'fresh-loaded', 'fresh-audited'],
+    // `&gate=manual`: Ghostline cannot add the Done gate (shared workflow), so the guide shows the four clicks.
+    scenarios: ['empty', 'running', 'done', 'review', 'fresh', 'fresh-loaded', 'fresh-audited', 'fresh-loaded&gate=manual'],
   },
   gadget: {
     port: 6175,
@@ -18,7 +19,7 @@ export const APPS = {
   },
   admin: {
     port: 6176,
-    scenarios: ['default', 'fresh', 'nokey', 'forbidden', 'slow', 'broken'],
+    scenarios: ['default', 'getstarted', 'fresh', 'nokey', 'forbidden', 'slow', 'broken'],
   },
 };
 
@@ -178,6 +179,26 @@ export const INTERACTIONS = [
       if (!(n(after) < n(before))) throw new Error(`queue count did not drop (${before.trim()} -> ${after.trim()})`);
       t.step(`approved; queue ${n(before)} -> ${n(after)}`);
       await t.shot('review-approved');
+    },
+  },
+  {
+    app: 'audit',
+    name: 'guide: the Done gate blocks a fake fix',
+    url: 'scenario=fresh-loaded&gate=off',
+    async run(page, t) {
+      const add = page.getByRole('button', { name: 'Add Done gate' });
+      await add.waitFor({ state: 'visible', timeout: 8000 });
+      await add.click();
+      await page.getByText(/Jira asks Ghostline before any work item in GHST moves to Done/).waitFor({ timeout: 8000 });
+      t.step('Add Done gate turns the gate on');
+      const move = page.getByRole('button', { name: 'Move to Done' });
+      await move.waitFor({ state: 'visible', timeout: 8000 });
+      await move.click();
+      await page.getByText(/^Ghostline: Done is blocked/).waitFor({ timeout: 10000 });
+      await page.getByText(/Jira refused to move/).first().waitFor({ timeout: 2000 });
+      t.step("Move to Done shows Jira's refusal");
+      await t.a11y('gate-blocked');
+      await t.shot('gate-blocked');
     },
   },
   {

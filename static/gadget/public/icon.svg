@@ -1,10 +1,20 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" fill="none">
-  <rect x="2" y="2" width="60" height="60" rx="14" fill="#f3f0ff"/>
-  <rect x="10" y="14" width="24" height="24" rx="5" stroke="#6e5dc6" stroke-width="2.5" stroke-dasharray="4 3" opacity="0.8"/>
-  <rect x="20" y="8" width="24" height="24" rx="5" fill="#6e5dc6"/>
-  <path d="M26 20l4 4 8-8" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
-  <rect x="12" y="44" width="40" height="5" rx="2.5" fill="#dcdfe4"/>
-  <rect x="12" y="44" width="38" height="5" rx="2.5" fill="#758195"/>
-  <rect x="12" y="52" width="40" height="5" rx="2.5" fill="#dcdfe4"/>
-  <rect x="12" y="52" width="31" height="5" rx="2.5" fill="#1f845a"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none">
+  <title>Ghostline real fix rate</title>
+  <defs>
+    <pattern id="gl-dots" width="8" height="8" patternUnits="userSpaceOnUse">
+      <circle cx="4" cy="4" r="0.75" fill="#E4ECEF" fill-opacity="0.07"/>
+    </pattern>
+  </defs>
+  <!-- A small lightbox plate (#95): the mark, then the gadget's signature drop drawn small. -->
+  <rect width="64" height="64" rx="6" fill="#1A242B"/>
+  <rect width="64" height="64" rx="6" fill="url(#gl-dots)"/>
+  <rect x="10" y="10" width="10" height="10" stroke="#7CCBE6" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter"/>
+  <rect x="14" y="14" width="10" height="10" stroke="#FFFFFF" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter"/>
+  <rect x="14" y="38" width="40" height="5" fill="#E4ECEF"/>
+  <rect x="14" y="46" width="26" height="5" fill="#1F845A"/>
+  <g stroke="#7CCBE6" stroke-width="1" stroke-linecap="square">
+    <path d="M40 54H54"/>
+    <path d="M40 51.5V56M54 43.5V56"/>
+    <path d="M38.6 55.4L41.4 52.6M52.6 55.4L55.4 52.6"/>
+  </g>
 </svg>

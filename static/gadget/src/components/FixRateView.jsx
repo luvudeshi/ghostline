@@ -5,6 +5,7 @@ import { GhostMark } from './GhostMark.jsx';
 import { Trend } from './Trend.jsx';
 import { Offenders } from './Offenders.jsx';
 import { Worst } from './Worst.jsx';
+import { estimateRepeatVisits, repeatVisitsCopy } from '../lib/impact.js';
 
 function fmtDate(iso) {
   if (!iso) return null;
@@ -28,6 +29,8 @@ export function FixRateView({ data, refreshing, onRefresh }) {
   const showTrend = hasEvidence && trend?.length > 1;
   const showOffenders = hasEvidence && offenders?.length > 0;
   const showWorst = hasEvidence && data.worst?.length > 0;
+  // #77: the audit headline's estimate, same rule (still broken only, never Needs review), as one caption.
+  const impact = hasEvidence ? repeatVisitsCopy(estimateRepeatVisits({ stillBroken: broken })) : null;
 
   return (
     <article className={`fr ${refreshing ? 'is-refreshing' : ''}`} aria-busy={refreshing || undefined}>
@@ -86,6 +89,11 @@ export function FixRateView({ data, refreshing, onRefresh }) {
               <button type="button" className="link" onClick={() => openAudit({ project: projectKey })}>
                 Open audit
               </button>
+            </p>
+          )}
+          {impact && (
+            <p className="impact" data-gl-numeric>
+              <span className="impact__lead">{impact.lead}</span>: {impact.math}
             </p>
           )}
         </section>

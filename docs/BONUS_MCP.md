@@ -7,7 +7,7 @@ Ghostline turns "is this repair really fixed?" into a tool that any agent can ca
 
 ## What is exposed
 
-A single `rovo:mcp` module (`ghostline-mcp`) publishes the same six Forge `action` modules that power the in-Jira Rovo agent, so there is one implementation and three surfaces.
+A single `rovo:mcp` module (`ghostline-mcp`) publishes the same Forge `action` modules that power the in-Jira Rovo agent, so there is one implementation and three surfaces.
 
 | Tool | Inputs | What it gives an agent |
 |---|---|---|
@@ -17,6 +17,8 @@ A single `rovo:mcp` module (`ghostline-mcp`) publishes the same six Forge `actio
 | `get-audit-report` | `projectKey` | Headline **still-broken rate**, counts, results by assignee or vendor, reused-photo clusters and recurrence chains. |
 | `list-review-queue` | `projectKey?` | Uncertain verifications waiting for a human. |
 | `find-recurrences` | `issueKey` | Earlier "fixed" work items for the same asset, found by perceptual-hash similarity. |
+| `explain-verdict` | `issueKey` | How the verdict was reached, in plain language: the photo checks, the three questions with certainty, what was compared, the decision rule and a reviewer checklist. Read-only. |
+| `decide-review` | `issueKey`, `decision`, `note?` | A reviewer approves or rejects one Needs review work item. Ghostline enforces who may decide (Administer Projects, never on your own fix, only records the app wrote); Rovo asks the user to confirm first. |
 
 Every tool:
 - returns compact JSON designed for LLM reasoning: verdict codes, numbers, work item keys and short reasons, with no image bytes;
@@ -30,13 +32,13 @@ Jira already holds the facts: who closed what, when, and with which photos. What
 - **Operations analytics in natural language.** An agent in Claude Code can answer "which vendor has the worst *real* fix rate?". It combines `get-audit-report` with its own reasoning (ranking, minimum sample sizes) and can join the result with data from other MCP servers, such as contracts, invoices or a CMMS.
 - **Trust before closing.** A dispatcher agent can call `get-fix-evidence` before approving an invoice or closing a work order. A CI-style bot can block payment runs for `fail` work items.
 - **Root-cause hunting.** `find-recurrences` lets an agent link "the leak is back" to the ticket that claimed to fix it, which no text search can do.
-- **Human in the loop.** Uncertain cases are never silently resolved. Agents surface them through `list-review-queue`, and reviewers decide in Jira. Those decisions recalibrate the project's threshold.
-- **Safe by construction.** All calls use user-level authorization, a site admin must opt in to each tool, and photos only ever leave the site for one purpose (vision analysis at `api.anthropic.com`).
+- **Human in the loop.** Uncertain cases are never silently resolved. Agents surface them through `list-review-queue` and explain them with `explain-verdict`; a reviewer decides in Jira or tells the agent to (`decide-review`). The server, not the agent, enforces separation of duties: the assignee and whoever took the after photo can't decide on their own fix, Jira admins included, and an agent never overturns a reviewer. Those decisions recalibrate the project's threshold.
+- **Safe by construction.** All calls use user-level authorization, a site admin must opt in to each tool, and photos only ever leave the site for one purpose (vision analysis at `api.anthropic.com`). Text written by Jira users (titles, comments, notes, contractor names) is stripped of control, zero-width and bidi characters and line breaks, quoted inside summaries, and listed in each result's `untrustedFields`, so a work item title can't pose as an instruction to the agent.
 
 ## Setup for a third-party agent (Claude Code)
 
 1. Install Ghostline on the Jira site with the install link (see [JUDGES.md](JUDGES.md)).
-2. A **site admin enables the tools**: admin.atlassian.com → **Apps → Sites →** *site* **→ Connected apps → Ghostline → Tools**, then turn on all six.
+2. A **site admin enables the tools**: admin.atlassian.com → **Apps → Sites →** *site* **→ Connected apps → Ghostline → Tools**, then turn on all of them.
 3. Add the server:
    ```bash
    claude mcp add --transport http ghostline https://mcp.atlassian.com/forge/<APP_ID>
@@ -85,11 +87,11 @@ Tool calls: `find-recurrences {issueKey:"FAC-88"}`, then `get-fix-evidence` on e
 Inside Jira, the same actions power the Rovo agent **Fix Auditor** (`rovo:agent` `fix-auditor`), with:
 - a **skeptical QA persona** ([`prompts/fix-auditor.txt`](../prompts/fix-auditor.txt)). It never calls a fix verified without a `pass`/`override_pass`, it always cites keys, verdicts and reasons, and it explains uncertain cases with concrete next steps such as re-capturing with the ghost overlay or sending to review;
 - a **reusable `rovo:skill`**, `ghostline-verifier` ([`skills/ghostline-verifier/SKILL.md`](../skills/ghostline-verifier/SKILL.md)). It packages the four workflows (verify one fix, audit a project, triage the review queue, investigate recurrences) and the flag reference, so any other Rovo agent on the site can reuse Ghostline's know-how;
-- conversation starters: "Is FAC-12 really fixed?", "Audit the last 6 months of closed tickets in FAC", "What's waiting in the Ghostline review queue?".
+- conversation starters that work on a fresh install with the sample data (project GHST): "Audit the Ghostline sample project (GHST): what share of Done work is really fixed?", "Which contractor has the worst real fix rate in GHST?", "Which GHST work item has the strongest evidence the fix wasn't done, and why?", "What's waiting in the Ghostline review queue?".
 
 The demo video shows the MCP flow in Claude Code at `<VIDEO_TIMESTAMP>` and the Rovo agent in Jira right after.
 
 ## How it is built (for judges)
-- Manifest: six `action` modules → `rovo:mcp` (`ghostline-mcp`), `rovo:agent` (`fix-auditor`) and `rovo:skill` (`ghostline-verifier`). All of them use one handler, `rovoActions`, which dispatches on `context.moduleKey`.
+- Manifest: nine `action` modules → `rovo:mcp` (`ghostline-mcp`), `rovo:agent` (`fix-auditor`) and `rovo:skill` (`ghostline-verifier`). All of them use one handler, `rovoActions`, which dispatches on `context.moduleKey`.
 - Long work never runs in the action: actions enqueue Forge Queue jobs (IDs only) and read state, staying within the 55s action limit. See [ARCHITECTURE.md](ARCHITECTURE.md) §6.
 - MCP endpoint: `https://mcp.atlassian.com/forge/<APP_ID>`.

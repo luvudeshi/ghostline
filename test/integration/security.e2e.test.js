@@ -92,6 +92,8 @@ describe('security: issue-level visibility (issue security levels)', () => {
     const reused = { code: 'after_reused_from_other_issue', hard: true, detail: `Same photo as ${secret.key}` };
     await store.addAuditItem({ runId: run.id, issueKey: pub.key, summary: 'Lobby light', assignee: 'Tom Technician', verdict: 'fail', confidence: 90, flags: [reused], reasons: ['reused'], recurrenceOf: [secret.key] });
     await store.addAuditItem({ runId: run.id, issueKey: secret.key, summary: 'Exec suite CCTV fault', assignee: 'Secret Sam', verdict: 'fail', confidence: 95, flags: [], reasons: ['camera still dead'] });
+    // The technician's quoted comment is free text: a restricted key in it must not reach a caller outside the level.
+    await store.setAuditItemEvidence(run.id, pub.key, { v: 1, answers: {}, confidences: {}, claim: `Same fitting as ${secret.key}, swapped it.`, before: {}, after: {}, reasons: [], flags: [] });
     return { pub, secret, run };
   }
 
@@ -104,11 +106,17 @@ describe('security: issue-level visibility (issue security levels)', () => {
     expect(JSON.stringify(report)).not.toContain('Secret Sam');
     expect(JSON.stringify(report)).not.toContain('CCTV');
     expect(await audit('getAuditItem', { projectKey: 'SECV', issueKey: secret.key }, TECH)).toMatchObject({ item: null });
+    expect(report.items[0].claim).toBe('Same fitting as another work item, swapped it.');
+    expect(report.items[0].evidence.claim).toBe('Same fitting as another work item, swapped it.');
+    const drill = await audit('getAuditItem', { projectKey: 'SECV', issueKey: pub.key }, TECH);
+    expect(drill.item.claim).toBe('Same fitting as another work item, swapped it.');
+    expect(JSON.stringify(drill)).not.toContain(secret.key);
     const rovoReport = await h.rovo('get-audit-report', { projectKey: 'SECV' }, TECH);
     expect(JSON.stringify(rovoReport)).not.toContain(secret.key);
     // Someone inside the security level still sees everything.
     const full = await audit('getAuditReport', { projectKey: 'SECV' }, REVIEWER);
     expect(full.items.map((i) => i.issueKey).sort()).toEqual([pub.key, secret.key].sort());
+    expect(full.items.find((i) => i.issueKey === pub.key).claim).toBe(`Same fitting as ${secret.key}, swapped it.`);
     expect((await audit('getAuditItem', { projectKey: 'SECV', issueKey: secret.key }, REVIEWER)).item.issueKey).toBe(secret.key);
     await drain();
   }, 60000);

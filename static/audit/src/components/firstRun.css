@@ -287,3 +287,58 @@
     grid-column: 2;
   }
 }
+
+/* ---------- Done gate: the four clicks by hand, and Jira's refusal ---------- */
+.guide-manual {
+  display: grid;
+  gap: var(--gl-space-1);
+  margin: var(--gl-space-3) 0 0;
+  padding-left: var(--gl-space-5);
+  max-width: var(--gl-measure);
+  color: var(--gl-text);
+}
+
+.guide-manual li::marker {
+  color: var(--gl-text-subtle);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Note rows (BLUELINE_V2 3.7): text in state ink, no box. */
+.guide-note {
+  margin: var(--gl-space-2) 0 0;
+  max-width: var(--gl-measure);
+  color: var(--gl-text-subtle);
+}
+
+.guide-note--warn {
+  color: var(--gl-uncertain);
+}
+
+/* Jira's own words, with the reviewer-quote rule (styles.css .correction__note): the refusal is the proof. */
+.guide-refusal {
+  display: grid;
+  gap: var(--gl-space-2);
+  margin-top: var(--gl-space-2);
+  max-width: var(--gl-measure);
+}
+
+.guide-refusal__lead {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  gap: var(--gl-space-2);
+  align-items: start;
+  color: var(--gl-text);
+}
+
+.guide-refusal__glyph {
+  margin-top: 3px;
+  color: var(--gl-fail);
+}
+
+.guide-refusal__message {
+  margin: 0 0 0 calc(16px + var(--gl-space-2));
+  padding-left: var(--gl-space-3);
+  border-left: 2px solid var(--gl-border-bold);
+  color: var(--gl-text);
+  font: var(--gl-font-body);
+}

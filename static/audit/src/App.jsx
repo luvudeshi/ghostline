@@ -277,6 +277,7 @@ export default function App() {
               info={guide.info}
               derived={guide.derived}
               suggestions={guide.suggestions}
+              gate={guide.gate}
               projectName={project?.name}
               sampleName={projects?.find((p) => p.key === guide.info.sampleKey)?.name}
               toast={toast}
