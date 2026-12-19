@@ -66,6 +66,12 @@ const CONSEQUENCE = {
   fail: 'Done is blocked until a new after photo is verified.',
   uncertain: 'Done stays blocked until a reviewer decides.',
 };
+/** Where Jira does not block Done (src/jobs/effects.js readGate), the stamp says so instead of "blocked". */
+const CONSEQUENCE_DONE_NOTE = {
+  notEnforced: 'Checked, never blocked: Done is allowed here.',
+  noRule: 'Not blocking yet: nothing stops Done here.',
+  allowedUnsure: 'Sent to the review queue. Done is allowed while it waits.',
+};
 
 export const FLAG_TEXT = {
   after_identical_to_before: 'Same image as the before photo',
@@ -766,6 +772,8 @@ function drawStamp(card, T, S, kind, { reason, meta }) {
  * @param {boolean} [o.afterZoned=true]  same for `afterAt`
  * @param {(string|{issueKey:string})[]} [o.recurrenceOf] earlier work items this one repeats: adds
  *        the "Came back" note to the title line
+ * @param {'notEnforced'|'noRule'|'allowedUnsure'|null} [o.doneNote] Done is not blocked here: the stamp
+ *        says why instead of "Done is blocked" (fail and uncertain only; null keeps the usual line)
  * @param {boolean} [o.vectorText=true]  false forces the pixel-font fallback (tests)
  *
  * Note: effects.js only attaches cards for PASS and FAIL (planEffects: evidence:false for
@@ -791,6 +799,7 @@ export async function renderEvidenceCard({
   beforeZoned = true,
   afterZoned = true,
   recurrenceOf = null,
+  doneNote = null,
   slotW = 736,
   slotH = 552,
   vectorText = true,
@@ -941,7 +950,8 @@ export async function renderEvidenceCard({
   const pct = hasConf ? Math.round(Math.max(0, Math.min(100, confValue))) : null;
   // A hard photo flag decides the verdict before the visual check, so certainty is not shown (panel rule).
   const meta = hasConf && !hard ? `${certaintyWord(pct)}, ${pct}%. Checked ${checked}` : `Checked ${checked}`;
-  drawStamp(card, T, L.stamp, kind, { reason: stop ? `${PHOTO_STOP_REASON} ${CONSEQUENCE[kind]}` : CONSEQUENCE[kind], meta });
+  const consequence = (kind !== 'pass' && CONSEQUENCE_DONE_NOTE[doneNote]) || CONSEQUENCE[kind];
+  drawStamp(card, T, L.stamp, kind, { reason: stop ? `${PHOTO_STOP_REASON} ${consequence}` : consequence, meta });
 
   // ---- Punch list: photo checks, then the three answers ---------------------------------------
   const P1 = L.columns.checks;

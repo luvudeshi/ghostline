@@ -20,6 +20,7 @@ export const DEFAULT_ISSUE_FIELDS = [
   'resolutiondate',
   'status',
   'project',
+  'issuetype',
   'labels',
   'attachment',
   'comment',
