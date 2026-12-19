@@ -3,6 +3,7 @@ import { api, openUrl } from '../api.js';
 import { Field, LoadingBlock, Section, Spinner, StatusDot, fmtInt, fmtMonth, fmtMs, fmtUsd, fmtWhen, listKeys, withCode } from './ui.jsx';
 import { ExternalIcon, Glyph, LockIcon, OpenLockIcon } from './Icons.jsx';
 import { MiniRuler, ThresholdControl } from './Ruler.jsx';
+import { projectGate, signoffLine } from '../lib/gateCopy.js';
 
 export const ROLE_LABEL = { live: 'Live verification', audit: 'Audit', fallback: 'Fallback' };
 const SOURCE_LABEL = { settings: 'set on this page', 'forge-variable': 'from a Forge variable', default: 'Ghostline default' };
@@ -175,9 +176,6 @@ export function SetupSection({ setup, setupError, checking, onReload, data, conn
   const ready = setup && done === checkable.length;
   // The first open item is the next thing to do: it gets the ink rule and says so.
   const nextId = setup ? checkable.find((r) => r.ok === false || r.ok === 'warn')?.id : null;
-  const scopeLine = data.settings.enforcement.allProjects
-    ? 'every project whose workflow has the rule'
-    : listKeys(data.settings.enforcement.projects) || 'the projects you choose';
   const at = setup?.checkedAt ? fmtWhen(setup.checkedAt) : null;
 
   const description = !setup
@@ -204,56 +202,60 @@ export function SetupSection({ setup, setupError, checking, onReload, data, conn
           <span>Setup status didn’t load. {setupError.message}</span>
         </p>
       )}
-      {!setup && !setupError ? (
-        <LoadingBlock label="Checking setup" />
-      ) : (
-        <ul className={`punch ${ready ? 'is-ready' : ''}`}>
-          {rows.map((r, i) => {
-            const tone = checking ? 'pending' : rowTone(r.ok);
-            const isNext = !checking && r.id === nextId;
-            const word = isNext ? 'Next step' : !setup && tone === 'idle' ? 'Not checked' : STATE_WORD[tone];
-            return (
-              <li key={r.id} className={`punch__row punch__row--${tone} ${isNext ? 'is-next' : ''}`} style={{ '--i': i }}>
-                <StatusDot
-                  key={`${tone}-${setup?.checkedAt || ''}`}
-                  ok={checking ? 'pending' : r.ok}
-                  label={word}
-                  className={checking ? '' : 'ink-in'}
-                />
-                <div className="punch__body">
-                  <h3 className="punch__title" id={`setup-${r.id}-title`}>
-                    {r.title}
-                  </h3>
-                  <div className="punch__text">{r.body}</div>
-                  {r.extra}
-                </div>
-                <div className="punch__side">
-                  <span className={`punch__state punch__state--${tone}`} aria-hidden="true">
-                    {word}
-                  </span>
-                  {r.action &&
-                    (React.isValidElement(r.action) ? (
-                      r.action
-                    ) : (
-                      <a className="btn btn--link" href={r.action.url} onClick={(e) => openUrl(r.action.url, e)} target="_blank" rel="noreferrer">
-                        {r.action.label}
-                        <ExternalIcon />
-                      </a>
-                    ))}
-                </div>
-              </li>
-            );
-          })}
-          {ready && !checking && (
-            <li className="punch__signoff" key={`signoff-${setup.checkedAt || ''}`} style={{ '--i': rows.length }}>
-              <Glyph tone="pass" className="ink-in" />
-              <p>
-                <strong>Signed off.</strong> Ghostline will block Done in {scopeLine} until an after photo shows the fix.
-              </p>
+      {/* The rows render from the first paint (pending until the first result), so the list doesn't grow from a
+          one-line placeholder to its full height and push every section below it down. */}
+      <ul className={`punch ${ready ? 'is-ready' : ''}`}>
+        {rows.map((r, i) => {
+          const pendingAll = checking || (!setup && !setupError);
+          const tone = pendingAll ? 'pending' : rowTone(r.ok);
+          const isNext = !pendingAll && r.id === nextId;
+          const word = isNext ? 'Next step' : !setup && tone === 'idle' ? 'Not checked' : STATE_WORD[tone];
+          return (
+            <li key={r.id} className={`punch__row punch__row--${tone} ${isNext ? 'is-next' : ''}`} style={{ '--i': i }}>
+              <StatusDot
+                key={`${tone}-${setup?.checkedAt || ''}`}
+                ok={pendingAll ? 'pending' : r.ok}
+                label={word}
+                className={pendingAll ? '' : 'ink-in'}
+              />
+              <div className="punch__body">
+                <h3 className="punch__title" id={`setup-${r.id}-title`}>
+                  {r.title}
+                </h3>
+                <div className="punch__text">{r.body}</div>
+                {r.extra}
+              </div>
+              <div className="punch__side">
+                <span className={`punch__state punch__state--${tone}`} aria-hidden="true">
+                  {word}
+                </span>
+                {r.action &&
+                  (React.isValidElement(r.action) ? (
+                    r.action
+                  ) : (
+                    <a className="btn btn--link" href={r.action.url} onClick={(e) => openUrl(r.action.url, e)} target="_blank" rel="noreferrer">
+                      {r.action.label}
+                      <ExternalIcon />
+                    </a>
+                  ))}
+              </div>
             </li>
-          )}
-        </ul>
-      )}
+          );
+        })}
+        {ready && (
+          <li
+            className={`punch__signoff ${checking ? 'is-pending' : ''}`}
+            aria-hidden={checking || undefined}
+            key={`signoff-${setup.checkedAt || ''}`}
+            style={{ '--i': rows.length }}
+          >
+            <Glyph tone="pass" className="ink-in" />
+            <p>
+              <strong>Signed off.</strong> {signoffLine(data.settings.enforcement, listKeys)}
+            </p>
+          </li>
+        )}
+      </ul>
     </Section>
   );
 }
@@ -271,7 +273,7 @@ function GateState({ blocked, children }) {
   );
 }
 
-export function EnforcementSection({ draft, setDraft, data, projects, projectsError, errors, aside = null }) {
+export function EnforcementSection({ draft, setDraft, data, projects, projectsError, onReloadProjects = null, ruleOn = null, errors, aside = null }) {
   const e = draft.enforcement;
   const [q, setQ] = useState('');
   const set = (patch) => setDraft((d) => ({ ...d, enforcement: { ...d.enforcement, ...patch } }));
@@ -287,7 +289,7 @@ export function EnforcementSection({ draft, setDraft, data, projects, projectsEr
 
   return (
     <Section id="enforcement" title="Done gate" description="Where Ghostline’s proof-of-fix rule blocks Done until an after photo shows the fix." aside={aside}>
-      <Field as="fieldset" label="Where Done is blocked" error={errors.projects}>
+      <Field as="fieldset" label="Where Done is blocked" error={errors.projects} errorId="projects-error">
         <div className="seg" role="radiogroup" aria-label="Where Done is blocked">
           {[
             { on: e.allProjects, text: 'Every project with the rule', value: true },
@@ -300,6 +302,11 @@ export function EnforcementSection({ draft, setDraft, data, projects, projectsEr
           ))}
         </div>
       </Field>
+      {ruleOn === false && (
+        <p className="field__hint gate-norule">
+          <Glyph tone="fail" /> No workflow has the Done gate rule yet, so nothing is blocked.
+        </p>
+      )}
 
       <div className="scope">
         {showFilter && !e.allProjects && (
@@ -310,19 +317,27 @@ export function EnforcementSection({ draft, setDraft, data, projects, projectsEr
         {projects === null ? (
           <LoadingBlock label="Loading projects" />
         ) : projectsError ? (
-          <p className="field__error">
-            <Glyph tone="fail" />
-            <span>Projects didn’t load. {projectsError.message}</span>
-          </p>
+          <div className="scope__error">
+            <p className="field__error">
+              <Glyph tone="fail" />
+              <span>Projects didn’t load. {projectsError.message} Try again, or reload the page.</span>
+            </p>
+            {onReloadProjects && (
+              <button type="button" className="btn btn--subtle btn--sm" onClick={onReloadProjects}>
+                Try again
+              </button>
+            )}
+          </div>
         ) : (
           <ul className="scope__list" aria-label={e.allProjects ? 'Projects' : 'Choose projects'}>
             {(e.allProjects ? projects : filtered).map((p) => {
               const on = e.allProjects || selected.has(p.key);
+              const gate = projectGate({ on, ruleOn, allProjects: e.allProjects });
               const inner = (
                 <>
                   <span className="key">{p.key}</span>
                   <span className="scope__name">{p.name}</span>
-                  <GateState blocked={on}>{on ? 'Done blocked until verified' : 'Checked, never blocked'}</GateState>
+                  <GateState blocked={gate.blocked}>{gate.text}</GateState>
                 </>
               );
               return (
@@ -334,7 +349,13 @@ export function EnforcementSection({ draft, setDraft, data, projects, projectsEr
                     </div>
                   ) : (
                     <label className={`scope__row ${on ? 'is-on' : ''}`}>
-                      <input type="checkbox" checked={on} onChange={() => toggle(p.key)} />
+                      <input
+                        type="checkbox"
+                        checked={on}
+                        onChange={() => toggle(p.key)}
+                        aria-invalid={errors.projects ? true : undefined}
+                        aria-describedby={errors.projects ? 'projects-error' : undefined}
+                      />
                       {inner}
                     </label>
                   )}
@@ -345,10 +366,19 @@ export function EnforcementSection({ draft, setDraft, data, projects, projectsEr
               unknown.map((k) => (
                 <li key={k}>
                   <label className="scope__row is-on">
-                    <input type="checkbox" checked onChange={() => toggle(k)} />
+                    <input
+                      type="checkbox"
+                      checked
+                      onChange={() => toggle(k)}
+                      aria-invalid={errors.projects ? true : undefined}
+                      aria-describedby={errors.projects ? 'projects-error' : undefined}
+                    />
                     <span className="key">{k}</span>
                     <span className="scope__name scope__name--muted">Not visible to you</span>
-                    <GateState blocked>Done blocked until verified</GateState>
+                    {(() => {
+                      const gate = projectGate({ on: true, ruleOn, allProjects: false });
+                      return <GateState blocked={gate.blocked}>{gate.text}</GateState>;
+                    })()}
                   </label>
                 </li>
               ))}
@@ -521,27 +551,39 @@ export function ThresholdsSection({ draft, setDraft, data, projects, savedPassMi
   const candidateKeys = useMemo(() => matchingKeys.slice(0, CALIBRATION_PAGE), [matchingKeys]);
   const truncated = matchingKeys.length > candidateKeys.length;
 
+  // Each read gets an id; only the latest one may write, so a slow earlier answer can't replace a newer one.
+  const loadSeq = useRef(0);
   const load = async () => {
+    const seq = ++loadSeq.current;
     setCalError(null);
     setCalLoading(true);
     try {
       const r = await api.getCalibrations(candidateKeys);
-      setCals(r.calibrations || []);
+      if (seq === loadSeq.current) setCals(r.calibrations || []);
     } catch (e) {
+      if (seq !== loadSeq.current) return;
       setCalError(e);
       setCals([]);
     } finally {
-      setCalLoading(false);
+      if (seq === loadSeq.current) setCalLoading(false);
     }
   };
 
-  // Read the calibration once the project list is known, so the reviewer story is on screen without a click.
-  const autoLoaded = useRef(false);
+  // Read the calibration once the project list is known, and again whenever the Done gate projects (or the
+  // search) change, so the list always shows the projects in the gate. getCalibrations only reads.
+  const keysSig = candidateKeys.join(',');
   useEffect(() => {
-    if (autoLoaded.current || projects === null || !candidateKeys.length) return;
-    autoLoaded.current = true;
-    load();
-  }, [projects, candidateKeys.length]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (projects === null) return undefined;
+    if (!candidateKeys.length) {
+      loadSeq.current += 1; // drop any read still in flight
+      setCals(null);
+      setCalError(null);
+      setCalLoading(false);
+      return undefined;
+    }
+    const timer = setTimeout(load, calQ ? 300 : 0); // let typing in the search box settle
+    return () => clearTimeout(timer);
+  }, [projects, keysSig]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The rows' bars are computed by the server against the minimum saved at the time: after a save that
   // changed it, read them again (otherwise they compare old bars with the new minimum).
@@ -672,7 +714,7 @@ export function ThresholdsSection({ draft, setDraft, data, projects, savedPassMi
             {cals.map((c) => {
               const thr = Number(c.threshold);
               return (
-                <li key={c.projectKey} className="calib__row">
+                <li key={c.projectKey} className={`calib__row${confirmKey === c.projectKey ? ' is-confirming' : ''}`}>
                   <span className="calib__project">
                     <span className="key">{c.projectKey}</span>
                     <span className="calib__name">{name(c.projectKey)}</span>
@@ -885,7 +927,7 @@ function Change({ now, before, fmt = (x) => x }) {
   );
 }
 
-export function UsageSection({ usage, usageError, onReload, modelOptions }) {
+export function UsageSection({ usage, usageError, loading = false, onReload, modelOptions }) {
   const cur = usage?.current;
   const prev = usage?.previous;
   const label = (id) => modelOptions.find((o) => o.id === id)?.label || id;
@@ -910,8 +952,9 @@ export function UsageSection({ usage, usageError, onReload, modelOptions }) {
       title="Usage"
       description={cur ? `${fmtMonth(cur.month)} so far, compared with ${prevName}.` : 'Verifications and Claude spend this month.'}
       aside={
-        <button type="button" className="btn btn--subtle" onClick={onReload}>
-          Refresh
+        <button type="button" className="btn btn--subtle" onClick={onReload} disabled={loading}>
+          {loading && <Spinner label="Refreshing usage" />}
+          {loading ? 'Refreshing' : 'Refresh'}
         </button>
       }
     >

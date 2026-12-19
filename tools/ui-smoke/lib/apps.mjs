@@ -222,6 +222,70 @@ export const INTERACTIONS = [
     },
   },
   {
+    app: 'admin',
+    name: 'fresh install never says Done is blocked',
+    url: 'scenario=fresh',
+    async run(page, t) {
+      // Setup has answered (no workflow has the rule) once the checklist marks its next step.
+      await page.locator('.punch__row.is-next').waitFor({ timeout: 8000 });
+      await page.locator('.scope__list').waitFor({ timeout: 8000 });
+      await page.getByText('No workflow has the Done gate rule yet, so nothing is blocked.').waitFor({ timeout: 3000 });
+      const claims = await page.getByText(/Done blocked until verified|Blocks Done until the fix is verified/).count();
+      if (claims) throw new Error(`${claims} "Done blocked" claim(s) with no rule on any workflow`);
+      t.step('no blocking claims; the gate says nothing is blocked yet');
+    },
+  },
+  {
+    app: 'admin',
+    name: 'calibration follows the Done gate projects',
+    url: 'scenario=default',
+    async run(page, t) {
+      const rows = page.locator('.calib__row');
+      await rows.first().waitFor({ timeout: 8000 });
+      await page.locator('label.seg__opt', { hasText: 'Every project with the rule' }).click();
+      await page.waitForFunction(() => document.querySelectorAll('.calib__row').length === 5, null, { timeout: 5000 });
+      t.step('every project: 5 calibration rows');
+      await page.locator('label.seg__opt', { hasText: 'Selected projects' }).click();
+      for (let n = await page.locator('.scope__row input:checked').count(); n > 0; n--) await page.locator('.scope__row input:checked').first().uncheck();
+      await page.getByText('Choose at least one project for the Done gate to see its calibration.').waitFor({ timeout: 5000 });
+      if (await rows.count()) throw new Error('calibration rows still shown with no project chosen');
+      t.step('no project: hint, no stale rows');
+      await page.locator('.savebar').getByRole('button', { name: 'Save changes' }).click();
+      await page.waitForFunction(() => document.activeElement?.matches('.scope__row input[aria-invalid="true"]'), null, { timeout: 5000 });
+      t.step('save with no project focuses the project list');
+    },
+  },
+  {
+    app: 'admin',
+    name: 'reset confirm keeps the row layout',
+    url: 'scenario=default',
+    async run(page, t) {
+      const row = page.locator('.calib__row').first();
+      await row.waitFor({ timeout: 8000 });
+      const before = await row.locator('.calib__story').evaluate((e) => e.getBoundingClientRect().width);
+      await row.getByRole('button', { name: /Reset calibration for/ }).click();
+      await row.locator('.confirm-inline').waitFor({ timeout: 3000 });
+      const after = await row.locator('.calib__story').evaluate((e) => e.getBoundingClientRect().width);
+      // The confirmation takes its own line: the story keeps (or gains) its width instead of being squeezed.
+      if (after < before - 1) throw new Error(`story column shrank from ${before}px to ${after}px`);
+      t.step('confirm sits under the row');
+      await row.getByRole('button', { name: 'Cancel' }).click();
+    },
+  },
+  {
+    app: 'admin',
+    name: 'usage refresh shows progress',
+    url: 'scenario=default',
+    async run(page, t) {
+      const usage = page.locator('#usage');
+      await usage.locator('table').first().waitFor({ timeout: 8000 });
+      await usage.getByRole('button', { name: 'Refresh', exact: true }).click();
+      await usage.getByRole('button', { name: /Refreshing/ }).waitFor({ timeout: 1000 });
+      await usage.getByRole('button', { name: 'Refresh', exact: true }).waitFor({ timeout: 5000 });
+      t.step('Refreshing, then Refresh');
+    },
+  },
+  {
     app: 'gadget',
     name: 'edit mode save',
     url: 'mode=edit',
