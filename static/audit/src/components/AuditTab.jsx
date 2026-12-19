@@ -105,8 +105,13 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview, filter 
   }, [load]);
 
   // A review decision changed verdicts: reload the report in place (no remount, so paging, search and the open row stay).
+  // Not on mount: the load above is already running, and a quiet load started next to it would supersede it and
+  // leave `loading` set (a failed quiet load then shows the spinner forever instead of the error).
+  const seenToken = useRef(reloadToken);
   useEffect(() => {
-    if (reloadToken) load({ quiet: true });
+    if (reloadToken === seenToken.current) return;
+    seenToken.current = reloadToken;
+    load({ quiet: true });
   }, [reloadToken]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const run = report?.run || null;

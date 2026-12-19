@@ -14,6 +14,8 @@ import React, { useLayoutEffect, useRef, useState } from 'react';
  *        staggers it by --gl-stagger. Durations come from tokens, so reduced motion makes it instant.
  * tagMaxX: where the tag must stop, as a fraction of the width (default 1). The Wipe's before layer passes the cut
  *        line (0.5), so a tag that would cross it hangs left from the region's right corner instead of being sliced.
+ *        Inside a compare stage the fraction is of the stage, not of the marks: a zoomed view (commonView) scales and
+ *        shifts the marks, so the visible window and the cut line are measured in the marks' own pixels.
  */
 export function Marks({ kind = 'brackets', tone = 'fail', inset = { t: 0.12, r: 0.12, b: 0.12, l: 0.12 }, dashed = false, draw = false, index = 0, scallop, tag, tagGlyph, tagMaxX = 1 }) {
   const ref = useRef(null);
@@ -21,12 +23,16 @@ export function Marks({ kind = 'brackets', tone = 'fail', inset = { t: 0.12, r: 
   const tagRef = useRef(null);
   const tagTextRef = useRef(null);
   const [tagW, setTagW] = useState(0);
+  const [view, setView] = useState(null); // {l, r}: visible window over a compare stage, r at tagMaxX
 
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return undefined;
+    // Layout size, not getBoundingClientRect: the drawing is in the element's own pixels, and a zoomed or registered
+    // view transforms both it and the photo under it. The transformed size put the region off by the zoom factor.
     const measure = () => {
-      const r = el.getBoundingClientRect();
+      const cs = getComputedStyle(el); // unrounded, unlike offsetWidth
+      const r = { width: parseFloat(cs.width) || el.offsetWidth, height: parseFloat(cs.height) || el.offsetHeight };
       if (r.width && r.height) setSize((s) => (s && Math.abs(s.w - r.width) < 0.5 && Math.abs(s.h - r.height) < 0.5 ? s : { w: r.width, h: r.height }));
     };
     measure();
@@ -63,12 +69,13 @@ export function Marks({ kind = 'brackets', tone = 'fail', inset = { t: 0.12, r: 
   // tagMaxX (the wipe line) is a second right edge: a tag that would cross it hangs left from the region's right
   // corner when that fits, or, when the region itself runs past the line, ends at the line. Otherwise it is capped
   // so the text ellipsizes instead of being sliced by the clip.
-  const limit = size ? tagMaxX * size.w : 0;
+  const limit = !size ? 0 : view ? view.r : tagMaxX * size.w;
+  const minX = view ? view.l : 0; // the visible left edge (a zoomed view crops the marks' left part)
   let anchorRight = null; // x of the tag's right edge; null: the tag starts at the region's left corner
   if (region && size) {
     const crosses = region.x2 > limit;
     const tooLong = !!(showTag && tagW && region.x1 + tagW > limit);
-    if (!crosses && (region.x1 > size.w * 0.45 || (tooLong && region.x2 - tagW >= 0))) anchorRight = region.x2;
+    if (!crosses && (region.x1 > size.w * 0.45 || (tooLong && region.x2 - tagW >= minX))) anchorRight = region.x2;
     else if (crosses && tooLong && region.x1 < limit - 4) anchorRight = limit - 4;
   }
   const atCorner = region && anchorRight === region.x2;
@@ -78,7 +85,7 @@ export function Marks({ kind = 'brackets', tone = 'fail', inset = { t: 0.12, r: 
   const leader = showTag && place !== 'inside' ? `M${leaderX} ${leaderFrom}V${leaderTo}` : null;
   const tagX = (inside) =>
     anchorRight !== null ? { right: size.w - anchorRight + (inside && atCorner ? 6 : 0) } : { left: region ? region.x1 + (inside ? 6 : 0) : 8 };
-  const tagMaxW = showTag ? Math.max(40, anchorRight !== null ? anchorRight - 4 : Math.min(size.w, limit) - region.x1 - 4) : 0;
+  const tagMaxW = showTag ? Math.max(40, anchorRight !== null ? anchorRight - minX - 4 : Math.min(size.w, limit) - region.x1 - 4) : 0;
 
   // The tag's natural width (text not ellipsized), measured after layout so the flip above can use it.
   useLayoutEffect(() => {
@@ -87,6 +94,21 @@ export function Marks({ kind = 'brackets', tone = 'fail', inset = { t: 0.12, r: 
     if (!el || !text) return;
     const w = Math.ceil(el.offsetWidth - text.clientWidth + text.scrollWidth);
     setTagW((cur) => (Math.abs(cur - w) < 1 ? cur : w));
+  });
+
+  // Over a compare stage: the part of the marks the stage shows, and where tagMaxX falls, in the marks' own pixels.
+  useLayoutEffect(() => {
+    const el = ref.current;
+    const stage = showTag && el ? el.closest('.compare__stage') : null;
+    let next = null;
+    const w = stage ? parseFloat(getComputedStyle(el).width) || el.offsetWidth : 0;
+    if (stage && w) {
+      const m = el.getBoundingClientRect();
+      const s = stage.getBoundingClientRect();
+      const k = m.width / w || 1;
+      next = { l: Math.max(0, (s.left - m.left) / k), r: Math.min(w, (s.left + s.width * tagMaxX - m.left) / k) };
+    }
+    setView((cur) => (cur === next || (cur && next && Math.abs(cur.l - next.l) < 1 && Math.abs(cur.r - next.r) < 1) ? cur : next));
   });
 
   return (
