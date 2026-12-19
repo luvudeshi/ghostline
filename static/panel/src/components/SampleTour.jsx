@@ -19,10 +19,22 @@ function go(location) {
 }
 
 /** The sample set's cases (the audit bundle's manifest, the same file "Use the sample after photo" reads). */
-async function loadStops() {
-  const manifest = (await import('../../../audit/public/sample/manifest.json')).default;
-  return tourStops(manifest?.cases);
+let stopsCache = null;
+let stopsLoad = null;
+function loadStops() {
+  if (!stopsLoad) {
+    stopsLoad = import('../../../audit/public/sample/manifest.json')
+      .then((m) => (stopsCache = tourStops(m.default?.cases)))
+      .catch((err) => {
+        stopsLoad = null;
+        throw err;
+      });
+  }
+  return stopsLoad;
 }
+// Fetched while getState is still on its way (a small chunk), so on a sample work item the strip is there in
+// the first frame with the rest of the panel instead of pushing it down a moment later (QA sweep: no load jumps).
+loadStops().catch(() => {});
 
 /**
  * On an open sample work item ("Load sample data"): which sample this is, what it shows, and links to the
@@ -32,7 +44,7 @@ async function loadStops() {
  */
 export function SampleTour({ sampleCase }) {
   const [hidden, setHidden] = useState(() => tourDismissed(storage()));
-  const [stops, setStops] = useState(null);
+  const [loadedStops, setStops] = useState(() => stopsCache);
   const [siblings, setSiblings] = useState(null);
   const active = Boolean(sampleCase) && !hidden;
 
@@ -53,6 +65,8 @@ export function SampleTour({ sampleCase }) {
   }, [active, sampleCase]);
 
   if (!active) return null;
+  // Usually already in the module cache by the time getState names the sample case.
+  const stops = loadedStops ?? stopsCache;
   const here = tourPosition(stops, sampleCase);
   if (!here) return null;
   const nav = siblings ? tourNav(stops, sampleCase, siblings.samples) : null;

@@ -16,7 +16,7 @@
  *   cameback  waiting for its after photo, and the before photo matches a spot that was closed as fixed
  *             before (the pipe leaking again under the new clamp): the "Came back" two-print strip. The fail
  *             scenario shows the same strip on a verdict. &recur=hidden (the earlier work item is not visible
- *             to this user) and &recur=error keep the plain sentence.
+ *             to this user) and &recur=error keep the plain sentence; &recur=slow holds the lookup for 20 s.
  *
  *   empty   no photos yet: what to do next, and the link to the sample data on the Ghostline Audit page
  *   sample  an open sample work item from "Load sample data" (live-02, the real sample photos) waiting for its
@@ -408,6 +408,8 @@ const handlers = {
     const key = String(earlierKey || '').toUpperCase();
     if (!(sim.recurrenceOf || []).some((r) => r.issueKey === key)) return { error: `${key} is not recorded as an earlier fix of this work item.` };
     const recur = params.get('recur');
+    // &recur=slow: the lookup takes 20 s, to see the strip keep its room while it loads.
+    if (recur === 'slow') await delay(20000);
     if (recur === 'hidden') return { hidden: true };
     if (recur === 'error') return { error: 'Jira took too long to respond.' };
     return {

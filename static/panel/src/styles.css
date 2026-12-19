@@ -463,6 +463,9 @@ body {
 .gl-cameback-print .gl-caption {
   padding: 0 var(--gl-space-0-5);
   overflow-wrap: anywhere;
+  /* Room for two lines ("FAC-7, closed as fixed 11 Dec, Marco Ruiz" wraps beside a 244px print), so the
+     sheet keeps its height when the loading captions give way to the real ones. */
+  min-height: calc(2 * var(--gl-leading-12));
 }
 
 .gl-cameback-print .gl-link {
@@ -542,6 +545,10 @@ body {
 
   .gl-cameback-gap {
     text-align: left;
+  }
+
+  .gl-cameback-print .gl-caption {
+    min-height: 0;
   }
 }
 
