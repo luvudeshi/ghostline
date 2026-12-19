@@ -2,7 +2,7 @@
 
 Ghostline publishes its proof-of-fix evidence into the **Teamwork Graph** with a Forge `graph:connector`. Each verified, failed or reviewed work item gets one **`atlassian:document`** object, **associated to its Jira work item**. Rovo Search, Rovo Chat, Rovo agents and anything else that reads the graph then see the evidence next to the ticket, without calling Ghostline.
 
-A question like *"Is FAC-12 really fixed?"* or *"Which pump repairs in FAC failed photo verification?"* can be answered from graph context. The answer comes with the verdict, the three verification answers, the forensic flags and the reviewer's decision.
+A question like *"Is FAC-12 really fixed?"* or *"Which pump repairs in FAC failed photo verification?"* can be answered from graph context. The answer comes with the verdict, the three verification answers, the photo-check flags and the reviewer's decision.
 
 ## What is connected
 
@@ -13,7 +13,7 @@ A question like *"Is FAC-12 really fixed?"* or *"Which pump repairs in FAC faile
 | Object id | `ghostline-evidence-<jira issue id>`. It is an upsert: re-verifying or reviewing a work item replaces its document. |
 | Association | `issueIdOrKeys: [<work item key>]`. The document shows up as context on the work item. |
 | URL | `https://<site>/browse/<KEY>`. Opening the search result opens the work item, where the panel holds the photos. The site URL comes from `/rest/api/3/serverInfo` (cached); an issue `self` link is only used as a fallback and never when it is an `api.atlassian.com/ex/jira/...` gateway link, which is what Forge usually returns and is not browsable. |
-| Content | A plain-text evidence summary covering: outcome and gate effect, confidence, defect from the BEFORE photo, location, the 3 answers (same place? defect gone? matches the resolution comment?), the technician's comment, the model's reasons, forensic flags (reused photo, EXIF time, GPS), reviewer decision and note, recurrence links, the assignee, and the evidence attachment id. |
+| Content | A plain-text evidence summary covering: outcome and gate effect, confidence, defect from the BEFORE photo, location, the 3 answers (Same place? Fixed? Matches the comment?), the technician's comment, the model's reasons, photo-check flags (capture time, reused photo, location), reviewer decision and note, recurrence links, the assignee, and the evidence attachment id. |
 | Labels | `ghostline`, `proof-of-fix`, `ghostline-<status>` |
 | Capabilities | `replicatesPermissions: false`, `syncFidelity: upsert`, `supportsIncrementalSync: true` |
 | Permissions | `ATLASSIAN_WORKSPACE`. The connector docs require this for connectors that don't use end-user OAuth. **Anyone in the workspace can find the evidence text through Rovo Search / Chat**: the work item summary, assignee name, defect description and location, the technician's resolution comment, the model's reasons and the reviewer's note. The photos stay private (only the attachment id is mentioned). The admin sees `replicatesPermissions: false` before connecting. To limit exposure, **work items under an issue-security level are never published** (`security` is read with every issue; `buildEvidenceObject` returns null, backfill counts them as `restricted`, and a live publish of a newly restricted item deletes its existing document). Projects whose browse permission is narrower than the workspace are still published: connect only if that is acceptable for the site. |
@@ -57,8 +57,8 @@ The app must be **deployed with the graph:connector module and installed (or upg
 1. In Ghostline Audit, the footer strip reads **Teamwork Graph: connected**, with a "last published … (FAC-x)" timestamp.
 2. Verify a fix from the issue panel. When the verdict lands, the strip's "last published" moves to that work item.
 3. In **Rovo Search**, search for `proof-of-fix evidence FAC` (or the defect, e.g. `oil leak pump`). The results include *"Proof-of-fix evidence FAC-12 Oil leak under pump 3: Verified"* from the **Ghostline proof-of-fix evidence** connector. Opening the result opens FAC-12.
-4. In **Rovo Chat**, ask "Which FAC repairs failed Ghostline verification, and why?". Rovo answers from the graph documents: verdicts, reasons and flags such as *after_reused_from_other_issue*.
-5. Approve an uncertain item in the review queue. The document updates to *"Fix approved by reviewer"* with the reviewer's note.
+4. In **Rovo Chat**, ask "Which FAC repairs failed Ghostline verification, and why?". Rovo answers from the graph documents: verdicts, reasons and photo-check flags such as *"The after photo is already attached to FAC-3."*
+5. Approve an uncertain item in the review queue. The document updates to *"Approved by a reviewer"* with the reviewer's note.
 
 Graph indexing is asynchronous, so allow a minute or two before searching.
 
