@@ -186,6 +186,11 @@ modules:
           type: integer
           required: false
           description: How many days of resolved work items to audit (default 180)
+        force:
+          title: Re-run even if a recent audit exists
+          type: boolean
+          required: false
+          description: Start a new run even when an audit of this project finished within the last hour
     - key: get-audit-report
       name: Get audit report
       function: rovo-actions
@@ -276,7 +281,7 @@ modules:
           title: Decision
           type: string
           required: true
-          description: approve or reject, exactly as the user said it
+          description: "Exactly one word: approve or reject. Map the user's words (accept/sign off -> approve; decline/not fixed -> reject) and put any reason in note."
         note:
           title: Reviewer note
           type: string
@@ -307,7 +312,7 @@ modules:
       # Starters must work on a fresh install: the only data there is the GHST sample project ("Load
       # sample data"), and its work item numbers depend on creation order, so no starter names a key.
       conversationStarters:
-        - "Audit the Ghostline sample project (GHST): what share of Done work is really fixed?"
+        - What share of Done work in the Ghostline sample project (GHST) is really fixed?
         - Which contractor has the worst real fix rate in GHST?
         - Which GHST work item has the strongest evidence the fix wasn't done, and why?
         - What's waiting in the Ghostline review queue?

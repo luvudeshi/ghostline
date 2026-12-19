@@ -23,13 +23,13 @@ Other agents that support Agent Skills: put the file at `<skills-dir>/ghostline-
 ## Connect the MCP server
 
 ```bash
-claude mcp add --transport http ghostline https://mcp.atlassian.com/forge/<APP_ID>
+claude mcp add --transport http ghostline https://mcp.atlassian.com/forge/48cba205-2753-4edb-90e6-8dad3a7321b4
 ```
 Then run `/mcp` in Claude Code and sign in with Atlassian. A site admin must first enable the tools: **Admin → Apps → Sites → *site* → Connected apps → Ghostline → Tools**. The full steps are in [SKILL.md](SKILL.md).
 
 ## Try it
 On a new install, first load the sample project: Jira → Apps → **Ghostline Audit** → **Load sample data** (it creates project `GHST` and audits it). These prompts then work as written:
-- "Audit the Ghostline sample project (GHST): what share of Done work is really fixed?"
+- "What share of Done work in the Ghostline sample project (GHST) is really fixed?"
 - "Which contractor has the worst real fix rate in GHST?"
 - "Which GHST work item has the strongest evidence the fix wasn't done, and why?"
 - "What's waiting in the Ghostline review queue?"

@@ -165,14 +165,30 @@ export function claimApplies(c) {
   return true;
 }
 
-/** One recommended next step for a compact state. */
+/**
+ * What a reviewer's decision means, in the words of decide-review and the review comment. `closed`: the
+ * work item is already Done (an audited item from the review queue), so the gate has nothing to block.
+ */
+export function reviewOutcome(decision, closed = false) {
+  if (decision === 'approve') {
+    return closed ? 'Fix approved by reviewer. The work item is already closed; the audit now counts it as fixed.' : 'Fix approved by reviewer. Done is allowed.';
+  }
+  return closed ? 'Fix rejected by reviewer. The work item is already closed: reopen it so the work is redone.' : 'Fix rejected by reviewer. Done stays blocked until a new after photo shows the fix.';
+}
+
+/**
+ * One recommended next step for a compact state. `c.closed` (or an audit answer, which only describes
+ * Done work items) means the work item is already closed.
+ */
 export function nextStep(c) {
   const flags = c?.flags ?? [];
   const hard = flags.find((f) => f.hard);
+  const closed = c?.closed ?? c?.source === 'audit';
   switch (c?.status) {
     case STATUS.PASS:
     case STATUS.OVERRIDDEN_PASS:
-      return 'Next: the work item can be closed; the annotated evidence image is attached to it.';
+      if (closed) return 'Next: nothing to do; the work item is closed and the audit counts it as fixed.';
+      return `Next: the work item can be closed${c?.evidenceAttachmentId ? '; the annotated evidence image is attached to it' : ''}.`;
     case STATUS.OVERRIDDEN_FAIL:
       return 'Next: a reviewer rejected this fix. Reopen or reassign it and capture a new after photo after the real repair.';
     case STATUS.FAIL:
@@ -450,20 +466,20 @@ export function recurrenceSummary(issueKey, recurrences) {
  * 2-5 line summary of a decide-review result: the reviewer's decision, the note, what Ghostline had
  * said before, and the next step. `c` is the compact state after the decision.
  */
-export function decideReviewSummary(c, { title, decision, alreadyDecided = false, priorStatus = null, priorConfidence = null } = {}) {
+export function decideReviewSummary(c, { title, decision, alreadyDecided = false, priorStatus = null, priorConfidence = null, closed = false } = {}) {
   const who = `${c.issueKey}${title ? ` ${quoteUserText(title, 120)}` : ''}`;
   const approved = decision === 'approve';
   const lines = [
     alreadyDecided
       ? `${who}: a reviewer already ${approved ? 'approved' : 'rejected'} this fix; nothing changed.`
-      : `${who}: Fix ${approved ? 'approved' : 'rejected'} by reviewer. ${approved ? 'Done is allowed.' : 'Done stays blocked until a new after photo shows the fix.'}`,
+      : `${who}: ${reviewOutcome(decision, closed)}`,
   ];
   if (c?.review?.note) lines.push(`Reviewer note: ${quoteUserText(c.review.note, 160)}.`);
   if (!alreadyDecided && priorStatus) {
     const conf = certainty(priorConfidence);
     lines.push(`Before the review, Ghostline's verdict was ${statusWord(priorStatus)}${conf ? ` (${conf})` : ''}. The decision is recorded on the work item and counts toward the project's calibration.`);
   }
-  lines.push(nextStep(c));
+  lines.push(nextStep({ ...c, closed }));
   return lines.slice(0, 5).join('\n');
 }
 

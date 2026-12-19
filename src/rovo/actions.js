@@ -36,6 +36,7 @@ import {
   reviewQueueSummary,
   recurrenceSummary,
   decideReviewSummary,
+  reviewOutcome,
   explainVerdict as explainVerdictView,
 } from './format.js';
 
@@ -229,7 +230,15 @@ export async function auditedState(issueKey) {
     // A reviewed audit item has a live state (applyReview wrote it); skipped items have no verdict.
     if (!item || item.override || ![STATUS.PASS, STATUS.FAIL, STATUS.UNCERTAIN].includes(item.verdict)) return null;
     const ev = item.evidence && typeof item.evidence === 'object' ? item.evidence : {};
-    const issue = await getIssue(issueKey, ['comment', 'assignee']).catch(() => null);
+    const issue = await getIssue(issueKey, ['comment', 'assignee', 'status', 'attachment']).catch(() => null);
+    // The audit row only answers for a work item that is still Done and still has the after photo the
+    // audit judged: reopened (e.g. Reset live samples) or photo removed -> fall back to the live state.
+    if (issue) {
+      const f = issue.fields ?? {};
+      if (f.status?.statusCategory?.key !== 'done') return null;
+      const afterId = ev.after?.attachmentId ?? item.afterId;
+      if (afterId != null && !(f.attachment ?? []).some((a) => String(a.id) === String(afterId))) return null;
+    }
     const resolutionComment = issue ? (pickResolutionComment(issue) ?? null) : null;
     const answers = ev.answers ?? {};
     const conf = ev.confidences ?? {};
@@ -295,7 +304,8 @@ async function getFixEvidence(payload, inv) {
 }
 
 async function runFixAudit(payload) {
-  const { projectKey, run } = await startAuditAuthorized(projectKeyFrom(payload), payload?.days ?? 180);
+  const force = payload?.force === true || payload?.force === 'true';
+  const { projectKey, run, reused = false } = await startAuditAuthorized(projectKeyFrom(payload), payload?.days ?? 180, { reuseRecentDone: !force });
   return {
     runId: run.id,
     projectKey,
@@ -303,8 +313,10 @@ async function runFixAudit(payload) {
     state: run.state,
     total: run.total,
     eligible: run.eligible,
-    message:
-      run.state === 'done'
+    reused,
+    message: reused
+      ? `A fresh audit of ${projectKey} finished at ${run.finishedAt}. Use get-audit-report for the results; pass force=true to re-run.`
+      : run.state === 'done'
         ? `Found ${run.total} Done work items; ${run.eligible} had a before and an after photo to audit.`
         : run.state === 'queued'
           ? `Audit started: Ghostline is finding the Done work items in ${projectKey} that have a before and an after photo. Ask for the audit report in a few minutes.`
@@ -426,7 +438,21 @@ async function explainVerdict(payload, inv) {
 const auditLine = (r) =>
   `Checked by the ${r.auditDays ? `${r.auditDays}-day ` : ''}audit after it was closed as Done; there was no live check on this work item.`;
 
-const DECISIONS = { approve: 'approve', approved: 'approve', reject: 'reject', rejected: 'reject' };
+// Only the first word counts ("Reject: the stain is still there" -> reject; "not approve" -> error).
+const DECISIONS = {
+  approve: 'approve',
+  approved: 'approve',
+  accept: 'approve',
+  accepted: 'approve',
+  reject: 'reject',
+  rejected: 'reject',
+  decline: 'reject',
+  declined: 'reject',
+};
+export function parseDecision(raw) {
+  const word = String(raw ?? '').trim().toLowerCase().match(/^[a-z]+/)?.[0] ?? '';
+  return Object.hasOwn(DECISIONS, word) ? DECISIONS[word] : null;
+}
 
 /** The signed-in user from the invocation context (never an input, never the app identity). */
 function reviewerFrom(context) {
@@ -443,12 +469,14 @@ function reviewerFrom(context) {
  */
 async function decideReview(payload, inv, context) {
   const issueKey = issueKeyFrom(payload);
-  const decision = DECISIONS[String(payload?.decision ?? '').trim().toLowerCase()];
+  const decision = parseDecision(payload?.decision);
   if (!decision) throw new ActionError("decision must be 'approve' or 'reject'.");
   const note = typeof payload?.note === 'string' ? payload.note.trim() : '';
   const reviewerAccountId = reviewerFrom(context);
   if (!reviewerAccountId) throw new ActionError('Ghostline could not tell who is reviewing, so nothing was changed. Sign in as the reviewer and try again.');
-  await authorizeIssue(issueKey, inv);
+  const issue = await authorizeIssue(issueKey, inv);
+  // An audited Done work item from the review queue: the Done gate has nothing left to block.
+  const closed = issue?.fields?.status?.statusCategory?.key === 'done';
   if (!(await canReview({ issueKey }))) {
     throw new ActionError(`You do not have permission to review ${issueKey}: reviews need the Administer Projects permission.`);
   }
@@ -462,7 +490,7 @@ async function decideReview(payload, inv, context) {
   if (OVERRIDE_STATUSES.has(current)) {
     const decided = current === STATUS.OVERRIDDEN_PASS ? 'approve' : 'reject';
     if (decided === decision) {
-      return { ...compactState(issueKey, state), decision, alreadyDecided: true, message: `A reviewer already ${decided === 'approve' ? 'approved' : 'rejected'} this fix; nothing changed.` };
+      return { ...compactState(issueKey, state), decision, alreadyDecided: true, closed, message: `A reviewer already ${decided === 'approve' ? 'approved' : 'rejected'} this fix; nothing changed.` };
     }
     throw new ActionError(
       `A reviewer already ${decided === 'approve' ? 'approved' : 'rejected'} the fix on ${issueKey}. An agent can't overturn a reviewer's decision; a Jira admin can change it in Ghostline Audit.`,
@@ -481,7 +509,8 @@ async function decideReview(payload, inv, context) {
     decision,
     alreadyDecided: false,
     ...before,
-    message: decision === 'approve' ? 'Fix approved by reviewer. Done is allowed.' : 'Fix rejected by reviewer. Done stays blocked until a new after photo shows the fix.',
+    closed,
+    message: reviewOutcome(decision, closed),
   };
 }
 
@@ -510,11 +539,11 @@ async function decorate(key, result, payload, inv) {
       }
       case 'decide-review': {
         const base = await resolveSiteBase(payload, inv.issue);
-        const { priorStatus, priorConfidence, ...rest } = result;
+        const { priorStatus, priorConfidence, closed, ...rest } = result;
         return {
           ...rest,
           title,
-          summary: decideReviewSummary(result, { title, decision: result.decision, alreadyDecided: result.alreadyDecided, priorStatus, priorConfidence }),
+          summary: decideReviewSummary(rest, { title, decision: result.decision, alreadyDecided: result.alreadyDecided, priorStatus, priorConfidence, closed: Boolean(closed) }),
           links: linksFor(base, referencedKeys(result)),
         };
       }
@@ -533,7 +562,11 @@ async function decorate(key, result, payload, inv) {
         return { ...result, summary: reviewQueueSummary(result.projectKey, result.items ?? []), links: linksFor(base, (result.items ?? []).map((i) => i.issueKey)) };
       }
       case 'run-fix-audit':
-        return { ...result, summary: `${result.projectKey}: ${result.message}\nNext: call get-audit-report for ${result.projectKey}; it shows partial results while the run is in progress.`, links: {} };
+        return {
+          ...result,
+          summary: `${result.projectKey}: ${result.message}\nNext: call get-audit-report for ${result.projectKey}${result.reused ? '.' : '; it shows partial results while the run is in progress.'}`,
+          links: {},
+        };
       case 'publish-audit-report':
         return { ...result, summary: result.message, links: result.url ? { 'Confluence report': result.url } : {} };
       default:

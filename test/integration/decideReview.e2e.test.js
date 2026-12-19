@@ -154,7 +154,12 @@ describe('Rovo decide-review e2e', () => {
     const r = await decide(issue.key, 'REJECT', REVIEWER, 'Crack still visible at the top edge');
     expect(r.error).toBeUndefined();
     expect(r).toMatchObject({ status: 'override_fail', gateOpen: false, decision: 'reject' });
-    expect(r.summary.split('\n')[0]).toBe(`${issue.key} "Cracked panel ${marker}": Fix rejected by reviewer. Done stays blocked until a new after photo shows the fix.`);
+    // The work item is already Done: no "Done stays blocked" (the gate has nothing to block).
+    expect(r.summary.split('\n')[0]).toBe(`${issue.key} "Cracked panel ${marker}": Fix rejected by reviewer. The work item is already closed: reopen it so the work is redone.`);
+    expect(r.message).toBe('Fix rejected by reviewer. The work item is already closed: reopen it so the work is redone.');
+    expect(r.closed).toBeUndefined();
+    expect(r.summary).not.toMatch(/Done stays blocked|can be closed|evidence image is attached/);
+    expect(world.jira.commentTexts(issue.key).at(-1)).toMatch(/^Ghostline review: Fix rejected\. The work item is already closed: reopen it so the work is redone\./);
     expect(world.jira.commentTexts(issue.key).at(-1)).toMatch(/Reviewer note: Crack still visible at the top edge/);
     expect(world.jira.issue(issue.key).fields.labels).toContain('ghostline-fail');
     const report = await audit('getAuditReport', { projectKey: 'DEA' }, REVIEWER);
