@@ -55,8 +55,8 @@ Every tool returns compact JSON plus `summary` (2 to 5 lines written for humans:
 
 ### 4. Investigate recurrences ("This leak keeps coming back")
 1. Call `find-recurrences` with the newer work item's key.
-2. For each match, give the earlier key, the photo distance (lower means more similar) and whether it is `confirmed` (recorded at baseline time) or only a photo-similarity candidate. Call `get-fix-evidence` on the earlier key to see whether it was verified `pass` or `override_pass`.
-3. Recurrence candidates are earlier fixes that were verified: `pass` (by the model) or `override_pass` (approved by a reviewer). A recurrence of a model `pass` suggests a root-cause or parts problem, not fraud. A recurrence of an `override_pass` fix suggests the reviewer's approval should be revisited. Say which case applies.
+2. For each match, give the earlier key, the photo distance (lower means more similar) and whether it is `confirmed` (already recorded on this work item, when its before photo was read or by the recurrence sweep after an audit) or only a photo-similarity candidate. Call `get-fix-evidence` on the earlier key to see how its fix was judged.
+3. Recurrence candidates are earlier work items that were closed as Done, whatever Ghostline said about them: verified (`pass` by the model, `override_pass` by a reviewer), never checked, or closed even though the check said `fail`, `uncertain` or `override_fail`. A recurrence of a model `pass` suggests a root-cause or parts problem, not fraud. A recurrence of an `override_pass` fix suggests the reviewer's approval should be revisited. A recurrence of a fix that was never verified means it was closed without photo proof that it worked. Say which case applies.
 4. Compare the reasons of both items when explaining the pattern.
 
 ## Interpreting results
