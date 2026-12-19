@@ -201,7 +201,7 @@ export function planSteps(opts) {
     );
   }
   steps.push(
-    `7. decided item: a comment containing "${COMMENT_MARKER}" and (pass/fail) a ${EVIDENCE_PREFIX}*.png attachment`,
+    `7. decided item: a comment containing "${COMMENT_MARKER}" and (pass/fail/uncertain) a ${EVIDENCE_PREFIX}*.png attachment`,
     `8. JQL: key = <item> AND ghostlineStatus = "<status>" finds the item (entity property alias)`,
     `9. ${opts.audit ? 'print the manual audit steps' : 'audit: skipped (add --audit for the manual steps)'}`,
     opts.cleanup

@@ -28,9 +28,12 @@ const CONTEXT_MODULE_KEY = 'ghostline-status';
 const EVIDENCE_POLL_MS = 3000;
 const EVIDENCE_POLL_FOR_MS = 30000;
 
-/** Pass and fail verdicts get an evidence card (src/jobs/effects.js planEffects); uncertain ones never do. */
-function awaitsEvidence(verdict) {
-  return Boolean(verdict) && (verdict.verdict === 'pass' || verdict.verdict === 'fail') && !verdict.evidenceAttachmentId;
+/** Mirrors src/jobs/effects.js planEffects: pass and fail get an evidence card, uncertain only when both photos exist. */
+function awaitsEvidence(state) {
+  const v = state?.verdict;
+  if (!v || v.evidenceAttachmentId) return false;
+  if (v.verdict === 'pass' || v.verdict === 'fail') return true;
+  return v.verdict === 'uncertain' && Boolean(state?.baseline?.before?.attachmentId && v.after?.attachmentId);
 }
 
 function jobActive(job) {
@@ -192,7 +195,7 @@ export default function App() {
         const p = verificationProgress(next, w);
         if (p === 'done') {
           setWait(null);
-          if (awaitsEvidence(next.state?.verdict)) startEvidenceWait(next.state.verdict);
+          if (awaitsEvidence(next.state)) startEvidenceWait(next.state.verdict);
           const meta = statusMeta(next.state?.status);
           flag({
             id: `ghostline-${Date.now()}`,
@@ -231,7 +234,7 @@ export default function App() {
     if (!panelEffects || wait) return;
     const v = data?.state?.verdict;
     const age = Date.now() - Date.parse(v?.createdAt ?? '');
-    if (awaitsEvidence(v) && Math.abs(age) < EVIDENCE_POLL_FOR_MS) startEvidenceWait(v);
+    if (awaitsEvidence(data?.state) && Math.abs(age) < EVIDENCE_POLL_FOR_MS) startEvidenceWait(v);
   }, [data, wait, panelEffects, startEvidenceWait]);
   useEffect(() => {
     if (!evidenceWait) return undefined;
@@ -239,7 +242,7 @@ export default function App() {
       const next = await load({ silent: true });
       const v = next?.state?.verdict;
       const sameVerdict = (v?.createdAt ?? 'unknown') === evidenceWait.key;
-      if (!sameVerdict || !awaitsEvidence(v) || Date.now() > evidenceWait.until) setEvidenceWait(null);
+      if (!sameVerdict || !awaitsEvidence(next?.state) || Date.now() > evidenceWait.until) setEvidenceWait(null);
     }, EVIDENCE_POLL_MS);
     return () => clearInterval(id);
   }, [evidenceWait, load]);
