@@ -11,6 +11,11 @@ const NOTE_RE = /^(Same place|Fixed|Matches the comment)\? /;
 const CERT_RE = /\s*\((?:sure|fairly sure|unsure), \d+%\)$/i;
 /** "(81%)" inside the below-threshold line: the stamp's meta line already gives the certainty. */
 const PCT_RE = /\s*\(\d+%\)/g;
+/**
+ * Combiner lines that only restate a punch-list row without a number: an "Unsure" or "No" answer, or the
+ * photo-checks row's count (src/pipeline/verdict.js combine()).
+ */
+const RESTATE_RE = /^(?:Ghostline can't tell if |The after photo doesn't match the comment$|\d+ photo checks found something)/;
 
 function clean(text) {
   return String(text || '')
@@ -45,7 +50,7 @@ export function splitReasons(reasons, status, flags = []) {
     .filter(Boolean);
   const isFlagLine = (r) => details.some((d) => r === d || r.endsWith(`(${d})`));
   const why = [
-    ...rest.filter((r) => !CERT_RE.test(r) && clean(r) !== lead && !isFlagLine(r)),
+    ...rest.filter((r) => !CERT_RE.test(r) && !RESTATE_RE.test(r) && clean(r) !== lead && !isFlagLine(r)),
     ...Object.values(notes).filter((v) => v && v !== lead),
   ];
   return { lead, why };

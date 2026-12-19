@@ -29,7 +29,7 @@ export function ContextView({ data }) {
           : screen === 'baselining'
             ? 'Finding the reported problem in the before photo.'
             : screen === 'needs-baseline'
-              ? 'Open the Ghostline panel to read the before photo.'
+              ? 'Ghostline reads the before photo when you open the Ghostline panel.'
               : null;
   // While a new after photo is being checked, show it, without the old verdict's mark.
   const afterId = verifying ? (data?.photos?.after?.id ?? verdict?.after?.attachmentId) : verdict?.after?.attachmentId;

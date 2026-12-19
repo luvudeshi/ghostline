@@ -84,6 +84,9 @@ describe('splitReasons (panel stamp and Why)', () => {
     expect(why).toContain('Too dark to see the wall below the joint.');
     expect(why.some((r) => r.includes('140 m'))).toBe(false);
     expect(why.some((r) => r.includes('alignment 0.31'))).toBe(false);
+    // Lines that only restate an Unsure answer or the photo-checks count stay out of Why.
+    expect(why.some((r) => r.startsWith("Ghostline can't tell"))).toBe(false);
+    expect(why.some((r) => /photo checks found something/.test(r))).toBe(false);
   });
 
   it('uncertain below the project threshold: the certainty number stays out of the lead', () => {
