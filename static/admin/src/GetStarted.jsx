@@ -1,12 +1,18 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { router } from '@forge/bridge';
-import { api } from './api.js';
+import { api, openUrl } from './api.js';
 import { ErrorBanner, GhostMark, LoadingBlock } from './components/ui.jsx';
 import { SetupSection } from './components/sections.jsx';
 
 /** The Ghostline Audit page (manifest jira:globalPage key), opened on its getting-started guide with the sample data loader. */
 const AUDIT_PAGE = { target: 'module', moduleKey: 'ghostline-audit', path: '/?guide=sample' };
 const SETTINGS_PAGE = { target: 'module', moduleKey: 'ghostline-admin' };
+
+const LEGAL_LINKS = [
+  ['Privacy', 'https://github.com/luvudeshi/ghostline/blob/main/docs/legal/PRIVACY.md'],
+  ['Terms', 'https://github.com/luvudeshi/ghostline/blob/main/docs/legal/TERMS.md'],
+  ['Support', 'https://github.com/luvudeshi/ghostline/issues'],
+];
 
 const go = (target) => router.navigate(target).catch(() => router.open(target).catch(() => {}));
 
@@ -78,6 +84,13 @@ export default function GetStarted() {
         <span className="foot__mark">
           <GhostMark size={16} />
           Ghostline
+        </span>
+        <span className="foot__links">
+          {LEGAL_LINKS.map(([label, url]) => (
+            <a key={label} href={url} onClick={(e) => openUrl(url, e)} target="_blank" rel="noreferrer">
+              {label}
+            </a>
+          ))}
         </span>
       </p>
     </div>
