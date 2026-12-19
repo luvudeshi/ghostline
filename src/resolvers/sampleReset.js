@@ -6,7 +6,7 @@
 // Done. A second run on the same work item would then re-judge an old photo, and a re-installed sample
 // would be flagged as a reused photo. Reset undoes exactly that, in-app (the property is sealed, see
 // src/security/stateSeal.js, so it can't be hand-edited):
-//   1. delete the after photos and evidence cards (every image except the before photo)
+//   1. delete the after photos and evidence images (every image except the before photo)
 //   2. drop them from the photo index (and their stored close-ups)
 //   3. move the work item out of Done if it is there
 //   4. write the state back to `baselined`, baseline kept, through setState (so it is resealed)
@@ -34,6 +34,13 @@ const IMAGE_EXT_RE = /\.(jpe?g|png|webp|gif|heic|heif)$/i;
 const RESET_FIELDS = ['summary', 'labels', 'status', 'attachment', 'project'];
 /** sampleResetAllLive stops starting new resets after this (resolver budget 25 s). */
 const RESET_ALL_BUDGET_MS = 15 * 1000;
+/**
+ * The verify job writes job 'done' as soon as the verdict is stored, then renders and attaches the evidence
+ * image, stores its id and sets the labels (src/jobs/verify.js, src/jobs/effects.js). A reset inside that
+ * window would leave the evidence image behind and get the old verdict written back over the reset state.
+ */
+export const EFFECTS_GRACE_MS = 60 * 1000;
+const EVIDENCE_RE = /^ghostline-evidence-/i;
 const WAIT_MESSAGE = (key) => `Ghostline is still checking ${key}. Wait for the check to finish, then reset it.`;
 
 const errMsg = (e) => (e?.message ? String(e.message) : String(e));
@@ -88,6 +95,29 @@ export function resetStatePatch(state) {
     priorStatus: null,
     reopenedAt: null,
   };
+}
+
+/**
+ * True while a fresh pass/fail verdict is still getting its evidence image (and labels) attached.
+ * After EFFECTS_GRACE_MS an evidence image that never arrived no longer blocks the reset.
+ */
+export function effectsPending(state, now = Date.now()) {
+  const v = state?.verdict;
+  if (!v || !['pass', 'fail'].includes(v.verdict) || v.evidenceAttachmentId) return false;
+  const at = Math.max(Date.parse(v.createdAt ?? '') || 0, Date.parse(state?.updatedAt ?? '') || 0);
+  return at > 0 && now - at < EFFECTS_GRACE_MS;
+}
+
+/** The reset note's middle sentence, from the file names that were removed. */
+export function removedSentence(filenames = []) {
+  const evidence = filenames.filter((f) => EVIDENCE_RE.test(String(f))).length;
+  const photos = filenames.length - evidence;
+  const parts = [];
+  if (photos) parts.push(photos === 1 ? 'the after photo' : `${photos} after photos`);
+  if (evidence) parts.push(evidence === 1 ? 'the evidence image' : `${evidence} evidence images`);
+  if (!parts.length) return 'The verdict was removed';
+  const text = parts.join(' and ');
+  return `${text[0].toUpperCase()}${text.slice(1)} ${photos + evidence === 1 ? 'was' : 'were'} removed`;
 }
 
 /** Transition that takes a Done work item back to work: a To Do-category status first, else In Progress. */
@@ -240,9 +270,12 @@ async function loadLiveSample(issueKey) {
 }
 
 /** Refuses while a baseline or verification is queued or running (its result would land after the reset). */
+function isBusy(state, job) {
+  return jobIsInFlight(job) || (state?.status === STATUS.VERIFYING && !isStaleVerifying(state, job)) || effectsPending(state);
+}
+
 function assertIdle(key, state, job) {
-  if (jobIsInFlight(job)) throw new UserError(WAIT_MESSAGE(key));
-  if (state?.status === STATUS.VERIFYING && !isStaleVerifying(state, job)) throw new UserError(WAIT_MESSAGE(key));
+  if (isBusy(state, job)) throw new UserError(WAIT_MESSAGE(key));
 }
 
 async function readSample(key) {
@@ -299,8 +332,14 @@ async function resetOne(loaded) {
   let reopenedTo = null;
   if (plan.reopen) {
     const r = await reopen(key);
-    if (r.ok) reopenedTo = r.to;
-    else warning = `Could not move ${key} out of Done (${r.error}). Move it back to To Do by hand.`;
+    if (r.ok) {
+      reopenedTo = r.to;
+      // Some workflows keep the resolution when a work item leaves Done; the audit would still count it.
+      const after = await getIssue(key, ['resolution']).catch(() => null);
+      if (after?.fields?.resolution) {
+        warning = `Moved ${key} back to ${r.to || 'To Do'}, but Jira kept its resolution, so audits still count it as resolved. Clear the resolution in Jira.`;
+      }
+    } else warning = `Could not move ${key} out of Done (${r.error}). Move it back to To Do by hand.`;
   }
 
   // 4. State, resealed by setState. 5. Job record, before photo's index status, labels.
@@ -318,7 +357,7 @@ async function resetOne(loaded) {
 
   // 6. A short note on the work item (earlier comments stay).
   const who = (await callerName()) || 'a project admin';
-  const what = removed.length ? `${removed.length === 1 ? 'The after photo was' : 'The after photos and evidence card were'} removed` : 'The verdict was removed';
+  const what = removedSentence(removed.map((a) => a.filename));
   await addComment(
     key,
     adfText([[{ text: 'Ghostline: ', bold: true }, `Sample reset by ${who}. ${what}, so this sample can be verified again from its before photo.`]]),
@@ -382,7 +421,7 @@ export async function handleSampleResetAllLive(req) {
     if (loaded.caseId !== m.caseId) continue;
     const { state, job, index } = await readSample(loaded.key);
     const plan = planSampleReset({ issue: loaded.issue, state, index });
-    const busy = jobIsInFlight(job) || (state?.status === STATUS.VERIFYING && !isStaleVerifying(state, job));
+    const busy = isBusy(state, job);
     loadedByKey.set(loaded.key, loaded);
     items.push({
       issueKey: loaded.key,

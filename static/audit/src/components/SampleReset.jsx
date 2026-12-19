@@ -25,10 +25,15 @@ const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** What a used sample carries now, in words (the confirm list). */
 function usedWhat(it) {
+  const removes = Array.isArray(it.removes) ? it.removes : [];
+  const evidence = removes.filter((f) => /^ghostline-evidence-/i.test(String(f))).length;
+  const photos = removes.length - evidence;
   const parts = [];
-  if (it.removes?.length) parts.push(it.removes.length === 1 ? 'After photo' : 'After photo and evidence card');
-  if (it.done) parts.push(parts.length ? 'in Done' : 'In Done');
-  return parts.join(', ');
+  if (photos) parts.push(photos === 1 ? 'after photo' : `${photos} after photos`);
+  if (evidence) parts.push(evidence === 1 ? 'evidence image' : `${evidence} evidence images`);
+  let text = parts.join(' and ');
+  if (it.done) text = text ? `${text}, in Done` : 'in Done';
+  return text ? `${text[0].toUpperCase()}${text.slice(1)}` : '';
 }
 
 export function SampleReset({ projectKey, toast }) {
@@ -55,8 +60,9 @@ export function SampleReset({ projectKey, toast }) {
     setError(null);
   }, [projectKey]);
 
+  // The confirm, running and finished views each replace the button that had focus: keep focus on the sheet.
   useEffect(() => {
-    if (phase === 'confirm') headRef.current?.focus();
+    if (['confirm', 'running', 'finished'].includes(phase)) headRef.current?.focus();
   }, [phase]);
 
   const used = items.filter((i) => i.used && !i.busy);
@@ -155,7 +161,7 @@ export function SampleReset({ projectKey, toast }) {
             {!items.length
               ? 'Load sample data with the open work items first.'
               : phase === 'confirm' && used.length
-                ? 'Ghostline deletes their after photos and evidence cards, clears the verdicts and moves Done work items back to To Do. Before photos and comments stay. Closed history samples are not changed.'
+                ? 'Ghostline deletes their after photos and evidence images, clears the verdicts and moves Done work items back to To Do. Before photos and comments stay. Closed history samples are not changed.'
                 : phase === 'confirm'
                   ? 'Nothing to reset: every live sample has only its before photo.'
                   : phase === 'running'

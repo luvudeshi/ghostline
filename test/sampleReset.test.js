@@ -23,7 +23,7 @@ vi.mock('@forge/kvs', () => {
   return { kvs, default: kvs, WhereConditions: { beginsWith: (value) => ({ condition: 'BEGINS_WITH', value }) } };
 });
 
-const { planSampleReset, resetStatePatch, pickReopenTransition, VERDICT_LABELS, LIVE_CASE_RE } = await import('../src/resolvers/sampleReset.js');
+const { planSampleReset, resetStatePatch, pickReopenTransition, effectsPending, removedSentence, EFFECTS_GRACE_MS, VERDICT_LABELS, LIVE_CASE_RE } = await import('../src/resolvers/sampleReset.js');
 const { SAMPLE_RESOLVERS } = await import('../src/resolvers/sampleData.js');
 const { indexPhoto, listIssuePhotoIndex, unindexPhoto, listPhotoIndex, setJob, getJob, clearJob } = await import('../src/store/kvs.js');
 
@@ -94,6 +94,28 @@ describe('resetStatePatch / pickReopenTransition', () => {
     expect(LIVE_CASE_RE.test('live-01')).toBe(true);
     expect(LIVE_CASE_RE.test('history-01')).toBe(false);
     expect(VERDICT_LABELS).toEqual(['ghostline-verified', 'ghostline-fail', 'ghostline-review']);
+  });
+
+  it('waits while a fresh pass / fail verdict is still getting its evidence image (verify writes job done first)', () => {
+    const now = Date.parse('2026-12-18T10:00:00Z');
+    const at = (ms) => new Date(now - ms).toISOString();
+    const st = (verdict, extra = {}, ago = 5000) => ({ ...baselined, status: verdict, updatedAt: at(ago), verdict: { verdict, createdAt: at(ago), ...extra } });
+    expect(effectsPending(st('pass'), now)).toBe(true);
+    expect(effectsPending(st('fail'), now)).toBe(true);
+    expect(effectsPending(st('pass', { evidenceAttachmentId: '9' }), now)).toBe(false);
+    expect(effectsPending(st('uncertain'), now)).toBe(false); // no evidence image for uncertain verdicts
+    expect(effectsPending(st('pass', {}, EFFECTS_GRACE_MS + 1000), now)).toBe(false); // it never came: no longer blocks
+    expect(effectsPending(baselined, now)).toBe(false);
+    expect(effectsPending(null, now)).toBe(false);
+  });
+
+  it('names what the reset removed in the work item note', () => {
+    expect(removedSentence(['after-live-01.jpg', 'ghostline-evidence-1.png'])).toBe('The after photo and the evidence image were removed');
+    expect(removedSentence(['after-live-01.jpg'])).toBe('The after photo was removed');
+    expect(removedSentence(['after-live-01.jpg', 'ghostline-after-2.jpg', 'ghostline-evidence-1.png', 'ghostline-evidence-3.png'])).toBe(
+      '2 after photos and 2 evidence images were removed',
+    );
+    expect(removedSentence([])).toBe('The verdict was removed');
   });
 
   it('is registered with the other sample resolvers', () => {

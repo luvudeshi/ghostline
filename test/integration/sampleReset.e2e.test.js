@@ -182,6 +182,17 @@ describe('Reset live samples e2e (audit resolver -> Jira + KVS)', () => {
     await drain();
     expect((await call('sampleResetLive', { issueKey: live })).reset).toBe(true);
     await drain();
+
+    // The verify job reports done before the evidence image is attached: a fresh pass with no evidence
+    // image yet is still being checked (else the image and the old verdict would land after the reset).
+    const v = await useSampleAfter(live);
+    const { setState } = await import('../../src/pipeline/jira.js');
+    await setState(live, { verdict: { ...v.verdict, evidenceAttachmentId: null } });
+    const held = files(live);
+    r = await audit('sampleResetLive', { issueKey: live }, ADMIN);
+    expect(r.error).toMatch(/wait for the check to finish/i);
+    expect(files(live)).toEqual(held);
+    expect((await audit('sampleResetAllLive', { projectKey: 'GHST', dryRun: true }, ADMIN)).items[0]).toMatchObject({ busy: true });
   }, 120000);
 
   it('R3. needs Edit work items and Administer projects', async () => {
