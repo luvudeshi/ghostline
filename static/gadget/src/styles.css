@@ -296,8 +296,8 @@ ul {
   color: var(--gl-text);
 }
 .pair__value--none {
-  font: var(--gl-font-caption);
-  color: var(--gl-text-subtle);
+  font: var(--gl-weight-medium) var(--gl-size-12) / var(--gl-leading-12) var(--gl-family-body);
+  color: var(--gl-text-subtlest);
 }
 
 .bar {
@@ -328,9 +328,11 @@ ul {
   width: calc(var(--v) * 100%);
   background: var(--gl-viz-verified);
 }
+/* not checked yet: a dashed blueline outline that stops at the reported end, like the draft pair */
 .bar--unchecked {
+  box-sizing: border-box;
   width: calc(var(--r) * 100%);
-  box-shadow: inset 0 0 0 1px var(--gl-viz-unchecked);
+  border: 1px dashed var(--gl-blueline-ink);
 }
 
 /* the drop: the one orchestrated moment. Starts level with reported, holds, then retracts to the truth. */
@@ -448,6 +450,47 @@ ul {
   left: calc(var(--r) * 100% + var(--gl-space-1));
   transform: none;
   background: none;
+}
+
+/* ---------- the draft pair: the hero pair as an unfilled blueline print, before data exists ---------- */
+.draft {
+  container: draft / inline-size;
+}
+.pair--draft .pair__label,
+.pair--draft .pair__value {
+  color: var(--gl-text-subtlest);
+}
+.pair--draft .pair__value {
+  font-weight: var(--gl-weight-medium);
+}
+.pair--draft .bar {
+  box-sizing: border-box;
+  background: none;
+  box-shadow: none;
+  border: 1px dashed var(--gl-blueline-ink);
+  animation: none;
+}
+.pair--draft .dim__line,
+.pair--draft .dim__ext,
+.pair--draft .dim__tick {
+  background: var(--gl-blueline-ink);
+  animation: none;
+}
+.pair--draft .dim__label {
+  color: var(--gl-blueline-ink);
+  animation: none;
+}
+/* same room under the verified bar as the real pair gives its dimension line, so loading and data share one height */
+.pair--draft .ruler {
+  margin-top: calc(var(--gl-dim-offset) + 6px + var(--gl-space-2));
+}
+/* a gap under 56px: the label moves right of the reported end, as the real pair does */
+@container draft (max-width: 419px) {
+  .pair--draft .dim__label {
+    left: calc(var(--r) * 100% + var(--gl-space-1));
+    transform: none;
+    background: none;
+  }
 }
 
 /* ---------- the shared ruler (BLUELINE_V2 3.4) ---------- */
@@ -917,36 +960,53 @@ ul {
   margin-top: var(--gl-space-1);
 }
 
-/* loading: the header rule, then two ruler outlines at the hero bar height. No fill, no shimmer, no dimension. */
-.skeleton {
-  display: grid;
+.state--setup {
+  max-width: 560px;
+  gap: var(--gl-space-3);
+  justify-items: stretch;
+}
+.state--setup > p {
+  max-width: 52ch;
+}
+.state__hint {
+  font: var(--gl-weight-medium) var(--gl-size-12) / var(--gl-leading-12) var(--gl-family-body);
+  color: var(--gl-text-subtle);
+}
+.state--error {
+  max-width: 560px;
   gap: var(--gl-space-4);
-  padding-top: var(--gl-space-1);
+  justify-items: stretch;
 }
-.sk {
-  display: block;
+/* 50% on the drawing only: faded text would fail contrast */
+.state__ghost .bar,
+.state__ghost .ruler__ticks {
+  opacity: 0.5;
+}
+/* a note row (BLUELINE_V2 3.7): 16px glyph in the state colour, 14/400 text, no box */
+.note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gl-space-2) var(--gl-space-3);
+}
+.note__glyph {
+  flex: none;
+  color: var(--gl-pending);
+}
+.note p {
+  flex: 1 1 24ch;
+  max-width: 52ch;
+}
+.state .note .btn {
+  margin-top: 0;
+}
+
+/* loading: the real header (text, refresh outline) over the draft pair, so the data lands where it drew */
+.fr__scope--loading {
+  color: var(--gl-text-subtle);
+}
+.icon-btn--outline {
   box-shadow: inset 0 0 0 1px var(--gl-border);
-}
-/* the header row: a scope-sentence placeholder, then the same 1px rule the loaded header has */
-.sk--line {
-  height: 40px;
-  box-shadow: none;
-  border-bottom: 1px solid var(--gl-border);
-  background: linear-gradient(var(--gl-neutral-fill), var(--gl-neutral-fill)) 0 50% / 128px 12px no-repeat;
-}
-.sk-pair {
-  display: grid;
-  gap: var(--gl-space-1);
-}
-.sk-label {
-  display: block;
-  width: 96px;
-  height: 12px;
-  margin-top: var(--gl-space-3);
-  background: var(--gl-neutral-fill);
-}
-.sk--bar {
-  height: var(--gl-viz-bar-hero);
 }
 
 /* ---------- edit mode ---------- */
@@ -994,7 +1054,7 @@ ul {
   color: var(--gl-fail);
 }
 select {
-  height: var(--gl-target-min);
+  height: 40px;
   padding: 0 var(--gl-space-2);
   border: 1px solid var(--gl-border-bold);
   border-radius: var(--gl-radius-control);
@@ -1053,6 +1113,31 @@ select:focus-visible {
   gap: var(--gl-space-2);
   padding-top: var(--gl-space-1);
 }
+/* the preview: two columns from a 600px gadget (568px content box), form then preview; stacked under it */
+.config-layout {
+  display: grid;
+  gap: var(--gl-space-5);
+}
+@container gadget (min-width: 568px) {
+  .config-layout {
+    grid-template-columns: minmax(0, 420px) minmax(0, 560px);
+    gap: var(--gl-space-6);
+    align-items: start;
+  }
+}
+.config__preview {
+  display: grid;
+  gap: var(--gl-space-3);
+  min-width: 0;
+}
+.config__scope {
+  font: var(--gl-font-body-strong);
+  color: var(--gl-text);
+}
+.config__note {
+  font: var(--gl-weight-medium) var(--gl-size-12) / var(--gl-leading-12) var(--gl-family-body);
+  color: var(--gl-text-subtle);
+}
 /* Cancel sits beside the 40px Save: same height, so the pair reads as one row of actions (as the audit's decision row does). */
 .config__actions .btn {
   height: 40px;
@@ -1070,6 +1155,18 @@ select:focus-visible {
   }
 }
 @media (forced-colors: active) {
+  .pair--draft .bar,
+  .bar--unchecked {
+    border-color: CanvasText;
+  }
+  .pair--draft .dim__line,
+  .pair--draft .dim__ext,
+  .pair--draft .dim__tick {
+    background: CanvasText;
+  }
+  .pair--draft .dim__label {
+    color: CanvasText;
+  }
   .dim__line,
   .dim__ext,
   .dim__tick {
