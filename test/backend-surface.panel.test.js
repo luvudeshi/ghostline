@@ -15,6 +15,7 @@ const m = vi.hoisted(() => ({
   kvs: { getJob: vi.fn(), setJob: vi.fn() },
   enqueue: { enqueueBaseline: vi.fn(), enqueueVerify: vi.fn() },
   gate: { gateOn: vi.fn() },
+  settings: { getSettings: vi.fn() },
 }));
 
 vi.mock('@forge/api', () => {
@@ -30,6 +31,7 @@ vi.mock('../src/pipeline/image.js', () => m.image);
 vi.mock('../src/store/kvs.js', () => m.kvs);
 vi.mock('../src/jobs/enqueue.js', () => m.enqueue);
 vi.mock('../src/pipeline/gateStatus.js', () => m.gate);
+vi.mock('../src/settings.js', async (importOriginal) => ({ ...(await importOriginal()), getSettings: m.settings.getSettings }));
 
 const { panelResolver, decodeUpload, MAX_UPLOAD_BYTES } = await import('../src/resolvers/panel.js');
 
@@ -59,6 +61,7 @@ beforeEach(() => {
   m.kvs.getJob.mockResolvedValue(null);
   m.jira.getState.mockResolvedValue(null);
   m.gate.gateOn.mockResolvedValue(null);
+  m.settings.getSettings.mockResolvedValue(null);
   m.requestJira.mockImplementation(async (r) => {
     if (r.value.startsWith('/rest/api/3/mypermissions')) {
       const perms = new URLSearchParams(r.value.split('?')[1]).get('permissions').split(',');
@@ -101,19 +104,48 @@ describe('panel resolver', () => {
     m.jira.getIssue.mockResolvedValue(issue);
 
     m.gate.gateOn.mockResolvedValue(true);
-    expect((await call('getState')).gate).toEqual({ on: true, projectKey: 'FAC' });
+    expect((await call('getState')).gate).toEqual({ on: true, projectKey: 'FAC', enforced: null, uncertainPolicy: null });
     expect(m.gate.gateOn).toHaveBeenLastCalledWith('FAC', { issueTypeId: '10004' });
     // The issue type is asked for with the issue, so no second read is needed.
     expect(m.jira.getIssue.mock.calls[0][1]).toContain('issuetype');
 
     m.gate.gateOn.mockResolvedValue(false);
-    expect((await call('getState')).gate).toEqual({ on: false, projectKey: 'FAC' });
+    expect((await call('getState')).gate).toEqual({ on: false, projectKey: 'FAC', enforced: null, uncertainPolicy: null });
+  });
+
+  it('getState says whether the admin setting enforces the project and what an unsure check does', async () => {
+    const issue = issueWith([]);
+    issue.fields.project = { key: 'FAC' };
+    m.jira.getIssue.mockResolvedValue(issue);
+    m.gate.gateOn.mockResolvedValue(true);
+
+    // Defaults: every project, unsure checks blocked.
+    m.settings.getSettings.mockResolvedValue({ enforcement: { allProjects: true, projects: [], uncertainPolicy: 'block' } });
+    expect((await call('getState')).gate).toEqual({ on: true, projectKey: 'FAC', enforced: true, uncertainPolicy: 'block' });
+
+    // Chosen projects without FAC: checked, never blocked (gateOn answers false for it too).
+    m.gate.gateOn.mockResolvedValue(false);
+    m.settings.getSettings.mockResolvedValue({ enforcement: { allProjects: false, projects: ['OPS'], uncertainPolicy: 'allow' } });
+    expect((await call('getState')).gate).toEqual({ on: false, projectKey: 'FAC', enforced: false, uncertainPolicy: 'allow' });
+
+    // FAC chosen, unsure checks let through.
+    m.gate.gateOn.mockResolvedValue(true);
+    m.settings.getSettings.mockResolvedValue({ enforcement: { allProjects: false, projects: ['FAC'], uncertainPolicy: 'allow' } });
+    expect((await call('getState')).gate).toEqual({ on: true, projectKey: 'FAC', enforced: true, uncertainPolicy: 'allow' });
+  });
+
+  it('getState still answers when the settings read fails: enforcement and policy are then unknown', async () => {
+    m.jira.getIssue.mockResolvedValue(issueWith([]));
+    m.settings.getSettings.mockRejectedValue(new Error('KVS down'));
+    const res = await call('getState');
+    expect(res.issueKey).toBe('FAC-7');
+    expect(res.gate).toEqual({ on: null, projectKey: 'FAC', enforced: null, uncertainPolicy: null });
   });
 
   it('getState keeps gate.on null when the gate status is unknown, and falls back to the key prefix for the project', async () => {
     m.jira.getIssue.mockResolvedValue(issueWith([]));
     const res = await call('getState', undefined, 'fac-7');
-    expect(res.gate).toEqual({ on: null, projectKey: 'FAC' });
+    expect(res.gate).toEqual({ on: null, projectKey: 'FAC', enforced: null, uncertainPolicy: null });
     expect(m.gate.gateOn).toHaveBeenLastCalledWith('FAC', { issueTypeId: null });
   });
 

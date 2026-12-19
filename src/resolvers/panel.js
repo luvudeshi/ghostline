@@ -20,6 +20,7 @@ import { enqueueBaseline, enqueueVerify } from '../jobs/enqueue.js';
 import { settledStatus, OVERRIDE_STATUSES } from '../jobs/status.js';
 import { canReview } from '../security/access.js';
 import { gateOn } from '../pipeline/gateStatus.js';
+import { getSettings, isEnforcedFor } from '../settings.js';
 
 /** Max decoded size of an after photo sent from the browser (invoke payload limit is 500 KB). */
 export const MAX_UPLOAD_BYTES = 500 * 1024;
@@ -252,11 +253,14 @@ export async function handleGetState(req) {
   // starts a cold lookup alongside the reads below, and the per-issue-type answer then costs nothing.
   const keyPrefix = issueKey.replace(/-\d+$/, '').toUpperCase();
   const gateWarm = gateOn(keyPrefix);
+  // The same admin settings the Done gate validator reads (memoised; defaults when unreadable).
+  const settingsRead = getSettings().catch(() => null);
   const [state, issue, job] = await Promise.all([readState(issueKey), getIssue(issueKey, STATE_FIELDS), getJob(issueKey)]);
   if (!issue) throw new UserError(`Work item ${issueKey} was not found.`);
   const photos = photosForIssue(issue, state?.verdict?.after?.attachmentId);
   const projectKey = String(issue.fields?.project?.key || keyPrefix).toUpperCase();
   await gateWarm;
+  const settings = await settingsRead;
   return {
     issueKey,
     state: state ?? { status: STATUS.NONE, confidence: null, baseline: null, verdict: null, review: null, recurrenceOf: [] },
@@ -266,7 +270,14 @@ export async function handleGetState(req) {
     issueStatusCategory: issue.fields?.status?.statusCategory?.key ?? null,
     sampleCase: liveSampleCaseOf(issue.fields?.labels),
     // Whether Jira really blocks Done here: true | false | null (unknown, the panel keeps its usual wording).
-    gate: { on: await gateOn(projectKey, { issueTypeId: issue.fields?.issuetype?.id ?? null }), projectKey },
+    // enforced: the admin setting checks this project and blocks (false = "Checked, never blocked").
+    // uncertainPolicy: 'allow' lets Done through on an unsure check (it stays in the review queue).
+    gate: {
+      on: await gateOn(projectKey, { issueTypeId: issue.fields?.issuetype?.id ?? null }),
+      projectKey,
+      enforced: settings ? isEnforcedFor(settings, projectKey) : null,
+      uncertainPolicy: settings?.enforcement?.uncertainPolicy ?? null,
+    },
   };
 }
 
