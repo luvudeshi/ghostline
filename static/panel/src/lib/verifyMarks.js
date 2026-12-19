@@ -13,9 +13,22 @@ export function stageTick(stage) {
   return Object.hasOwn(TICK, stage) ? TICK[stage] : null;
 }
 
+/**
+ * The run went straight from the photo checks to deciding: a hard photo-check flag, or no API key (the visual
+ * checks never ran, so no same-place answer exists). src/pipeline/analyze.js `progress(hardFlag || !hasApiKey() ...)`.
+ */
+export function stoppedEarly(stage, partial) {
+  return stage === 'deciding' && Boolean(partial?.forensics?.hard || !partial?.samePlace);
+}
+
+/** The ruler's tick for a stage; a run stopped at the photo checks stays on tick 0, as the punch list says. */
+export function rulerTick(stage, partial) {
+  return stoppedEarly(stage, partial) ? 0 : stageTick(stage);
+}
+
 /** How many spans between ticks are finished (0-3): each one re-inks once its next step has started. */
-export function doneSpans(stage) {
-  const t = stageTick(stage);
+export function doneSpans(stage, partial) {
+  const t = rulerTick(stage, partial);
   return t == null ? 0 : Math.min(t, RULER_TICKS.length - 1);
 }
 
@@ -23,6 +36,9 @@ export function doneSpans(stage) {
 export function traceOn(stage, partial) {
   return stage === 'same-place' && !partial?.samePlace;
 }
+
+/** Mirrors src/pipeline/verdict.js DECISIVE_NO_CONFIDENCE: at or above it a "no" to same-place skips the close-up. */
+const DECISIVE_NO_CONFIDENCE = 60;
 
 const ANSWER_KIND = { yes: 'pass', no: 'fail', uncertain: 'uncertain' };
 
@@ -35,7 +51,10 @@ export function afterMark(stage, partial) {
   if (t == null || t < 2 || partial?.forensics?.hard) return null;
   const kind = ANSWER_KIND[partial?.defectResolved];
   if (kind) return { kind, label: null };
-  // Deciding with no close-up answer: that check never ran (a decisive "different place" skips straight to deciding,
-  // as does a missing API key), so nothing is being checked here. A low-confidence "no" still runs it, at `fixed`.
-  return stage === 'deciding' ? null : { kind: 'pending', label: 'Checking here' };
+  // The close-up never ran when the run stopped early or the photos are clearly of different places (a decisive "no"
+  // skips straight to deciding); nothing is being checked here then. A low-confidence "no" still runs it, and a
+  // close-up that errored or timed out keeps its pending brackets until the verdict lands.
+  const elsewhere = partial?.samePlace === 'no' && Number(partial?.samePlaceConfidence) >= DECISIVE_NO_CONFIDENCE;
+  if (stoppedEarly(stage, partial) || elsewhere) return null;
+  return { kind: 'pending', label: 'Checking here' };
 }

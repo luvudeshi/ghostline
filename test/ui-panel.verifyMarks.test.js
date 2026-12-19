@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { afterMark, doneSpans, stageTick, traceOn } from '../static/panel/src/lib/verifyMarks.js';
+import { afterMark, doneSpans, rulerTick, stageTick, traceOn } from '../static/panel/src/lib/verifyMarks.js';
+import { DECISIVE_NO_CONFIDENCE } from '../src/pipeline/verdict.js';
 import { STAGE_ORDER } from '../static/panel/src/lib/progress.js';
 
 describe('verifying stage ruler and marks (#97)', () => {
@@ -14,7 +15,7 @@ describe('verifying stage ruler and marks (#97)', () => {
     expect(doneSpans('forensics')).toBe(0);
     expect(doneSpans('same-place')).toBe(1);
     expect(doneSpans('claim')).toBe(3);
-    expect(doneSpans('deciding')).toBe(3);
+    expect(doneSpans('deciding', { samePlace: 'yes' })).toBe(3);
     expect(doneSpans(null)).toBe(0);
   });
 
@@ -44,5 +45,22 @@ describe('verifying stage ruler and marks (#97)', () => {
 
   it('draws nothing on the after print when a photo check stopped the run', () => {
     expect(afterMark('deciding', { forensics: { hard: true } })).toBeNull();
+  });
+
+  it('keeps the pending brackets when the close-up ran but errored or timed out (post-merge review on #126)', () => {
+    expect(afterMark('deciding', { forensics: { hard: false }, samePlace: 'yes' })).toEqual({ kind: 'pending', label: 'Checking here' });
+    expect(afterMark('deciding', { samePlace: 'no', samePlaceConfidence: DECISIVE_NO_CONFIDENCE - 1 })?.kind).toBe('pending');
+    expect(afterMark('deciding', { samePlace: 'no', samePlaceConfidence: DECISIVE_NO_CONFIDENCE })).toBeNull();
+  });
+
+  it('holds the ruler on the photo checks when the run stopped there (post-merge review on #126)', () => {
+    // Hard photo-check flag, or no API key: forensics jumps straight to deciding with no same-place answer.
+    expect(rulerTick('deciding', { forensics: { hard: true } })).toBe(0);
+    expect(rulerTick('deciding', { forensics: { hard: false } })).toBe(0);
+    expect(doneSpans('deciding', { forensics: { hard: true } })).toBe(0);
+    // A normal run still reaches the last tick.
+    expect(rulerTick('deciding', { samePlace: 'yes', defectResolved: 'yes' })).toBe(4);
+    expect(doneSpans('deciding', { samePlace: 'yes' })).toBe(3);
+    expect(rulerTick('fixed', {})).toBe(2);
   });
 });
