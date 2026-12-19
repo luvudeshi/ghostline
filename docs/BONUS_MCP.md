@@ -24,7 +24,7 @@ A single `rovo:mcp` module (`ghostline-mcp`) publishes the same Forge `action` m
 Every tool:
 - returns compact JSON designed for LLM reasoning: verdict codes, numbers, work item keys and short reasons, with no image bytes;
 - authorizes **as the calling user** (`asUser` issue/project access) before it reads or triggers anything;
-- returns `{error}` instead of failing opaquely (no access, no photos, AI unavailable, no audit yet).
+- returns `{error}` instead of failing opaquely (no access, no photos, no audit yet, or a verification job that failed). When the vision model can't be reached, that is not an error: the photo checks still run and, unless a hard flag already failed it, the verdict is `uncertain` with the reason "The visual check is unavailable right now", so a reviewer decides.
 
 ## Why it matters to third-party agents
 
@@ -78,7 +78,7 @@ Tool calls: `find-recurrences {issueKey:"GHST-<n>"}`, then `get-fix-evidence` on
 
 [`mcp/SKILL.md`](../mcp/SKILL.md) follows the Agent Skills spec (`name: ghostline-mcp`) and is MIT licensed ([`mcp/README.md`](../mcp/README.md)). It teaches any agent:
 - when to call which tool, and in what order (cheap reads before expensive runs, polling audits instead of guessing);
-- what each verdict, status and forensic flag means, including that flags describe *what* happened, not intent;
+- what each verdict, status and photo-check flag means, including that flags describe *what* happened, not intent;
 - how to compute derived metrics, such as real fix rate per vendor with a minimum sample size;
 - a consistent answer format: key + verdict + confidence, reasons, then one next step.
 
