@@ -115,6 +115,8 @@ export class FakeJira {
   }
 
   reset() {
+    /** Link type names this site has (null: Jira's defaults). A site whose admin renamed "Relates" refuses that link. */
+    this.linkTypes = null;
     this.projects = new Map();
     this.issues = new Map(); // key -> issue record
     this.attachments = new Map(); // id -> { meta, bytes, issueKey }
@@ -330,6 +332,7 @@ export class FakeJira {
     const p = this.projects.get(key);
     return {
       labelsOnCreateScreen: p?.labelsOnCreateScreen !== false,
+      requiredOnCreate: Array.isArray(p?.requiredOnCreate) ? p.requiredOnCreate : [],
       resolutionOnDone: p?.resolutionOnDone !== false,
       resolutionScreen: p?.resolutionScreen === true,
     };
@@ -564,7 +567,10 @@ export class FakeJira {
 
   /** Issue security level: only these users (and the app) can see the work item. */
   restrictIssue(issueKey, accountIds) {
-    this.mustIssue(issueKey).restrictedTo = new Set(accountIds);
+    const issue = this.mustIssue(issueKey);
+    issue.restrictedTo = new Set(accountIds);
+    // As Jira returns the field once a level is set (null without one).
+    issue.fields.security = { id: '10000', name: 'Restricted' };
   }
 
   /** Issue JSON as Jira returns it for a `fields` list. */
@@ -834,7 +840,15 @@ export class FakeJira {
       const inward = this.issue(b?.inwardIssue?.key);
       const outward = this.issue(b?.outwardIssue?.key);
       if (!inward || !outward) return jiraError(404, 'Issue does not exist.');
-      if (!['Relates', 'Blocks', 'Duplicate', 'Cloners'].includes(b?.type?.name)) return jiraError(404, `No issue link type with name '${b?.type?.name}' found.`);
+      // As a user Jira checks the user: both work items must be visible, and Link issues is needed in the
+      // project of each. Jira answers 404 for either (it does not say which work item).
+      if (principal === 'user') {
+        if (!this.canBrowse(actor, inward) || !this.canBrowse(actor, outward)) return jiraError(404, 'Issue does not exist or you do not have permission to see it.');
+        for (const side of [inward, outward]) {
+          if (!this.hasPermission(actor, 'LINK_ISSUES', side.fields.project.key)) return jiraError(404, 'You do not have permission to link issues in this project.');
+        }
+      }
+      if (!(this.linkTypes || ['Relates', 'Blocks', 'Duplicate', 'Cloners']).includes(b?.type?.name)) return jiraError(404, `No issue link type with name '${b?.type?.name}' found.`);
       const link = { id: String(this.nextLinkId++), type: b.type.name, inward: inward.key, outward: outward.key };
       this.links.push(link);
       inward.fields.issuelinks.push({ id: link.id, type: { name: link.type }, outwardIssue: { key: outward.key } });
@@ -991,6 +1005,8 @@ export class FakeJira {
           errors[k] = `Field '${k}' cannot be set. It is not on the appropriate screen, or unknown.`;
         }
       }
+      // A field the project's create screen requires and the request did not send (e.g. a "Team" field).
+      for (const name of this.projectConfig(pr.key).requiredOnCreate) if (f[name] == null) errors[name] = `${name} is required.`;
       if (f.labels !== undefined) {
         if (!this.projectConfig(pr.key).labelsOnCreateScreen) errors.labels = "Field 'labels' cannot be set. It is not on the appropriate screen, or unknown.";
         else if (!Array.isArray(f.labels) || f.labels.some((l) => typeof l !== 'string' || /\s/.test(l) || l.length > 255)) errors.labels = 'Labels cannot contain spaces.';

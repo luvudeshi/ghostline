@@ -638,6 +638,48 @@ body {
   white-space: nowrap;
 }
 
+/* The root-cause work item, under the repair history: a button and one line about it, or a note that
+   links the work item. Every state has the height of the button and its line, so nothing below jumps when
+   the lookup answers; the confirmation step is taller, and opens on a click. */
+.gl-rootcause {
+  display: grid;
+  align-content: start;
+  gap: var(--gl-space-1);
+  min-width: 0;
+  max-width: 608px;
+  min-height: calc(var(--gl-target-min) + var(--gl-space-2) + var(--gl-leading-12));
+}
+
+.gl-rootcause-action,
+.gl-rootcause-confirm {
+  display: grid;
+  gap: var(--gl-space-2);
+  justify-items: start;
+}
+
+.gl-rootcause-confirm p,
+.gl-rootcause-error {
+  margin: 0;
+  max-width: var(--gl-measure);
+}
+
+.gl-rootcause-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gl-space-2);
+}
+
+/* Jira's refusal takes the place of the line under the button, in the same type, so the row keeps its height. */
+.gl-caption.gl-rootcause-error {
+  color: var(--gl-fail);
+}
+
+/* Lined up with the note's sentence (a 16px glyph column and its gap). */
+.gl-rootcause-warning {
+  padding-left: calc(16px + var(--gl-space-2));
+  max-width: var(--gl-measure);
+}
+
 /* A phone in portrait: how long the repair held moves under the technician's words. */
 @container gl-cameback (max-width: 439px) {
   .gl-history-row {
@@ -647,6 +689,11 @@ body {
   .gl-history-held {
     grid-column: 2;
     padding-top: 0;
+  }
+
+  /* The line under the root-cause button takes two lines here. */
+  .gl-rootcause {
+    min-height: calc(var(--gl-target-min) + var(--gl-space-2) + 2 * var(--gl-leading-12));
   }
 }
 
