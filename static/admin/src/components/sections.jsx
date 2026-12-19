@@ -4,6 +4,7 @@ import { Field, LoadingBlock, Section, Spinner, StatusDot, fmtInt, fmtMonth, fmt
 import { ExternalIcon, Glyph, LockIcon, OpenLockIcon } from './Icons.jsx';
 import { MiniRuler, ThresholdControl } from './Ruler.jsx';
 import { projectGate, signoffLine } from '../lib/gateCopy.js';
+import { budgetLine } from '../lib/budget.js';
 
 export const ROLE_LABEL = { live: 'Live verification', audit: 'Audit', fallback: 'Fallback' };
 const SOURCE_LABEL = { settings: 'set on this page', 'forge-variable': 'from a Forge variable', default: 'Ghostline default' };
@@ -927,7 +928,61 @@ function Change({ now, before, fmt = (x) => x }) {
   );
 }
 
-export function UsageSection({ usage, usageError, loading = false, onReload, modelOptions }) {
+/** This month's spend against the saved budget: a plain line, or a review / fail notice row from 80%. */
+function BudgetReadout({ usage, savedBudget }) {
+  if (!usage?.budget) return null;
+  const line = budgetLine({ spentUsd: usage.budget.spentUsd, budgetUsd: savedBudget, month: usage.budget.month || usage.current?.month });
+  if (!line.warn) {
+    return (
+      <p className="budget__line" data-gl-numeric>
+        <strong>{line.head}</strong> {line.rest}
+      </p>
+    );
+  }
+  return (
+    <div className="notice budget__notice" role="status" data-gl-numeric>
+      <Glyph tone={line.tone} />
+      <p className="notice__text">
+        <strong>{line.head}</strong> {line.rest}
+      </p>
+    </div>
+  );
+}
+
+/** The two spend limits (settings.thresholds; same draft slice and Save as the other thresholds). */
+function SpendLimits({ draft, setDraft, data, errors }) {
+  const t = draft.thresholds;
+  const set = (k, v) => setDraft((d) => ({ ...d, thresholds: { ...d.thresholds, [k]: v } }));
+  return (
+    <div className="forensics budget__limits">
+      <NumberField
+        id="monthlyBudgetUsd"
+        label="Monthly AI budget"
+        hint="When this site’s Claude spend reaches it, the visual check pauses until next month and verdicts go to a reviewer. Photo checks keep running. 0 means no limit."
+        value={t.monthlyBudgetUsd}
+        onChange={(v) => set('monthlyBudgetUsd', v)}
+        limits={data.limits.monthlyBudgetUsd}
+        unit="USD"
+        error={errors.monthlyBudgetUsd}
+      />
+      <NumberField
+        id="maxAuditItems"
+        label="Most work items per audit"
+        hint="An audit checks at most this many Done work items, the most recently fixed first."
+        value={t.maxAuditItems}
+        onChange={(v) => set('maxAuditItems', v)}
+        limits={data.limits.maxAuditItems}
+        unit="items"
+        error={errors.maxAuditItems}
+      />
+    </div>
+  );
+}
+
+export function UsageSection({ usage, usageError, loading = false, onReload, modelOptions, draft = null, setDraft = null, data = null, errors = {}, saveAside = null }) {
+  const limitsOn = Boolean(draft && setDraft && data?.limits?.monthlyBudgetUsd && data?.limits?.maxAuditItems);
+  const spendLimits = limitsOn ? <SpendLimits draft={draft} setDraft={setDraft} data={data} errors={errors} /> : null;
+  const readout = <BudgetReadout usage={usage} savedBudget={data?.settings?.thresholds?.monthlyBudgetUsd ?? usage?.budget?.budgetUsd} />;
   const cur = usage?.current;
   const prev = usage?.previous;
   const label = (id) => modelOptions.find((o) => o.id === id)?.label || id;
@@ -952,21 +1007,34 @@ export function UsageSection({ usage, usageError, loading = false, onReload, mod
       title="Usage"
       description={cur ? `${fmtMonth(cur.month)} so far, compared with ${prevName}.` : 'Verifications and Claude spend this month.'}
       aside={
-        <button type="button" className="btn btn--subtle" onClick={onReload} disabled={loading}>
-          {loading && <Spinner label="Refreshing usage" />}
-          {loading ? 'Refreshing' : 'Refresh'}
-        </button>
+        <>
+          {saveAside}
+          <button type="button" className="btn btn--subtle" onClick={onReload} disabled={loading}>
+            {loading && <Spinner label="Refreshing usage" />}
+            {loading ? 'Refreshing' : 'Refresh'}
+          </button>
+        </>
       }
     >
       {usageError ? (
-        <p className="field__error">
-          <Glyph tone="fail" />
-          <span>Usage didn’t load. {usageError.message}</span>
-        </p>
+        <>
+          <p className="field__error">
+            <Glyph tone="fail" />
+            <span>Usage didn’t load. {usageError.message}</span>
+          </p>
+          {spendLimits}
+        </>
       ) : !usage ? (
-        <LoadingBlock label="Loading usage" />
+        <>
+          <LoadingBlock label="Loading usage" />
+          {spendLimits}
+        </>
       ) : nothing ? (
-        <p className="usage__lede">No Claude use recorded in {monthName} yet. Counts start with the first verification.</p>
+        <>
+          <p className="usage__lede">No Claude use recorded in {monthName} yet. Counts start with the first verification.</p>
+          {readout}
+          {spendLimits}
+        </>
       ) : (
         <>
           <p className="usage__lede" data-gl-numeric>
@@ -974,6 +1042,8 @@ export function UsageSection({ usage, usageError, loading = false, onReload, mod
             {cur.auditItems ? ` and ${fmtInt(cur.auditItems)} audit work item${cur.auditItems === 1 ? '' : 's'}` : ''} in {monthName} so far, about {fmtUsd(cur.estimatedCostUsd)} of
             Claude use.
           </p>
+          {readout}
+          {spendLimits}
           <div className="table-wrap" role="region" aria-label="Usage this month compared with last month" tabIndex={0}>
             <table className="ruled usage">
               <caption className="gl-visually-hidden">Usage this month compared with last month</caption>

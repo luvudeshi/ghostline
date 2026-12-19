@@ -1994,6 +1994,24 @@ label.scope__row:hover {
   color: var(--gl-text-subtle);
 }
 
+/* Budget (#80): the spend line under the usage lede, then the two limits in the photo-checks grid. */
+.budget__line {
+  max-width: var(--gl-measure);
+  margin-bottom: var(--gl-space-3);
+  color: var(--gl-text-subtle);
+}
+.budget__line strong {
+  color: var(--gl-text);
+  font-weight: var(--gl-weight-semibold);
+}
+.budget__notice {
+  margin-bottom: var(--gl-space-3);
+  padding-bottom: var(--gl-space-3);
+}
+.budget__limits {
+  margin-bottom: var(--gl-space-5);
+}
+
 /* Footer line: the wordmark, then one note. */
 .foot {
   display: flex;
