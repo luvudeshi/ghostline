@@ -507,12 +507,6 @@ export function activeRun(run, now = Date.now()) {
   return (run.state === 'running' && age < RUN_REUSE_MS) || (run.state === 'queued' && age < QUEUED_REUSE_MS);
 }
 
-/**
- * Starts an audit for the calling user (security review): each run spends model calls on every Done
- * item and replaces the report everyone sees, so it needs reviewer authority (project admin or Jira
- * admin), `days` is snapped to the UI's windows, and a project has at most one active run (an active
- * run is returned instead of starting a parallel one).
- */
 /** How long a finished run counts as fresh for Rovo/MCP run-fix-audit (no silent re-run on top of it). */
 export const RECENT_DONE_MS = 60 * 60 * 1000;
 
@@ -524,7 +518,10 @@ export function recentDoneRun(run, days, now = Date.now()) {
 }
 
 /**
- * Starts an audit, or returns the run already queued/running. `reuseRecentDone` (Rovo/MCP only) also
+ * Starts an audit for the calling user (security review): each run spends model calls on every Done
+ * item and replaces the report everyone sees, so it needs reviewer authority (project admin or Jira
+ * admin), `days` is snapped to the UI's windows, and a project has at most one active run (an active
+ * run is returned instead of starting a parallel one). `reuseRecentDone` (Rovo/MCP only) also
  * returns a run that finished within the last hour and covers the window, so an agent never restarts
  * an audit that just finished (a new run blanks the report everywhere until it has results); the UI's
  * "Run audit" button keeps re-running on purpose.
@@ -535,11 +532,11 @@ export async function startAuditAuthorized(projectKey, days, { reuseRecentDone =
     throw new UserError(`Starting an audit needs the Administer Projects permission on ${key}. Ask a project admin to run it; you can still read the latest report.`);
   }
   await ensureSchema();
-  const window = snapAuditDays(days);
+  const windowDays = snapAuditDays(days);
   const latest = await getLatestAuditRun(key).catch(() => null);
   if (activeRun(latest)) return { projectKey: key, run: latest };
-  if (reuseRecentDone && recentDoneRun(latest, window)) return { projectKey: key, run: latest, reused: true };
-  return { projectKey: key, run: await startAudit({ projectKey: key, days: window }) };
+  if (reuseRecentDone && recentDoneRun(latest, windowDays)) return { projectKey: key, run: latest, reused: true };
+  return { projectKey: key, run: await startAudit({ projectKey: key, days: windowDays }) };
 }
 
 export async function handleStartAudit(req) {
