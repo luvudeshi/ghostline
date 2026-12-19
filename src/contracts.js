@@ -70,9 +70,9 @@ export const FLAGS = {
  * @property {string} filename
  * @property {string} mimeType
  * @property {string} created        ISO timestamp of the Jira attachment
- * @property {string} authorAccountId
+ * @property {string} [authorAccountId]   in memory only: never stored in the issue property (#128)
  * @property {string|null} capturedAt ISO from EXIF DateTimeOriginal, null if absent
- * @property {{lat:number, lon:number}|null} gps
+ * @property {{lat:number, lon:number}|null} [gps]  in memory only: never stored (see Verdict.gpsDistanceMeters)
  * @property {string} dhash          16-char hex 64-bit difference hash
  * @property {{width:number, height:number}} analysedSize  size of the image sent to the model
  */
@@ -100,6 +100,7 @@ export const FLAGS = {
  * @property {BBox|null} afterRegionBox     region in AFTER matching the baseline defect
  * @property {BBox|null} remainingDefectBox defect still visible in AFTER (FAIL evidence)
  * @property {PhotoRef} after
+ * @property {number|null} [gpsDistanceMeters]  metres between the before and after photo's GPS; null = one has none
  * @property {string|null} resolutionComment
  * @property {string} model
  * @property {string} createdAt
@@ -112,7 +113,7 @@ export const FLAGS = {
  * @property {number|null} confidence
  * @property {Baseline|null} baseline
  * @property {Verdict|null} verdict
- * @property {{reviewerAccountId:string, decision:'approve'|'reject', note:string, at:string}|null} review
+ * @property {{decision:'approve'|'reject', note:string, at:string}|null} review  (who reviewed stays in SQL only)
  * @property {{issueKey:string, distance:number}[]} recurrenceOf   earlier Done issues this one repeats
  * @property {string} updatedAt
  */

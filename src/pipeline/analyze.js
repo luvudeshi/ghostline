@@ -19,6 +19,7 @@ import { downloadAttachmentDecodable } from './photoSource.js';
 import { callClaude, hasApiKey, resolveModel, ClaudeUnavailableError } from './claude.js';
 import { baselinePrompt, pairPrompt, cropComparePrompt, claimPrompt } from './prompts.js';
 import { combine, DECISIVE_NO_CONFIDENCE } from './verdict.js';
+import { gpsDistance } from '../privacy/minimize.js';
 
 export const AI_UNAVAILABLE = 'AI analysis unavailable';
 export const NO_RESOLUTION_COMMENT = 'no resolution comment';
@@ -406,6 +407,8 @@ export async function verifyFix({
     afterRegionBox,
     remainingDefectBox,
     after: after.ref,
+    // The location check's result is stored instead of the coordinates (src/privacy/minimize.js).
+    gpsDistanceMeters: gpsDistance(before?.ref?.gps, after.ref?.gps),
     resolutionComment: comment || null,
     model: analysis.models[0] || null,
     createdAt: nowIso(),

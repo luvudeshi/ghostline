@@ -1,8 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { showFlag } from '@forge/bridge';
+import { showFlag, view } from '@forge/bridge';
 import { api } from './api.js';
 import { ErrorBanner, GhostMark, LoadingBlock, Spinner, Toasts, fmtWhen } from './components/ui.jsx';
 import { Glyph } from './components/Icons.jsx';
+import GetStarted from './GetStarted.jsx';
+import { ruleOnFrom } from './lib/gateCopy.js';
 import { TitleBlock } from './components/TitleBlock.jsx';
 import { EnforcementSection, ForensicsSection, ModelsSection, SetupSection, ThresholdsSection, UsageSection } from './components/sections.jsx';
 
@@ -44,7 +46,7 @@ function SaveControls({ saving, onSave, onDiscard, compact = false }) {
       )}
       <button type="button" className={`btn btn--primary ${compact ? 'btn--sm' : ''}`} onClick={onSave} disabled={saving}>
         {saving && <Spinner label="Saving" />}
-        {saving ? 'Saving' : compact ? 'Save' : 'Save changes'}
+        {saving ? 'Saving' : 'Save changes'}
       </button>
     </span>
   );
@@ -84,7 +86,7 @@ function serverErrorsToFields(messages = []) {
   return out;
 }
 
-export default function App() {
+function Settings() {
   const [data, setData] = useState(null);
   const [loadError, setLoadError] = useState(null);
   const [draft, setDraft] = useState(null);
@@ -95,6 +97,7 @@ export default function App() {
   const [projectsError, setProjectsError] = useState(null);
   const [usage, setUsage] = useState(null);
   const [usageError, setUsageError] = useState(null);
+  const [usageLoading, setUsageLoading] = useState(false);
   const [setup, setSetup] = useState(null);
   const [setupError, setSetupError] = useState(null);
   const [setupChecking, setSetupChecking] = useState(false);
@@ -128,10 +131,13 @@ export default function App() {
   }, []);
   const loadUsage = useCallback(async () => {
     setUsageError(null);
+    setUsageLoading(true);
     try {
       setUsage(await api.getUsage());
     } catch (e) {
       setUsageError(e);
+    } finally {
+      setUsageLoading(false);
     }
   }, []);
   // Keeps the previous rows on screen while re-checking, so each row can resolve in place.
@@ -148,6 +154,7 @@ export default function App() {
   }, []);
   const loadProjects = useCallback(async () => {
     setProjectsError(null);
+    setProjects(null); // a retry shows "Loading projects" again
     try {
       setProjects((await api.listProjects()).filter((p) => p && p.key));
     } catch (e) {
@@ -264,7 +271,7 @@ export default function App() {
           type: 'warning',
           isAutoDismiss: false,
           actions: [
-            { text: 'Save', onClick: () => saveRef.current() },
+            { text: 'Save changes', onClick: () => saveRef.current() },
             { text: 'Discard', onClick: () => discardRef.current() },
           ],
         });
@@ -322,6 +329,8 @@ export default function App() {
   const autoChecks = setup ? ['apiKey', 'validator', 'sampleData'].map((k) => setup.items?.[k]?.ok) : null;
   const setupDone = autoChecks ? autoChecks.filter((x) => x === true).length : null;
   const setupTotal = autoChecks ? autoChecks.length : null;
+  // Whether a published workflow carries the Done gate rule (null until setup loads): nothing is blocked without it.
+  const ruleOn = ruleOnFrom(setup);
 
   if (forbidden) {
     return (
@@ -359,7 +368,20 @@ export default function App() {
             <SaveControls saving={saving} onSave={save} onDiscard={discard} />
           </div>
         ) : (
-          data?.settings?.updatedAt && <p className="masthead__saved">Saved {fmtWhen(data.settings.updatedAt)}</p>
+          data && (
+            <>
+              {data.settings?.updatedAt && <p className="masthead__saved">Saved {fmtWhen(data.settings.updatedAt)}</p>}
+              {/* Narrow pages stack the save bar under the lede: keep its space while the form is clean, so the
+                  first edit doesn't push the field being typed into down. Only the saved line shows. */}
+              <div className="savebar savebar--idle">
+                <Glyph tone="review" />
+                <p className="savebar__msg">{data.settings?.updatedAt && <span className="masthead__saved">Saved {fmtWhen(data.settings.updatedAt)}</span>}</p>
+                <span className="savebar__slot" aria-hidden="true" inert>
+                  <SaveControls saving={false} onSave={save} onDiscard={discard} />
+                </span>
+              </div>
+            </>
+          )
         )}
       </header>
 
@@ -370,7 +392,7 @@ export default function App() {
             <strong>Settings changed elsewhere.</strong> {conflict}
           </p>
           <button type="button" className="btn btn--sm" onClick={load}>
-            Load latest and drop my edits
+            Load latest settings
           </button>
         </div>
       )}
@@ -381,7 +403,7 @@ export default function App() {
         !loadError && <LoadingBlock label="Loading settings" />
       ) : (
         <>
-          <TitleBlock draft={draft} saved={saved} data={data} setup={setup} setupError={setupError} conn={conn} />
+          <TitleBlock draft={draft} saved={saved} data={data} setup={setup} setupError={setupError} conn={conn} ruleOn={ruleOn} />
           <div className="layout">
             <nav className="sidenav" aria-label="Settings sections">
               <ul>
@@ -413,6 +435,8 @@ export default function App() {
                 data={data}
                 projects={projects}
                 projectsError={projectsError}
+                onReloadProjects={loadProjects}
+                ruleOn={ruleOn}
                 errors={errors}
                 aside={sectionSave('enforcement')}
               />
@@ -428,7 +452,7 @@ export default function App() {
               />
               <ForensicsSection draft={draft} setDraft={editDraft} data={data} errors={errors} aside={sectionSave('forensics')} />
               <ModelsSection draft={draft} setDraft={editDraft} data={data} aside={sectionSave('models')} />
-              <UsageSection usage={usage} usageError={usageError} onReload={loadUsage} modelOptions={data.modelOptions} />
+              <UsageSection usage={usage} usageError={usageError} loading={usageLoading} onReload={loadUsage} modelOptions={data.modelOptions} />
               <p className="foot">
                 <span className="foot__mark">
                   <GhostMark size={16} />
@@ -444,4 +468,14 @@ export default function App() {
       <Toasts toasts={toasts} onDismiss={dismiss} />
     </div>
   );
+}
+
+/** One bundle serves two modules: the Get started page (manifest key ghostline-get-started) or the settings page. */
+export default function App() {
+  const [moduleKey, setModuleKey] = useState(null);
+  useEffect(() => {
+    view.getContext().then((c) => setModuleKey(c?.moduleKey || ''), () => setModuleKey(''));
+  }, []);
+  if (moduleKey === null) return <LoadingBlock label="Loading" />;
+  return moduleKey === 'ghostline-get-started' ? <GetStarted /> : <Settings />;
 }

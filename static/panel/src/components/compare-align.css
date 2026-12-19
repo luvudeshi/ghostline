@@ -38,3 +38,61 @@
   pointer-events: none;
   transition: transform var(--gl-dur-quick) var(--gl-ease-out);
 }
+
+/*
+ * One Ghost in both apps (#100, BLUELINE_V2 3.5). The ghost is the before photo as a blueline trace, the audit's
+ * recipe, under the after photo's verdict marks so "Still visible" keeps its full colour. These rules override the
+ * .gl-compare-ghost rules in styles.css.
+ */
+.gl-compare-ghost img {
+  filter: grayscale(1) contrast(1.25) brightness(1.08);
+}
+
+.gl-compare-ghost .gl-compare-layer::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: var(--gl-ghost-tint);
+  mix-blend-mode: multiply;
+  pointer-events: none;
+}
+
+.gl-compare-ghost-marks {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+}
+
+/* Ghost entry, on a user switch only: the trace fades in to the slider's value. */
+.gl-compare-ghost.is-entering {
+  animation: gl-ghost-in var(--gl-dur-moment) var(--gl-ease-out) backwards;
+}
+
+@keyframes gl-ghost-in {
+  from { opacity: 0; }
+}
+
+/* The wipe: the clip and the handle follow --wipe-pos (0-100), set from React's position. */
+@property --wipe-pos {
+  syntax: '<number>';
+  inherits: true;
+  initial-value: 50;
+}
+
+.gl-compare-stage .gl-compare-clip {
+  clip-path: inset(0 calc(100% - var(--wipe-pos) * 1%) 0 0);
+}
+
+.gl-compare-stage .gl-wipe-handle {
+  left: calc(var(--wipe-pos) * 1%);
+}
+
+/* Wipe entry, on a user switch only: from all-before to the rest over the gadget's drop curve. React's position stays at rest, so aria-valuenow does not chatter. */
+.gl-compare-stage.is-sweeping {
+  animation: gl-wipe-sweep var(--gl-dur-drop) var(--gl-ease-drop) backwards;
+}
+
+@keyframes gl-wipe-sweep {
+  from { --wipe-pos: 100; }
+}

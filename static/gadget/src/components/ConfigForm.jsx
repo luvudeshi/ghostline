@@ -2,6 +2,10 @@ import React, { useEffect, useState } from 'react';
 import { view } from '@forge/bridge';
 import { api, WINDOW_OPTIONS, DEFAULT_DAYS } from '../api.js';
 import { GhostMark } from './GhostMark.jsx';
+import { DraftPair } from './DraftPair.jsx';
+
+// The sample data's project key: DEFAULT_SAMPLE_PROJECT in src/resolvers/sampleData.js.
+const SAMPLE_KEY = 'GHST';
 
 /** Edit entry point: project + window, persisted with view.submit() as the gadget configuration. */
 export function ConfigForm({ initial }) {
@@ -18,7 +22,8 @@ export function ConfigForm({ initial }) {
       .then((list) => {
         const valid = (list ?? []).filter((p) => p?.key);
         setProjects(valid);
-        setProjectKey((cur) => cur || valid.find((p) => p.key === 'FAC')?.key || valid[0]?.key || '');
+        // The sample project first (judges load it from Get started), then the team's dev project, then the first.
+        setProjectKey((cur) => cur || valid.find((p) => p.key === SAMPLE_KEY)?.key || valid.find((p) => p.key === 'FAC')?.key || valid[0]?.key || '');
       })
       .catch((e) => setLoadError(e?.message || 'Could not list projects.'));
   }, []);
@@ -37,58 +42,67 @@ export function ConfigForm({ initial }) {
   };
 
   return (
-    <form className="config" onSubmit={submit}>
-      <div className="config__head">
-        <GhostMark />
-        <div>
-          <h2>Real fix rate</h2>
-          <p>Compares the work items Jira marks Done with the ones Ghostline verified from photos.</p>
+    <div className="config-layout">
+      <form className="config" onSubmit={submit}>
+        <div className="config__head">
+          <GhostMark />
+          <div>
+            <h2>Real fix rate</h2>
+            <p>Compares the work items Jira marks Done with the ones Ghostline verified from photos.</p>
+          </div>
         </div>
-      </div>
 
-      <label className="field">
-        <span className="field__label">Project</span>
-        {loadError ? (
-          <span className="field__error">{loadError}</span>
-        ) : (
-          <select
-            value={projectKey}
-            onChange={(e) => setProjectKey(e.target.value)}
-            disabled={!projects}
-            required
-          >
-            {!projects && <option value="">Loading projects…</option>}
-            {projects?.length === 0 && <option value="">No projects you can browse</option>}
-            {projects?.map((p) => (
-              <option key={p.key} value={p.key}>
-                {p.name} ({p.key})
-              </option>
+        <label className="field">
+          <span className="field__label">Project</span>
+          {loadError ? (
+            <span className="field__error">{loadError}</span>
+          ) : (
+            <select
+              value={projectKey}
+              onChange={(e) => setProjectKey(e.target.value)}
+              disabled={!projects}
+              required
+            >
+              {!projects && <option value="">Loading projects…</option>}
+              {projects?.length === 0 && <option value="">No projects you can browse</option>}
+              {projects?.map((p) => (
+                <option key={p.key} value={p.key}>
+                  {p.name} ({p.key})
+                </option>
+              ))}
+            </select>
+          )}
+        </label>
+
+        <fieldset className="field">
+          <legend className="field__label">Period</legend>
+          <div className="seg-ctl" role="radiogroup" aria-label="Period">
+            {WINDOW_OPTIONS.map((d) => (
+              <label key={d} className={`seg-ctl__opt ${days === d ? 'is-on' : ''}`}>
+                <input type="radio" name="days" value={d} checked={days === d} onChange={() => setDays(d)} />
+                {d} days
+              </label>
             ))}
-          </select>
-        )}
-      </label>
+          </div>
+        </fieldset>
 
-      <fieldset className="field">
-        <legend className="field__label">Period</legend>
-        <div className="seg-ctl" role="radiogroup" aria-label="Period">
-          {WINDOW_OPTIONS.map((d) => (
-            <label key={d} className={`seg-ctl__opt ${days === d ? 'is-on' : ''}`}>
-              <input type="radio" name="days" value={d} checked={days === d} onChange={() => setDays(d)} />
-              {d} days
-            </label>
-          ))}
+        {saveError && <p className="field__error" role="alert">{saveError}</p>}
+        <div className="config__actions">
+          <button type="submit" className="btn btn--primary" disabled={!projectKey || saving}>
+            {saving ? 'Saving…' : 'Save'}
+          </button>
+          <button type="button" className="btn" onClick={() => view.close().catch(() => {})} disabled={saving}>
+            Cancel
+          </button>
         </div>
-      </fieldset>
-
-      {saveError && <p className="field__error" role="alert">{saveError}</p>}
-      <div className="config__actions">
-        <button type="submit" className="btn btn--primary" disabled={!projectKey || saving}>
-          {saving ? 'Saving…' : 'Save'}
-        </button>
-        <button type="button" className="btn" onClick={() => view.close().catch(() => {})} disabled={saving}>
-          Cancel
-        </button>
-      </div>
-    </form>
+      </form>
+      <aside className="config__preview" aria-label="Preview">
+        <p className="config__scope">
+          {projectKey || '…'}, last {days} days
+        </p>
+        <DraftPair dimension />
+        <p className="config__note">Ghostline fills this in from the project's audit.</p>
+      </aside>
+    </div>
   );
 }

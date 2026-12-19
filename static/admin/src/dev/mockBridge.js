@@ -2,7 +2,8 @@
  * Local preview stand-in for @forge/bridge (only bundled by `npm run dev:mock`, never in the Forge build).
  * Simulates the admin resolver contract (src/resolvers/admin.js) in memory so every screen can be
  * exercised outside Jira:  http://localhost:5173/?scenario=default
- *   default | nokey | forbidden | fresh (nothing configured yet) | slow | broken (resolver errors)
+ *   default | getstarted (the Get started module) | nokey | forbidden | fresh (nothing configured yet) | slow | broken (resolver errors)
+ *   &module=getstarted opens the Get started module on any scenario, e.g. ?scenario=fresh&module=getstarted (a fresh install)
  *   | sqldown (reviewer history unreadable: each calibration row is an error, like the resolver reports it)
  */
 
@@ -216,14 +217,22 @@ export async function invoke(name, payload = {}) {
 
 export const view = {
   theme: { enable: async () => {} },
-  getContext: async () => ({ moduleKey: 'ghostline-admin', extension: {} }),
+  // ?scenario=getstarted, or &module=getstarted with any scenario, opens the Get started module (manifest useAsGetStarted).
+  getContext: async () => ({
+    moduleKey: scenario === 'getstarted' || params.get('module') === 'getstarted' ? 'ghostline-get-started' : 'ghostline-admin',
+    extension: {},
+  }),
 };
 
 export const router = {
   open: async (url) => {
     window.open(typeof url === 'string' ? url : '#', '_blank', 'noopener');
   },
-  navigate: async () => {},
+  // Logged on window.__routerCalls so a browser check can read what the page asked Jira to open.
+  navigate: async (target) => {
+    (window.__routerCalls ||= []).push(target);
+    console.info('[mock router.navigate]', JSON.stringify(target));
+  },
 };
 
 export function showFlag(opts) {

@@ -461,6 +461,17 @@ describe('confluence/publish', () => {
       expect(m.requestConfluence.mock.calls.some(([, init]) => init?.method === 'POST' || init?.method === 'PUT')).toBe(false);
     });
 
+    it('publish-audit-report on a Jira-only install returns an error and makes no further Confluence calls', async () => {
+      m.requestConfluence.mockRejectedValue(new Error('permission-scope-required'));
+      const out = await publishAuditReport({ projectKey: 'fac', spaceKey: 'OPS' });
+      expect(out).toEqual({ error: expect.stringMatching(/not enabled/) });
+      expect(m.requestConfluence).toHaveBeenCalledTimes(1);
+      m.requestConfluence.mockReset();
+      m.requestConfluence.mockResolvedValue(res({}, 403));
+      expect((await publishAuditReport({ projectKey: 'fac' })).error).toMatch(/not enabled/);
+      expect(m.requestConfluence).toHaveBeenCalledTimes(1);
+    });
+
     it('publish-audit-report with a space key returns a compact result', async () => {
       site();
       const out = await publishAuditReport({ projectKey: 'fac', spaceKey: 'OPS' });

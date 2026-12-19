@@ -82,6 +82,14 @@ beforeEach(() => {
   m.jira.transitionToDone.mockResolvedValue({ ok: true });
 });
 
+describe('resolver registry', () => {
+  it('registers the Done gate resolvers on the audit resolver with the sample ones', () => {
+    expect(Object.keys(sd.SAMPLE_RESOLVERS)).toEqual(
+      expect.arrayContaining(['sampleCreateProject', 'sampleClose', 'sampleGateStatus', 'sampleEnableGate', 'sampleTryDone']),
+    );
+  });
+});
+
 describe('pure helpers', () => {
   it('validates keys and case ids', () => {
     expect(sd.normalizeProjectKey(' ghst ')).toBe('GHST');

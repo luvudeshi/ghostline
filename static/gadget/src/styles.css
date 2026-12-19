@@ -152,8 +152,11 @@ ul {
   align-items: center;
   gap: var(--gl-space-2);
   min-height: 40px;
-  margin-right: calc(var(--gl-space-1) * -1);
   border-bottom: 1px solid var(--gl-border);
+}
+/* the refresh glyph sits 4px into the margin (optical edge); the rule itself ends with the content, as the footer's does */
+.fr__head > .icon-btn {
+  margin-right: calc(var(--gl-space-1) * -1);
 }
 .fr__scope {
   margin-right: auto;
@@ -208,14 +211,35 @@ ul {
 .fr__body:not(:has(> .fr__side)) .fr__lead {
   max-width: 560px;
 }
-@container gadget (min-width: 600px) {
+/* 600 to 899px gadget width: lead, then the plate, then months | people in two equal columns. The query
+ * measures .gadget's content box, 32px (its side padding) narrower than the gadget, hence 568 and 868. */
+@container gadget (min-width: 568px) {
+  .fr__body:has(> .fr__side) > .fr__lead {
+    max-width: 640px;
+  }
+  .fr__side {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: var(--gl-space-6);
+  }
+}
+/* 900px and wider gadget width: lead | side, the plate fills its column */
+@container gadget (min-width: 868px) {
   .fr__body:has(> .fr__side) {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     gap: var(--gl-space-6);
   }
+  .fr__body:has(> .fr__side) > .fr__lead {
+    max-width: none;
+  }
   .fr__side {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--gl-space-5);
     padding-left: var(--gl-space-6);
     border-left: 1px solid var(--gl-border);
+  }
+  /* the loading frame's placeholder column keeps the lead's width but draws no divider: the data may not need one */
+  .fr__side:empty {
+    border-left-color: transparent;
   }
 }
 
@@ -279,8 +303,10 @@ ul {
   color: var(--gl-text);
 }
 .pair__value--none {
-  font: var(--gl-font-caption);
-  color: var(--gl-text-subtle);
+  font: var(--gl-weight-medium) var(--gl-size-12) / var(--gl-leading-12) var(--gl-family-body);
+  /* the row keeps the figure's 24px height, as the loading draft's value does, so the ruler stays put */
+  line-height: var(--gl-leading-20);
+  color: var(--gl-text-subtlest);
 }
 
 .bar {
@@ -311,9 +337,11 @@ ul {
   width: calc(var(--v) * 100%);
   background: var(--gl-viz-verified);
 }
+/* not checked yet: a dashed blueline outline that stops at the reported end, like the draft pair */
 .bar--unchecked {
+  box-sizing: border-box;
   width: calc(var(--r) * 100%);
-  box-shadow: inset 0 0 0 1px var(--gl-viz-unchecked);
+  border: 1px dashed var(--gl-blueline-ink);
 }
 
 /* the drop: the one orchestrated moment. Starts level with reported, holds, then retracts to the truth. */
@@ -433,6 +461,47 @@ ul {
   background: none;
 }
 
+/* ---------- the draft pair: the hero pair as an unfilled blueline print, before data exists ---------- */
+.draft {
+  container: draft / inline-size;
+}
+.pair--draft .pair__label,
+.pair--draft .pair__value {
+  color: var(--gl-text-subtlest);
+}
+.pair--draft .pair__value {
+  font-weight: var(--gl-weight-medium);
+}
+.pair--draft .bar {
+  box-sizing: border-box;
+  background: none;
+  box-shadow: none;
+  border: 1px dashed var(--gl-blueline-ink);
+  animation: none;
+}
+.pair--draft .dim__line,
+.pair--draft .dim__ext,
+.pair--draft .dim__tick {
+  background: var(--gl-blueline-ink);
+  animation: none;
+}
+.pair--draft .dim__label {
+  color: var(--gl-blueline-ink);
+  animation: none;
+}
+/* same room under the verified bar as the real pair gives its dimension line, so loading and data share one height */
+.pair--draft .ruler {
+  margin-top: calc(var(--gl-dim-offset) + 6px + var(--gl-space-2));
+}
+/* a gap under 56px: the label moves right of the reported end, as the real pair does */
+@container draft (max-width: 419px) {
+  .pair--draft .dim__label {
+    left: calc(var(--r) * 100% + var(--gl-space-1));
+    transform: none;
+    background: none;
+  }
+}
+
 /* ---------- the shared ruler (BLUELINE_V2 3.4) ---------- */
 .ruler {
   grid-column: 1;
@@ -441,7 +510,9 @@ ul {
   height: calc(var(--gl-ruler-tick-major) + 4px + var(--gl-leading-12));
   margin-top: var(--gl-space-2);
 }
-/* room for the dimension line and its label under the verified bar */
+/* room for the dimension line and its label under the verified bar. "Not checked" keeps the same room, so the
+ * loading draft (which reserves it too) hands over without the ruler jumping up. */
+.pair--unchecked .ruler,
 .pair:has(> .dim) .ruler {
   margin-top: calc(var(--gl-dim-offset) + 6px + var(--gl-space-2));
 }
@@ -481,6 +552,24 @@ ul {
   font: var(--gl-font-h3);
   color: var(--gl-text);
 }
+/* "6 more need review." wraps as one unit, never leaving the count at a line end */
+.claim__more {
+  white-space: nowrap;
+}
+/* #77 estimated repeat visits: a 12/500 caption tucked under the claim (8px, not the lead's 16px gap), the
+ * estimate in ink and the derivation and source subtle. No new colour. */
+.impact {
+  max-width: 52ch;
+  margin-top: calc(var(--gl-space-2) - var(--gl-space-4));
+  font: var(--gl-font-caption);
+  color: var(--gl-text-subtle);
+  font-variant-numeric: tabular-nums;
+  text-wrap: pretty;
+}
+.impact__lead {
+  font-weight: var(--gl-weight-semibold);
+  color: var(--gl-text);
+}
 
 /* ---------- by month: 24px columns, v2 order bottom to top, 1px baseline ---------- */
 .trend {
@@ -505,6 +594,12 @@ ul {
   --col-h: 72px;
   display: grid;
   grid-template-columns: repeat(var(--n), minmax(0, 1fr));
+}
+@container gadget (min-width: 868px) {
+  .months {
+    grid-template-columns: repeat(var(--n), minmax(0, 72px));
+    justify-content: center;
+  }
 }
 .month {
   display: grid;
@@ -574,8 +669,10 @@ ul {
   margin: 0 calc(var(--gl-space-2) * -1);
   list-style: none;
 }
+/* the rule spans the bar track only, not the row's hover padding */
 .off__list li + li {
-  border-top: 1px solid var(--gl-rule);
+  background: linear-gradient(var(--gl-rule), var(--gl-rule)) 50% 0 / calc(100% - var(--gl-space-4)) 1px no-repeat border-box;
+  border-top: 1px solid transparent;
 }
 .off__row {
   position: relative;
@@ -647,11 +744,7 @@ ul {
 /* =====================================================================================================
  * Still broken (360px and wider): after-photo prints on a small lightbox plate, captions in plate text.
  * ===================================================================================================== */
-.fr__side {
-  order: 2;
-}
 .worst {
-  order: 1;
   display: none;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--gl-space-2);
@@ -662,7 +755,7 @@ ul {
     display: grid;
   }
 }
-@container gadget (min-width: 600px) {
+@container gadget (min-width: 868px) {
   /* two columns: the measured gap with its evidence under it | months and people */
   .fr__body:has(> .fr__side) > .fr__lead {
     grid-area: 1 / 1;
@@ -702,6 +795,30 @@ ul {
 }
 .worst__list > li {
   min-width: 0;
+}
+/* 600px and wider gadget width (568px content box): the plate fills its row, one-line captions */
+@container gadget (min-width: 568px) {
+  .worst__list {
+    grid-template-columns: repeat(3, minmax(0, 1fr)) /* the resolver sends at most 3 prints (WORST_LIMIT) */;
+    width: auto;
+  }
+  .worst__tile {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .worst__key,
+  .worst__when {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .worst__when {
+    font-weight: var(--gl-weight-medium);
+  }
+}
+@container gadget (min-width: 868px) {
+  .worst__list {
+    grid-template-columns: repeat(3, minmax(0, 1fr)) /* the resolver sends at most 3 prints (WORST_LIMIT) */;
+  }
 }
 .worst__tile {
   position: relative;
@@ -754,6 +871,29 @@ ul {
   border-radius: inherit;
   box-shadow: inset 0 0 0 1px var(--gl-photo-keyline-plate);
 }
+/* waiting for the crop: a dark plate with the fail rule dimmed (as the audit wall's .tile--dark) */
+.worst__photo.is-pending::before {
+  opacity: 0.35;
+}
+.worst__photo::before {
+  transition: opacity var(--gl-dur-light) var(--gl-ease-out);
+}
+/* the crop and its marks switch on as the audit wall's prints do (BLUELINE_V2 3.10) */
+.worst__photo img,
+.worst__photo .worst__marks,
+.worst__photo .tag {
+  animation: gl-worst-on var(--gl-dur-light) var(--gl-ease-out) both;
+}
+@keyframes gl-worst-on {
+  from {
+    opacity: 0;
+    filter: brightness(0.45) saturate(0.6);
+  }
+  to {
+    opacity: 1;
+    filter: none;
+  }
+}
 .worst__photo img {
   position: absolute;
   inset: 0;
@@ -781,9 +921,6 @@ ul {
   .worst__marks {
     --mk: var(--gl-mark-stroke-thumb);
     --mk-halo: var(--gl-mark-halo-stroke-thumb);
-  }
-  .tag {
-    display: none;
   }
 }
 .worst__marks path {
@@ -828,6 +965,12 @@ ul {
 .tag svg {
   flex: none;
 }
+/* prints under 160px: no tag (the caption carries the reason). After the base .tag rule so it wins the cascade. */
+@container (max-width: 159px) {
+  .tag {
+    display: none;
+  }
+}
 .worst__key {
   font: var(--gl-weight-semibold) var(--gl-size-12) / var(--gl-leading-12) var(--gl-family-body);
   color: var(--gl-plate-text);
@@ -868,36 +1011,53 @@ ul {
   margin-top: var(--gl-space-1);
 }
 
-/* loading: the header rule, then two ruler outlines at the hero bar height. No fill, no shimmer, no dimension. */
-.skeleton {
-  display: grid;
+.state--setup {
+  max-width: 560px;
+  gap: var(--gl-space-3);
+  justify-items: stretch;
+}
+.state--setup > p {
+  max-width: 52ch;
+}
+.state__hint {
+  font: var(--gl-weight-medium) var(--gl-size-12) / var(--gl-leading-12) var(--gl-family-body);
+  color: var(--gl-text-subtle);
+}
+.state--error {
+  max-width: 560px;
   gap: var(--gl-space-4);
-  padding-top: var(--gl-space-1);
+  justify-items: stretch;
 }
-.sk {
-  display: block;
+/* 50% on the drawing only: faded text would fail contrast */
+.state__ghost .bar,
+.state__ghost .ruler__ticks {
+  opacity: 0.5;
+}
+/* a note row (BLUELINE_V2 3.7): 16px glyph in the state colour, 14/400 text, no box */
+.note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gl-space-2) var(--gl-space-3);
+}
+.note__glyph {
+  flex: none;
+  color: var(--gl-pending);
+}
+.note p {
+  flex: 1 1 24ch;
+  max-width: 52ch;
+}
+.state .note .btn {
+  margin-top: 0;
+}
+
+/* loading: the real header (text, refresh outline) over the draft pair, so the data lands where it drew */
+.fr__scope--loading {
+  color: var(--gl-text-subtle);
+}
+.icon-btn--outline {
   box-shadow: inset 0 0 0 1px var(--gl-border);
-}
-/* the header row: a scope-sentence placeholder, then the same 1px rule the loaded header has */
-.sk--line {
-  height: 40px;
-  box-shadow: none;
-  border-bottom: 1px solid var(--gl-border);
-  background: linear-gradient(var(--gl-neutral-fill), var(--gl-neutral-fill)) 0 50% / 128px 12px no-repeat;
-}
-.sk-pair {
-  display: grid;
-  gap: var(--gl-space-1);
-}
-.sk-label {
-  display: block;
-  width: 96px;
-  height: 12px;
-  margin-top: var(--gl-space-3);
-  background: var(--gl-neutral-fill);
-}
-.sk--bar {
-  height: var(--gl-viz-bar-hero);
 }
 
 /* ---------- edit mode ---------- */
@@ -945,7 +1105,7 @@ ul {
   color: var(--gl-fail);
 }
 select {
-  height: var(--gl-target-min);
+  height: 40px;
   padding: 0 var(--gl-space-2);
   border: 1px solid var(--gl-border-bold);
   border-radius: var(--gl-radius-control);
@@ -1004,6 +1164,31 @@ select:focus-visible {
   gap: var(--gl-space-2);
   padding-top: var(--gl-space-1);
 }
+/* the preview: two columns from a 600px gadget (568px content box), form then preview; stacked under it */
+.config-layout {
+  display: grid;
+  gap: var(--gl-space-5);
+}
+@container gadget (min-width: 568px) {
+  .config-layout {
+    grid-template-columns: minmax(0, 420px) minmax(0, 560px);
+    gap: var(--gl-space-6);
+    align-items: start;
+  }
+}
+.config__preview {
+  display: grid;
+  gap: var(--gl-space-3);
+  min-width: 0;
+}
+.config__scope {
+  font: var(--gl-font-body-strong);
+  color: var(--gl-text);
+}
+.config__note {
+  font: var(--gl-weight-medium) var(--gl-size-12) / var(--gl-leading-12) var(--gl-family-body);
+  color: var(--gl-text-subtle);
+}
 /* Cancel sits beside the 40px Save: same height, so the pair reads as one row of actions (as the audit's decision row does). */
 .config__actions .btn {
   height: 40px;
@@ -1016,11 +1201,26 @@ select:focus-visible {
   .dim__line,
   .dim__ext,
   .dim__tick,
-  .dim__label {
+  .dim__label,
+  .worst__photo img,
+  .worst__photo .worst__marks,
+  .worst__photo .tag {
     animation: none;
   }
 }
 @media (forced-colors: active) {
+  .pair--draft .bar,
+  .bar--unchecked {
+    border-color: CanvasText;
+  }
+  .pair--draft .dim__line,
+  .pair--draft .dim__ext,
+  .pair--draft .dim__tick {
+    background: CanvasText;
+  }
+  .pair--draft .dim__label {
+    color: CanvasText;
+  }
   .dim__line,
   .dim__ext,
   .dim__tick {

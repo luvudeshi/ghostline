@@ -23,7 +23,7 @@ modules:
       resource: panel
       resolver:
         function: panel-resolver
-      title: Ghostline · Proof of Fix
+      title: Ghostline proof of fix
       icon: resource:panel;icon.svg
   jira:issueContext:
     - key: ghostline-status
@@ -56,9 +56,16 @@ modules:
         function: admin-resolver
       title: Ghostline settings
       useAsConfig: true
+    # Shown by Manage apps right after install: sends the first-time user to the sample-data tour.
+    - key: ghostline-get-started
+      resource: admin
+      resolver:
+        function: admin-resolver
+      title: Get started
+      useAsGetStarted: true
   jira:dashboardGadget:
     - key: ghostline-fix-rate-gadget
-      title: Ghostline — Real fix rate
+      title: Ghostline real fix rate
       description: Jira's reported resolution rate next to the share of Done work items Ghostline verified as really fixed, with trend and worst offenders.
       thumbnail: resource:gadget;icon.svg
       resource: gadget
@@ -103,6 +110,18 @@ modules:
         - avi:jira:updated:issue
       filter:
         ignoreSelf: true
+    # A deleted work item's photo fingerprints, close-ups, review row and graph evidence are removed (#128).
+    - key: ghostline-issue-deleted
+      function: on-issue-deleted
+      events:
+        - avi:jira:deleted:issue
+
+  # Weekly Atlassian personal data report; closed accounts are erased (src/privacy/personalData.js).
+  # Needs the report:personal-data scope (not added yet, see #128); until then each run logs the refusal.
+  scheduledTrigger:
+    - key: ghostline-personal-data-report
+      function: personal-data-report
+      interval: week
 
   consumer:
     - key: baseline-consumer
@@ -167,6 +186,11 @@ modules:
           type: integer
           required: false
           description: How many days of resolved work items to audit (default 180)
+        force:
+          title: Re-run even if a recent audit exists
+          type: boolean
+          required: false
+          description: Start a new run even when an audit of this project finished within the last hour
     - key: get-audit-report
       name: Get audit report
       function: rovo-actions
@@ -239,6 +263,30 @@ modules:
           type: string
           required: true
           description: The Jira work item key, e.g. FAC-123
+    - key: decide-review
+      name: Approve or reject a fix
+      function: rovo-actions
+      actionVerb: UPDATE
+      description: >
+        Approve or reject ONE Needs review work item for a reviewer. Call only when the user explicitly asks to
+        approve or reject that work item. Needs Administer Projects; nobody can decide on a fix they are assigned
+        to or took the after photo for.
+      inputs:
+        issueKey:
+          title: Work item key
+          type: string
+          required: true
+          description: The Jira work item key, e.g. GHST-7
+        decision:
+          title: Decision
+          type: string
+          required: true
+          description: "Exactly one word: approve or reject. Map the user's words (accept/sign off -> approve; decline/not fixed -> reject) and put any reason in note."
+        note:
+          title: Reviewer note
+          type: string
+          required: false
+          description: Optional short reason from the user, posted on the work item
 
   rovo:skill:
     - key: ghostline-verifier
@@ -254,17 +302,20 @@ modules:
           - find-recurrences
           - publish-audit-report
           - explain-verdict
+          - decide-review
 
   rovo:agent:
     - key: fix-auditor
       name: Fix Auditor
       description: Checks whether "Done" maintenance work is really fixed, using before/after photo evidence.
       prompt: resource:prompts;fix-auditor.txt
+      # Starters must work on a fresh install: the only data there is the GHST sample project ("Load
+      # sample data"), and its work item numbers depend on creation order, so no starter names a key.
       conversationStarters:
-        - Is FAC-12 really fixed?
-        - Audit the last 6 months of closed tickets in FAC
+        - What share of Done work in the Ghostline sample project (GHST) is really fixed?
+        - Which contractor has the worst real fix rate in GHST?
+        - Which GHST work item has the strongest evidence the fix wasn't done, and why?
         - What's waiting in the Ghostline review queue?
-        - Which contractor has the worst real fix rate in FAC over the last 6 months?
       actions:
         - verify-fix
         - get-fix-evidence
@@ -274,6 +325,7 @@ modules:
         - find-recurrences
         - publish-audit-report
         - explain-verdict
+        - decide-review
       skills:
         - ghostline-verifier
 
@@ -289,6 +341,7 @@ modules:
         - find-recurrences
         - publish-audit-report
         - explain-verdict
+        - decide-review
 
   sql:
     - key: main
@@ -331,6 +384,10 @@ modules:
       handler: index.onIssueCreated
     - key: on-issue-updated
       handler: index.onIssueUpdated
+    - key: on-issue-deleted
+      handler: index.onIssueDeleted
+    - key: personal-data-report
+      handler: index.personalDataReport
     - key: baseline-job
       handler: index.baselineJob
       timeoutSeconds: 300

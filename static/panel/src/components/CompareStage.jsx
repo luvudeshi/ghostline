@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { RegionMarks, useElementSize } from './Photo.jsx';
+import { PhotoPlaceholder, RegionMarks, useElementSize } from './Photo.jsx';
 import { GhostIcon, ImageIcon, WipeIcon } from './Icons.jsx';
 import { commonView, cssTransform, describeTransform, isIdentity } from '../lib/register.js';
 import { useRegistration } from '../lib/registerPhotos.js';
@@ -20,13 +20,17 @@ function containRect(W, H, w, h) {
   return { left: (W - rw) / 2, top: (H - rh) / 2, width: rw, height: rh };
 }
 
-function Layer({ shot, stage, marks, animate, alt, className = '', transform = null }) {
+// The wipe sweep animates a registered custom property; without CSS.registerProperty it would jump, so it rests.
+const CAN_SWEEP = typeof CSS !== 'undefined' && typeof CSS.registerProperty === 'function';
+
+/** `bare`: the marks only, for drawing them above the ghost layer. */
+function Layer({ shot, stage, marks, animate, alt, className = '', transform = null, bare = false }) {
   const rect = shot?.image ? containRect(stage.width, stage.height, shot.image.width, shot.image.height) : null;
   if (!rect) return null;
   const space = shot.space?.width ? shot.space : { width: shot.image.width, height: shot.image.height };
   return (
     <div className={`gl-compare-layer ${className}`} style={transform ? { ...rect, transform } : rect}>
-      <img src={shot.image.dataUrl} alt={alt} draggable={false} />
+      {bare ? null : <img src={shot.image.dataUrl} alt={alt} draggable={false} />}
       <RegionMarks width={rect.width} height={rect.height} space={space} marks={marks} animate={animate} />
     </div>
   );
@@ -66,21 +70,50 @@ function Framed({ transform, children }) {
  *
  * @param {{before:{image:object|null, space?:object}, after:{image:object|null, space?:object},
  *   beforeMarks:object[], afterMarks:object[], animate?:boolean, rule?:string, maxHeight?:number,
- *   stamp?:React.ReactNode}} props
+ *   stamp?:React.ReactNode, expectCompare?:boolean}} props
+ *
+ * `expectCompare`: both photos exist, so the Wipe/Ghost row is laid out from the first frame (disabled until
+ * both have loaded) and the print below it does not move when they arrive. While the shown photo loads, the
+ * stage holds a loading mat of the print's size (from the known `space`).
  *
  * The stage sits on a vellum sheet; under the print, the sheet's title strip holds `stamp` (the review stamp)
  * on the left and the caption on the right, so every mode (After photo, Wipe, Ghost) keeps one sheet.
  */
-export function CompareStage({ before, after, beforeMarks = [], afterMarks = [], animate = false, rule, maxHeight = 520, caption: baseCaption = null, stamp = null }) {
+export function CompareStage({
+  before,
+  after,
+  beforeMarks = [],
+  afterMarks = [],
+  animate = false,
+  rule,
+  maxHeight = 520,
+  caption: baseCaption = null,
+  stamp = null,
+  expectCompare = false,
+}) {
   const [mode, setMode] = useState('after');
   const [pos, setPos] = useState(50);
   const [ghost, setGhost] = useState(0.45);
+  // Wipe and Ghost animate in only when the user picks them (#100): never on mount.
+  const [entering, setEntering] = useState(null);
+  // The entry animation clears itself; a child's animationend bubbling up (a mark drawing) must not.
+  const endEntry = (e) => {
+    if (e.target === e.currentTarget) setEntering(null);
+  };
+  const choose = (key) => {
+    if (key === mode) setEntering(null);
+    else if (key === 'ghost') setEntering('ghost');
+    else if (key === 'wipe' && CAN_SWEEP) setEntering('wipe');
+    else setEntering(null);
+    setMode(key);
+  };
   const [ref, size] = useElementSize();
   const stageEl = useRef(null);
   const dragging = useRef(false);
 
   const main = after?.image ? after : before;
-  const aspect = main?.image ? main.image.width / main.image.height : 4 / 3;
+  const known = after?.space?.width && after?.space?.height ? after.space : before?.space?.width && before?.space?.height ? before.space : null;
+  const aspect = main?.image ? main.image.width / main.image.height : known ? known.width / known.height : 4 / 3;
   const canCompare = Boolean(after?.image && before?.image);
   // The print is capped at maxHeight; the title strip under it takes the print's width so the stamp and the
   // caption line up with the print's edges.
@@ -118,6 +151,7 @@ export function CompareStage({ before, after, beforeMarks = [], afterMarks = [],
   };
 
   const onKey = (e) => {
+    setEntering(null);
     const step = e.shiftKey ? 10 : 2;
     let next = null;
     if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') next = pos - step;
@@ -145,17 +179,18 @@ export function CompareStage({ before, after, beforeMarks = [], afterMarks = [],
 
   return (
     <div className="gl-compare">
-      {canCompare ? (
+      {canCompare || expectCompare ? (
         <div className="gl-compare-tools">
           <div className="gl-segmented" role="radiogroup" aria-label="How to show the photos">
             {MODES.map((m) => (
-              <label key={m.key} className={`gl-seg${mode === m.key ? ' is-on' : ''}`}>
+              <label key={m.key} className={`gl-seg${mode === m.key ? ' is-on' : ''}${m.key !== 'after' && !canCompare ? ' is-disabled' : ''}`}>
                 <input
                   type="radio"
                   name="gl-compare-mode"
                   className="gl-visually-hidden"
                   checked={mode === m.key}
-                  onChange={() => setMode(m.key)}
+                  disabled={m.key !== 'after' && !canCompare}
+                  onChange={() => choose(m.key)}
                 />
                 {m.icon}
                 <span>{m.label}</span>
@@ -195,11 +230,15 @@ export function CompareStage({ before, after, beforeMarks = [], afterMarks = [],
               ref(node);
               stageEl.current = node;
             }}
-            className={`gl-compare-stage gl-rule-${rule || 'none'}${mode === 'wipe' ? ' is-wipe' : ''}`}
-            style={{ aspectRatio: aspect, maxWidth: printWidth }}
+            className={`gl-compare-stage gl-rule-${rule || 'none'}${mode === 'wipe' ? ' is-wipe' : ''}${
+              entering === 'wipe' ? ' is-sweeping' : ''
+            }`}
+            onAnimationEnd={endEntry}
+            style={{ aspectRatio: aspect, maxWidth: printWidth, '--wipe-pos': pos }}
             onPointerDown={
               mode === 'wipe'
                 ? (e) => {
+                    setEntering(null);
                     dragging.current = true;
                     e.currentTarget.setPointerCapture?.(e.pointerId);
                     setFromPointer(e);
@@ -214,11 +253,12 @@ export function CompareStage({ before, after, beforeMarks = [], afterMarks = [],
               dragging.current = false;
             }}
           >
+            {main?.image ? null : <PhotoPlaceholder aspect={aspect} label="Loading photo" maxHeight={maxHeight} />}
             <Framed transform={viewTransform}>
               <Layer
                 shot={main}
                 stage={size}
-                marks={main === after ? afterMarks : beforeMarks}
+                marks={mode === 'ghost' && canCompare ? [] : main === after ? afterMarks : beforeMarks}
                 animate={animate}
                 alt={main === after ? 'After photo' : 'Before photo'}
                 className={fit ? `gl-registrable${slid ? '' : ' is-first'}` : ''}
@@ -226,18 +266,28 @@ export function CompareStage({ before, after, beforeMarks = [], afterMarks = [],
               />
             </Framed>
             {canCompare && mode === 'wipe' ? (
-              <div className="gl-compare-clip" style={{ clipPath: `inset(0 ${100 - pos}% 0 0)` }}>
+              <div className="gl-compare-clip">
                 <Framed transform={viewTransform}>
                   <Layer shot={before} stage={size} marks={beforeMarks} alt="Before photo" className="gl-compare-before" />
                 </Framed>
               </div>
             ) : null}
             {canCompare && mode === 'ghost' ? (
-              <div className="gl-compare-ghost" style={{ opacity: ghost }}>
-                <Framed transform={viewTransform}>
-                  <Layer shot={before} stage={size} marks={[]} alt="" />
-                </Framed>
-              </div>
+              <>
+                {/* The before photo as the blueline trace (the audit's recipe), under the verdict marks. */}
+                <div className={`gl-compare-ghost${entering === 'ghost' ? ' is-entering' : ''}`} style={{ opacity: ghost }} onAnimationEnd={endEntry}>
+                  <Framed transform={viewTransform}>
+                    <Layer shot={before} stage={size} marks={[]} alt="" />
+                  </Framed>
+                </div>
+                <div className="gl-compare-ghost-marks">
+                  <Framed transform={viewTransform}>
+                    <Layer shot={after} stage={size} marks={afterMarks} bare transform={afterTransform} />
+                  </Framed>
+                </div>
+                <span className="gl-onphoto-tag gl-onphoto-before">Before, traced</span>
+                <span className="gl-onphoto-tag gl-onphoto-after">After</span>
+              </>
             ) : null}
             {canCompare && mode === 'wipe' ? (
               <>
@@ -249,7 +299,6 @@ export function CompareStage({ before, after, beforeMarks = [], afterMarks = [],
                 </span>
                 <div
                   className="gl-wipe-handle"
-                  style={{ left: `${pos}%` }}
                   role="slider"
                   tabIndex={0}
                   aria-label="Wipe between the before and after photos"

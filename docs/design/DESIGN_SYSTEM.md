@@ -605,7 +605,7 @@ FAIL
   - Ready for after photo: `new`
   - No before photo: `default`
 - **Workflow validator message:** "Ghostline: Done is blocked because the after photo doesn't show the fix yet. Open the Ghostline panel to capture a new after photo." For uncertain: "...because the fix is waiting for a reviewer." For a missing photo: "...because there is no after photo yet."
-- **Evidence comment:** the first line is the verdict word and one-sentence reason. Then come the three answers as a bulleted list, the evidence PNG, and the final line "Checked by Ghostline with photo checks and Claude vision."
+- **Evidence comment:** a Jira-native verdict panel leads with the verdict word and one-sentence reason. The evidence PNG is inline, the three answers share one line as Jira status nodes, and a plain footer records certainty, checks and time.
 
 ---
 

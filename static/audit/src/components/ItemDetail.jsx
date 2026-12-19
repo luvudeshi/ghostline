@@ -3,14 +3,55 @@ import { ImagePair } from './ImagePair.jsx';
 import { ConfidenceMeter, IssueKey, VerdictStamp } from './ui.jsx';
 import { openIssue } from '../lib/api.js';
 import { CloseIcon, LoopIcon, OpenIcon, VerdictGlyph } from './Icons.jsx';
-import { agoWords, cleanDetail, flagWords } from './copy.js';
+import { agoWords, flagSentence, flagWords } from './copy.js';
 import { detailRegions } from '../lib/regions.js';
+
+/** The "Matches the comment?" answer as a glyph and a word (the same words as the review queue). */
+const CLAIM_ANSWERS = {
+  yes: { tone: 'pass', word: 'Yes' },
+  no: { tone: 'fail', word: 'No' },
+  uncertain: { tone: 'uncertain', word: 'Unsure' },
+};
+
+/**
+ * The first punch row: what the technician wrote when closing the work item, quoted, with the answer to "Matches the
+ * comment?" in the glyph column. The contrast between the claim and the photo below it is the audit's point. Rows
+ * written before claims were stored leave the row out (no empty quote marks).
+ */
+function ClaimRow({ item }) {
+  if (!item.claimRecorded) return null;
+  const answer = item.claim ? CLAIM_ANSWERS[item.evidence?.answers?.claimSupported] : null;
+  return (
+    <div className="punch__row punch__row--claim">
+      <dt>
+        {answer ? <VerdictGlyph verdict={answer.tone} /> : <span className="punch__blank" />}
+        What the technician wrote
+      </dt>
+      <dd>
+        {item.claim ? (
+          <>
+            <blockquote className="claim">
+              <p>&ldquo;{item.claim}&rdquo;</p>
+            </blockquote>
+            {answer && (
+              <p className="claim__answer">
+                Matches the comment? <span className={`answer answer--${answer.tone}`}>{answer.word}</span>
+              </p>
+            )}
+          </>
+        ) : (
+          <span className="muted">No resolution comment</span>
+        )}
+      </dd>
+    </div>
+  );
+}
 
 /**
  * Evidence for one audited work item, opened inline (below the wall, or under its list row).
  * Jira sizes Custom UI iframes to their content, so fixed drawers would render off-screen; inline always
  * appears where the user clicked. Header: the compact review stamp, the key and the summary. Left: the compare
- * on the lightbox plate. Right: the punch list (glyph column, label, answer).
+ * on the lightbox plate. Right: the punch list (glyph column, label, answer), led by what the technician wrote.
  */
 export function ItemDetail({ item, onClose, scrollOnOpen = false }) {
   const ref = useRef(null);
@@ -55,6 +96,8 @@ export function ItemDetail({ item, onClose, scrollOnOpen = false }) {
 
         <div className="detail__side">
           <dl className="punch punch--glyphs">
+            <ClaimRow item={item} />
+
             <div className="punch__row">
               <dt>
                 <VerdictGlyph verdict={item.verdict} />
@@ -86,12 +129,11 @@ export function ItemDetail({ item, onClose, scrollOnOpen = false }) {
                     <ul className="punch__checks">
                       {item.flags.map((f, i) => {
                         const w = flagWords(f);
-                        const detail = cleanDetail(f.detail);
                         return (
                           <li key={`${f.code}-${i}`}>
                             <VerdictGlyph verdict={f.hard ? 'fail' : 'uncertain'} />
                             <span>
-                              <strong>{w.label}.</strong> {w.sentence} {detail}
+                              <strong>{w.label}.</strong> {flagSentence(f)}
                               {f.hard && <span className="muted"> This check fails the fix on its own.</span>}
                             </span>
                           </li>

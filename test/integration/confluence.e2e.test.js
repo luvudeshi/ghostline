@@ -212,13 +212,16 @@ describe('Confluence Fix Quality Report e2e', () => {
 
     const missing = await rovo('publish-audit-report', {});
     expect(missing.error).toMatch(/project key/);
-    // Confluence not connected on this site: a readable error, no crash.
+    // Confluence not connected on this site (the Jira-only install): a readable error, no crash, and no
+    // "ask the user for a space key" detour, with or without a space key.
     world.confluence.handle = async () => {
       throw new Error('App is not installed in Confluence');
     };
     try {
       const offline = await rovo('publish-audit-report', { projectKey: 'AUD', spaceKey: 'OPS' });
-      expect(offline.error).toMatch(/could not reach Confluence/);
+      expect(offline.error).toMatch(/Confluence publishing is not enabled on this Jira-only install/);
+      const noSpace = await rovo('publish-audit-report', { projectKey: 'AUD' });
+      expect(noSpace).toEqual({ error: offline.error });
     } finally {
       delete world.confluence.handle;
     }

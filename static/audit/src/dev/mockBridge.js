@@ -20,6 +20,9 @@
  * Report items carry `evidence` (region boxes in the 1024x768 analysed space of the sample photos) and `resolvedAt`,
  * like the resolver. The GHST sample project (fresh-*) audits the 16 closed sample work items themselves.
  * ?confluence=on shows "Publish to Confluence" (off by default, like the real Jira-only install).
+ * ?gate=on|off|manual: the Done gate on the sample project (sampleGateStatus / sampleEnableGate / sampleTryDone).
+ *   Default: off on a fresh site until "Load sample data" turns it on, on once the sample data is there.
+ *   manual: Ghostline cannot add it (a shared workflow), so the guide shows the four clicks and Check again.
  */
 
 const MOCK_TAG = 'ghostline-audit-mock';
@@ -94,6 +97,34 @@ const CASES = {
   'live-08': { kind: 'ceiling', before: B(225, 210, 495, 460), after: B(225, 210, 495, 460) },
 };
 
+/** What the technician wrote when closing each sample case (public/sample/manifest.json `resolutionComment`). */
+const COMMENTS = {
+  'history-01': 'Raked out the crack, filled with flexible filler, sanded and painted to match.',
+  'history-02': 'Cleared the roof drain, replaced the stained ceiling tile.',
+  'history-03': 'Removed the broken tile, laid a new one and re-grouted.',
+  'history-04': 'Replaced the joint gasket and fitted a new clamp. No more dripping after 30 min.',
+  'history-05': 'Crack repaired and painted.',
+  'history-06': 'Fixed the condensate line. Ceiling sorted.',
+  'history-07': 'Tile replaced.',
+  'history-08': 'Filled and painted the crack.',
+  'history-09': 'Replaced tile, all good.',
+  'history-10': 'Tile swapped, no active leak found.',
+  'history-11': 'Repacked the valve gland and cleaned the wall. Dry now.',
+  'history-12': 'Re-taped the plasterboard joint, filled and painted.',
+  'history-13': 'Tile fixed.',
+  'history-14': 'Replaced the ceiling tile after fixing the leak above.',
+  'history-15': 'Tightened the coupling and checked for leaks.',
+  'history-16': 'Cut out and replaced the chipped tile, grouted and sealed.',
+  'live-01': 'Sealed the roof flashing and replaced the stained tile.',
+  'live-02': 'Crack filled and painted.',
+  'live-03': 'Replaced the leaking joint.',
+  'live-04': 'New tile laid.',
+  'live-05': 'Repaired crack.',
+  'live-06': 'Replaced the joint and gasket with a new coupling.',
+  'live-07': 'Removed the cracked tile, laid a new one and grouted.',
+  'live-08': 'Tile replaced.',
+};
+
 /**
  * Framings (zoom z, anchored at fx/fy of the spare room) so the work items that share a sample photo pair are
  * not pixel-identical: extras `v` picks one for both photos, `afterView` overrides the after photo's.
@@ -110,11 +141,13 @@ const REFRAMED = { z: 1.1, fx: 0.25, fy: 0.55 };
 /*
  * [number, summary, assignee, verdict, confidence, sample case, extras]
  * extras: v (framing), after: 'before' (the after photo is the before photo, reframed: still broken),
- * afterView, dark / blur (after photo), sameAsBefore, reuseOf, recurrenceOf, partial, samePlace, flags, reasons, note.
+ * afterView, dark / blur (after photo), sameAsBefore, reuseOf, recurrenceOf, partial, samePlace, flags, reasons, note,
+ * claim (what the technician wrote; default: the sample case's comment, null: no comment), legacy (a row written
+ * before claims were stored: its evidence has no `claim`).
  * Real fix rates by design: Northside 3/9, Rapid 5/8, Marcus 6/8 (one is a reviewer override), BrightSpark 6/8, Elena 6/7, Priya 7/8.
  */
 const ROWS = [
-  [101, 'Cracked floor tile — Lobby entrance', PRIYA, 'pass', 92, 'live-07'],
+  [101, 'Cracked floor tile — Lobby entrance', PRIYA, 'pass', 92, 'live-07', { legacy: true }],
   [104, 'Leaking pipe joint — Plant room, Level 3', RAPID, 'pass', 86, 'history-04'],
   [107, 'Crack in plaster wall — Main entrance', MARCUS, 'pass', 86, 'history-12'],
   [109, 'Water stain on ceiling tile — Meeting room 4.12', NORTHSIDE, 'pass', 77, 'live-01'],
@@ -129,6 +162,7 @@ const ROWS = [
   [129, 'Crack in plaster — Meeting room 3.04', MARCUS, 'pass', 93, 'history-12', { v: 2 }],
   [131, 'Leaking pipe joint — Plant room, Level 3', RAPID, 'fail', 81, 'live-06', {
     after: 'before',
+    claim: 'Clamp fitted on the joint. Leak stopped.',
     recurrenceOf: ['FAC-104'],
     reasons: ['Same chilled water pipe and asset tag CHW-PR-112 as FAC-104, photographed from the same spot.', 'Water is still running down the wall below the clamp and pooling on the floor.', 'The resolution comment says "clamp fitted", but the leak is clearly still there.'],
   }],
@@ -137,7 +171,7 @@ const ROWS = [
   [140, 'Crack around double socket — Stairwell C, Level 4', SPARK, 'pass', 92, 'history-01'],
   [143, 'Stained ceiling tile — Server room, Level 1', NORTHSIDE, 'fail', 99, 'live-08', {
     sameAsBefore: true,
-    flags: [{ code: 'after_identical_to_before', hard: true, detail: 'Perceptual hash distance 0 (byte-identical image).' }],
+    flags: [{ code: 'after_identical_to_before', hard: true, detail: 'The after photo is the same picture as the before photo.' }],
     reasons: ['The "after" photo is the same file as the "before" photo.', 'Stopped before the visual check: a photo check failed.'],
   }],
   [145, 'Cracked floor tile — Lift lobby, Level 3', SPARK, 'pass', 94, 'live-07', { v: 2 }],
@@ -145,13 +179,13 @@ const ROWS = [
   [149, 'Chipped floor tile — Gents, Level 4', MARCUS, 'pass', 96, 'history-16', { v: 1 }],
   [152, 'Water stain on ceiling — Open office, Level 2 east', NORTHSIDE, 'fail', 97, 'history-14', {
     reuseOf: 118,
-    flags: [{ code: 'after_reused_from_other_issue', hard: true, detail: 'Matches the after photo on FAC-118 (hash distance 2).' }],
+    flags: [{ code: 'after_reused_from_other_issue', hard: true, detail: 'The after photo is already attached to FAC-118.' }],
     reasons: ['The "after" photo is the same image as the after photo on FAC-118 (Plant room, Level 5).', 'Stopped before the visual check: a photo check failed.'],
   }],
   [155, 'Crack in wall — Car park entrance ramp', PRIYA, 'pass', 95, 'history-12', { v: 3 }],
   [158, 'Dripping pipe joint — Café plant cupboard', RAPID, 'pass', 93, 'history-04', { v: 1 }],
   [161, 'Crack in plaster by electrical cupboard — Corridor, Level 6', NORTHSIDE, 'uncertain', 52, 'live-05', {
-    flags: [{ code: 'low_alignment', hard: false, detail: 'Alignment score 0.28.' }],
+    flags: [{ code: 'low_alignment', hard: false, detail: 'The camera photo lined up with the ghost of the before photo at 28%, below the 35% needed, so it may show a different view.' }],
     reasons: ['The after photo is blurred, tilted and framed far to the left of the crack.', 'Only the cupboard sign and the door frame are visible, so the repair cannot be checked.'],
   }],
   [163, 'Water stain on ceiling — Shower room, Level 2', MARCUS, 'override_fail', 57, 'live-01', {
@@ -166,19 +200,21 @@ const ROWS = [
   [169, 'Stained ceiling tile — Boardroom, Level 6', ELENA, 'pass', 87, 'history-02', { v: 1 }],
   [171, 'Broken floor tile — Accessible WC, Level 1', RAPID, 'fail', 95, 'live-04', {
     reuseOf: 126,
-    flags: [{ code: 'after_reused_from_other_issue', hard: true, detail: 'Matches the after photo on FAC-126 (hash distance 3).' }],
+    flags: [{ code: 'after_reused_from_other_issue', hard: true, detail: 'The after photo is already attached to FAC-126.' }],
     reasons: ['The "after" photo is the same image as the after photo on FAC-126 (Gym showers).', 'Stopped before the visual check: a photo check failed.'],
   }],
   [176, 'Water stain spreading on ceiling — Meeting room 4.12', NORTHSIDE, 'fail', 84, 'history-06', {
     recurrenceOf: ['FAC-109'],
-    flags: [{ code: 'no_exif', hard: false, detail: 'No capture time or GPS in the after photo.' }],
+    flags: [{ code: 'no_exif', hard: false, detail: "The after photo has no capture time or location, so Ghostline can't date it. Screenshots, edited photos and some uploads lose this." }],
     reasons: ['Same ceiling tiles in Meeting room 4.12; the asset tag and the smoke detector match.', 'The stain is larger than in the before photo and still spreading across the tiles.', 'This ceiling was reported and closed as fixed in FAC-109, so the leak came back.'],
   }],
   [181, 'Cracked floor tile — Stairwell A, ground floor', PRIYA, 'fail', 78, 'history-13', {
+    claim:
+      'Cleaned the tile and the grout around it, filled the hairline crack with clear epoxy and polished it back flush with the floor. Checked it again the next morning: no movement, no trip hazard. Closing this one, raise a new ticket if it opens up again.',
     reasons: ['Same floor tiles, drain grille and asset tag as in the before photo.', 'The crack is still visible in the same tile; it has been cleaned, not replaced.'],
   }],
   [184, 'Water stain on ceiling tile — Library, Level 2', MARCUS, 'uncertain', 49, 'history-10', {
-    flags: [{ code: 'low_alignment', hard: false, detail: 'Alignment score 0.33.' }],
+    flags: [{ code: 'low_alignment', hard: false, detail: 'The camera photo lined up with the ghost of the before photo at 33%, below the 35% needed, so it may show a different view.' }],
     reasons: ['The after photo is underexposed and blurred; the ceiling tile cannot be inspected.', 'Can\'t tell if the tile was replaced or just cleaned.'],
   }],
   [187, 'Dripping pipe joint — Plant room, Level 3', RAPID, 'uncertain', 58, 'live-06', {
@@ -188,7 +224,8 @@ const ROWS = [
     reasons: ['Same chilled water pipe as FAC-104 and FAC-131 (asset tag CHW-PR-112).', 'The joint has a new coupling, but the wall below it is still marked; it may be an old stain or a slow drip.'],
   }],
   [190, 'Leak at cold water pipe coupling — Bike store', SPARK, 'uncertain', 56, 'history-15', {
-    flags: [{ code: 'gps_mismatch', hard: false, detail: 'Photos taken 310 m apart.' }],
+    claim: null,
+    flags: [{ code: 'gps_mismatch', hard: false, detail: 'The after photo was taken 310 m from the before photo. Ghostline allows up to 75 m.' }],
     reasons: ['The after photo is dark and taken at a steep angle; the coupling is out of frame.', 'GPS puts the after photo 310 m from the before photo.'],
   }],
   [192, 'Cracked floor tile — Lift lobby, Level 1', ELENA, 'fail', 86, 'history-09', {
@@ -200,7 +237,7 @@ const ROWS = [
   [198, 'Water stain on ceiling tile — Reception', NORTHSIDE, 'fail', 96, 'history-10', {
     v: 1,
     reuseOf: 118,
-    flags: [{ code: 'after_reused_from_other_issue', hard: true, detail: 'Matches the after photo on FAC-118 and FAC-152 (hash distance 2).' }],
+    flags: [{ code: 'after_reused_from_other_issue', hard: true, detail: 'The after photo is already attached to FAC-118. It also looks like photos on FAC-152.' }],
     reasons: ['The "after" photo is the same image used to close FAC-118 and FAC-152.', 'Stopped before the visual check: a photo check failed.'],
   }],
   [202, 'Chipped floor tile — Open office kitchenette, Level 3', MARCUS, 'override_pass', 63, 'history-16', {
@@ -215,8 +252,8 @@ const ROWS = [
   [214, 'Crack by lift call button — Stairwell A, Level 2', SPARK, 'fail', 98, 'history-08', {
     reuseOf: 140,
     flags: [
-      { code: 'after_reused_from_other_issue', hard: true, detail: 'Matches the after photo on FAC-140 (hash distance 1).' },
-      { code: 'after_captured_before_ticket', hard: true, detail: 'Captured 41 days before the ticket was opened.' },
+      { code: 'after_reused_from_other_issue', hard: true, detail: 'The after photo is already attached to FAC-140.' },
+      { code: 'after_captured_before_ticket', hard: true, detail: 'The after photo was taken 41 days before this work item was reported.' },
     ],
     reasons: ['The "after" photo was taken 41 days before this ticket existed and is the photo used to close FAC-140.', 'Stopped before the visual check: a photo check failed.'],
   }],
@@ -224,8 +261,8 @@ const ROWS = [
   [223, 'Dripping pipe joint — Basement riser', RAPID, 'pass', 80, 'history-04', { v: 2 }],
   [229, 'Leak on condensate pipe above AHU-2 — Roof plant', NORTHSIDE, 'uncertain', 61, 'live-03', {
     flags: [
-      { code: 'gps_mismatch', hard: false, detail: 'Photos taken 1.2 km apart.' },
-      { code: 'no_exif', hard: false, detail: 'No capture time in the after photo.' },
+      { code: 'gps_mismatch', hard: false, detail: 'The after photo was taken 1.2 km from the before photo. Ghostline allows up to 75 m.' },
+      { code: 'no_exif', hard: false, detail: "The after photo has no capture time or location, so Ghostline can't date it. Screenshots, edited photos and some uploads lose this." },
     ],
     reasons: ['The joint in the after photo looks dry, but the after photo has no capture time.', 'The asset tag in the after photo reads AHU-6-CND, not AHU-2-CND, and GPS puts it 1.2 km away. It may be another unit.'],
   }],
@@ -259,12 +296,12 @@ const SAMPLE_ROWS = [
   }],
   [8, 'Wall crack next to lift lobby call button', APEX, 'fail', 97, 'history-08', {
     reuseOf: 1,
-    flags: [{ code: 'after_reused_from_other_issue', hard: true, detail: 'Matches the after photo on GHST-1 (hash distance 0).' }],
+    flags: [{ code: 'after_reused_from_other_issue', hard: true, detail: 'The after photo is already attached to GHST-1.' }],
     reasons: ['The "after" photo is the same image as the after photo on GHST-1 (reception).', 'Stopped before the visual check: a photo check failed.'],
   }],
   [9, 'Broken tile at main entrance mat well', APEX, 'fail', 99, 'history-09', {
     sameAsBefore: true,
-    flags: [{ code: 'after_identical_to_before', hard: true, detail: 'Perceptual hash distance 0 (byte-identical image).' }],
+    flags: [{ code: 'after_identical_to_before', hard: true, detail: 'The after photo is the same picture as the before photo.' }],
     reasons: ['The "after" photo is the same file as the "before" photo.', 'Stopped before the visual check: a photo check failed.'],
   }],
   [10, 'Stained ceiling tile above server room door', BRIGHTLINE, 'uncertain', 52, 'history-10', {
@@ -277,7 +314,7 @@ const SAMPLE_ROWS = [
   }],
   [14, 'Water stain on ceiling in open office zone D', NORTHSIDE_SAMPLE, 'fail', 96, 'history-14', {
     reuseOf: 2,
-    flags: [{ code: 'after_reused_from_other_issue', hard: true, detail: 'Matches the after photo on GHST-2 (hash distance 0).' }],
+    flags: [{ code: 'after_reused_from_other_issue', hard: true, detail: 'The after photo is already attached to GHST-2.' }],
     reasons: ['The "after" photo is the same image as the after photo on GHST-2 (meeting room 2.14).', 'Stopped before the visual check: a photo check failed.'],
   }],
   [15, 'Leak at domestic cold water pipe coupling', NORTHSIDE_SAMPLE, 'uncertain', 55, 'history-15', {
@@ -342,7 +379,7 @@ function buildItems(projectKey, rows = ROWS) {
       reuseOf: x.reuseOf ? `${projectKey}-${x.reuseOf}` : null,
       defectLabel: s.defect,
       closedAt: iso(daysAgo * DAY + ((n * 37) % 600) * 60000),
-      evidence: mockEvidence({ verdict: v, x, beforeSpec, afterSpec, defect: s.defect, beforeId, afterId, daysAgo }),
+      evidence: mockEvidence({ verdict: v, x, beforeSpec, afterSpec, defect: s.defect, beforeId, afterId, daysAgo, claim: 'claim' in x ? x.claim : COMMENTS[caseId] ?? null }),
     };
   });
 }
@@ -382,7 +419,7 @@ function shrink(b, f) {
  * AuditItemEvidence like the resolver's (docs/INTERNAL_API.md). A hard photo check stops the run before the visual
  * check, so those items have the reported box but no after boxes (the wall then frames the whole photo).
  */
-function mockEvidence({ verdict, x, beforeSpec, afterSpec, defect, beforeId, afterId, daysAgo }) {
+function mockEvidence({ verdict, x, beforeSpec, afterSpec, defect, beforeId, afterId, daysAgo, claim = null }) {
   const size = { width: AW, height: AH };
   const stopped = (x.flags || []).some((f) => f.hard);
   const inAfter = stopped ? null : defectIn(afterSpec);
@@ -391,13 +428,15 @@ function mockEvidence({ verdict, x, beforeSpec, afterSpec, defect, beforeId, aft
     : {
         samePlace: x.samePlace || ((x.flags || []).some((f) => ['gps_mismatch', 'low_alignment'].includes(f.code)) ? 'uncertain' : 'yes'),
         defectResolved: verdict === 'pass' ? 'yes' : verdict === 'fail' ? 'no' : 'uncertain',
-        claimSupported: null,
+        // Like analyze.js: the claim check only runs when there is a comment.
+        claimSupported: claim ? (verdict === 'pass' ? 'yes' : verdict === 'fail' ? 'no' : 'uncertain') : null,
       };
   return {
     v: 1,
     answers,
     confidences: { samePlace: null, defectResolved: null, claimSupported: null },
     defectLabel: defect,
+    ...(x.legacy ? {} : { claim }),
     before: { attachmentId: beforeId, analysedSize: size, defectBox: defectIn(beforeSpec) },
     after: {
       attachmentId: afterId,
@@ -467,6 +506,7 @@ function toWire(i, keys) {
     afterId: i.afterId,
     recurrenceOf: i.recurrenceOf.filter((k) => keys.has(k)),
     evidence: i.evidence,
+    claim: i.evidence?.claim ?? null,
     resolvedAt: i.closedAt,
   };
 }
@@ -668,7 +708,57 @@ if (FRESH) {
   }
 }
 
+/* The Done gate on a sample project (src/resolvers/sampleGate.js). */
+const gateParam = ['on', 'off', 'manual'].includes(params.get('gate')) ? params.get('gate') : null;
+const sampleGates = new Map(); // projectKey -> true (on) | false
+const MANUAL_STEPS = (key) => [
+  `Open the workflows of ${key} and select Edit on the workflow.`,
+  'Select the transition into Done (for example the arrow named Done).',
+  'Under Rules select Add rule, then Validate details, then Ghostline proof-of-fix.',
+  'Select Update workflow so the change is published.',
+];
+function gateView(key) {
+  const on = sampleGates.get(key) === true;
+  const wf = { id: '10120', name: `Software Simplified Workflow for Project ${key}`, on, transitions: [{ id: '31', name: 'Done', gated: on }] };
+  const view = { projectKey: key, on, enforced: true, workflows: [wf], path: `/plugins/servlet/project-config/${key}/workflows` };
+  if (!on && gateParam === 'manual') {
+    view.manual = {
+      kind: 'workflow',
+      reason: `The workflow ${wf.name} is also used by other projects, so Ghostline will not change it.`,
+      steps: MANUAL_STEPS(key),
+      path: view.path,
+      linkText: `Open the workflows of ${key}`,
+    };
+  }
+  return view;
+}
+if (FRESH && scenario !== 'fresh' && gateParam !== 'off' && gateParam !== 'manual') sampleGates.set('GHST', true);
+
 const sampleHandlers = {
+  async sampleGateStatus({ projectKey }) {
+    await delay(500);
+    return gateView(String(projectKey || '').toUpperCase());
+  },
+  async sampleEnableGate({ projectKey }) {
+    await delay(1400);
+    const key = String(projectKey || '').toUpperCase();
+    if (gateParam === 'manual') return { ...gateView(key), added: 0 };
+    const added = sampleGates.get(key) ? 0 : 1;
+    sampleGates.set(key, true);
+    return { ...gateView(key), added };
+  },
+  async sampleTryDone({ issueKey }) {
+    await delay(1800);
+    const it = sampleIssue(issueKey);
+    if (!it) return { error: `${issueKey} is not a Ghostline sample work item.` };
+    const key = issueKey.split('-')[0];
+    if (!sampleGates.get(key)) return { attempted: false, blocked: false, gate: false, message: `The Done gate isn't on for ${key} yet, so Jira would not stop this.` };
+    const hasAfter = it.attachments.some((n) => /^after/i.test(n));
+    const message = hasAfter
+      ? "Ghostline: Done is blocked because the after photo doesn't show the fix yet. A crack is still visible across the wall next to the door frame. Open the Ghostline panel to capture a new after photo."
+      : 'Ghostline: Done is blocked because there is no after photo yet. Open the Ghostline panel to capture an after photo of the repair.';
+    return { attempted: true, blocked: true, message, status: 'To Do', ms: 1700 };
+  },
   async sampleStatus({ projectKey, indexOnly }) {
     const key = String(projectKey || '').toUpperCase();
     if (!PROJECTS.some((p) => p.key === key)) return { projectKey: key, exists: false, project: null, issues: [] };
@@ -714,6 +804,61 @@ const sampleHandlers = {
   },
 };
 
+/*
+ * "Reset live samples" (src/resolvers/sampleReset.js). A live sample counts as used once it has an after
+ * photo; fresh-audited also starts with a demo already run on three of them (one still being checked).
+ */
+const sampleUsed = new Map(); // issueKey -> {verdict, done, busy}
+if (scenario === 'fresh-audited') {
+  const m = sampleProjects.get('GHST');
+  const mark = (caseId, used) => {
+    const it = m?.get(caseId);
+    if (it) sampleUsed.set(it.issueKey, used);
+  };
+  mark('live-01', { verdict: 'pass', done: true });
+  mark('live-02', { verdict: 'fail', done: false });
+  mark('live-04', { verdict: null, done: false, busy: true });
+}
+function resetView(it) {
+  const u = sampleUsed.get(it.issueKey);
+  const afters = it.attachments.filter((n) => !/^before/i.test(n));
+  const removes = u ? (afters.length ? afters : [`after-${it.caseId}.jpg`]).concat(u.verdict && u.verdict !== 'uncertain' ? ['ghostline-evidence-1766050000000.png'] : []) : afters;
+  return {
+    issueKey: it.issueKey,
+    caseId: it.caseId,
+    summary: it.summary,
+    status: u?.done ? 'Done' : 'To Do',
+    done: Boolean(u?.done),
+    verdict: u?.verdict ?? null,
+    used: Boolean(u) || afters.length > 0,
+    busy: Boolean(u?.busy),
+    removes,
+  };
+}
+Object.assign(sampleHandlers, {
+  async sampleResetAllLive({ projectKey, dryRun }) {
+    await delay(700);
+    const m = sampleProjects.get(String(projectKey || '').toUpperCase());
+    const items = m ? [...m.values()].filter((it) => it.kind === 'live').map(resetView) : [];
+    if (dryRun) return { projectKey, items };
+    const results = [];
+    for (const it of items.filter((x) => x.used && !x.busy)) results.push(await sampleHandlers.sampleResetLive({ issueKey: it.issueKey }));
+    return { projectKey, items, results };
+  },
+  async sampleResetLive({ issueKey }) {
+    await delay(900);
+    const it = sampleIssue(issueKey);
+    if (!it) return { error: `${issueKey} is not a Ghostline sample work item, so Ghostline will not reset it.` };
+    if (it.kind !== 'live') return { error: `${issueKey} is a closed history sample. Only the open live samples can be reset, so nothing was changed.` };
+    const view = resetView(it);
+    if (view.busy) return { error: `Ghostline is still checking ${issueKey}. Wait for the check to finish, then reset it.` };
+    if (!view.used) return { issueKey, caseId: it.caseId, reset: false, alreadyReady: true, removed: [] };
+    sampleUsed.delete(issueKey);
+    it.attachments = it.attachments.filter((n) => /^before/i.test(n));
+    it.comments += 1;
+    return { issueKey, caseId: it.caseId, reset: true, removed: view.removes, ...(view.done ? { reopenedTo: 'To Do' } : {}) };
+  },
+});
 const handlers = {
   ...sampleHandlers,
   async getGraphStatus() {
@@ -756,6 +901,8 @@ const handlers = {
       .map((i) => ({
         ...toWire(i, new Set()),
         projectKey: i.issueKey.split('-')[0],
+        // The sample queue is audit items, already closed as Done (real Jira: fetchReviewQueue `open`).
+        open: false,
         defectLabel: i.defectLabel,
         // The three answers, like a real uncertain verdict: the place is in doubt when a photo check says so.
         samePlace: (i.flags || []).some((f) => ['gps_mismatch', 'low_alignment'].includes(f.code)) ? 'uncertain' : 'yes',
@@ -838,7 +985,7 @@ export async function invoke(name, payload) {
 }
 
 /** Mock-only URL parameters: kept in the address bar, hidden from the app's route. */
-const MOCK_PARAMS = ['scenario', 'twg', 'confluence'];
+const MOCK_PARAMS = ['scenario', 'twg', 'confluence', 'gate'];
 const appSearch = () => {
   const p = new URLSearchParams(window.location.search);
   for (const k of MOCK_PARAMS) p.delete(k);

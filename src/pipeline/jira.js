@@ -8,6 +8,7 @@
  */
 import api, { route } from '@forge/api';
 import { ISSUE_PROPERTY_KEY, STATUS } from '../contracts.js';
+import { minimizeState } from '../privacy/minimize.js';
 import { writeStateSeal } from '../security/stateSeal.js';
 
 export const DEFAULT_ISSUE_FIELDS = [
@@ -140,10 +141,13 @@ export async function getState(issueKey) {
   return body && body.value && typeof body.value === 'object' ? body.value : null;
 }
 
-/** Read-merge-write of the `ghostline` property (shallow merge), stamps `updatedAt`. */
+/**
+ * Read-merge-write of the `ghostline` property (shallow merge), stamps `updatedAt`. Every write is
+ * minimised (src/privacy/minimize.js): no account IDs or GPS coordinates in the user-readable property.
+ */
 export async function setState(issueKey, patch = {}) {
   const current = (await getState(issueKey)) ?? emptyState();
-  const next = { ...emptyState(), ...current, ...patch, updatedAt: new Date().toISOString() };
+  const next = minimizeState({ ...emptyState(), ...current, ...patch, updatedAt: new Date().toISOString() });
   const body = JSON.stringify(next);
   if (Buffer.byteLength(body, 'utf8') > MAX_PROPERTY_BYTES) {
     throw new JiraError(

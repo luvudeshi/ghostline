@@ -1,7 +1,8 @@
 /**
  * The audit page's getting-started guide for a site with nothing to audit yet (FirstRunGuide.jsx).
- * Every step's state is derived from what is already in Jira (the sample work items from sampleStatus and the
- * latest audit run), so nothing new is stored; only "hide the guide" is remembered, in this browser.
+ * Every step's state is derived from what is already in Jira (the sample work items from sampleStatus, the
+ * latest audit run, and whether the Done gate is on the sample project's workflow from sampleGateStatus).
+ * Only "hide the guide" and "the gate blocked a fake fix" are remembered, in this browser.
  * Pure (no React, no bridge): unit-tested from test/ui-audit.firstRun.test.js.
  */
 
@@ -10,6 +11,13 @@ export const DEFAULT_SAMPLE_KEY = 'GHST';
 /** Same window as the installer's "Run audit on GHST now": the sample work items were closed minutes ago. */
 export const GUIDE_AUDIT_DAYS = 30;
 export const DISMISS_KEY = 'ghostline.audit.guide.hidden';
+/** "See the gate block a fake fix" done, per sample project: {issueKey, message, at}. */
+export const BLOCKED_KEY_PREFIX = 'ghostline.audit.guide.blocked.';
+export const blockedKey = (projectKey) => `${BLOCKED_KEY_PREFIX}${projectKey}`;
+/** The steps, in order. */
+export const STEP_ORDER = Object.freeze(['sample', 'audit', 'verify', 'gate', 'block']);
+/** Scenarios whose open sample a Done gate demo should try: the fix that isn't, the reused photo. */
+const BLOCK_SCENARIOS = ['fail', 'reused'];
 
 /** Open sample cases worth opening first: a fix that isn't, a reused photo, then a real fix. */
 const LIVE_ORDER = ['fail', 'reused', 'wrong-place', 'identical', 'pass', 'recurrence', 'uncertain'];
@@ -60,27 +68,54 @@ export function liveSuggestions(issues = [], cases = [], limit = 3) {
 }
 
 /**
- * The three steps and what to show.
- * @param {{sampleKey:string|null, issues:object[], run:object|null}} s
- * @returns {{steps:{id,state,done}[], next:string|null, doneCount:number, allDone:boolean, history:number, live:number}}
+ * The open sample to try "Move to Done" on: a fix that isn't (still broken, reused photo), else the first open one.
+ * @param suggestions liveSuggestions(...) output
+ */
+export function blockCandidate(suggestions = []) {
+  const open = (suggestions || []).filter((s) => s?.issueKey);
+  for (const scenario of BLOCK_SCENARIOS) {
+    const hit = open.find((s) => s.scenario === scenario);
+    if (hit) return hit;
+  }
+  return open[0] || null;
+}
+
+/**
+ * The steps and what to show.
+ * @param {{sampleKey:string|null, issues:object[], run:object|null, gate?:{on:true|false|null}|null, blocked?:object|null}} s
+ *   gate: sampleGateStatus for the sample project (null while unknown); blocked: the stored block result
+ * @returns {{steps:{id,state,done}[], next:string|null, doneCount:number, total:number, allDone:boolean, history:number, live:number}}
  *   state: 'done' | 'next' (the one to do now) | 'ready' (can be done already) | 'waiting' (not possible yet)
  */
-export function deriveSteps({ sampleKey = null, issues = [], run = null } = {}) {
+export function deriveSteps({ sampleKey = null, issues = [], run = null, gate = null, blocked = null } = {}) {
   const history = (issues || []).filter(isHistory).length;
   const live = (issues || []).filter(isLive).length;
+  const openLive = (issues || []).filter((it) => isLive(it) && !it.done).length;
   const loaded = Boolean(sampleKey) && history + live > 0;
   const audited = loaded && Boolean(run);
   const verified = loaded && (issues || []).some((it) => isLive(it) && hasAfterPhoto(it));
-  const done = { sample: loaded, audit: audited, verify: verified };
-  const order = ['sample', 'audit', 'verify'];
-  const next = order.find((id) => !done[id]) || null;
-  const steps = order.map((id) => ({
+  const gateOn = loaded && gate?.on === true;
+  const done = { sample: loaded, audit: audited, verify: verified, gate: gateOn, block: loaded && Boolean(blocked?.issueKey) };
+  // What can be done already, out of order.
+  const possible = { sample: true, audit: loaded, verify: loaded && live > 0, gate: loaded, block: gateOn && openLive > 0 };
+  const next = STEP_ORDER.find((id) => !done[id]) || null;
+  const steps = STEP_ORDER.map((id) => ({
     id,
     done: done[id],
-    state: done[id] ? 'done' : id === next ? 'next' : id === 'verify' && loaded && live > 0 ? 'ready' : 'waiting',
+    state: done[id] ? 'done' : id === next ? 'next' : possible[id] && id !== 'sample' ? 'ready' : 'waiting',
   }));
-  const doneCount = order.filter((id) => done[id]).length;
-  return { steps, next, doneCount, allDone: doneCount === order.length, history, live };
+  const doneCount = STEP_ORDER.filter((id) => done[id]).length;
+  return { steps, next, doneCount, total: STEP_ORDER.length, allDone: doneCount === STEP_ORDER.length, history, live };
+}
+
+/** The stored block result for a project, or null (bad JSON or storage blocked in the Jira iframe). */
+export function readBlocked(storage, projectKey) {
+  try {
+    const v = JSON.parse(storage?.getItem(blockedKey(projectKey)) || 'null');
+    return v && typeof v === 'object' && typeof v.issueKey === 'string' ? v : null;
+  } catch {
+    return null;
+  }
 }
 
 /**

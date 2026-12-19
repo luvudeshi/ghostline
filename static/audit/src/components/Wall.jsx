@@ -34,12 +34,14 @@ function findingGlyph(item) {
  * (or LIGHTS_WAIT_MS passes), so the moment plays on photos, not on empty frames. After that the wall renders lit,
  * so showing the tab again does not replay it.
  * On hover or focus a tile cross-fades the before photo in as a blueline tracing, so you see the problem was
- * always there. Clicking opens the evidence below the wall.
+ * always there. Under each print, one line quotes what the technician wrote when closing it. Clicking opens the
+ * evidence below the wall.
  */
 export function FindingWall({ items, openKey, onOpen, draw = false, limit = 16, id }) {
   const [all, setAll] = useState(false);
   const [lit, setLit] = useState(!draw);
-  // A run that finishes while the wall is already showing (it fills in during the run) still gets its moment.
+  // If `draw` turns on while the wall is mounted (another project's unseen finished audit), the moment plays then.
+  // A run watched live never turns it on: AuditTab counts it as drawn, so its lit tiles don't blink off at the end.
   const [wasDraw, setWasDraw] = useState(draw);
   const [settled, setSettled] = useState(() => new Set());
   const [ready, setReady] = useState(false);
@@ -112,7 +114,7 @@ function Tile({ item, open, onOpen, phase, index, onSettled }) {
       className={`tile ${open ? 'is-open' : ''} ${phase ? `tile--${phase}` : ''}`}
       style={draw ? { '--tile-i': index } : undefined}
       aria-expanded={open}
-      aria-label={`${item.issueKey}, ${item.summary || 'work item'}. ${verdictWord(item.verdict, item.override)}${closed ? `, closed as Done ${closed}` : ''}. Show evidence`}
+      aria-label={`${item.issueKey}, ${item.summary || 'work item'}. ${verdictWord(item.verdict, item.override)}${closed ? `, closed as Done ${closed}` : ''}.${item.claim ? ` The technician wrote: \u201c${item.claim}\u201d.` : ''} Show evidence`}
       onClick={() => onOpen(item)}
       onPointerEnter={prefetch}
       onFocus={prefetch}
@@ -133,6 +135,11 @@ function Tile({ item, open, onOpen, phase, index, onSettled }) {
       </span>
       <span className="tile__caption">
         <span className="tile__key">{item.issueKey}</span>
+        {item.claim && (
+          <span className="tile__claim" title={`\u201c${item.claim}\u201d`}>
+            &ldquo;{item.claim}&rdquo;
+          </span>
+        )}
         <span className="tile__who">{closed ? `Done ${closed}, ${item.assignee}` : item.assignee}</span>
       </span>
     </button>

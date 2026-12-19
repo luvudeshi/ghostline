@@ -79,7 +79,7 @@ function Tile({ item, thumb }) {
   // The accessible name is the visible caption plus hidden context, so it always contains what is on screen.
   return (
     <button type="button" className="worst__tile" onClick={() => openIssue(item.issueKey)} title={item.summary || undefined}>
-      <span className={`worst__photo ${thumb?.state === 'none' ? 'is-empty' : ''}`} aria-hidden="true">
+      <span className={`worst__photo ${thumb?.state === 'none' ? 'is-empty' : ''} ${!thumb ? 'is-pending' : ''}`} aria-hidden="true">
         {thumb?.state === 'ok' && (
           <>
             <img src={thumb.dataUrl} width={thumb.width} height={thumb.height} alt="" draggable="false" />

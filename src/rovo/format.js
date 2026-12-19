@@ -5,6 +5,7 @@ import api, { route } from '@forge/api';
 import { STATUS, GATE_ALLOWED_STATUSES, THRESHOLDS } from '../contracts.js';
 import { assigneeRows } from '../confluence/report.js';
 import { VISUAL_CHECK_UNAVAILABLE, certaintyText } from '../pipeline/verdict.js';
+import { cleanUserText, quoteUserText, cleanStateText } from './untrusted.js';
 
 /** Assignees with fewer audited items than this are ranked after everyone else ("low sample"). */
 export const MIN_ASSIGNEE_SAMPLE = 3;
@@ -111,8 +112,9 @@ export function flagText(flag) {
   const code = typeof flag === 'string' ? flag : flag?.code;
   const base = FLAG_TEXT[code] ?? String(code ?? 'unknown check').replace(/_/g, ' ');
   const detail = typeof flag === 'object' && flag?.detail ? String(flag.detail).trim().replace(/[\s.;:]+$/, '') : '';
-  if (!detail) return base;
-  return /^[A-Z][^\s]*\s+\S+\s+\S+/.test(detail) ? detail : `${base} (${detail})`;
+  // Codes and details live in the issue property, which Jira users can edit: one clean line only.
+  if (!detail) return cleanUserText(base, 300);
+  return cleanUserText(/^[A-Z][^\s]*\s+\S+\s+\S+/.test(detail) ? detail : `${base} (${detail})`, 300);
 }
 
 /** True when the flag is the soft "after photo resembles a photo on another work item" partner of the reuse flag. */
@@ -146,7 +148,7 @@ export function verdictLine(c) {
   const conf = certainty(c?.confidence);
   const hasVerdict = c?.verdict || OVERRIDE_OR_SETTLED.has(c?.status);
   const parts = [`${c.issueKey}: ${statusWord(c?.status)}${hasVerdict && conf ? ` (${conf})` : ''}.`];
-  if (c?.defect?.label) parts.push(`Reported problem: ${c.defect.label}.`);
+  if (c?.defect?.label) parts.push(`Reported problem: ${cleanUserText(c.defect.label, 120)}.`);
   return parts.join(' ');
 }
 
@@ -163,14 +165,30 @@ export function claimApplies(c) {
   return true;
 }
 
-/** One recommended next step for a compact state. */
+/**
+ * What a reviewer's decision means, in the words of decide-review and the review comment. `closed`: the
+ * work item is already Done (an audited item from the review queue), so the gate has nothing to block.
+ */
+export function reviewOutcome(decision, closed = false) {
+  if (decision === 'approve') {
+    return closed ? 'Fix approved by reviewer. The work item is already closed; the audit now counts it as fixed.' : 'Fix approved by reviewer. Done is allowed.';
+  }
+  return closed ? 'Fix rejected by reviewer. The work item is already closed: reopen it so the work is redone.' : 'Fix rejected by reviewer. Done stays blocked until a new after photo shows the fix.';
+}
+
+/**
+ * One recommended next step for a compact state. `c.closed` (or an audit answer, which only describes
+ * Done work items) means the work item is already closed.
+ */
 export function nextStep(c) {
   const flags = c?.flags ?? [];
   const hard = flags.find((f) => f.hard);
+  const closed = c?.closed ?? c?.source === 'audit';
   switch (c?.status) {
     case STATUS.PASS:
     case STATUS.OVERRIDDEN_PASS:
-      return 'Next: the work item can be closed; the annotated evidence image is attached to it.';
+      if (closed) return 'Next: nothing to do; the work item is closed and the audit counts it as fixed.';
+      return `Next: the work item can be closed${c?.evidenceAttachmentId ? '; the annotated evidence image is attached to it' : ''}.`;
     case STATUS.OVERRIDDEN_FAIL:
       return 'Next: a reviewer rejected this fix. Reopen or reassign it and capture a new after photo after the real repair.';
     case STATUS.FAIL:
@@ -217,7 +235,9 @@ export function defectNotAssessed(v) {
 /** 2-5 line human summary of one work item's Ghostline state (verdict, key evidence, next step). */
 export function issueSummary(c, { title } = {}) {
   const lines = [verdictLine(c)];
-  if (title) lines[0] = lines[0].replace(`${c.issueKey}:`, () => `${c.issueKey} (${title}):`);
+  // User-written text is cleaned (one line, no control characters) and titles are quoted, so a title
+  // can never add a line, such as a fake "Next:", to the summary (src/rovo/untrusted.js).
+  if (title) lines[0] = lines[0].replace(`${c.issueKey}:`, () => `${c.issueKey} ${quoteUserText(title, 120)}:`);
   if (c?.verdict) {
     const qs = [
       [QUESTION_LABEL.samePlace, c.samePlace],
@@ -228,13 +248,13 @@ export function issueSummary(c, { title } = {}) {
       .map(([q, v]) => `${q}: ${ANSWER_WORD[v] ?? v}`);
     if (qs.length) lines.push(`Checks: ${qs.join('; ')}.`);
     const lead = (c.flags ?? []).find((f) => f.hard) ?? (c.flags ?? []).find(isSimilarFlag);
-    const evidence = lead ? `Photo check: ${flagText(lead)}.` : c.reasons?.[0] ? `Reason: ${c.reasons[0]}` : null;
+    const evidence = lead ? `Photo check: ${flagText(lead)}.` : c.reasons?.[0] ? `Reason: ${cleanUserText(c.reasons[0], 200)}` : null;
     if (evidence) lines.push(evidence.replace(/\.?$/, '.'));
   } else if (c?.message) {
     lines.push(c.message);
   }
   if (c?.review?.decision) {
-    lines.push(`Reviewer ${c.review.decision === 'approve' ? 'approved' : 'rejected'} it${c.review.note ? `: "${String(c.review.note).slice(0, 120)}"` : '.'}`);
+    lines.push(`Reviewer ${c.review.decision === 'approve' ? 'approved' : 'rejected'} it${c.review.note ? `: ${quoteUserText(c.review.note, 120)}` : '.'}`);
   }
   lines.push(nextStep(c));
   return lines.slice(0, 5).join('\n');
@@ -378,7 +398,7 @@ export function auditHeadline(projectKey, run, summary, ranked = []) {
   let line = `${pct1(summary.stillBrokenRate)}% of ${summary.judged} audited Done work items still show the problem`;
   if (counts.uncertain) line += ` (up to ${pct1(summary.stillBrokenUpperBound)}% including ${counts.uncertain} needing review)`;
   const worst = worstContractor(ranked);
-  if (worst) line += `; worst real fix rate: ${worst.name} ${worst.realFixRatePercent}% (${worst.verifiedFixed} of ${worst.audited})`;
+  if (worst) line += `; worst real fix rate: ${cleanUserText(worst.name, 80)} ${worst.realFixRatePercent}% (${worst.verifiedFixed} of ${worst.audited})`;
   line += '.';
   if (run?.state === 'error') line += ` Partial: the audit stopped with an error after ${run.processed ?? 0} of ${run.eligible ?? 0}; run it again for the full picture.`;
   else if (run && run.state !== 'done') line += ` Partial: ${run.processed ?? 0} of ${run.eligible ?? 0} processed so far.`;
@@ -393,8 +413,8 @@ export function auditSummaryText({ projectKey, run, summary, ranked, worst, clus
     return lines.join('\n');
   }
   const top = ranked.filter(isRankable).slice(0, 3);
-  if (top.length) lines.push(`Worst real fix rates: ${top.map((r) => `${r.name} ${r.realFixRatePercent}% (${r.verifiedFixed}/${r.audited})`).join(', ')}.`);
-  if (worst.length) lines.push(`Still broken: ${worst.slice(0, 3).map((w) => `${w.issueKey} (${w.assignee}${w.reason ? `: ${truncate(w.reason, 70)}` : ''})`).join('; ')}.`);
+  if (top.length) lines.push(`Worst real fix rates: ${top.map((r) => `${cleanUserText(r.name, 80)} ${r.realFixRatePercent}% (${r.verifiedFixed}/${r.audited})`).join(', ')}.`);
+  if (worst.length) lines.push(`Still broken: ${worst.slice(0, 3).map((w) => `${w.issueKey} (${cleanUserText(w.assignee, 80)}${w.reason ? `: ${cleanUserText(w.reason, 70)}` : ''})`).join('; ')}.`);
   const extra = [];
   if (clusters.length) extra.push(`${plural(clusters.length, 'reused photo')} (${clusters.map((c) => c.issueKeys.join('+')).slice(0, 2).join(', ')})`);
   if (chains.length) extra.push(`${plural(chains.length, 'problem that came back', 'problems that came back')} (${chains.map((c) => c.chain.join(' > ')).slice(0, 2).join(', ')})`);
@@ -407,10 +427,6 @@ export function auditSummaryText({ projectKey, run, summary, ranked, worst, clus
   return lines.slice(0, 5).join('\n');
 }
 
-function truncate(s, n) {
-  const str = String(s ?? '');
-  return str.length > n ? `${str.slice(0, n - 1)}…` : str;
-}
 
 // ---------------------------------------------------------------------------------------------
 // Review queue and recurrences
@@ -425,11 +441,13 @@ export function reviewEase(item) {
 }
 
 export function reviewQueueSummary(projectKey, items) {
-  if (!items.length) return `Nothing is waiting for review${projectKey ? ` in ${projectKey}` : ''}.`;
+  if (!items.length) {
+    return `Nothing is waiting for review${projectKey ? ` in ${projectKey}` : ''}.\nWork items whose check lands on Needs review show up here for a reviewer to approve or reject.\nNext: ask for the audit report to see which Done work items are still broken.`;
+  }
   const lines = [`${plural(items.length, 'verification')} waiting for a human reviewer${projectKey ? ` in ${projectKey}` : ''}.`];
-  const top = items.slice(0, 3).map((i) => `${i.issueKey}${i.confidence != null ? ` (${Math.round(i.confidence)}%)` : ''}${i.topReason ? `: ${truncate(i.topReason, 70)}` : ''}`);
+  const top = items.slice(0, 3).map((i) => `${i.issueKey}${i.confidence != null ? ` (${Math.round(i.confidence)}%)` : ''}${i.topReason ? `: ${cleanUserText(i.topReason, 70)}` : ''}`);
   lines.push(`Quickest first: ${top.join('; ')}.`);
-  lines.push('Next: approve or reject in Ghostline Audit > Review queue; each decision recalibrates the project threshold.');
+  lines.push('Next: a project admin approves or rejects each one in Ghostline Audit > Review queue (or with decide-review); each decision recalibrates the project threshold.');
   return lines.join('\n');
 }
 
@@ -437,11 +455,32 @@ export function recurrenceSummary(issueKey, recurrences) {
   if (!recurrences.length) return `${issueKey}: no earlier Done work items with a similar photo were found.\nNext: treat it as a first occurrence.`;
   const confirmed = recurrences.filter((r) => r.confirmed);
   const lines = [
-    `${issueKey}: this problem has been closed as Done before: ${recurrences.slice(0, 4).map((r) => `${r.issueKey}${r.status ? ` (${r.status})` : ''}`).join(', ')}.`,
+    `${issueKey}: this problem has been closed as Done before: ${recurrences.slice(0, 4).map((r) => `${r.issueKey}${r.status ? ` (${cleanUserText(r.status, 40)})` : ''}`).join(', ')}.`,
     `${confirmed.length} confirmed when the before photo was read, ${recurrences.length - confirmed.length} possible match(es) by photo similarity (lower distance = more similar).`,
     `Next: run get-fix-evidence on ${recurrences[0].issueKey} to see whether that fix was ever verified (verified = root-cause problem; unverified = the fix may never have happened).`,
   ];
   return lines.join('\n');
+}
+
+/**
+ * 2-5 line summary of a decide-review result: the reviewer's decision, the note, what Ghostline had
+ * said before, and the next step. `c` is the compact state after the decision.
+ */
+export function decideReviewSummary(c, { title, decision, alreadyDecided = false, priorStatus = null, priorConfidence = null, closed = false } = {}) {
+  const who = `${c.issueKey}${title ? ` ${quoteUserText(title, 120)}` : ''}`;
+  const approved = decision === 'approve';
+  const lines = [
+    alreadyDecided
+      ? `${who}: a reviewer already ${approved ? 'approved' : 'rejected'} this fix; nothing changed.`
+      : `${who}: ${reviewOutcome(decision, closed)}`,
+  ];
+  if (c?.review?.note) lines.push(`Reviewer note: ${quoteUserText(c.review.note, 160)}.`);
+  if (!alreadyDecided && priorStatus) {
+    const conf = certainty(priorConfidence);
+    lines.push(`Before the review, Ghostline's verdict was ${statusWord(priorStatus)}${conf ? ` (${conf})` : ''}. The decision is recorded on the work item and counts toward the project's calibration.`);
+  }
+  lines.push(nextStep({ ...c, closed }));
+  return lines.slice(0, 5).join('\n');
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -500,20 +539,33 @@ export function forensicChecks(verdict, capture) {
     result: reused ? 'flagged' : similar ? 'flagged (soft)' : 'passed',
     detail: reused ? flagText(reused) : similar ? flagText(similar) : 'no matching photo on any other work item',
   });
+  // A verdict rebuilt from an audit row keeps its flags but not the photo details (capture time, GPS):
+  // "nothing flagged" is all that is known, and it is what the audit checked.
+  const fromAudit = verdict?.source === 'audit';
   const ticket = has('after_captured_before_ticket');
   const order = has('after_captured_before_before');
   const noExif = has('no_exif');
   checks.push({
     check: 'Capture time (after the report and after the before photo)',
-    result: ticket || order ? 'flagged' : noExif || !after?.capturedAt ? 'not checkable' : 'passed',
-    detail: ticket ? flagText(ticket) : order ? flagText(order) : noExif || !after?.capturedAt ? 'the after photo has no capture time' : `taken ${after.capturedAt}`,
+    result: ticket || order ? 'flagged' : noExif || (!after?.capturedAt && !fromAudit) ? 'not checkable' : 'passed',
+    detail: ticket
+      ? flagText(ticket)
+      : order
+        ? flagText(order)
+        : noExif || (!after?.capturedAt && !fromAudit)
+          ? 'the after photo has no capture time'
+          : after?.capturedAt
+            ? `taken ${after.capturedAt}`
+            : 'checked during the audit: nothing flagged',
   });
   const gps = has('gps_mismatch');
-  const m = meters(before?.gps, after?.gps);
+  // New verdicts store only the distance (src/privacy/minimize.js); older ones still carry coordinates.
+  const stored = verdict?.gpsDistanceMeters;
+  const m = stored != null && Number.isFinite(Number(stored)) ? Math.round(Number(stored)) : meters(before?.gps, after?.gps);
   checks.push({
     check: `Location (GPS within ${THRESHOLDS.GPS_MAX_METERS} m)`,
-    result: gps ? 'flagged' : m != null ? 'passed' : 'not checkable',
-    detail: gps ? flagText(gps) : m != null ? `${m} m apart` : 'one or both photos have no GPS position',
+    result: gps ? 'flagged' : m != null || fromAudit ? 'passed' : 'not checkable',
+    detail: gps ? flagText(gps) : m != null ? `${m} m apart` : fromAudit ? 'checked during the audit: nothing flagged' : 'one or both photos have no GPS position',
   });
   const align = has('low_alignment');
   // Same rule as verify.js captureInfoFor: a capture recorded for a different AFTER photo says nothing about this one.
@@ -595,7 +647,9 @@ export function reviewerChecklist(state) {
  * Plain-language account of how a verdict was reached. `state` is the stored GhostlineIssueState.
  * Returns structured parts plus a short `narrative` paragraph list.
  */
-export function explainVerdict(issueKey, state, { title } = {}) {
+export function explainVerdict(issueKey, rawState, { title } = {}) {
+  // Every user-written or photo-derived string is cleaned before it is quoted in the narrative.
+  const state = cleanStateText(rawState);
   const status = state?.status ?? STATUS.NONE;
   const v = state?.verdict ?? null;
   const baseline = state?.baseline ?? null;
@@ -664,12 +718,12 @@ export function explainVerdict(issueKey, state, { title } = {}) {
   }
   narrative.push(`${hardFired ? 3 : 4}. Decision: ${decisionRule(state)} Final: ${statusWord(status)}${v.confidence != null ? ` (${certainty(v.confidence)})` : ''}.`);
   if (state?.review?.decision && (status === STATUS.OVERRIDDEN_PASS || status === STATUS.OVERRIDDEN_FAIL)) {
-    narrative.push(`Reviewer note: ${state.review.note ? `"${String(state.review.note).slice(0, 200)}"` : '(none)'}.`);
+    narrative.push(`Reviewer note: ${state.review.note ? quoteUserText(state.review.note, 200) : '(none)'}.`);
   }
 
   return {
     issueKey,
-    title: title ?? null,
+    title: title ? cleanUserText(title, 200) : null,
     status,
     verdict: v.verdict ?? null,
     confidence: v.confidence ?? null,
