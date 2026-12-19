@@ -56,6 +56,10 @@ export default function App() {
   const [auditNonce, setAuditNonce] = useState(0);
   // Bumped after a review decision is saved, and when the Audit tab is shown again: the audit reloads in place.
   const [reviewsSaved, setReviewsSaved] = useState(0);
+  // Bumped when the Review queue tab is opened, or an audit starts or finishes: the queue
+  // (and its tab count) reloads, since an audit or a check in a work item changes it while the tab is hidden.
+  const [reviewNonce, setReviewNonce] = useState(0);
+  const bumpReview = useCallback(() => setReviewNonce((n) => n + 1), []);
   const shownTab = useRef(null);
   // Getting started guide (first run): shown by itself on a site with nothing audited, or when asked for.
   const [guideForced, setGuideForced] = useState(false);
@@ -93,7 +97,12 @@ export default function App() {
     shownTab.current = id;
     setTab(id);
     if (id === 'calibration') setCalibrationVisits((n) => n + 1);
+    if (id === 'review') setReviewNonce((n) => n + 1);
   }, []);
+
+  useEffect(() => {
+    if (auditNonce) setReviewNonce((n) => n + 1);
+  }, [auditNonce]);
 
   /** Applies a route (from a deep link, or back/forward): project, filters and tab. A missing project keeps the current one. */
   const applyRoute = useCallback(
@@ -310,11 +319,12 @@ export default function App() {
               onAssigneeChange={setAssignee}
               revealList={revealList}
               reloadToken={reviewsSaved}
+              onRunFinished={bumpReview}
             />
           )}
         </section>
         <section id="panel-review" role="tabpanel" aria-labelledby="tab-review" hidden={tab !== 'review'}>
-          <ReviewTab projectKey={projectKey} projects={projects || []} ready={projects !== null} toast={toast} onCountChange={setReviewCount} onDecided={() => setReviewsSaved((n) => n + 1)} />
+          <ReviewTab projectKey={projectKey} projects={projects || []} ready={projects !== null} toast={toast} onCountChange={setReviewCount} onDecided={() => setReviewsSaved((n) => n + 1)} reloadToken={reviewNonce} />
         </section>
         <section id="panel-calibration" role="tabpanel" aria-labelledby="tab-calibration" hidden={tab !== 'calibration'}>
           {tab === 'calibration' && <CalibrationTab projectKey={projectKey} projectName={project?.name} reloadToken={calibrationVisits} />}
