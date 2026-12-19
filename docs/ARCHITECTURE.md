@@ -170,9 +170,9 @@ Ghostline therefore never asks "is it fixed?" about two whole photos:
 
 We chose this over hosted segmentation (e.g. SAM) for two reasons. Segmentation would add a third external service, and it needs public image URLs, which Jira attachments don't have. The crops double as the "highlighted defect" evidence shown to humans.
 
-## 5. Deterministic forensics
+## 5. Deterministic photo checks
 
-Every check below runs before any AI call, works without an API key, and gives the same answer every time:
+Every check below (`src/pipeline/forensics.js`) runs before any model call, works without an API key, and gives the same answer every time:
 
 | Check | Flag | Hard |
 |---|---|---|
