@@ -97,6 +97,22 @@ describe('comments, labels, links', () => {
     expect(JSON.parse(appRequest.mock.calls[0][1].body)).toEqual({ body: doc });
   });
 
+  it('addComment marks an internal note with the Jira Service Management comment property, and only when asked', async () => {
+    appRequest.mockResolvedValue(res(201, { id: '10002' }));
+    const doc = jira.adfText(['Evidence']);
+    expect(await jira.addComment('SUP-4', doc, { internal: true })).toEqual({ id: '10002' });
+    expect(pathOf(appRequest.mock.calls[0])).toBe('/rest/api/3/issue/SUP-4/comment');
+    expect(JSON.parse(appRequest.mock.calls[0][1].body)).toEqual({
+      body: doc,
+      properties: [{ key: 'sd.public.comment', value: { internal: true } }],
+    });
+    // Public by default, and with internal: false or an empty options object: the body alone, as before.
+    await jira.addComment('SUP-4', doc, { internal: false });
+    await jira.addComment('SUP-4', doc, {});
+    expect(JSON.parse(appRequest.mock.calls[1][1].body)).toEqual({ body: doc });
+    expect(JSON.parse(appRequest.mock.calls[2][1].body)).toEqual({ body: doc });
+  });
+
   it('addLabels / removeLabels send update ops and sanitise label text', async () => {
     appRequest.mockResolvedValue(res(204));
     await jira.addLabels('FAC-1', ['ghostline-pass', 'needs review', 'ghostline-pass', '']);
