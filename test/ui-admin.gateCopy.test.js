@@ -15,6 +15,10 @@ describe('ruleOnFrom', () => {
     expect(ruleOnFrom({ items: { validator: { ok: false, draftOnly: true } } })).toBe(false);
     expect(ruleOnFrom({ items: { validator: { ok: true } } })).toBe(true);
   });
+  it('stays null when the workflow rules could not be read (never claims nothing is blocked)', () => {
+    expect(ruleOnFrom({ items: { validator: { ok: null, error: 'Could not read workflow rules (HTTP 403).' } } })).toBe(null);
+    expect(ruleOnFrom({ items: {} })).toBe(null);
+  });
 });
 
 describe('fresh install (no workflow has the rule)', () => {

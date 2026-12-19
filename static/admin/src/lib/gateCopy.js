@@ -4,12 +4,13 @@
  * whether the setup check found the rule on a published workflow (ruleOn):
  *   true  = the rule is on at least one workflow
  *   false = no workflow has it yet, so nothing is blocked
- *   null  = setup hasn't loaded (or failed): keep the plain wording
+ *   null  = setup hasn't loaded, failed, or couldn't read the workflows: keep the plain wording
  */
 
-/** ruleOn from the setup status (see above). */
+/** ruleOn from the setup status (see above). A check that couldn't read the workflows (ok:null) stays null. */
 export function ruleOnFrom(setup) {
-  return setup ? setup.items?.validator?.ok === true : null;
+  const ok = setup?.items?.validator?.ok;
+  return ok === true ? true : ok === false ? false : null;
 }
 
 /** One project row in the Done gate list: is it blocked, and the words beside the lock. */
