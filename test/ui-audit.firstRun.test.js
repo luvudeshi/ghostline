@@ -2,11 +2,15 @@
 import { describe, it, expect } from 'vitest';
 import {
   DEFAULT_SAMPLE_KEY,
+  STEP_ORDER,
+  blockCandidate,
+  blockedKey,
   deriveSteps,
   guideMode,
   guideRequest,
   hasAfterPhoto,
   liveSuggestions,
+  readBlocked,
   sampleCandidates,
 } from '../static/audit/src/lib/firstRun.js';
 
@@ -18,21 +22,22 @@ const states = (d) => Object.fromEntries(d.steps.map((s) => [s.id, s.state]));
 describe('deriveSteps', () => {
   it('a fresh site: load sample data is next, nothing else possible', () => {
     const d = deriveSteps({ sampleKey: null, issues: [], run: null });
-    expect(states(d)).toEqual({ sample: 'next', audit: 'waiting', verify: 'waiting' });
+    expect(states(d)).toEqual({ sample: 'next', audit: 'waiting', verify: 'waiting', gate: 'waiting', block: 'waiting' });
     expect(d.doneCount).toBe(0);
+    expect(d.total).toBe(5);
     expect(d.allDone).toBe(false);
   });
 
   it('after the install: audit is next, live verification already possible', () => {
     const d = deriveSteps({ sampleKey: 'GHST', issues: sampleSet(), run: null });
-    expect(states(d)).toEqual({ sample: 'done', audit: 'next', verify: 'ready' });
+    expect(states(d)).toEqual({ sample: 'done', audit: 'next', verify: 'ready', gate: 'ready', block: 'waiting' });
     expect(d.history).toBe(16);
     expect(d.live).toBe(8);
   });
 
-  it('after the audit: verifying a live work item is the last step', () => {
-    const d = deriveSteps({ sampleKey: 'GHST', issues: sampleSet(), run: { id: 'r1', state: 'running' } });
-    expect(states(d)).toEqual({ sample: 'done', audit: 'done', verify: 'next' });
+  it('after the audit: verifying a live work item is next; the gate installed with the samples already lets the block step run', () => {
+    const d = deriveSteps({ sampleKey: 'GHST', issues: sampleSet(), run: { id: 'r1', state: 'running' }, gate: { on: true } });
+    expect(states(d)).toEqual({ sample: 'done', audit: 'done', verify: 'next', gate: 'done', block: 'ready' });
     expect(d.next).toBe('verify');
   });
 
@@ -40,11 +45,53 @@ describe('deriveSteps', () => {
     const issues = sampleSet();
     issues[17] = live(2, { attachments: ['before-live-02.jpg', 'ghostline-after-1765.jpg'] });
     const d = deriveSteps({ sampleKey: 'GHST', issues, run: { id: 'r1' } });
-    expect(d.allDone).toBe(true);
+    expect(states(d)).toMatchObject({ verify: 'done', gate: 'next', block: 'waiting' });
+    expect(d.allDone).toBe(false);
+    const all = deriveSteps({ sampleKey: 'GHST', issues, run: { id: 'r1' }, gate: { on: true }, blocked: { issueKey: 'GHST-18' } });
+    expect(all.allDone).toBe(true);
+    expect(all.doneCount).toBe(STEP_ORDER.length);
     expect(hasAfterPhoto(live(1, { hasAfter: true }))).toBe(true);
     expect(hasAfterPhoto(live(1))).toBe(false);
     // A closed sample with an after photo does not count as a live verification.
     expect(deriveSteps({ sampleKey: 'GHST', issues: [hist(1)], run: null }).steps[2].done).toBe(false);
+  });
+});
+
+describe('Done gate steps', () => {
+  it('the gate is done only when Jira says it is on; unknown or off leaves it to do', () => {
+    for (const gate of [null, { on: null }, { on: false, manual: { reason: 'shared' } }]) {
+      expect(deriveSteps({ sampleKey: 'GHST', issues: sampleSet(), run: { id: 'r' }, gate }).steps[3]).toMatchObject({ id: 'gate', done: false });
+    }
+    // Without sample data there is nothing to put a gate on.
+    expect(deriveSteps({ sampleKey: null, issues: [], gate: { on: true } }).steps[3]).toMatchObject({ done: false, state: 'waiting' });
+  });
+
+  it('"See the gate block a fake fix" needs the gate on and an open sample; done once a block is stored', () => {
+    const closed = sampleSet().map((it) => ({ ...it, done: true }));
+    expect(states(deriveSteps({ sampleKey: 'GHST', issues: closed, run: { id: 'r' }, gate: { on: true } })).block).toBe('waiting');
+    expect(states(deriveSteps({ sampleKey: 'GHST', issues: sampleSet(), run: { id: 'r' }, gate: { on: false } })).block).toBe('waiting');
+    const d = deriveSteps({ sampleKey: 'GHST', issues: sampleSet(), run: { id: 'r' }, gate: { on: true }, blocked: { issueKey: 'GHST-18' } });
+    expect(d.steps[4]).toMatchObject({ id: 'block', done: true, state: 'done' });
+  });
+
+  it('tries the fix that is not a fix first, then a reused photo, else any open sample', () => {
+    expect(blockCandidate([{ issueKey: 'GHST-17', scenario: 'pass' }, { issueKey: 'GHST-20', scenario: 'reused' }, { issueKey: 'GHST-18', scenario: 'fail' }])?.issueKey).toBe('GHST-18');
+    expect(blockCandidate([{ issueKey: 'GHST-17', scenario: 'pass' }, { issueKey: 'GHST-20', scenario: 'reused' }])?.issueKey).toBe('GHST-20');
+    expect(blockCandidate([{ issueKey: 'GHST-17', scenario: null }])?.issueKey).toBe('GHST-17');
+    expect(blockCandidate([])).toBeNull();
+  });
+
+  it('remembers the block per sample project and survives bad storage', () => {
+    const store = new Map();
+    const storage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) };
+    expect(readBlocked(storage, 'GHST')).toBeNull();
+    storage.setItem(blockedKey('GHST'), JSON.stringify({ issueKey: 'GHST-18', message: 'Ghostline: Done is blocked' }));
+    expect(readBlocked(storage, 'GHST')).toMatchObject({ issueKey: 'GHST-18' });
+    expect(readBlocked(storage, 'KAN')).toBeNull();
+    storage.setItem(blockedKey('KAN'), '{not json');
+    expect(readBlocked(storage, 'KAN')).toBeNull();
+    expect(readBlocked(null, 'GHST')).toBeNull();
+    expect(readBlocked({ getItem: () => { throw new Error('blocked'); } }, 'GHST')).toBeNull();
   });
 });
 

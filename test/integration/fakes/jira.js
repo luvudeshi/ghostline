@@ -26,7 +26,18 @@
  *   GET  /rest/api/3/issue/createmeta/{project}/issuetypes
  *   POST /rest/api/3/issue                                 (CREATE_ISSUES, labels-on-screen check)
  *   POST /rest/api/3/issue/bulkfetch                       (asUser: issues the caller can see + issueErrors)
- *   GET  /rest/api/3/workflow/rule/config?types=validator  (validators configured by the test)
+ *   GET  /rest/api/3/workflow/rule/config?types=validator  (validators configured by the test, plus the
+ *                                                          app's rules on modelled workflows)
+ *
+ * Workflows (opt in with `jira.useWorkflows()`; off, every Done transition runs `validators` as before):
+ *   POST /rest/api/3/workflows                             (bulk read by projectAndIssueTypes / workflowIds / workflowNames)
+ *   GET  /rest/api/3/workflows/capabilities                (forgeRules: the app's Done gate extension)
+ *   GET  /rest/api/3/workflow/{id}/projectUsages
+ *   POST /rest/api/3/workflows/update/validation           (version, statuses, rule keys)
+ *   POST /rest/api/3/workflows/update                      (409 on a stale version, admin permissions)
+ * With workflows on, each project gets its own workflow (team-managed ones are project-scoped) and a
+ * Done transition runs `validators` only when it carries the app's rule:
+ *   { ruleKey: 'forge:expression-validator', parameters: { key: GATE_EXTENSION_KEY, disabled: 'false', ... } }
  *
  * Transitions: GET ?expand=transitions.fields adds the Done screen's `resolution` field (allowed
  * values) on projects created with a screen; POST accepts `fields.resolution`. A project created
@@ -44,6 +55,12 @@
  */
 
 export const APP_ACCOUNT_ID = 'ghostline-app-account';
+/** What @forge/api getAppContext() answers in the fake (test/integration/fakes/forge.js). */
+export const FAKE_APP_ID = '48cba205-2753-4edb-90e6-8dad3a7321b4';
+export const FAKE_ENVIRONMENT_ID = 'e0e0e0e0-1111-4222-8333-444455556666';
+/** The Done gate's extension key, as Jira lists it in workflow capabilities and stores it in rules. */
+export const GATE_EXTENSION_KEY = `ari:cloud:ecosystem::extension/${FAKE_APP_ID}/${FAKE_ENVIRONMENT_ID}/static/ghostline-done-gate`;
+const CATEGORY = { new: 'TODO', indeterminate: 'IN_PROGRESS', done: 'DONE' };
 const BASE = 'https://fake-site.atlassian.net';
 const MAX_PROPERTY_BYTES = 32768;
 
@@ -114,6 +131,14 @@ export class FakeJira {
     this.availableTemplates = null;
     /** Workflow transition rule configs returned by GET /workflow/rule/config (test-seeded). */
     this.workflowRules = [];
+    /** Workflow model (useWorkflows()): id -> workflow; projects point at one through `workflowId`. */
+    this.workflowsOn = false;
+    this.workflows = new Map();
+    this.nextWorkflowId = 1;
+    /** Accepted POST /workflows/update payloads, in order. */
+    this.workflowUpdates = [];
+    /** Status for POST /workflows/update(/validation) as the app (e.g. 403: the app user is no admin). */
+    this.refuseWorkflowUpdateAsApp = null;
     /** Search-index lag: when on, issues created through REST stay invisible to JQL until reindex(). */
     this.indexLag = false;
     this.unindexed = new Set();
@@ -135,8 +160,163 @@ export class FakeJira {
   }
 
   addProject(key, name = `${key} project`, extra = {}) {
-    if (!this.projects.has(key)) this.projects.set(key, { id: String(20000 + this.projects.size), key, name, ...extra });
+    if (!this.projects.has(key)) {
+      const p = { id: String(20000 + this.projects.size), key, name, ...extra };
+      this.projects.set(key, p);
+      if (this.workflowsOn) this.giveWorkflow(p);
+    }
     return this.projects.get(key);
+  }
+
+  // ---- workflows ----
+
+  /** Turn the workflow model on: every project (existing and new) gets its own workflow. */
+  useWorkflows() {
+    this.workflowsOn = true;
+    for (const p of this.projects.values()) if (!p.workflowId) this.giveWorkflow(p);
+    return this;
+  }
+
+  /** A fresh workflow like Jira's simplified kanban one: To Do / In Progress / Done, global transitions. */
+  newWorkflow(name, scope = { type: 'GLOBAL' }) {
+    const id = `wf-${this.nextWorkflowId++}`;
+    const rules = () => ({ links: [], actions: [], validators: [], triggers: [], properties: {} });
+    const wf = {
+      id,
+      name,
+      description: '',
+      isEditable: true,
+      scope: clone(scope),
+      version: { id: `${id}-v1`, versionNumber: 1 },
+      startPointLayout: { x: -100, y: -150 },
+      statuses: Object.values(STATUSES).map((st, i) => ({ statusReference: st.id, layout: { x: 120 + 200 * i, y: -16 }, properties: {}, deprecated: false })),
+      transitions: [
+        { id: '1', type: 'INITIAL', name: 'Create', description: '', toStatusReference: STATUSES.todo.id, ...rules() },
+        ...TRANSITIONS.map((t) => ({
+          id: t.id,
+          type: 'GLOBAL',
+          name: t.name,
+          description: '',
+          toStatusReference: STATUSES[t.to].id,
+          conditions: { operation: 'ALL', conditions: [], conditionGroups: [] },
+          ...rules(),
+        })),
+      ],
+    };
+    this.workflows.set(id, wf);
+    return wf;
+  }
+
+  giveWorkflow(p) {
+    const teamManaged = p.style === 'next-gen';
+    const wf = this.newWorkflow(teamManaged ? `Software workflow for project ${p.id}` : `Software Simplified Workflow for Project ${p.key}`, teamManaged ? { type: 'PROJECT', project: { id: p.id } } : { type: 'GLOBAL' });
+    p.workflowId = wf.id;
+    return wf;
+  }
+
+  projectWorkflow(projectKey) {
+    const p = this.projects.get(projectKey);
+    return p?.workflowId ? this.workflows.get(p.workflowId) || null : null;
+  }
+
+  /** Make `toKey` use the workflow of `fromKey` (a workflow scheme shared by two projects). */
+  shareWorkflow(fromKey, toKey) {
+    const wf = this.projectWorkflow(fromKey);
+    this.addProject(toKey).workflowId = wf.id;
+    return wf;
+  }
+
+  /** An admin adds the gate by hand in the workflow editor (e.g. FAC's "Done"). */
+  addGateRuleBy(projectKey, transitionId = '31', parameters = {}) {
+    const wf = this.projectWorkflow(projectKey);
+    const t = wf.transitions.find((x) => x.id === String(transitionId));
+    t.validators.push({ id: `rule-${t.validators.length + 1}`, ruleKey: 'forge:expression-validator', parameters: { key: GATE_EXTENSION_KEY, config: '', id: `cfg-${wf.id}-${t.id}`, disabled: 'false', tag: '', ...parameters } });
+    return wf;
+  }
+
+  isGateRule(v) {
+    return v?.ruleKey === 'forge:expression-validator' && v?.parameters?.key === GATE_EXTENSION_KEY && String(v?.parameters?.disabled ?? 'false') !== 'true';
+  }
+
+  /** Names of the transitions of a project's workflow that run the app's Done gate. */
+  gatedTransitions(projectKey) {
+    const wf = this.projectWorkflow(projectKey);
+    return (wf?.transitions || []).filter((t) => (t.validators || []).some((v) => this.isGateRule(v))).map((t) => t.name);
+  }
+
+  projectsUsing(workflowId) {
+    return [...this.projects.values()].filter((p) => p.workflowId === workflowId);
+  }
+
+  renderWorkflow(wf) {
+    return clone({ ...wf, created: '2026-12-01T00:00:00.000+0000', updated: '2026-12-01T00:00:00.000+0000' });
+  }
+
+  workflowStatusList() {
+    return Object.values(STATUSES).map((st) => ({
+      id: st.id,
+      name: st.name,
+      statusCategory: CATEGORY[st.statusCategory.key],
+      statusReference: st.id,
+      description: '',
+      scope: { type: 'GLOBAL' },
+    }));
+  }
+
+  /** Can this caller edit the workflow? (Administer Jira for global ones, Administer projects for project-scoped.) */
+  canEditWorkflow(principal, actor, wf) {
+    if (principal === 'app') return !this.refuseWorkflowUpdateAsApp;
+    if (wf.scope?.type === 'PROJECT') {
+      const p = [...this.projects.values()].find((x) => x.id === wf.scope.project?.id);
+      return this.hasPermission(actor, 'ADMINISTER_PROJECTS', p?.key);
+    }
+    return this.hasPermission(actor, 'ADMINISTER', null);
+  }
+
+  /** Errors (WorkflowValidationError) for a /workflows/update payload; `conflict` for a stale version. */
+  checkWorkflowUpdate(b, principal, actor) {
+    const errors = [];
+    const err = (code, message, type = 'WORKFLOW') => errors.push({ code, level: 'ERROR', message, type });
+    let conflict = false;
+    let forbidden = false;
+    const statuses = new Map((b?.statuses || []).map((st) => [String(st.statusReference), st]));
+    if (!Array.isArray(b?.workflows) || !b.workflows.length) err('MISSING_WORKFLOWS', 'Provide at least one workflow.');
+    for (const w of b?.workflows || []) {
+      const wf = this.workflows.get(String(w?.id));
+      if (!wf) {
+        err('WORKFLOW_NOT_FOUND', `The workflow ${w?.id} does not exist.`);
+        continue;
+      }
+      if (!this.canEditWorkflow(principal, actor, wf)) forbidden = true;
+      if (!w.version || w.version.id !== wf.version.id || w.version.versionNumber !== wf.version.versionNumber) conflict = true;
+      if (!Array.isArray(w.statuses) || !Array.isArray(w.transitions)) {
+        err('MISSING_FIELDS', 'statuses, transitions and version are required.');
+        continue;
+      }
+      const inWf = new Set(w.statuses.map((st) => String(st.statusReference)));
+      for (const st of w.statuses) {
+        const top = statuses.get(String(st.statusReference));
+        if (!top || !top.name || !top.statusCategory) err('MISSING_STATUS', `The status ${st.statusReference} must be listed with its name and category.`, 'STATUS');
+        if (!st.properties || typeof st.properties !== 'object') err('MISSING_FIELDS', 'Every workflow status needs properties.', 'STATUS');
+      }
+      const before = wf.transitions.map((t) => t.id).sort().join(',');
+      const after = w.transitions.map((t) => String(t.id)).sort().join(',');
+      if (before !== after) this.unhandledNote(`workflow update adds or removes transitions (${before} -> ${after})`);
+      for (const t of w.transitions) {
+        if (!inWf.has(String(t.toStatusReference))) err('UNKNOWN_STATUS', `Transition ${t.name} goes to a status that is not in the workflow.`, 'TRANSITION');
+        if (t.conditions && !t.conditions.operation) err('MISSING_OPERATION', 'Condition groups need an operation.', 'TRANSITION');
+        for (const v of t.validators || []) {
+          if (!v?.ruleKey) err('MISSING_RULE_KEY', 'Every rule needs a ruleKey.', 'RULE');
+          else if (v.ruleKey.startsWith('forge:')) {
+            if (v.ruleKey !== 'forge:expression-validator' || v.parameters?.key !== GATE_EXTENSION_KEY) {
+              err('RULE_NOT_AVAILABLE', `The rule ${v.parameters?.key || v.ruleKey} is not available on this site.`, 'RULE');
+            }
+            if (!v.parameters?.id) err('MISSING_RULE_ID', 'A Forge rule needs parameters.id.', 'RULE');
+          }
+        }
+      }
+    }
+    return { errors, conflict, forbidden };
   }
 
   /** Project settings that are not part of the public project JSON (screens, workflow). */
@@ -157,6 +337,7 @@ export class FakeJira {
       name: p.name,
       projectTypeKey: p.projectTypeKey || 'software',
       style: p.style || 'classic',
+      issueTypes: ISSUE_TYPES.map((t) => ({ self: `${BASE}/rest/api/3/issuetype/${t.id}`, ...clone(t) })),
       ...(p.lead ? { lead: this.userRef(p.lead) } : {}),
     };
   }
@@ -411,7 +592,10 @@ export class FakeJira {
       return jiraError(403, 'You do not have permission to transition this issue.');
     }
     if (issue.fields.status.name === STATUSES[t.to].name) return jiraError(400, `Issue is already in ${STATUSES[t.to].name}.`);
-    if (t.to === 'done') {
+    // With the workflow model on, Jira only asks the app when the transition carries its rule.
+    const wf = this.workflowsOn ? this.projectWorkflow(issue.fields.project.key) : null;
+    const gated = !wf || (wf.transitions.find((x) => x.id === t.id)?.validators || []).some((v) => this.isGateRule(v));
+    if (t.to === 'done' && gated) {
       for (const v of this.validators) {
         const verdict = await v({ issue: { id: issue.id, key: issue.key }, transition: { id: t.id, name: t.name }, actorAccountId: accountId });
         if (!verdict || verdict.result !== true) {
@@ -782,6 +966,68 @@ export class FakeJira {
       return json(201, { id: issue.id, key: issue.key, self: `${BASE}/rest/api/3/issue/${issue.id}` });
     }
 
+    // ---- workflows (bulk read, capabilities, usages, update) ----
+    if (p === '/rest/api/3/workflows' && method === 'POST') {
+      const b = body();
+      const ids = new Set((b.workflowIds || []).map(String));
+      const names = new Set((b.workflowNames || []).map(String));
+      for (const pair of b.projectAndIssueTypes || []) {
+        const pr = [...this.projects.values()].find((x) => x.id === String(pair?.projectId));
+        if (!pr) return jiraError(400, `The project ${pair?.projectId} does not exist.`);
+        if (!ISSUE_TYPES.some((t) => t.id === String(pair?.issueTypeId))) return jiraError(400, `The issue type ${pair?.issueTypeId} does not exist.`);
+        if (principal === 'user' && !this.hasPermission(actor, 'ADMINISTER_PROJECTS', pr.key) && !this.hasPermission(actor, 'ADMINISTER', null)) {
+          return jiraError(403, 'You do not have permission to view these workflows.');
+        }
+        if (pr.workflowId) ids.add(pr.workflowId);
+      }
+      const workflows = [...this.workflows.values()].filter((wf) => ids.has(wf.id) || names.has(wf.name));
+      if (principal === 'user' && names.size && !this.hasPermission(actor, 'ADMINISTER', null)) return jiraError(403, 'You do not have permission to view these workflows.');
+      return json(200, { workflows: workflows.map((wf) => this.renderWorkflow(wf)), statuses: this.workflowStatusList() });
+    }
+    if (p === '/rest/api/3/workflows/capabilities' && method === 'GET') {
+      const wf = q.get('workflowId') ? this.workflows.get(q.get('workflowId')) : null;
+      if (q.get('workflowId') && !wf) return jiraError(404, 'The workflow does not exist.');
+      return json(200, {
+        editorScope: wf?.scope?.type || 'GLOBAL',
+        projectTypes: ['software', 'business'],
+        systemRules: [],
+        connectRules: [],
+        triggerRules: [],
+        forgeRules: [
+          { id: GATE_EXTENSION_KEY, name: 'Ghostline proof-of-fix', description: 'Blocks the transition unless Ghostline has verified an after photo for this work item.', ruleKey: 'forge:expression-validator', ruleType: 'Validator' },
+        ],
+      });
+    }
+    if ((m = p.match(/^\/rest\/api\/3\/workflow\/([^/]+)\/projectUsages$/)) && method === 'GET') {
+      const wf = this.workflows.get(decodeURIComponent(m[1]));
+      if (!wf) return jiraError(404, 'The workflow does not exist.');
+      return json(200, { workflowId: wf.id, projects: { values: this.projectsUsing(wf.id).map((pr) => ({ id: pr.id })) } });
+    }
+    if (p === '/rest/api/3/workflows/update/validation' && method === 'POST') {
+      const b = body();
+      const check = this.checkWorkflowUpdate(b?.payload, principal, actor);
+      if (check.forbidden) return jiraError(principal === 'app' ? this.refuseWorkflowUpdateAsApp || 403 : 403, 'You do not have permission to update this workflow.');
+      const errors = [...check.errors, ...(check.conflict ? [{ code: 'VERSION_CONFLICT', level: 'ERROR', message: 'The workflow was changed by someone else.', type: 'WORKFLOW' }] : [])];
+      return json(200, { errors });
+    }
+    if (p === '/rest/api/3/workflows/update' && method === 'POST') {
+      const b = body();
+      const check = this.checkWorkflowUpdate(b, principal, actor);
+      if (check.forbidden) return jiraError(principal === 'app' ? this.refuseWorkflowUpdateAsApp || 403 : 403, 'You do not have permission to update this workflow.');
+      if (check.conflict) return jiraError(409, 'The workflow has been updated by another user. Refresh and try again.');
+      if (check.errors.length) return json(400, { errorMessages: check.errors.map((e) => e.message), errors: {} });
+      const updated = [];
+      for (const w of b.workflows) {
+        const wf = this.workflows.get(String(w.id));
+        wf.statuses = clone(w.statuses);
+        wf.transitions = clone(w.transitions).map((t) => ({ ...t, validators: (t.validators || []).map((v, i) => ({ id: v.id || `rule-${wf.version.versionNumber}-${t.id}-${i}`, ...v })) }));
+        wf.version = { id: `${wf.id}-v${wf.version.versionNumber + 1}`, versionNumber: wf.version.versionNumber + 1 };
+        updated.push(this.renderWorkflow(wf));
+      }
+      this.workflowUpdates.push({ principal, payload: clone(b) });
+      return json(200, { workflows: updated, statuses: this.workflowStatusList(), taskId: null });
+    }
+
     // ---- workflow rules (admin setup checklist) ----
     if (p === '/rest/api/3/workflow/rule/config' && method === 'GET') {
       if (principal !== 'app') return jiraError(403, 'Only Connect and Forge apps can read workflow rule configurations.');
@@ -792,8 +1038,20 @@ export class FakeJira {
       }
       const startAt = Number(q.get('startAt') || 0);
       const maxResults = Number(q.get('maxResults') || 50);
-      const values = this.workflowRules.slice(startAt, startAt + maxResults).map(clone);
-      return json(200, { startAt, maxResults, total: this.workflowRules.length, isLast: startAt + values.length >= this.workflowRules.length, values });
+      // Only the calling app's rules: the seeded ones plus the Done gate on modelled workflows.
+      const modelled = [...this.workflows.values()]
+        .map((wf) => ({
+          workflowId: { name: wf.name, draft: false },
+          validators: wf.transitions.flatMap((t) =>
+            (t.validators || [])
+              .filter((v) => String(v.parameters?.key || '').startsWith(`ari:cloud:ecosystem::extension/${FAKE_APP_ID}/`))
+              .map((v) => ({ id: v.parameters.id, configuration: { value: v.parameters.config ?? '', disabled: v.parameters.disabled === 'true' }, transition: { id: Number(t.id), name: t.name } })),
+          ),
+        }))
+        .filter((x) => x.validators.length);
+      const all = [...this.workflowRules, ...modelled];
+      const values = all.slice(startAt, startAt + maxResults).map(clone);
+      return json(200, { startAt, maxResults, total: all.length, isLast: startAt + values.length >= all.length, values });
     }
 
     const what = `${principal} ${method} ${path}`;

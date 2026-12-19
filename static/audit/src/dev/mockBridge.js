@@ -20,6 +20,9 @@
  * Report items carry `evidence` (region boxes in the 1024x768 analysed space of the sample photos) and `resolvedAt`,
  * like the resolver. The GHST sample project (fresh-*) audits the 16 closed sample work items themselves.
  * ?confluence=on shows "Publish to Confluence" (off by default, like the real Jira-only install).
+ * ?gate=on|off|manual: the Done gate on the sample project (sampleGateStatus / sampleEnableGate / sampleTryDone).
+ *   Default: off on a fresh site until "Load sample data" turns it on, on once the sample data is there.
+ *   manual: Ghostline cannot add it (a shared workflow), so the guide shows the four clicks and Check again.
  */
 
 const MOCK_TAG = 'ghostline-audit-mock';
@@ -668,7 +671,57 @@ if (FRESH) {
   }
 }
 
+/* The Done gate on a sample project (src/resolvers/sampleGate.js). */
+const gateParam = ['on', 'off', 'manual'].includes(params.get('gate')) ? params.get('gate') : null;
+const sampleGates = new Map(); // projectKey -> true (on) | false
+const MANUAL_STEPS = (key) => [
+  `Open the workflows of ${key} and select Edit on the workflow.`,
+  'Select the transition into Done (for example the arrow named Done).',
+  'Under Rules select Add rule, then Validate details, then Ghostline proof-of-fix.',
+  'Select Update workflow so the change is published.',
+];
+function gateView(key) {
+  const on = sampleGates.get(key) === true;
+  const wf = { id: '10120', name: `Software Simplified Workflow for Project ${key}`, on, transitions: [{ id: '31', name: 'Done', gated: on }] };
+  const view = { projectKey: key, on, enforced: true, workflows: [wf], path: `/plugins/servlet/project-config/${key}/workflows` };
+  if (!on && gateParam === 'manual') {
+    view.manual = {
+      kind: 'workflow',
+      reason: `The workflow ${wf.name} is also used by other projects, so Ghostline will not change it.`,
+      steps: MANUAL_STEPS(key),
+      path: view.path,
+      linkText: `Open the workflows of ${key}`,
+    };
+  }
+  return view;
+}
+if (FRESH && scenario !== 'fresh' && gateParam !== 'off' && gateParam !== 'manual') sampleGates.set('GHST', true);
+
 const sampleHandlers = {
+  async sampleGateStatus({ projectKey }) {
+    await delay(500);
+    return gateView(String(projectKey || '').toUpperCase());
+  },
+  async sampleEnableGate({ projectKey }) {
+    await delay(1400);
+    const key = String(projectKey || '').toUpperCase();
+    if (gateParam === 'manual') return { ...gateView(key), added: 0 };
+    const added = sampleGates.get(key) ? 0 : 1;
+    sampleGates.set(key, true);
+    return { ...gateView(key), added };
+  },
+  async sampleTryDone({ issueKey }) {
+    await delay(1800);
+    const it = sampleIssue(issueKey);
+    if (!it) return { error: `${issueKey} is not a Ghostline sample work item.` };
+    const key = issueKey.split('-')[0];
+    if (!sampleGates.get(key)) return { attempted: false, blocked: false, gate: false, message: `The Done gate isn't on for ${key} yet, so Jira would not stop this.` };
+    const hasAfter = it.attachments.some((n) => /^after/i.test(n));
+    const message = hasAfter
+      ? "Ghostline: Done is blocked because the after photo doesn't show the fix yet. A crack is still visible across the wall next to the door frame. Open the Ghostline panel to capture a new after photo."
+      : 'Ghostline: Done is blocked because there is no after photo yet. Open the Ghostline panel to capture an after photo of the repair.';
+    return { attempted: true, blocked: true, message, status: 'To Do', ms: 1700 };
+  },
   async sampleStatus({ projectKey, indexOnly }) {
     const key = String(projectKey || '').toUpperCase();
     if (!PROJECTS.some((p) => p.key === key)) return { projectKey: key, exists: false, project: null, issues: [] };
@@ -838,7 +891,7 @@ export async function invoke(name, payload) {
 }
 
 /** Mock-only URL parameters: kept in the address bar, hidden from the app's route. */
-const MOCK_PARAMS = ['scenario', 'twg', 'confluence'];
+const MOCK_PARAMS = ['scenario', 'twg', 'confluence', 'gate'];
 const appSearch = () => {
   const p = new URLSearchParams(window.location.search);
   for (const k of MOCK_PARAMS) p.delete(k);

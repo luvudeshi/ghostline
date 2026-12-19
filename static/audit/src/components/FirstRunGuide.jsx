@@ -1,11 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { router } from '@forge/bridge';
 import { api } from '../lib/api.js';
 import {
   DISMISS_KEY,
   GUIDE_AUDIT_DAYS,
+  blockCandidate,
+  blockedKey,
   deriveSteps,
   guideMode,
   liveSuggestions,
+  readBlocked,
   sampleCandidates,
 } from '../lib/firstRun.js';
 import { SAMPLE_MANIFEST_URL, parseManifest, scenarioMeta, sleep } from '../lib/samplePlan.js';
@@ -18,6 +22,20 @@ function readHidden() {
     return window.localStorage.getItem(DISMISS_KEY) === '1';
   } catch {
     return false;
+  }
+}
+function storage() {
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}
+function writeBlocked(projectKey, value) {
+  try {
+    window.localStorage.setItem(blockedKey(projectKey), JSON.stringify(value));
+  } catch {
+    /* blocked storage: the step stays done for this visit only */
   }
 }
 function writeHidden(v) {
@@ -72,7 +90,61 @@ export function useFirstRun({ projectKey, projects, reloadToken, forced = false 
       .catch(() => {});
   }, [hasSample, cases.length]);
 
-  const derived = useMemo(() => deriveSteps({ sampleKey: info.sampleKey, issues: info.issues, run: info.sampleRun }), [info]);
+  // The Done gate on the sample project: read after the rest so it never delays the guide.
+  const [gateStatus, setGateStatus] = useState(null); // sampleGateStatus / sampleEnableGate answer
+  const [gateBusy, setGateBusy] = useState(null); // 'check' | 'enable' | null
+  const [blocked, setBlocked] = useState(null);
+  const sampleKey = info.sampleKey || null;
+  useEffect(() => {
+    setBlocked(sampleKey ? readBlocked(storage(), sampleKey) : null);
+    if (!sampleKey) {
+      setGateStatus(null);
+      return undefined;
+    }
+    let alive = true;
+    api
+      .sampleGateStatus(sampleKey)
+      .then((g) => alive && setGateStatus(g))
+      .catch((e) => alive && setGateStatus({ projectKey: sampleKey, on: null, error: e.message }));
+    return () => {
+      alive = false;
+    };
+  }, [sampleKey, reloadToken]);
+
+  const gateAction = useCallback(
+    async (kind) => {
+      if (!sampleKey) return null;
+      setGateBusy(kind);
+      try {
+        const g = kind === 'enable' ? await api.sampleEnableGate(sampleKey) : await api.sampleGateStatus(sampleKey);
+        setGateStatus(g);
+        return g;
+      } catch (e) {
+        setGateStatus((prev) => ({ ...(prev || {}), projectKey: sampleKey, on: prev?.on ?? null, error: e.message }));
+        throw e;
+      } finally {
+        setGateBusy(null);
+      }
+    },
+    [sampleKey],
+  );
+  const tryDone = useCallback(
+    async (issueKey) => {
+      const r = await api.sampleTryDone(issueKey);
+      if (r?.blocked && sampleKey) {
+        const value = { issueKey, message: r.message, status: r.status || null, at: Date.now() };
+        writeBlocked(sampleKey, value);
+        setBlocked(value);
+      }
+      return r;
+    },
+    [sampleKey],
+  );
+
+  const derived = useMemo(
+    () => deriveSteps({ sampleKey: info.sampleKey, issues: info.issues, run: info.sampleRun, gate: gateStatus, blocked }),
+    [info, gateStatus, blocked],
+  );
   const suggestions = useMemo(() => liveSuggestions(info.issues, cases), [info.issues, cases]);
   // 'pending' only until the first answer; after that a reload (another project, a finished install) keeps
   // showing the last answer until the new one arrives, so the dashboard never blinks.
@@ -98,7 +170,12 @@ export function useFirstRun({ projectKey, projects, reloadToken, forced = false 
     setHiddenByUser(false);
   }, []);
 
-  return { info, derived, suggestions, mode, hide, unhide };
+  const gate = useMemo(
+    () => ({ status: gateStatus, busy: gateBusy, blocked, check: () => gateAction('check'), enable: () => gateAction('enable'), tryDone }),
+    [gateStatus, gateBusy, blocked, gateAction, tryDone],
+  );
+
+  return { info, derived, suggestions, mode, hide, unhide, gate };
 }
 
 const STEP_WORD = { done: 'Done', next: 'Next', ready: 'Ready', waiting: 'Not yet' };
@@ -134,7 +211,7 @@ function Suggestions({ items, compact = false }) {
  * Getting started on a site with nothing to audit: load the sample data, run the audit, verify a fix live.
  * Replaces the empty dashboard ('landing'), sits above it in full ('open') or as one line ('strip').
  */
-export function FirstRunGuide({ mode, info, derived, suggestions, projectName, sampleName, onOpenSample, onAuditStarted, onHide, onShowAll, toast }) {
+export function FirstRunGuide({ mode, info, derived, suggestions, gate = null, projectName, sampleName, onOpenSample, onAuditStarted, onHide, onShowAll, toast }) {
   const [auditState, setAuditState] = useState('idle'); // idle | waiting | starting
   const sampleKey = info.sampleKey;
   const step = Object.fromEntries(derived.steps.map((s) => [s.id, s]));
@@ -173,12 +250,18 @@ export function FirstRunGuide({ mode, info, derived, suggestions, projectName, s
         </span>
         <div className="guide-strip__text">
           <p>
-            <strong>Getting started, {derived.doneCount} of 3 done.</strong>{' '}
+            <strong>
+              Getting started, {derived.doneCount} of {derived.total} done.
+            </strong>{' '}
             {nextId === 'verify'
-              ? 'Last step: open one of these work items and select Use the sample after photo in its Ghostline panel.'
+              ? 'Next: open one of these work items and select Use the sample after photo in its Ghostline panel.'
               : nextId === 'audit'
                 ? `Next: run the audit of ${sampleKey}.`
-                : 'Next: load the sample data.'}
+                : nextId === 'gate'
+                  ? `Next: turn on the Done gate for ${sampleKey}.`
+                  : nextId === 'block'
+                    ? 'Last step: see the Done gate block a fake fix.'
+                    : 'Next: load the sample data.'}
           </p>
           {nextId === 'verify' && <Suggestions items={suggestions} compact />}
         </div>
@@ -282,6 +365,9 @@ export function FirstRunGuide({ mode, info, derived, suggestions, projectName, s
               <span className="guide-step__state">{STEP_WORD[step.verify.state]}</span>
             </div>
           </li>
+
+          <GateStep step={step.gate} sampleKey={sampleKey} gate={gate} toast={toast} />
+          <BlockStep step={step.block} sampleKey={sampleKey} gate={gate} candidate={blockCandidate(suggestions)} toast={toast} />
         </ol>
       </div>
 
@@ -294,5 +380,153 @@ export function FirstRunGuide({ mode, info, derived, suggestions, projectName, s
           : 'Getting started, at the top of the page, brings it back.'}
       </p>
     </section>
+  );
+}
+
+/** Opens a page of this Jira site (the workflow settings) in a new tab. */
+function openJiraPath(path, e) {
+  e?.preventDefault();
+  router.open(path).catch(() => {});
+}
+
+/** Step 4: the Done gate on the sample project's workflow. Added by the installer; a button or four clicks otherwise. */
+function GateStep({ step, sampleKey, gate, toast }) {
+  const status = gate?.status || null;
+  const busy = gate?.busy || null;
+  const manualSteps = status?.manual || null;
+  const steps = Array.isArray(manualSteps?.steps) ? manualSteps.steps : [];
+  const linkText = manualSteps?.linkText || null;
+  const loading = Boolean(sampleKey) && !status;
+  const run = async (kind) => {
+    try {
+      const g = kind === 'enable' ? await gate.enable() : await gate.check();
+      if (g?.on) toast?.('success', `The Done gate is on for ${sampleKey}.`);
+    } catch (e) {
+      toast?.('error', e.message);
+    }
+  };
+  let text;
+  if (!sampleKey) text = 'Adds Ghostline to the Done transition of the sample project, so Jira refuses Done until the after photo shows the fix.';
+  else if (step.done) text = `Jira asks Ghostline before any work item in ${sampleKey} moves to Done, and refuses it until the after photo shows the fix.`;
+  else if (loading) text = `Checking the workflow of ${sampleKey}.`;
+  else if (manualSteps) text = manualSteps.reason;
+  else text = `Adds Ghostline to the Done transition of ${sampleKey}, so Jira refuses Done until the after photo shows the fix. Only ${sampleKey} changes.`;
+
+  return (
+    <li className={`guide-step guide-step--${step.state}`}>
+      <StepGlyph state={step.state} />
+      <div className="guide-step__body">
+        <h3 className="guide-step__title">Turn on the Done gate</h3>
+        <p className="guide-step__text">{text}</p>
+        {!step.done && steps.length > 0 && (
+          <p className="guide-step__text">
+            {manualSteps.kind === 'enforce' ? 'Then select Check again:' : 'Add it by hand, then select Check again:'}
+          </p>
+        )}
+        {!step.done && steps.length > 0 && (
+          <ol className="guide-manual" aria-label={manualSteps.kind === 'enforce' ? 'Enforce the Done gate' : 'Add the Done gate by hand'}>
+            {steps.map((t, i) => (
+              <li key={i}>
+                {i === 0 && linkText && t.startsWith(linkText) ? (
+                  <>
+                    <a className="link-btn" href={manualSteps.path} onClick={(e) => openJiraPath(manualSteps.path, e)}>
+                      {linkText}
+                    </a>
+                    {t.slice(linkText.length)}
+                  </>
+                ) : (
+                  t
+                )}
+              </li>
+            ))}
+          </ol>
+        )}
+        {status?.error && !manualSteps && <p className="guide-note guide-note--warn">{status.error}</p>}
+      </div>
+      <div className="guide-step__side">
+        <span className="guide-step__state">{loading ? 'Checking' : STEP_WORD[step.state]}</span>
+        {sampleKey && !step.done && !loading && !manualSteps && (
+          <button type="button" className={`btn ${step.state === 'next' ? 'btn--primary' : ''}`} onClick={() => run('enable')} disabled={Boolean(busy)}>
+            {busy === 'enable' && <Spinner label="Adding the Done gate" />}
+            {busy === 'enable' ? 'Adding Done gate' : 'Add Done gate'}
+          </button>
+        )}
+        {sampleKey && !step.done && !loading && manualSteps && (
+          <button type="button" className="btn" onClick={() => run('check')} disabled={Boolean(busy)}>
+            {busy === 'check' && <Spinner label="Checking the workflow" />}
+            {busy === 'check' ? 'Checking' : 'Check again'}
+          </button>
+        )}
+      </div>
+    </li>
+  );
+}
+
+/** Step 5: move an open sample to Done as the user, and show what Jira says. */
+function BlockStep({ step, sampleKey, gate, candidate, toast }) {
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState(null);
+  const blocked = gate?.blocked || null;
+  const gateOn = gate?.status?.on === true;
+  const shown = result || (blocked ? { attempted: true, blocked: true, message: blocked.message, status: blocked.status, issueKey: blocked.issueKey } : null);
+  const target = result?.issueKey || blocked?.issueKey || candidate?.issueKey || null;
+
+  const tryIt = async () => {
+    if (!candidate || !gate) return;
+    setBusy(true);
+    try {
+      const r = await gate.tryDone(candidate.issueKey);
+      setResult({ ...r, issueKey: candidate.issueKey });
+      if (r?.moved) toast?.('error', r.message);
+    } catch (e) {
+      toast?.('error', e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  let text;
+  if (shown?.blocked) text = null;
+  else if (!gateOn) text = 'Once the Done gate is on, Ghostline tries to move an open sample work item to Done as you, and Jira refuses it.';
+  else if (!candidate) text = `There is no open sample work item in ${sampleKey} to try. Load the sample data again.`;
+  else
+    text = `Ghostline tries to move ${candidate.issueKey} to Done as you. ${
+      candidate.verified ? 'Its after photo doesn’t show the fix' : 'It has no after photo yet'
+    }, so Jira should refuse it.`;
+
+  return (
+    <li className={`guide-step guide-step--${step.state}`}>
+      <StepGlyph state={step.state} />
+      <div className="guide-step__body">
+        <h3 className="guide-step__title">See the gate block a fake fix</h3>
+        {text && <p className="guide-step__text">{text}</p>}
+        {!shown?.blocked && gateOn && candidate && <Suggestions items={[candidate]} />}
+        {shown?.blocked && (
+          <div className="guide-refusal" role="status">
+            <p className="guide-refusal__lead">
+              <VerdictGlyph verdict="fail" size={16} className="guide-refusal__glyph" />
+              <span>
+                Jira refused to move <IssueKey issueKey={target} /> to Done{shown.status ? `. It is still in ${shown.status}.` : '.'}
+              </span>
+            </p>
+            <blockquote className="guide-refusal__message">{shown.message}</blockquote>
+          </div>
+        )}
+        {shown && !shown.blocked && shown.message && (
+          <p className={`guide-note ${shown.moved ? 'guide-note--warn' : ''}`} role="status">
+            {shown.message}
+          </p>
+        )}
+      </div>
+      <div className="guide-step__side">
+        <span className="guide-step__state">{STEP_WORD[step.state]}</span>
+        {gateOn && candidate && (
+          <button type="button" className={`btn ${step.state === 'next' ? 'btn--primary' : step.done ? 'btn--subtle btn--sm' : ''}`} onClick={tryIt} disabled={busy}>
+            {busy && <Spinner label="Moving to Done" />}
+            {busy ? 'Moving to Done' : 'Move to Done'}
+          </button>
+        )}
+      </div>
+    </li>
   );
 }
