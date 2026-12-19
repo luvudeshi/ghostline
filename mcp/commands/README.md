@@ -33,7 +33,7 @@ Use `~/.claude/commands/` instead to have it in every project.
 /fix-audit-followup FAC days=90 space=OPS
 ```
 
-Every work item it creates gets the label `ghostline-livecheck` unless `label=` names another, so later Ghostline audits ignore them. The first line is the exact command for the GHST demo run.
+Every work item it creates gets the label `ghostline-livecheck` unless `label=` names another. That label is what keeps them out of later Ghostline audits, so with another label they are audited like any other work item. The first line is the exact command for the GHST demo run.
 
 One pass follows up the audit's top 5 failed items by confidence (the limit of `worstOffenders` in the audit report). The plan and the report say how many of the failed items that covers; the rest are on the Ghostline Audit page.
 
