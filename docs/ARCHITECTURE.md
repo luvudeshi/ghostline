@@ -93,6 +93,8 @@ Workflow "Done" ────────▶ done-gate (reads property only)     
 | Done gate | `jira:workflowValidator` `ghostline-done-gate` | `src/validator/doneGate.js` (`doneGate`; label `ghostline-exempt` is the audited emergency bypass) |
 | JQL index | `jira:entityProperty` `ghostline-index` | `ghostlineStatus`, `ghostlineConfidence` |
 | Event triggers | `trigger` `ghostline-issue-created/updated` | `src/triggers/issueCreated.js`, `src/triggers/issueUpdated.js` |
+| Deleted work item cleanup (removes photo fingerprints, close-ups, SQL rows and graph evidence) | `trigger` `ghostline-issue-deleted` | `src/triggers/issueDeleted.js` (`onIssueDeleted`) |
+| Weekly personal data report (erases closed accounts) | `scheduledTrigger` `ghostline-personal-data-report` | `src/privacy/personalData.js` (`personalDataReport`) |
 | Queue consumers | `consumer` baseline / verify / audit | `src/jobs/baseline.js`, `verify.js`, `audit.js`, `effects.js`, `enqueue.js` |
 | Jira REST helpers | n/a | `src/pipeline/jira.js` |
 | Attachments + photo classification | n/a | `src/pipeline/attachments.js` |
