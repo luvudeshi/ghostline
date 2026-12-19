@@ -32,7 +32,7 @@ Built for **Codegeist 2026**:
 | **Demo project** | `FAC`. Open any work item and find the **Ghostline** panel. The Done gate is on the company-managed workflow. |
 | **Deployed** | Ghostline `3.5.0` (development), from [`49062d8`](https://github.com/luvudeshi/ghostline/commit/49062d89f817d8216ec223cd854afff93c26af09). [Automatic deployment](https://github.com/luvudeshi/ghostline/actions/workflows/deploy-dev.yml) awaits Forge repository secrets. |
 | **Production** | Ghostline `2.0.0` from [`49062d8`](https://github.com/luvudeshi/ghostline/commit/49062d89f817d8216ec223cd854afff93c26af09). Judge install link pending [#17](https://github.com/luvudeshi/ghostline/issues/17). |
-| **Sample data** | Audit page, then **Sample data**. One click creates a `GHST` project with 24 work items covering every scenario, and turns the Done gate on for `GHST`'s own workflow. The Getting started guide ends with **Move to Done** on a sample that isn't fixed, and shows Jira's refusal. |
+| **Sample data** | Audit page, then **Sample data**. One click creates a `GHST` project with 24 work items covering every scenario, and turns the Done gate on for `GHST`'s own workflow. The Getting started guide ends with **Move to Done** on a sample that isn't fixed, and shows Jira's refusal. **Reset live samples** puts used live samples back to their before photo (after photos, evidence images and verdicts removed, reopened if Done) so the demo can run again. |
 
 The site is a private Atlassian site: ask in [#28](https://github.com/luvudeshi/ghostline/issues/28) for an invite. Judges get their own install link; see [docs/JUDGES.md](docs/JUDGES.md).
 

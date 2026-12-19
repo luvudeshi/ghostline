@@ -76,6 +76,22 @@ export async function listPhotoIndex(projectKey) {
     .map(({ issueKey, attachmentId, role, dhash, status, created }) => ({ issueKey, attachmentId, role, dhash, status, ...(created ? { created } : {}) }));
 }
 
+/** Every indexed photo of one work item: [{ issueKey, attachmentId, role, dhash, status, created? }]. */
+export async function listIssuePhotoIndex(issueKey) {
+  if (!issueKey) return [];
+  const rows = await scanPrefix(issueHashPrefix(projectOf(issueKey), issueKey));
+  return rows.map((r) => r.value).filter((v) => v && v.attachmentId != null);
+}
+
+/**
+ * Drop one photo from the project's hash index (e.g. a sample's after photo that "Reset live samples"
+ * deleted), so later reuse / recurrence checks never match a photo that no longer exists. Idempotent.
+ */
+export async function unindexPhoto({ projectKey, issueKey, attachmentId }) {
+  if (!issueKey || attachmentId == null || attachmentId === '') throw new Error('unindexPhoto requires issueKey and attachmentId');
+  await kvs.delete(hashKey(projectKey || projectOf(issueKey), issueKey, String(attachmentId)));
+}
+
 /**
  * Update the status stored on every indexed photo of one issue (e.g. after a reviewer override),
  * optionally only for one role. Returns the number of entries updated.
@@ -164,4 +180,10 @@ export async function setJob(issueKey, { kind, state, error, at, stage, partial,
 export async function getJob(issueKey) {
   const v = await kvs.get(jobKey(issueKey));
   return v || null;
+}
+
+/** Forget an issue's job record (sample reset): the panel then shows no stale progress or error. */
+export async function clearJob(issueKey) {
+  if (!issueKey) return;
+  await kvs.delete(jobKey(issueKey));
 }

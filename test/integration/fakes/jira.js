@@ -22,6 +22,7 @@
  *   GET  /rest/api/3/project/search
  *   GET  /rest/api/3/serverInfo, /rest/api/3/myself
  *   GET  /rest/api/3/status/{id|name}
+ *   DELETE /rest/api/3/attachment/{id}                    (Delete own / Delete all attachments; 404 when gone)
  *   GET  /rest/api/3/project/{key|id}                      (permission-aware, 404 when unknown)
  *   POST /rest/api/3/project                               (global ADMINISTER, template availability)
  *   GET  /rest/api/3/issue/createmeta/{project}/issuetypes
@@ -145,6 +146,8 @@ export class FakeJira {
     /** Search-index lag: when on, issues created through REST stay invisible to JQL until reindex(). */
     this.indexLag = false;
     this.unindexed = new Set();
+    /** When set, DELETE /attachment as the app answers this status (e.g. 403: no Delete own attachments). */
+    this.refuseAttachmentDeleteAsApp = null;
     this.addUser({ accountId: APP_ACCOUNT_ID, displayName: 'Ghostline', accountType: 'app' });
   }
 
@@ -790,6 +793,23 @@ export class FakeJira {
         });
         return noContent();
       }
+    }
+
+    // ---- attachment delete ----
+    if ((m = p.match(/^\/rest\/api\/3\/attachment\/(\d+)$/)) && method === 'DELETE') {
+      const a = this.attachments.get(m[1]);
+      if (!a) return jiraError(404, `The attachment with id '${m[1]}' does not exist.`);
+      const issue = this.mustIssue(a.issueKey);
+      const projectKey = issue.fields.project.key;
+      if (principal === 'user' && !this.canBrowse(actor, issue)) return jiraError(404, `The attachment with id '${m[1]}' does not exist.`);
+      if (principal === 'app' && this.refuseAttachmentDeleteAsApp) return jiraError(this.refuseAttachmentDeleteAsApp, 'You do not have permission to delete attachments for this issue.');
+      const own = a.meta.author?.accountId === actor;
+      if (!this.hasPermission(actor, 'DELETE_ALL_ATTACHMENTS', projectKey) && !(own && this.hasPermission(actor, 'DELETE_OWN_ATTACHMENTS', projectKey))) {
+        return jiraError(403, 'You do not have permission to delete attachments for this issue.');
+      }
+      this.removeAttachment(a.meta.id);
+      this.touch(issue);
+      return noContent();
     }
 
     // ---- issue links ----

@@ -23,6 +23,7 @@ import {
   withRetry,
 } from '../lib/samplePlan.js';
 import { GhostMark, IssueKey, ProgressBar, Spinner } from './ui.jsx';
+import { SampleReset } from './SampleReset.jsx';
 import './sample.css';
 
 const DEFAULT_KEY = 'GHST';
@@ -442,6 +443,10 @@ export function SampleDataInstaller({ projects = [], currentProjectKey, onClose,
             </button>
             <span className="muted small">Takes 1 to 3 minutes. Safe to run again: anything already loaded is skipped.</span>
           </div>
+          {/* Used live samples from an earlier run: put them back to their before photo. */}
+          {(target === 'existing' ? existingKey : existingGhst ? newKey : null) && (
+            <SampleReset projectKey={target === 'existing' ? existingKey : newKey} toast={toast} />
+          )}
         </>
       )}
 
@@ -544,6 +549,7 @@ export function SampleDataInstaller({ projects = [], currentProjectKey, onClose,
               </ul>
             </div>
           )}
+          {phase === 'done' && !fatal && projectKey && liveRows.length > 0 && <SampleReset projectKey={projectKey} toast={toast} />}
         </>
       )}
     </section>
