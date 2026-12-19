@@ -282,7 +282,10 @@ export function forgeEventsModule() {
       return { jobId };
     }
   }
-  return { __esModule: true, Queue, default: { Queue } };
+  // The real retry response types: a consumer returns `new InvocationError(...)` to ask for redelivery.
+  const { InvocationError } = require(path.join(eventsDir, 'invocationError.js'));
+  const { InvocationErrorCode } = require(path.join(eventsDir, 'invocationErrorCode.js'));
+  return { __esModule: true, Queue, InvocationError, InvocationErrorCode, default: { Queue, InvocationError, InvocationErrorCode } };
 }
 
 /** @forge/teamwork-graph: records setObjects/deleteObjectsByExternalId (SDK result shape). */
