@@ -8,7 +8,9 @@ vi.mock('@forge/api', async (importOriginal) => {
   return { ...real, default: { asApp: () => ({ requestJira: appRequest }), asUser: () => ({ requestJira: vi.fn() }) } };
 });
 
-const { downloadAttachmentDecodable, sniffImageFormat, isThumbnailOnlyFormat, MAX_ORIGINAL_BYTES } = await import('../src/pipeline/photoSource.js');
+const { downloadAttachmentDecodable, sniffImageFormat, isThumbnailOnlyFormat, readImageDimensions, MAX_ORIGINAL_BYTES, MAX_ORIGINAL_PIXELS } = await import(
+  '../src/pipeline/photoSource.js'
+);
 const { normalize } = await import('../src/pipeline/image.js');
 
 // iPhone-style HEIC container header: jimp cannot decode it (decode() throws "HEIC photos cannot be decoded").
@@ -160,5 +162,146 @@ describe('downloadAttachmentDecodable', () => {
     expect(image.width).toBe(160);
     expect(ref.dhash).toMatch(/^[0-9a-f]+$/);
     vi.doUnmock('../src/pipeline/exif.js');
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// Pixel guard (#82): header dimensions are read before any decode.
+// ---------------------------------------------------------------------------------------------
+
+const u16 = (n) => [(n >> 8) & 0xff, n & 0xff];
+const seg = (marker, payload) => Buffer.from([0xff, marker, ...u16(payload.length + 2), ...payload]);
+/** Tiny synthetic JPEG header: SOI, optional extra segments, a SOFn frame header, then junk "scan" bytes. */
+const jpegHeader = (w, h, { sof = 0xc0, before = [] } = {}) =>
+  Buffer.concat([Buffer.from([0xff, 0xd8]), ...before, seg(sof, [8, ...u16(h), ...u16(w), 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1]), seg(0xda, [1, 1, 0, 0, 0x3f, 0]), Buffer.alloc(32, 0x55)]);
+const u32 = (n) => [(n >>> 24) & 0xff, (n >>> 16) & 0xff, (n >>> 8) & 0xff, n & 0xff];
+/** Tiny synthetic PNG header: signature + IHDR. */
+const pngHeader = (w, h) => Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, ...Buffer.from('IHDR'), ...u32(w), ...u32(h), 8, 6, 0, 0, 0, 0, 0, 0, 0]);
+const APP1 = seg(0xe1, [...Buffer.from('Exif\0\0'), ...Buffer.alloc(300, 1)]);
+
+describe('readImageDimensions', () => {
+  it('reads JPEG SOF0 / SOF2 frame headers, also behind APPn segments and fill bytes', () => {
+    expect(readImageDimensions(jpegHeader(4000, 3000))).toEqual({ width: 4000, height: 3000 });
+    expect(readImageDimensions(jpegHeader(8000, 6000, { sof: 0xc2 }))).toEqual({ width: 8000, height: 6000 });
+    expect(readImageDimensions(jpegHeader(16000, 3000, { before: [APP1, seg(0xdb, Array(65).fill(1)), Buffer.from([0xff]), seg(0xc4, Array(20).fill(0))] }))).toEqual({
+      width: 16000,
+      height: 3000,
+    });
+    expect(readImageDimensions(JPEG)).toEqual({ width: 64, height: 48 }); // a real jimp-encoded JPEG
+  });
+
+  it('reads the PNG IHDR', () => {
+    expect(readImageDimensions(pngHeader(1290, 2796))).toEqual({ width: 1290, height: 2796 });
+  });
+
+  it('returns null (never throws) for unknown, garbage, short or malformed headers', () => {
+    const cases = [
+      null,
+      undefined,
+      Buffer.alloc(0),
+      Buffer.from([0xff, 0xd8, 0xff]),
+      Buffer.from('not an image at all'),
+      FAKE_HEIC,
+      FAKE_WEBP,
+      Buffer.from('GIF89a\x10\x00\x10\x00', 'latin1'),
+      jpegHeader(4000, 3000).subarray(0, 8), // cut inside the frame size
+      Buffer.concat([Buffer.from([0xff, 0xd8]), APP1.subarray(0, 40)]), // APP1 longer than the file
+      Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe1, 0, 0]), Buffer.alloc(20)]), // segment length < 2
+      Buffer.concat([Buffer.from([0xff, 0xd8]), Buffer.alloc(40, 0x12)]), // no marker after SOI
+      Buffer.concat([Buffer.from([0xff, 0xd8]), seg(0xda, [1, 2, 3]), Buffer.alloc(20)]), // scan before any frame
+      jpegHeader(0, 3000), // zero width
+      pngHeader(1290, 2796).subarray(0, 20),
+      Buffer.concat([pngHeader(10, 10).subarray(0, 12), Buffer.from('JUNK'), Buffer.alloc(16)]),
+    ];
+    for (const c of cases) expect(readImageDimensions(c)).toBe(null);
+    for (let n = 0; n < 300; n++) {
+      const junk = Buffer.from(Array.from({ length: 2 + ((n * 37) % 90) }, (_, i) => (n * 131 + i * 97) & 0xff));
+      junk[0] = 0xff;
+      junk[1] = 0xd8;
+      junk[2] = 0xff;
+      expect(() => readImageDimensions(junk)).not.toThrow();
+    }
+  });
+});
+
+describe('downloadAttachmentDecodable: pixel guard', () => {
+  it(`uses the thumbnail for a JPEG over ${MAX_ORIGINAL_PIXELS} pixels that is under the byte limit (EXIF from the original)`, async () => {
+    const big = jpegHeader(8000, 6000, { before: [APP1] }); // "48 MP", a few hundred bytes
+    const thumb = await jpeg(160, 120);
+    const decode = vi.fn((b) => normalize(b));
+    jira({ content: () => ok(big), thumbnail: () => ok(thumb, { 'content-type': 'image/jpeg' }) });
+    const r = await downloadAttachmentDecodable({ id: '20', filename: '48mp.jpg', mimeType: 'image/jpeg', size: big.length }, { decode });
+    expect(r.source).toBe('thumbnail');
+    expect(r.reason).toMatch(/8000x6000 pixels/);
+    expect(r.exifBytes).toEqual(big);
+    expect(r.decoded).toMatchObject({ width: 160, height: 120 });
+    expect(decode).toHaveBeenCalledTimes(1); // the original is never decoded
+    expect(decode.mock.calls[0][0]).toEqual(thumb);
+    expect(paths()).toEqual([
+      '/rest/api/3/attachment/content/20?redirect=false',
+      '/rest/api/3/attachment/thumbnail/20?redirect=false&fallbackToDefault=false&width=1600&height=1600',
+    ]);
+  });
+
+  it('uses the thumbnail for a 16000x3000 PNG panorama, also with no decode (evidence card path)', async () => {
+    const pano = pngHeader(16000, 3000);
+    const thumb = await jpeg(160, 30);
+    jira({ content: () => ok(pano), thumbnail: () => ok(thumb, { 'content-type': 'image/jpeg' }) });
+    const r = await downloadAttachmentDecodable('21');
+    expect(r.source).toBe('thumbnail');
+    expect(r.buffer).toEqual(thumb);
+    expect(r.exifBytes).toEqual(pano);
+  });
+
+  it('keeps the original for photos at or under the limit (12 MP phone photo, 1290x2796 screenshot)', async () => {
+    jira({ content: () => ok(JPEG) });
+    const r = await downloadAttachmentDecodable({ id: '22', filename: 'a.jpg' }, { decode: (b) => normalize(b), maxOriginalPixels: 64 * 48 });
+    expect(r.source).toBe('original');
+    expect(paths()).toEqual(['/rest/api/3/attachment/content/22?redirect=false']);
+    expect(MAX_ORIGINAL_PIXELS).toBeGreaterThanOrEqual(4000 * 3000);
+    expect(1290 * 2796).toBeLessThan(MAX_ORIGINAL_PIXELS);
+  });
+
+  it('decodes the original as before when the oversized photo has no Jira thumbnail', async () => {
+    jira({ content: () => ok(JPEG), thumbnail: () => notFound() });
+    const r = await downloadAttachmentDecodable({ id: '23', filename: 'a.jpg', mimeType: 'image/jpeg' }, { decode: (b) => normalize(b), maxOriginalPixels: 1000 });
+    expect(r.source).toBe('original');
+    expect(r.reason).toMatch(/64x48 pixels; thumbnail unavailable/);
+    expect(r.decoded).toMatchObject({ width: 64, height: 48 });
+  });
+});
+
+describe('downloadAttachmentDecodable: unreadable photos', () => {
+  it("a 0-byte file is an 'Unreadable photo' error, with no thumbnail request", async () => {
+    jira({ content: () => ok(Buffer.alloc(0)), thumbnail: () => ok(JPEG) });
+    const err = await downloadAttachmentDecodable({ id: '30', filename: 'empty.jpg', mimeType: 'image/jpeg' }, { decode: (b) => normalize(b) }).catch((e) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect(err.code).toBe('UNREADABLE_PHOTO');
+    expect(err.message).toBe('Unreadable photo: empty.jpg is empty (0 bytes)');
+    expect(paths()).toEqual(['/rest/api/3/attachment/content/30?redirect=false']);
+  });
+
+  it("a truncated JPEG with no thumbnail is an 'Unreadable photo' error that keeps the decode detail", async () => {
+    const real = await jpeg(200, 150);
+    const truncated = real.subarray(0, Math.floor(real.length / 2));
+    jira({ content: () => ok(truncated), thumbnail: () => notFound() });
+    const err = await downloadAttachmentDecodable({ id: '31', filename: 'cut.jpg', mimeType: 'image/jpeg' }, { decode: (b) => normalize(b) }).catch((e) => e);
+    expect(err.code).toBe('UNREADABLE_PHOTO');
+    expect(err.message).toMatch(/^Unreadable photo: cut\.jpg could not be read; it may be truncated or damaged \(Unsupported or corrupt image: /);
+  });
+
+  it('a truncated JPEG that Jira can still render uses the thumbnail (as before)', async () => {
+    const real = await jpeg(200, 150);
+    const thumb = await jpeg(100, 75);
+    jira({ content: () => ok(real.subarray(0, 300)), thumbnail: () => ok(thumb) });
+    const r = await downloadAttachmentDecodable({ id: '32', filename: 'cut.jpg' }, { decode: (b) => normalize(b) });
+    expect(r.source).toBe('thumbnail');
+    expect(r.decoded).toMatchObject({ width: 100, height: 75 });
+  });
+
+  it('normalize runs one decode at a time and a failed decode does not block the next', async () => {
+    const results = await Promise.allSettled([normalize(JPEG), normalize(Buffer.from('broken bytes here')), normalize(await jpeg(32, 16))]);
+    expect(results.map((r) => r.status)).toEqual(['fulfilled', 'rejected', 'fulfilled']);
+    expect(results[2].value).toMatchObject({ width: 32, height: 16 });
   });
 });
