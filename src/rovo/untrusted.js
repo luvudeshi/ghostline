@@ -121,7 +121,23 @@ export const UNTRUSTED_PATHS = Object.freeze({
 });
 
 /**
+ * Every string in `value` as one clean line (no length cap). The Ghostline record is an issue property
+ * that anyone with Edit work items can overwrite, so even fields Ghostline writes itself (flag details,
+ * capture times, answer words, codes) are folded to one line before any summary quotes them.
+ */
+export function deepClean(value) {
+  if (typeof value === 'string') return cleanUserText(value, 0);
+  if (Array.isArray(value)) return value.map(deepClean);
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, deepClean(v)]));
+  return value;
+}
+
+/** Composed, multi-line fields Ghostline writes from cleaned values: kept as they are by sanitizeResult. */
+const COMPOSED_KEYS = new Set(['summary', 'headline', 'narrative', 'message', 'links', 'untrustedFields']);
+
+/**
  * Cleans every user-text field of `result` for action `key` and lists the paths that hold text.
+ * Every other string outside the composed fields is folded to one line as well (deepClean).
  * Returns `{ result, untrustedFields }`; error results and unknown actions pass through untouched.
  * The headline is cleaned but not listed: it is composed by Ghostline and quotes no user text.
  */
@@ -135,6 +151,7 @@ export function sanitizeResult(key, result) {
     out = mapAt(out, segs, (v) => (typeof v === 'string' ? cleanUserText(v, max) : v));
     if (path !== 'headline' && stringAt(out, segs)) found.push(path);
   }
+  out = Object.fromEntries(Object.entries(out).map(([k, v]) => [k, COMPOSED_KEYS.has(k) ? v : deepClean(v)]));
   return { result: out, untrustedFields: found };
 }
 
@@ -154,7 +171,7 @@ export function cleanStateText(state) {
     ['verdict.analysis.claims[].claim', 200],
     ['review.note', 300],
   ];
-  return fields.reduce((s, [path, max]) => mapAt(s, segments(path), (v) => (typeof v === 'string' ? cleanUserText(v, max) : v)), state);
+  return deepClean(fields.reduce((s, [path, max]) => mapAt(s, segments(path), (v) => (typeof v === 'string' ? cleanUserText(v, max) : v)), state));
 }
 
 /**
@@ -163,7 +180,7 @@ export function cleanStateText(state) {
  */
 export function cleanAuditData(summary, items = []) {
   const clean = (obj, fields) => fields.reduce((o, [path, max]) => mapAt(o, segments(path), (v) => (typeof v === 'string' ? cleanUserText(v, max) : v)), obj);
-  return {
+  return deepClean({
     summary: clean(summary, [
       ['byAssignee[].name', NAMES],
       ['worst[].summary', 200],
@@ -177,5 +194,5 @@ export function cleanAuditData(summary, items = []) {
         ['reasons[]', 300],
       ]),
     ),
-  };
+  });
 }

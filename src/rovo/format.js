@@ -112,8 +112,9 @@ export function flagText(flag) {
   const code = typeof flag === 'string' ? flag : flag?.code;
   const base = FLAG_TEXT[code] ?? String(code ?? 'unknown check').replace(/_/g, ' ');
   const detail = typeof flag === 'object' && flag?.detail ? String(flag.detail).trim().replace(/[\s.;:]+$/, '') : '';
-  if (!detail) return base;
-  return /^[A-Z][^\s]*\s+\S+\s+\S+/.test(detail) ? detail : `${base} (${detail})`;
+  // Codes and details live in the issue property, which Jira users can edit: one clean line only.
+  if (!detail) return cleanUserText(base, 300);
+  return cleanUserText(/^[A-Z][^\s]*\s+\S+\s+\S+/.test(detail) ? detail : `${base} (${detail})`, 300);
 }
 
 /** True when the flag is the soft "after photo resembles a photo on another work item" partner of the reuse flag. */

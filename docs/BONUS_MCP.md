@@ -7,7 +7,7 @@ Ghostline turns "is this repair really fixed?" into a tool that any agent can ca
 
 ## What is exposed
 
-A single `rovo:mcp` module (`ghostline-mcp`) publishes the same six Forge `action` modules that power the in-Jira Rovo agent, so there is one implementation and three surfaces.
+A single `rovo:mcp` module (`ghostline-mcp`) publishes the same Forge `action` modules that power the in-Jira Rovo agent, so there is one implementation and three surfaces.
 
 | Tool | Inputs | What it gives an agent |
 |---|---|---|
@@ -17,6 +17,7 @@ A single `rovo:mcp` module (`ghostline-mcp`) publishes the same six Forge `actio
 | `get-audit-report` | `projectKey` | Headline **still-broken rate**, counts, results by assignee or vendor, reused-photo clusters and recurrence chains. |
 | `list-review-queue` | `projectKey?` | Uncertain verifications waiting for a human. |
 | `find-recurrences` | `issueKey` | Earlier "fixed" work items for the same asset, found by perceptual-hash similarity. |
+| `explain-verdict` | `issueKey` | How the verdict was reached, in plain language: the photo checks, the three questions with certainty, what was compared, the decision rule and a reviewer checklist. Read-only. |
 | `decide-review` | `issueKey`, `decision`, `note?` | A reviewer approves or rejects one Needs review work item. Ghostline enforces who may decide (Administer Projects, never on your own fix, only records the app wrote); Rovo asks the user to confirm first. |
 
 Every tool:
@@ -37,7 +38,7 @@ Jira already holds the facts: who closed what, when, and with which photos. What
 ## Setup for a third-party agent (Claude Code)
 
 1. Install Ghostline on the Jira site with the install link (see [JUDGES.md](JUDGES.md)).
-2. A **site admin enables the tools**: admin.atlassian.com → **Apps → Sites →** *site* **→ Connected apps → Ghostline → Tools**, then turn on all six.
+2. A **site admin enables the tools**: admin.atlassian.com → **Apps → Sites →** *site* **→ Connected apps → Ghostline → Tools**, then turn on all of them.
 3. Add the server:
    ```bash
    claude mcp add --transport http ghostline https://mcp.atlassian.com/forge/<APP_ID>
@@ -91,6 +92,6 @@ Inside Jira, the same actions power the Rovo agent **Fix Auditor** (`rovo:agent`
 The demo video shows the MCP flow in Claude Code at `<VIDEO_TIMESTAMP>` and the Rovo agent in Jira right after.
 
 ## How it is built (for judges)
-- Manifest: six `action` modules → `rovo:mcp` (`ghostline-mcp`), `rovo:agent` (`fix-auditor`) and `rovo:skill` (`ghostline-verifier`). All of them use one handler, `rovoActions`, which dispatches on `context.moduleKey`.
+- Manifest: nine `action` modules → `rovo:mcp` (`ghostline-mcp`), `rovo:agent` (`fix-auditor`) and `rovo:skill` (`ghostline-verifier`). All of them use one handler, `rovoActions`, which dispatches on `context.moduleKey`.
 - Long work never runs in the action: actions enqueue Forge Queue jobs (IDs only) and read state, staying within the 55s action limit. See [ARCHITECTURE.md](ARCHITECTURE.md) §6.
 - MCP endpoint: `https://mcp.atlassian.com/forge/<APP_ID>`.

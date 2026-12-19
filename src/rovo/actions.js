@@ -274,6 +274,15 @@ export async function auditedState(issueKey) {
   }
 }
 
+/**
+ * The live state when it has a verdict, or a check is running (that answer is "verifying", never an
+ * older audit row); otherwise the latest audit's answer, if any.
+ */
+async function liveOrAudited(issueKey, live) {
+  if (live?.verdict || live?.status === STATUS.VERIFYING) return live;
+  return (await auditedState(issueKey)) ?? live;
+}
+
 /** Fields marking an answer that came from the audit, not from a live check on the work item. */
 const auditMarks = (state) => (state?.source === 'audit' ? { source: 'audit', auditRunId: state.audit.runId, auditDays: state.audit.days, gateOpen: null } : {});
 
@@ -281,7 +290,7 @@ async function getFixEvidence(payload, inv) {
   const issueKey = issueKeyFrom(payload);
   await authorizeIssue(issueKey, inv);
   const [live, job] = await Promise.all([getState(issueKey), getJob(issueKey)]);
-  const state = live?.verdict ? live : ((await auditedState(issueKey)) ?? live);
+  const state = await liveOrAudited(issueKey, live);
   return { ...compactState(issueKey, state), ...auditMarks(state), job: job ? { kind: job.kind, state: job.state, at: job.at } : null };
 }
 
@@ -409,7 +418,7 @@ async function explainVerdict(payload, inv) {
   const issueKey = issueKeyFrom(payload);
   const issue = await authorizeIssue(issueKey, inv);
   const live = await getState(issueKey);
-  const state = live?.verdict ? live : ((await auditedState(issueKey)) ?? live);
+  const state = await liveOrAudited(issueKey, live);
   return { ...explainVerdictView(issueKey, cleanStateText(state), { title: issue.fields?.summary ?? null }), ...auditMarks(state) };
 }
 
