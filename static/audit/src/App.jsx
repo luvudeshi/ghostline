@@ -12,6 +12,7 @@ import { TeamworkGraphStatus } from './components/TeamworkGraphStatus.jsx';
 import { TrayIcon } from './components/Icons.jsx';
 import { buildSearch, parseRoute } from './lib/route.js';
 import { openRouteHistory } from './lib/routeHistory.js';
+import { onPageShown } from './lib/pageShown.js';
 
 const TABS = [
   { id: 'audit', label: 'Audit' },
@@ -56,7 +57,7 @@ export default function App() {
   const [auditNonce, setAuditNonce] = useState(0);
   // Bumped after a review decision is saved, and when the Audit tab is shown again: the audit reloads in place.
   const [reviewsSaved, setReviewsSaved] = useState(0);
-  // Bumped when the Review queue tab is opened, or an audit starts or finishes: the queue
+  // Bumped when the Review queue tab is opened, an audit starts or finishes, or the page is shown again: the queue
   // (and its tab count) reloads, since an audit or a check in a work item changes it while the tab is hidden.
   const [reviewNonce, setReviewNonce] = useState(0);
   const bumpReview = useCallback(() => setReviewNonce((n) => n + 1), []);
@@ -100,6 +101,16 @@ export default function App() {
     if (id === 'review') setReviewNonce((n) => n + 1);
   }, []);
 
+  // Coming back to this browser tab (a guide link opened a work item in a new tab, where the fix was checked):
+  // re-read the guide, the audit and the review queue so they say what is true now.
+  useEffect(
+    () =>
+      onPageShown(document, () => {
+        setReviewsSaved((n) => n + 1);
+        setReviewNonce((n) => n + 1);
+      }),
+    [],
+  );
   useEffect(() => {
     if (auditNonce) setReviewNonce((n) => n + 1);
   }, [auditNonce]);
