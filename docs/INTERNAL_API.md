@@ -231,7 +231,7 @@ reportPersonalData({ now?, force?, report? }) -> { accounts, reported, closed, u
                                          // settings:v1.updatedBy, calibrationReset:*.by; `closed` -> erased (set to null). Needs scope
                                          // report:personal-data. Skips a run inside the 7-day cycle (KVS privacy:report).
 ```
-`onIssueDeleted` (trigger `avi:jira:deleted:issue`, `src/triggers/issueDeleted.js`) removes the work item's KVS `hash:*`, `crops:*`, `job`, `seal`, `upload` keys and recurrence links, its `review_decisions` / `audit_items` / `audit_item_evidence` rows (runs recounted) and its Teamwork Graph object.
+`onIssueDeleted` (trigger `avi:jira:deleted:issue`, `src/triggers/issueDeleted.js`) removes the work item's KVS `hash:*`, `crops:*`, `job`, `seal`, `upload` keys and recurrence links, its `review_decisions` / `audit_items` / `audit_item_evidence` rows (its audit runs drop it from `total` / `eligible` and are recounted) and its Teamwork Graph object.
 
 ## src/jobs/*.js (queue consumers; handler signature `async (event) => {}`; payload in `event.body`)
 ```js
@@ -265,7 +265,7 @@ Panel (`panelResolver`):
 `getCrops` also returns `{ crops: null }` when the current verdict is the job's failure verdict (`model: 'none'`) or an unreadable photo (`analysis: null`): crops stored for that photo are from an earlier run.
 `uploadAfterPhoto` stores the photo as `ghostline-after-<ts>.jpg`, writes `state.capture`, and enqueues verify.
 - Idempotency (`uploadId`, optional, `[A-Za-z0-9-]{8,64}`, the panel sends `crypto.randomUUID()` once per captured photo and reuses it on "Try again"): the file is named `ghostline-after-<ts>-<uploadId>.jpg` and the result is stored in KVS `upload:<issueKey>` (`src/store/uploads.js`: `{ entries: [{ id, state: 'pending'|'done', attachmentId?, queued?, queueError?, at }] }`, newest 20, done records kept 1 h) before the reply. A repeat `uploadId` returns the stored result with `duplicate: true` (no second attachment, no second verify); a repeat within 25 s of a still-running first call returns `{ pending: true }` and the panel polls `getState` until `state.capture.attachmentId` shows the photo; with no record, an existing `ghostline-after-*` attachment whose filename embeds the `uploadId` counts as done (verify is queued for it only if the first call never did). Without `uploadId` the behaviour is unchanged.
-The panel writes a minimal EXIF block into captures (DateTimeOriginal in UTC with `OffsetTimeOriginal +00:00`; picked files keep their own date, never their GPS position, #128), so panel uploads with a capture time are not flagged `NO_EXIF`.
+The panel writes a minimal EXIF block into captures (DateTimeOriginal in UTC with `OffsetTimeOriginal +00:00`; picked files keep their own date (their `OffsetTimeOriginal` when present, an unset `0000:00:00` clock is no date), never their GPS position, #128), so panel uploads with a capture time are not flagged `NO_EXIF`.
 
 Audit page (`auditResolver`):
 | name | payload | returns |

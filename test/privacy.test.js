@@ -6,7 +6,8 @@ import { minimizeState, minimizePhotoRef, gpsDistance } from '../src/privacy/min
 import { isScopeError, MIN_GAP_MS, CYCLE_MS } from '../src/privacy/personalData.js';
 import { issueKeys } from '../src/triggers/issueDeleted.js';
 import { buildExifSegment, insertExif } from '../static/panel/src/lib/jpeg.js';
-import { uploadExifSegment, readFileMeta } from '../static/panel/src/lib/capture.js';
+import { uploadExifSegment, readFileMeta, fileCaptureTime } from '../static/panel/src/lib/capture.js';
+import { readFileSync } from 'node:fs';
 
 const HOME = { lat: 51.5007, lon: -0.1246 };
 const NEARBY = { lat: 51.501, lon: -0.1246 };
@@ -77,6 +78,24 @@ describe('panel upload EXIF (#128: no GPS in the after photo)', () => {
     const meta = await readFileMeta(Buffer.from(src));
     expect(meta.gps).toBeNull();
     expect(meta.capturedAt).toMatch(/^2026-12-17T/);
+  });
+});
+
+describe('picked file capture time (panel readFileMeta)', () => {
+  it("an unset camera clock (0000:00:00) is no capture time, never 1899 (that would flag 'taken before the report')", async () => {
+    expect(fileCaptureTime({ DateTimeOriginal: '0000:00:00 00:00:00' })).toBeNull();
+    // The live sample photos carry exactly that placeholder.
+    const sample = readFileSync(new URL('../static/audit/public/sample/live-01/after.jpg', import.meta.url));
+    expect(await readFileMeta(sample)).toEqual({ capturedAt: null, gps: null });
+  });
+
+  it("applies the file's own UTC offset, falls back to the local wall clock, rejects implausible years", () => {
+    expect(fileCaptureTime({ DateTimeOriginal: '2026:12:17 10:20:30', OffsetTimeOriginal: '+02:00' })).toBe('2026-12-17T08:20:30.000Z');
+    expect(fileCaptureTime({ CreateDate: '2026:12:17 10:20:30', OffsetTime: '-05:00' })).toBe('2026-12-17T15:20:30.000Z');
+    expect(fileCaptureTime({ DateTimeOriginal: '2026:12:17 10:20:30' })).toBe(new Date(2026, 11, 17, 10, 20, 30).toISOString());
+    expect(fileCaptureTime({ DateTimeOriginal: '1970:01:01 00:00:00' })).toBeNull();
+    expect(fileCaptureTime({ DateTimeOriginal: 'garbage' })).toBeNull();
+    expect(fileCaptureTime(null)).toBeNull();
   });
 });
 

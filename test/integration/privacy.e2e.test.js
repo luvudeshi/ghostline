@@ -195,6 +195,20 @@ describe('#128 a deleted work item leaves nothing behind in Ghostline storage', 
     expect(await app.onIssueDeleted({})).toMatchObject({ ok: false, reason: 'no-issue' });
   }, 90000);
 
+  it("takes the deleted item out of its audit runs' scope, so a running audit still finishes", async () => {
+    const sqlStore = await import('../../src/store/sql.js');
+    const runRow = await sqlStore.createAuditRun({ projectKey: 'PRA', days: 30 });
+    await sqlStore.updateAuditRun(runRow.id, { state: 'running', total: 3, eligible: 3, reusedPhotos: 1 });
+    const reused = [{ code: 'after_reused_from_other_issue', hard: true, detail: '' }];
+    await sqlStore.addAuditItem({ runId: runRow.id, issueKey: 'PRA-1', summary: 's', assignee: null, verdict: 'fail', confidence: 90, flags: reused, reasons: [] });
+    await sqlStore.addAuditItem({ runId: runRow.id, issueKey: 'PRA-2', summary: 's', assignee: null, verdict: 'pass', confidence: 90, flags: [], reasons: [] });
+    await app.onIssueDeleted({ issue: { id: '9001', key: 'PRA-1' } });
+    const after = await sqlStore.getAuditRun(runRow.id);
+    // PRA-3 is still to come: 1 of 2, not 1 of 3 forever.
+    expect(after).toMatchObject({ total: 2, eligible: 2, processed: 1, reusedPhotos: 0, counts: { pass: 1, fail: 0 } });
+    expect((await sqlStore.listAuditItems(runRow.id)).map((i) => i.issueKey)).toEqual(['PRA-2']);
+  }, 30000);
+
   async function reviewedDeleted() {
     const seed = SAFE_SEEDS[16];
     const marker = 'mkprvdel';
