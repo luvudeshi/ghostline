@@ -14,7 +14,8 @@
 // Every step is best-effort: one failing call (e.g. an image decode error) never prevents the
 // comment or labels from being written. The result lists what was done and what failed.
 import { VERDICT, ANSWER, STATUS } from '../contracts.js';
-import { addComment, addLabels, getIssue, removeLabels, setState } from '../pipeline/jira.js';
+import { addComment, addLabels, removeLabels, setState } from '../pipeline/jira.js';
+import { isServiceRequest, SERVICE_PROJECT_TYPE } from '../pipeline/teamComment.js';
 import { cleanUserText } from '../rovo/untrusted.js';
 import { getAttachmentMediaId, uploadAttachment } from '../pipeline/attachments.js';
 import { downloadAttachmentDecodable } from '../pipeline/photoSource.js';
@@ -339,23 +340,9 @@ export function planEffects(state) {
   return { verdict: VERDICT.UNCERTAIN, evidence, comment: true, addLabels: [LABELS.REVIEW], removeLabels: [LABELS.VERIFIED, LABELS.FAIL] };
 }
 
-/** Jira's project type for Jira Service Management projects (`fields.project.projectTypeKey`). */
-export const SERVICE_PROJECT_TYPE = 'service_desk';
-
-/**
- * Is this work item a Jira Service Management request? true | false | null (could not tell).
- * One read of the project field. Never throws.
- */
-export async function isServiceRequest(issueKey) {
-  try {
-    const issue = await getIssue(issueKey, ['project']);
-    const type = issue?.fields?.project?.projectTypeKey;
-    return typeof type === 'string' && type ? type === SERVICE_PROJECT_TYPE : null;
-  } catch (e) {
-    console.warn(`[ghostline] could not read the project type of ${issueKey}: ${errMsg(e)}`);
-    return null;
-  }
-}
+// The service-project check lives with the team-comment rule (pipeline/teamComment.js); it is still
+// exported from here for the callers and tests that import it from this file.
+export { isServiceRequest, SERVICE_PROJECT_TYPE };
 
 /**
  * Apply comment / evidence PNG / labels for the verdict in `state` (live mode only).

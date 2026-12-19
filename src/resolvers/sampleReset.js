@@ -19,7 +19,8 @@
 import api, { route } from '@forge/api';
 import { kvs, WhereConditions } from '@forge/kvs';
 import { STATUS } from '../contracts.js';
-import { getIssue, getState, setState, addComment, removeLabels, adfText } from '../pipeline/jira.js';
+import { getIssue, getState, setState, removeLabels, adfText } from '../pipeline/jira.js';
+import { addTeamComment } from '../pipeline/teamComment.js';
 import { getJob, clearJob, listIssuePhotoIndex, unindexPhoto, updateIssuePhotoStatus } from '../store/kvs.js';
 import { cropsKey } from '../store/crops.js';
 import { jobIsInFlight, isStaleVerifying } from '../jobs/status.js';
@@ -359,9 +360,11 @@ async function resetOne(loaded) {
   // 6. A short note on the work item (earlier comments stay).
   const who = (await callerName()) || 'a project admin';
   const what = removedSentence(removed.map((a) => a.filename));
-  await addComment(
+  // For the team: an internal note when the samples live in a service project (pipeline/teamComment.js).
+  await addTeamComment(
     key,
     adfText([[{ text: 'Ghostline: ', bold: true }, `Sample reset by ${who}. ${what}, so this sample can be verified again from its before photo.`]]),
+    { issue },
   ).catch((e) => console.warn(`[ghostline] could not comment the reset on ${key}: ${errMsg(e)}`));
 
   return {

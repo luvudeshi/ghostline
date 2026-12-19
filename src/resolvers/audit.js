@@ -2,7 +2,8 @@
 import ResolverModule from '@forge/resolver';
 import api, { route } from '@forge/api';
 import { STATUS, VERDICT, THRESHOLDS } from '../contracts.js';
-import { searchJql, getIssue, getState, setState, addComment, addLabels, removeLabels, adfText } from '../pipeline/jira.js';
+import { searchJql, getIssue, getState, setState, addLabels, removeLabels, adfText } from '../pipeline/jira.js';
+import { addTeamComment } from '../pipeline/teamComment.js';
 import {
   ensureSchema,
   recordReview,
@@ -392,7 +393,8 @@ export async function applyReview({ issueKey, decision, note, reviewerAccountId,
   const [state, job, issue] = await Promise.all([
     getState(issueKey),
     Promise.resolve().then(() => getJob(issueKey)).catch(() => null),
-    Promise.resolve().then(() => getIssue(issueKey, ['assignee', 'attachment', 'labels', 'status'])).catch(() => null),
+    // `project`: its type decides whether the review comment is an internal note (pipeline/teamComment.js).
+    Promise.resolve().then(() => getIssue(issueKey, ['assignee', 'attachment', 'labels', 'status', 'project'])).catch(() => null),
   ]);
   if (!state?.verdict) throw new UserError('There is no Ghostline verdict on this work item to review.');
   // A verification that died (consumer killed, push failed) must not lock the item out of review.
@@ -459,7 +461,8 @@ export async function applyReview({ issueKey, decision, note, reviewerAccountId,
     cleanNote ? `Reviewer note: ${cleanNote}` : null,
   ];
   const effects = [
-    addComment(issueKey, adfText(paragraphs)),
+    // The reviewer's note and the model's certainty are for the team: internal on a service project.
+    addTeamComment(issueKey, adfText(paragraphs), { issue }),
     removeLabels(issueKey, decision === 'approve' ? [REVIEW_LABEL, FAIL_LABEL] : [REVIEW_LABEL]),
     decision === 'reject' ? addLabels(issueKey, [FAIL_LABEL]) : null,
     updateIssuePhotoStatus(issueKey, status, { role: 'after' }),
