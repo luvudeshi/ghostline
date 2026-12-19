@@ -250,13 +250,19 @@ describe('gateOn', () => {
     expect(m.requestJira).toHaveBeenCalled();
   });
 
-  it('a warm function instance does not even read KVS again for a minute', async () => {
-    jira({ rules: [rule('W')], projects: { FAC: { id: '1', types: ['1'], scheme: { defaultWorkflow: 'W' } } } });
-    await gateOn('FAC', { now: T0 });
+  it('calls during a running lookup share it; once it settles, KVS is the only cache', async () => {
+    const projects = { FAC: { id: '1', types: ['1'], scheme: { defaultWorkflow: 'W' } } };
+    jira({ rules: [], projects });
+    const [a, b] = await Promise.all([gateOn('FAC', { now: T0 }), gateOn('FAC', { issueTypeId: '1', now: T0 })]);
+    expect([a, b]).toEqual([false, false]);
     const n = m.requestJira.mock.calls.length;
-    m.kv.clear();
-    expect(await gateOn('FAC', { issueTypeId: '1', now: T0 + 30 * 1000 })).toBe(true);
+    // A warm instance answers from KVS without asking Jira again...
+    expect(await gateOn('FAC', { now: T0 + 30 * 1000 })).toBe(false);
     expect(m.requestJira.mock.calls.length).toBe(n);
+    // ...and Get started turning the gate on (it deletes gate:FAC) is seen at once, not a minute later.
+    jira({ rules: [rule('W')], projects });
+    m.kv.delete(gateCacheKey('FAC'));
+    expect(await gateOn('FAC', { now: T0 + 31 * 1000 })).toBe(true);
   });
 
   it('fresh: true asks Jira again at once and replaces the cached answer (right after a workflow change)', async () => {

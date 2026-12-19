@@ -352,6 +352,7 @@ export async function sideBySide({
   beforeZoned = true,
   afterZoned = true,
   recurrenceOf = null,
+  doneNote = null,
 } = {}) {
   const [beforeImg, afterImg] = await Promise.all([decode(before), decode(after)]);
   const info = verdictInfo(verdict);
@@ -376,6 +377,7 @@ export async function sideBySide({
     beforeZoned,
     afterZoned,
     recurrenceOf,
+    doneNote,
     ...(Number(maxPanelWidth) > 0 ? { slotW: Math.round(Number(maxPanelWidth)) } : {}),
     ...(Number(panelHeight) > 0 ? { slotH: Math.round(Number(panelHeight)) } : {}),
   });

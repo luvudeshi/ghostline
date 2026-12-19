@@ -235,6 +235,25 @@ describe('sampleEnableGate', () => {
     expect(sent.parameters.key).toBe(KEY);
   });
 
+  it("Check again drops the panel's cached gate answer when it reads the workflow, and keeps it when it cannot", async () => {
+    const wf = workflow({ transitions: [tr('31', 's-done', 'DIRECTED', [rule()]), tr('41', 's-closed', 'GLOBAL', [rule()])] });
+    m.app.mockImplementation(
+      jira([
+        [/^GET \/rest\/api\/3\/project\/GHST$/, () => projectReply()],
+        [/^POST \/rest\/api\/3\/workflows$/, () => res(200, { workflows: [wf], statuses: STATUSES })],
+      ]).handler,
+    );
+    m.kv.set('gate:GHST', { any: false });
+    expect((await g.handleSampleGateStatus(req())).on).toBe(true);
+    expect(m.kv.has('gate:GHST')).toBe(false);
+
+    m.app.mockImplementation(jira([[/project\/GHST$/, res(403, { errorMessages: ['No access'] })]]).handler);
+    m.user.mockImplementation(async () => res(403, { errorMessages: ['No access'] }));
+    m.kv.set('gate:GHST', { any: false });
+    expect((await g.handleSampleGateStatus(req())).on).toBeNull();
+    expect(m.kv.has('gate:GHST')).toBe(true);
+  });
+
   it('reports a read failure as manual, never as off', async () => {
     m.app.mockImplementation(jira([[/project\/GHST$/, res(403, { errorMessages: ['No access'] })]]).handler);
     m.user.mockImplementation(async () => res(403, { errorMessages: ['No access'] }));
