@@ -16,6 +16,6 @@ Use a Jira administrator account on a site with Ghostline installed. Create a co
 
 Create a disposable **Task** in the configured space. With no verification evidence attached, open its status menu and select **Mark as done**. If Jira shows a transition screen, select the **Done** resolution and submit it.
 
-Ghostline should reject the transition with `Ghostline: no proof-of-fix photo yet.` Reload the work item to confirm its original status. A transition dialog can display the proposed Done status before Jira accepts the change.
+Ghostline should reject the transition with `Ghostline: Done is blocked because there is no before photo yet. Attach a photo of the problem, then capture an after photo of the repair in the Ghostline panel.` Reload the work item to confirm its original status. A transition dialog can display the proposed Done status before Jira accepts the change.
 
 This check passed on the development installation using [FAC-277](https://one-atlas-l1q1g.atlassian.net/browse/FAC-277). The work item remained **Open** after reload.
