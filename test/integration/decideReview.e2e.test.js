@@ -83,7 +83,9 @@ describe('Rovo decide-review e2e', () => {
     expect(r.links).toEqual({ [k]: `https://fake-site.atlassian.net/browse/${k}` });
     expect(r.untrustedFields).toEqual(expect.arrayContaining(['title', 'review.note']));
     expect(r).not.toHaveProperty('priorStatus');
-    expect(state(k)).toMatchObject({ status: 'override_pass', review: { reviewerAccountId: REVIEWER, decision: 'approve' } });
+    expect(state(k)).toMatchObject({ status: 'override_pass', review: { decision: 'approve' } });
+    // #128: the issue property never carries account IDs; who reviewed lives only in the SQL review log.
+    expect(state(k).review).not.toHaveProperty('reviewerAccountId');
     expect(world.jira.commentTexts(k).at(-1)).toMatch(/^Ghostline review: Fix approved\. Done is allowed\./);
     expect(reviewRows(k)).toHaveLength(1);
     expect(await gate(k)).toEqual({ result: true });
