@@ -225,3 +225,48 @@ describe('timeouts and job deadlines', () => {
     }
   });
 });
+
+describe('timing logs (#78)', () => {
+  let info;
+  beforeEach(() => {
+    info = vi.spyOn(console, 'info').mockImplementation(() => {});
+  });
+  afterEach(() => info.mockRestore());
+  const claudeLines = () => info.mock.calls.map((c) => String(c[0])).filter((l) => l.startsWith('[ghostline] claude'));
+
+  it('logs one line per HTTP attempt: a 429 then a 200 gives two lines', async () => {
+    fetch.mockResolvedValueOnce(errResponse(429, 'rate_limit_error')).mockResolvedValueOnce(okResponse({ ok: 'yes' }));
+    await callClaude({ model: 'm', content, schema, label: 'compare' });
+    const lines = claudeLines();
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toMatch(/model=m attempt=1 status=429 ms=\d+ in=- out=- retryAfter=- reason=- stage=compare$/);
+    expect(lines[1]).toMatch(/model=m attempt=2 status=200 ms=\d+ in=1 out=2 retryAfter=- reason=- stage=compare$/);
+  });
+
+  it('logs timeouts and network errors without an HTTP status', async () => {
+    const timeout = Object.assign(new Error('t'), { name: 'TimeoutError' });
+    fetch.mockRejectedValueOnce(timeout).mockRejectedValueOnce(new Error('socket hang up')).mockResolvedValueOnce(okResponse({ ok: 'yes' }));
+    await callClaude({ model: 'm', content, schema });
+    const lines = claudeLines();
+    expect(lines[0]).toMatch(/status=timeout .* reason=timeout stage=-$/);
+    expect(lines[1]).toMatch(/status=network /);
+    expect(lines[2]).toMatch(/status=200 /);
+  });
+
+  it('makes the model fallback visible', async () => {
+    fetch.mockResolvedValueOnce(errResponse(404, 'not_found_error')).mockResolvedValueOnce(okResponse({ ok: 'yes' }));
+    await callClaude({ model: 'primary-model', content, schema, label: 'baseline' });
+    const lines = claudeLines();
+    expect(lines).toHaveLength(3);
+    expect(lines[1]).toBe(`[ghostline] claude fallback from=primary-model to=${MODELS.FALLBACK} reason=404 stage=baseline`);
+    expect(lines[2]).toContain(`model=${MODELS.FALLBACK} attempt=1 status=200`);
+  });
+
+  it('never logs the API key or the prompt', async () => {
+    fetch.mockResolvedValueOnce(okResponse({ ok: 'yes' }));
+    await callClaude({ model: 'm', content: [{ type: 'text', text: 'secret prompt words' }], schema });
+    const all = info.mock.calls.flat().join('\n');
+    expect(all).not.toContain('test-key');
+    expect(all).not.toContain('secret prompt words');
+  });
+});
