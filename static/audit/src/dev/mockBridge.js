@@ -536,19 +536,19 @@ function newRun(projectKey, days, { startMs = Date.now(), durationMs = 8000, que
   return sim;
 }
 
-function snapshot(sim) {
+/** Where a simulated run is now: its state and how many items it has checked. */
+function progress(sim) {
   const elapsed = Date.now() - sim.startMs;
   const eligible = sim.items.length;
+  if (elapsed < sim.queuedMs) return { state: 'queued', processed: 0 };
+  if (elapsed < sim.queuedMs + sim.durationMs) return { state: 'running', processed: Math.floor(((elapsed - sim.queuedMs) / sim.durationMs) * eligible) };
+  return { state: 'done', processed: eligible };
+}
+
+function snapshot(sim) {
+  const eligible = sim.items.length;
   const skipped = sim.total - eligible;
-  let state = 'done';
-  let processed = eligible;
-  if (elapsed < sim.queuedMs) {
-    state = 'queued';
-    processed = 0;
-  } else if (elapsed < sim.queuedMs + sim.durationMs) {
-    state = 'running';
-    processed = Math.floor(((elapsed - sim.queuedMs) / sim.durationMs) * eligible);
-  }
+  const { state, processed } = progress(sim);
   const done = sim.items.slice(0, processed);
   const keys = new Set(done.map((i) => i.issueKey));
   const counts = { pass: 0, fail: 0, uncertain: 0, skipped: state === 'done' ? skipped : Math.round((skipped * processed) / Math.max(1, eligible)) };
@@ -896,6 +896,11 @@ const handlers = {
     return snapshot(sim);
   },
   async listReviewQueue({ projectKey } = {}) {
+    // Like the real audit job: a sample audit marks the items it was unsure about Needs review as it checks them.
+    for (const sim of runs.values()) {
+      if (sim.projectKey === 'FAC') continue;
+      for (const i of sim.items.slice(0, progress(sim).processed)) if (i.verdict === 'uncertain' && !reviewQueue.has(i.issueKey)) reviewQueue.set(i.issueKey, i);
+    }
     return [...reviewQueue.values()]
       .filter((i) => !projectKey || i.issueKey.startsWith(`${projectKey}-`))
       .map((i) => ({

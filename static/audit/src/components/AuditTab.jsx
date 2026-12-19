@@ -52,7 +52,7 @@ const drawnRuns = new Set();
  * `filter` / `onFilterChange`, `assignee` / `onAssigneeChange`. `revealList` changes when a deep link asks to show
  * the filtered list: the page scrolls to it once the report is in.
  */
-export function AuditTab({ projectKey, projectName, toast, onOpenReview, filter = 'all', onFilterChange, assignee = null, onAssigneeChange, revealList = 0, reloadToken = 0 }) {
+export function AuditTab({ projectKey, projectName, toast, onOpenReview, filter = 'all', onFilterChange, assignee = null, onAssigneeChange, revealList = 0, reloadToken = 0, onRunFinished }) {
   const [report, setReport] = useState(null); // { run, items, summary }
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
@@ -167,6 +167,10 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview, filter 
     const timers = [6000, 20000].map((ms) => setTimeout(() => load({ quiet: true }), ms));
     return () => timers.forEach(clearTimeout);
   }, [watchedDone, load]);
+  // The run marked items Needs review: let the review queue (and its tab count) catch up.
+  useEffect(() => {
+    if (watchedDone) onRunFinished?.();
+  }, [watchedDone]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (run?.days && WINDOWS.includes(Number(run.days))) setDays(Number(run.days));
