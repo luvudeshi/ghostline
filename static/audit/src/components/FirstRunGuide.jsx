@@ -394,6 +394,8 @@ function GateStep({ step, sampleKey, gate, toast }) {
   const status = gate?.status || null;
   const busy = gate?.busy || null;
   const manualSteps = status?.manual || null;
+  const steps = Array.isArray(manualSteps?.steps) ? manualSteps.steps : [];
+  const linkText = manualSteps?.linkText || null;
   const loading = Boolean(sampleKey) && !status;
   const run = async (kind) => {
     try {
@@ -416,17 +418,21 @@ function GateStep({ step, sampleKey, gate, toast }) {
       <div className="guide-step__body">
         <h3 className="guide-step__title">Turn on the Done gate</h3>
         <p className="guide-step__text">{text}</p>
-        {!step.done && manualSteps && <p className="guide-step__text">Add it by hand in four steps, then select Check again:</p>}
-        {!step.done && manualSteps && (
-          <ol className="guide-manual" aria-label="Add the Done gate by hand">
-            {manualSteps.steps.map((t, i) => (
+        {!step.done && steps.length > 0 && (
+          <p className="guide-step__text">
+            {manualSteps.kind === 'enforce' ? 'Then select Check again:' : 'Add it by hand, then select Check again:'}
+          </p>
+        )}
+        {!step.done && steps.length > 0 && (
+          <ol className="guide-manual" aria-label={manualSteps.kind === 'enforce' ? 'Enforce the Done gate' : 'Add the Done gate by hand'}>
+            {steps.map((t, i) => (
               <li key={i}>
-                {i === 0 ? (
+                {i === 0 && linkText && t.startsWith(linkText) ? (
                   <>
                     <a className="link-btn" href={manualSteps.path} onClick={(e) => openJiraPath(manualSteps.path, e)}>
-                      Open the workflows of {sampleKey}
-                    </a>{' '}
-                    and select Edit on the workflow.
+                      {linkText}
+                    </a>
+                    {t.slice(linkText.length)}
                   </>
                 ) : (
                   t
@@ -517,7 +523,7 @@ function BlockStep({ step, sampleKey, gate, candidate, toast }) {
         {gateOn && candidate && (
           <button type="button" className={`btn ${step.state === 'next' ? 'btn--primary' : step.done ? 'btn--subtle btn--sm' : ''}`} onClick={tryIt} disabled={busy}>
             {busy && <Spinner label="Moving to Done" />}
-            {busy ? 'Moving to Done' : step.done ? 'Try again' : 'Move to Done'}
+            {busy ? 'Moving to Done' : 'Move to Done'}
           </button>
         )}
       </div>

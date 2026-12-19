@@ -213,18 +213,35 @@ export function updatePayload(readBody, changes) {
 
 /** Where a person adds the rule by hand: the project's workflow settings. */
 export function workflowPath(projectKey, style = null) {
-  return style === 'next-gen' || style === 'team-managed'
+  return isTeamManaged(style)
     ? `/jira/software/projects/${projectKey}/settings/issuetypes`
     : `/plugins/servlet/project-config/${projectKey}/workflows`;
 }
 
+const isTeamManaged = (style) => style === 'next-gen' || style === 'team-managed';
+
+/** The words of step 1 that link to workflowPath (the guide renders them as the link). */
+export function manualLinkText(projectKey, style = null) {
+  return isTeamManaged(style) ? `Open the work types of ${projectKey}` : `Open the workflows of ${projectKey}`;
+}
+
 /** The four clicks of the fallback (DESIGN_SYSTEM §11: "validator" is fine in admin setup steps). */
-export function manualSteps(projectKey) {
+export function manualSteps(projectKey, style = null) {
   return [
-    `Open the workflows of ${projectKey} and select Edit on the workflow.`,
+    isTeamManaged(style)
+      ? `${manualLinkText(projectKey, style)}, pick a work type and select Edit workflow.`
+      : `${manualLinkText(projectKey, style)} and select Edit on the workflow.`,
     'Select the transition into Done (for example the arrow named Done).',
     'Under Rules select Add rule, then Validate details, then Ghostline proof-of-fix.',
     'Select Update workflow so the change is published.',
+  ];
+}
+
+/** What to do when the rule is on the workflow but the admin page leaves the project out. */
+export function enforceSteps(projectKey) {
+  return [
+    'In Jira settings, open Apps, then Ghostline settings.',
+    `Under Done gate, add ${projectKey} to the enforced projects, then select Save changes.`,
   ];
 }
 
@@ -310,7 +327,10 @@ async function referenceRule(ident) {
     const rules = [];
     for (const wf of body.workflows || []) for (const t of wf.transitions || []) for (const v of t.validators || []) if (isGateRule(v, ident)) rules.push(v);
     // Prefer this environment's rule (a site can host development and production installs).
-    const own = ident ? rules.find((r) => String(r.parameters?.key) === extensionKey(ident)) : null;
+    const own = ident
+      ? rules.find((r) => String(r.parameters?.key) === extensionKey(ident)) ||
+        rules.find((r) => String(r.parameters?.key).includes(`/${ident.appId}/${ident.environmentId}/`))
+      : null;
     return own || (ident ? null : rules[0]) || null;
   } catch (err) {
     console.warn(`[ghostline] gate: no reference rule: ${err?.message || err}`);
@@ -318,14 +338,15 @@ async function referenceRule(ident) {
   }
 }
 
-/** The gate's extension key from the workflow's capabilities, or null. */
-async function capabilityKey(workflowId, ident) {
+/** The gate as the workflow's capabilities list it ({key, ruleKey}), or null. */
+async function capabilityRule(workflowId, ident) {
   try {
     const params = new URLSearchParams({ workflowId: String(workflowId) });
     const body = await getJson(route`/rest/api/3/workflows/capabilities?${params}`);
     const mine = (body?.forgeRules || []).filter((r) => String(r?.ruleType ?? 'Validator') === 'Validator' && isGateKey(r?.id, ident));
     const own = ident ? mine.find((r) => String(r.id) === extensionKey(ident)) : null;
-    return (own || mine[0])?.id || null;
+    const pick = own || mine[0];
+    return pick?.id ? { key: String(pick.id), ruleKey: String(pick.ruleKey || '').startsWith('forge:') ? String(pick.ruleKey) : FORGE_VALIDATOR } : null;
   } catch (err) {
     console.warn(`[ghostline] gate: capabilities unreadable: ${err?.message || err}`);
     return null;
@@ -360,8 +381,16 @@ const gateView = (projectKey, g, extra = {}) => ({
   ...extra,
 });
 
-function manual(projectKey, g, reason) {
-  return gateView(projectKey, g, { manual: { reason, steps: manualSteps(projectKey), path: workflowPath(projectKey, g.style) } });
+/**
+ * The guide's fallback. kind 'workflow': four clicks in the workflow editor; 'enforce': the rule is on but the
+ * admin page leaves the project out; 'pending': Jira is still applying the change (Check again only).
+ */
+function manual(projectKey, g, reason, kind = 'workflow') {
+  const path = workflowPath(projectKey, g.style);
+  const steps = kind === 'workflow' ? manualSteps(projectKey, g.style) : kind === 'enforce' ? enforceSteps(projectKey) : [];
+  return gateView(projectKey, g, {
+    manual: { kind, reason, steps, path, ...(kind === 'workflow' ? { linkText: manualLinkText(projectKey, g.style) } : {}) },
+  });
 }
 
 const notEnforcedReason = (key) =>
@@ -380,7 +409,7 @@ export async function handleSampleGateStatus(req) {
   const g = await readGate(key);
   if (g.on) return gateView(key, g);
   if (g.on === null) return manual(key, g, `Ghostline could not read the workflow of ${key} (${g.error}).`);
-  if (g.rulesOn && !g.enforced) return manual(key, g, notEnforcedReason(key));
+  if (g.rulesOn && !g.enforced) return manual(key, g, notEnforcedReason(key), 'enforce');
   return gateView(key, g);
 }
 
@@ -397,7 +426,7 @@ export async function handleSampleEnableGate(req) {
   let g = await readGate(key);
   if (g.on === null) return manual(key, g, `Ghostline could not read the workflow of ${key} (${g.error}).`);
   if (g.rulesOn) {
-    return g.enforced ? { ...gateView(key, g), added: 0 } : { ...manual(key, g, notEnforcedReason(key)), added: 0 };
+    return g.enforced ? { ...gateView(key, g), added: 0 } : { ...manual(key, g, notEnforcedReason(key), 'enforce'), added: 0 };
   }
   if (!(await userHasPermissions({ projectKey: key }, ['ADMINISTER_PROJECTS']))) {
     return manual(key, g, `Adding the Done gate to ${key} needs a Jira administrator.`);
@@ -408,6 +437,7 @@ export async function handleSampleEnableGate(req) {
   for (;;) {
     const { read } = g;
     const refs = doneStatusRefs(read.body.statuses);
+    if (!read.workflows.length) return manual(key, g, `Jira did not return a workflow for ${key}.`);
     const todo = read.workflows.filter((w) => !workflowGate(w, refs, ident).on);
     for (const wf of todo) {
       if (wf.isEditable === false) return manual(key, g, `${key} uses Jira's read-only default workflow, which Ghostline cannot change.`);
@@ -421,9 +451,17 @@ export async function handleSampleEnableGate(req) {
       return manual(key, g, `Changing the workflow of ${key} needs Jira administrator rights.`);
     }
 
-    const template = await referenceRule(ident);
-    const ruleKey =
-      (template && String(template.parameters?.key)) || (await capabilityKey(todo[0].id, ident)) || (ident ? extensionKey(ident) : null);
+    // The rule as Jira stores it: an existing Ghostline rule on the site, else what the workflow's
+    // capabilities offer (extension key and rule key), else built from the Forge context.
+    let template = await referenceRule(ident);
+    let ruleKey = template ? String(template.parameters?.key) : null;
+    if (!ruleKey) {
+      const offered = await capabilityRule(todo[0].id, ident);
+      if (offered) {
+        ruleKey = offered.key;
+        template = { ruleKey: offered.ruleKey };
+      } else if (ident) ruleKey = extensionKey(ident);
+    }
     if (!ruleKey) return manual(key, g, 'Ghostline could not find its Done gate in the workflow rules Jira offers.');
 
     let added = 0;
@@ -461,10 +499,10 @@ export async function handleSampleEnableGate(req) {
     await kvs.delete(gateCacheKey(key)).catch(() => {});
     g = await readGate(key);
     if (g.on === true) return { ...gateView(key, g), added };
-    if (g.rulesOn && !g.enforced) return { ...manual(key, g, notEnforcedReason(key)), added };
-    // The update can finish in the background (taskId): report it as applied and let Check again confirm.
-    if (body.taskId) return { ...gateView(key, g), added, pending: true };
-    return manual(key, g, 'Jira accepted the change, but the workflow does not show the Done gate yet. Select Check again in a minute.');
+    if (g.rulesOn && !g.enforced) return { ...manual(key, g, notEnforcedReason(key), 'enforce'), added };
+    // The update can finish in the background (taskId): Check again confirms it.
+    if (body.taskId) return { ...manual(key, g, `Jira is still adding the Done gate to ${key}. Select Check again in a minute.`, 'pending'), added, pending: true };
+    return manual(key, g, 'Jira accepted the change, but the workflow does not show the Done gate yet. Select Check again in a minute.', 'pending');
   }
   await kvs.delete(gateCacheKey(key)).catch(() => {});
   return { ...gateView(key, g), added: 0 };

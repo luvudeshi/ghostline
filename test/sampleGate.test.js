@@ -118,6 +118,10 @@ describe('pure helpers', () => {
     expect(g.workflowPath('GHST', 'classic')).toBe('/plugins/servlet/project-config/GHST/workflows');
     expect(g.workflowPath('GHST', 'next-gen')).toBe('/jira/software/projects/GHST/settings/issuetypes');
     expect(g.manualSteps('GHST')).toHaveLength(4);
+    // Step 1 starts with the words the guide turns into the link, for either project style.
+    expect(g.manualSteps('GHST')[0].startsWith(g.manualLinkText('GHST'))).toBe(true);
+    expect(g.manualSteps('GHST', 'next-gen')[0].startsWith(g.manualLinkText('GHST', 'next-gen'))).toBe(true);
+    expect(g.manualLinkText('GHST', 'next-gen')).toBe('Open the work types of GHST');
   });
 });
 
@@ -237,6 +241,65 @@ describe('sampleEnableGate', () => {
     const out = await g.handleSampleGateStatus(req());
     expect(out.on).toBeNull();
     expect(out.manual.reason).toMatch(/could not read the workflow of GHST/);
+  });
+
+  it("uses the rule key the workflow's capabilities offer when no rule exists on the site yet", async () => {
+    const j = jira([
+      [/^GET \/rest\/api\/3\/project\/GHST$/, projectReply()],
+      [/^POST \/rest\/api\/3\/workflows$/, (b) => (b.workflowNames ? res(200, { workflows: [] }) : res(200, { workflows: [workflow()], statuses: STATUSES }))],
+      [/projectUsages/, res(200, { projects: { values: [{ id: '100' }] } })],
+      [/rule\/config/, res(200, { values: [], isLast: true })],
+      [/workflows\/capabilities/, res(200, { forgeRules: [{ id: KEY, ruleKey: 'forge:workflow-validator', ruleType: 'Validator' }] })],
+      [/workflows\/update\/validation/, res(200, { errors: [{ level: 'ERROR', message: 'stop here' }] })],
+    ]);
+    m.app.mockImplementation(j.handler);
+    await g.handleSampleEnableGate(req());
+    const sent = j.calls.find((c) => c.path.endsWith('/validation')).body.payload.workflows[0].transitions.find((t) => t.id === '31').validators[0];
+    expect(sent).toMatchObject({ ruleKey: 'forge:workflow-validator', parameters: { key: KEY, disabled: 'false' } });
+  });
+
+  it('no workflow returned: the manual steps, never a crash', async () => {
+    const j = jira([
+      [/^GET \/rest\/api\/3\/project\/GHST$/, projectReply()],
+      [/^POST \/rest\/api\/3\/workflows$/, res(200, { workflows: [], statuses: STATUSES })],
+    ]);
+    m.app.mockImplementation(j.handler);
+    const out = await g.handleSampleEnableGate(req());
+    expect(out).toMatchObject({ on: false, manual: { kind: 'workflow', reason: 'Jira did not return a workflow for GHST.' } });
+    expect(out.manual.steps).toHaveLength(4);
+  });
+
+  it('rule on but the project left out of enforcement: the admin page steps, not the workflow clicks', async () => {
+    m.settings = { enforcement: { allProjects: false, projects: ['FAC'] } };
+    const wf = workflow({ transitions: [tr('31', 's-done', 'DIRECTED', [rule()]), tr('41', 's-closed', 'GLOBAL', [rule()])] });
+    const j = jira([
+      [/^GET \/rest\/api\/3\/project\/GHST$/, () => projectReply()],
+      [/^POST \/rest\/api\/3\/workflows$/, () => res(200, { workflows: [wf], statuses: STATUSES })],
+    ]);
+    m.app.mockImplementation(j.handler);
+    for (const out of [await g.handleSampleEnableGate(req()), await g.handleSampleGateStatus(req())]) {
+      expect(out.on).toBe(false);
+      expect(out.manual.kind).toBe('enforce');
+      expect(out.manual.steps.join(' ')).toMatch(/Ghostline settings/);
+      expect(out.manual.steps.join(' ')).not.toMatch(/workflow/i);
+    }
+    expect(j.calls.some((c) => c.path.includes('/workflows/update'))).toBe(false);
+  });
+
+  it('an update Jira finishes in the background reads as pending with Check again, not as a failure', async () => {
+    const j = jira([
+      [/^GET \/rest\/api\/3\/project\/GHST$/, () => projectReply()],
+      [/^POST \/rest\/api\/3\/workflows$/, (b) => (b.workflowNames ? res(200, { workflows: [] }) : res(200, { workflows: [workflow()], statuses: STATUSES }))],
+      [/projectUsages/, () => res(200, { projects: { values: [{ id: '100' }] } })],
+      [/rule\/config/, () => res(200, { values: [], isLast: true })],
+      [/workflows\/capabilities/, () => res(200, { forgeRules: [] })],
+      [/workflows\/update\/validation/, () => res(200, { errors: [] })],
+      [/workflows\/update$/, () => res(200, { workflows: [], taskId: 'task-9' })],
+    ]);
+    m.app.mockImplementation(j.handler);
+    const out = await g.handleSampleEnableGate(req());
+    expect(out).toMatchObject({ on: false, pending: true, added: 2, manual: { kind: 'pending', steps: [] } });
+    expect(out.manual.reason).toMatch(/still adding the Done gate to GHST/);
   });
 
   it('a read-only workflow (Jira default) is left alone', async () => {

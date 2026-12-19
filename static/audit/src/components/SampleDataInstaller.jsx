@@ -181,7 +181,9 @@ export function SampleDataInstaller({ projects = [], currentProjectKey, onClose,
     setProjectNote(
       g?.on
         ? `${made} The Done gate is on for ${key}.`
-        : `${made} The Done gate is not on yet: ${g?.manual?.reason || 'Ghostline could not add it.'} Getting started shows how to add it.`,
+        : g?.manual?.kind === 'pending' || g?.manual?.kind === 'enforce'
+          ? `${made} ${g.manual.reason}`
+          : `${made} The Done gate is not on yet: ${g?.manual?.reason || 'Ghostline could not add it.'} Getting started shows how to add it.`,
     );
     return key;
   }

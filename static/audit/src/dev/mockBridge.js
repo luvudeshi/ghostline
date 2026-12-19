@@ -686,9 +686,11 @@ function gateView(key) {
   const view = { projectKey: key, on, enforced: true, workflows: [wf], path: `/plugins/servlet/project-config/${key}/workflows` };
   if (!on && gateParam === 'manual') {
     view.manual = {
+      kind: 'workflow',
       reason: `The workflow ${wf.name} is also used by other projects, so Ghostline will not change it.`,
       steps: MANUAL_STEPS(key),
       path: view.path,
+      linkText: `Open the workflows of ${key}`,
     };
   }
   return view;
