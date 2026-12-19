@@ -2016,6 +2016,13 @@ label.scope__row:hover {
 .foot > span:last-child {
   flex: 1 1 40ch;
 }
+.foot__links {
+  display: flex;
+  gap: var(--gl-space-4);
+}
+.foot__links a {
+  color: var(--gl-text-subtle);
+}
 
 /* ---------- forbidden / empty ---------- */
 .empty {
