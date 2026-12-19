@@ -41,7 +41,7 @@ When an administrator enables Ghostline's MCP tools, an authorized user may retr
 - Ghostline also creates Jira evidence attachments, labels and comments, including links to related repairs.
 - Forge-hosted key-value storage holds settings, administrator identifiers associated with settings changes, photo fingerprints, recurrence links, job and upload records, and usage counters. It also stores small JPEG copies of the two defect-area crops from live verification (up to 384 pixels on the longest edge in the initial encoding), so users can see the image regions compared by the model.
 - Forge SQL holds audit runs, work-item summaries, assignee names, evidence and reviewer decisions, including reviewer account IDs.
-- Browser local storage remembers the selected audit project, whether the first-run guide was dismissed, and the last selected report space. It can be cleared in the browser.
+- Browser local storage remembers the selected audit project, whether the first-run guide was dismissed, the last sample work item the Done gate blocked during the first-run guide (its key, the gate message, its Ghostline status and when), whether the sample tour in the work item panel was hidden, and the last selected report space. It can be cleared in the browser.
 
 Atlassian may retain platform logs and metrics and the Ghostline team may access operational diagnostics through the developer console for troubleshooting. Ghostline does not include a separate advertising or third-party tracking integration in its app code. We do not sell personal information or use it for advertising.
 
