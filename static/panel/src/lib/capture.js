@@ -148,13 +148,23 @@ export function canvasPreviewUrl(canvas) {
 }
 
 /**
- * Compress the frozen photo to a JPEG under the upload budget and stamp honest EXIF.
+ * The EXIF block the uploaded after photo carries: the capture time only. Location is never written
+ * (#128): the photo is uploaded as the app and anyone who can see the work item can download it, so a
+ * picked file's GPS position is stripped here, like a camera snap (which never had one).
+ * @param {{capturedAt?: Date|string|null}} meta  any `gps` in it is ignored
+ */
+export function uploadExifSegment(meta) {
+  return buildExifSegment({ capturedAt: meta?.capturedAt ?? null, gps: null });
+}
+
+/**
+ * Compress the frozen photo to a JPEG under the upload budget and stamp honest EXIF (capture time, no GPS).
  * @param {HTMLCanvasElement} canvas
- * @param {{capturedAt: Date|string|null, gps: {lat:number, lon:number}|null}} meta
+ * @param {{capturedAt: Date|string|null}} meta
  * @returns {Promise<{base64:string, mimeType:'image/jpeg', bytes:number, quality:number, width:number, height:number}>}
  */
 export async function encodeForUpload(canvas, meta, connection = typeof navigator !== 'undefined' ? navigator.connection : null) {
-  const exif = buildExifSegment({ capturedAt: meta?.capturedAt ?? null, gps: meta?.gps ?? null });
+  const exif = uploadExifSegment(meta);
   // Slow links (2G, Data Saver) start smaller; the quality/scale search below still guarantees the budget.
   const start = chooseUploadSize({ width: canvas.width, height: canvas.height }, connection);
   if (start.scale < 1) {
@@ -186,20 +196,46 @@ export async function encodeForUpload(canvas, meta, connection = typeof navigato
   };
 }
 
+const EXIF_DATE = /^(\d{4})[:-](\d{2})[:-](\d{2})[ T](\d{2}):(\d{2}):(\d{2})/;
+const EXIF_OFFSET = /^([+-])(\d{2}):?(\d{2})$/;
+
 /**
- * Read capture time and GPS from a picked file's own EXIF (never invented). Missing data stays null.
- * @param {File} file
+ * A picked file's capture time as an ISO instant, from raw EXIF strings (same rules as the server's
+ * src/pipeline/exif.js parseExifDate): the file's own OffsetTimeOriginal when it has one, otherwise the
+ * camera's wall clock read in this browser's time zone. Unset clocks ("0000:00:00 00:00:00", which a
+ * reviving parser turns into 1899) and dates outside 1990..2100 are no capture time, never a date that
+ * would flag the photo as taken before the work item was reported.
+ * @param {{DateTimeOriginal?:string, CreateDate?:string, OffsetTimeOriginal?:string, OffsetTime?:string}|null} tags
+ * @returns {string|null}
+ */
+export function fileCaptureTime(tags) {
+  const raw = tags?.DateTimeOriginal || tags?.CreateDate;
+  const m = typeof raw === 'string' ? EXIF_DATE.exec(raw.trim()) : null;
+  if (!m || m[1] === '0000') return null;
+  const [y, mo, d, h, mi, s] = m.slice(1).map(Number);
+  const offsetRaw = tags?.OffsetTimeOriginal ?? tags?.OffsetTime;
+  const o = typeof offsetRaw === 'string' ? EXIF_OFFSET.exec(offsetRaw.trim()) : null;
+  const ms = o
+    ? Date.UTC(y, mo - 1, d, h, mi, s) - (o[1] === '-' ? -1 : 1) * (Number(o[2]) * 60 + Number(o[3])) * 60000
+    : new Date(y, mo - 1, d, h, mi, s).getTime();
+  const date = new Date(ms);
+  if (!Number.isFinite(ms) || date.getUTCFullYear() < 1990 || date.getUTCFullYear() > 2100) return null;
+  return date.toISOString();
+}
+
+/**
+ * Read the capture time from a picked file's own EXIF (never invented). Missing data stays null.
+ * The file's GPS position is ignored: the uploaded copy never carries one (uploadExifSegment), so
+ * `gps` is always null.
+ * The lite exifr build rejects a tag list (`parse(file, ['DateTimeOriginal'])` throws "undefined is
+ * not iterable"), which silently dropped every picked file's capture time: parse with options and
+ * keep the raw date strings (fileCaptureTime).
+ * @param {File|Blob|ArrayBuffer|Uint8Array} file
  */
 export async function readFileMeta(file) {
   try {
-    const [tags, gps] = await Promise.all([
-      exifr.parse(file, ['DateTimeOriginal', 'CreateDate']).catch(() => null),
-      exifr.gps(file).catch(() => null),
-    ]);
-    const date = tags?.DateTimeOriginal || tags?.CreateDate || null;
-    const capturedAt = date instanceof Date && !Number.isNaN(date.getTime()) ? date.toISOString() : null;
-    const hasGps = gps && Number.isFinite(gps.latitude) && Number.isFinite(gps.longitude);
-    return { capturedAt, gps: hasGps ? { lat: gps.latitude, lon: gps.longitude } : null };
+    const tags = await exifr.parse(file, { gps: false, reviveValues: false }).catch(() => null);
+    return { capturedAt: fileCaptureTime(tags), gps: null };
   } catch {
     return { capturedAt: null, gps: null };
   }

@@ -61,7 +61,7 @@ Storage is split three ways:
 
 Vision runs on the Anthropic API: `claude-opus-5-5` for live checks and `claude-sonnet-5-5` for bulk audits. The key is an encrypted Forge variable, so judges need no key.
 
-**Privacy:** Ghostline sends work item photos and text to `api.anthropic.com` for analysis. Nothing else leaves Atlassian.
+**Privacy:** Ghostline sends work item photos and text to `api.anthropic.com` for analysis. Nothing else leaves Atlassian. The Ghostline data on a work item keeps no account IDs and no GPS positions, only how far apart the two photos were taken.
 
 ---
 

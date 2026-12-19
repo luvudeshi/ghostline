@@ -5,8 +5,9 @@
  * whose base64 payload stays under MAX_BASE64_CHARS. Canvas re-encoding drops EXIF, which would make every
  * panel capture look metadata-less to the forensics layer. So we write a minimal, honest EXIF block back:
  * - live camera: DateTimeOriginal = the moment the technician pressed Snap;
- * - file picked: the ORIGINAL file's DateTimeOriginal / GPS are carried over (never refreshed), so an old
- *   photo still trips the "captured before the ticket" check.
+ * - file picked: the ORIGINAL file's DateTimeOriginal is carried over (never refreshed), so an old
+ *   photo still trips the "captured before the ticket" check. Its GPS position is not (#128, see
+ *   uploadExifSegment in capture.js): the upload path never writes a location.
  */
 
 /** Max base64 characters we send to `uploadAfterPhoto` (brief: payload < 350 KB). */

@@ -543,7 +543,9 @@ export function forensicChecks(verdict, capture) {
             : 'checked during the audit: nothing flagged',
   });
   const gps = has('gps_mismatch');
-  const m = meters(before?.gps, after?.gps);
+  // New verdicts store only the distance (src/privacy/minimize.js); older ones still carry coordinates.
+  const stored = verdict?.gpsDistanceMeters;
+  const m = stored != null && Number.isFinite(Number(stored)) ? Math.round(Number(stored)) : meters(before?.gps, after?.gps);
   checks.push({
     check: `Location (GPS within ${THRESHOLDS.GPS_MAX_METERS} m)`,
     result: gps ? 'flagged' : m != null || fromAudit ? 'passed' : 'not checkable',

@@ -143,6 +143,16 @@ export async function recordRecurrenceLinks(projectKey, links = []) {
   return out;
 }
 
+/** Drop every recurrence link to or from a (deleted) work item. Returns the number removed. */
+export async function forgetRecurrenceLinks(projectKey, issueKey) {
+  if (!projectKey || !issueKey) return 0;
+  const links = await listRecurrenceLinks(projectKey);
+  const kept = links.filter((l) => l.issueKey !== issueKey && l.of !== issueKey);
+  if (kept.length === links.length) return 0;
+  await kvs.set(recurrenceLinksKey(projectKey), { links: kept, at: new Date().toISOString() });
+  return links.length - kept.length;
+}
+
 /**
  * Claim a one-off marker (e.g. "this audit run's recurrence sweep ran"). False when already claimed.
  * Atomic on the platform (keyPolicy FAIL_IF_EXISTS): of two concurrent callers only one gets true.
