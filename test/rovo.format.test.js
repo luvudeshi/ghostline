@@ -510,6 +510,23 @@ describe('untrusted user text (src/rovo/untrusted.js)', async () => {
     expect(lines[2]).toMatch(/^Before the review, Ghostline's verdict was Needs review \(unsure, 58%\)\./);
     expect(lines.at(-1)).toMatch(/^Next: a reviewer rejected this fix/);
   });
+
+  it('decideReviewSummary on an already-Done audited work item: no gate wording, no evidence image claim', () => {
+    const banned = /Done stays blocked|Done is allowed|can be closed|evidence image is attached/;
+    const pass = { issueKey: 'GHST-10', status: 'override_pass', evidenceAttachmentId: null, review: { decision: 'approve', note: '' } };
+    const approved = f.decideReviewSummary(pass, { title: 'Stained tile', decision: 'approve', priorStatus: 'uncertain', priorConfidence: 55, closed: true });
+    expect(approved.split('\n')[0]).toBe('GHST-10 "Stained tile": Fix approved by reviewer. The work item is already closed; the audit now counts it as fixed.');
+    expect(approved.split('\n').at(-1)).toBe('Next: nothing to do; the work item is closed and the audit counts it as fixed.');
+    expect(approved).not.toMatch(banned);
+    const fail = { issueKey: 'GHST-15', status: 'override_fail', evidenceAttachmentId: null, review: { decision: 'reject', note: 'still leaking' } };
+    const rejected = f.decideReviewSummary(fail, { title: 'Leak', decision: 'reject', priorStatus: 'uncertain', priorConfidence: 55, closed: true });
+    expect(rejected.split('\n')[0]).toBe('GHST-15 "Leak": Fix rejected by reviewer. The work item is already closed: reopen it so the work is redone.');
+    expect(rejected).not.toMatch(banned);
+    // Open work item: the gate wording stays, and the evidence image is only mentioned when there is one.
+    expect(f.nextStep({ status: 'override_pass', evidenceAttachmentId: null })).toBe('Next: the work item can be closed.');
+    expect(f.nextStep({ status: 'pass', evidenceAttachmentId: '9' })).toBe('Next: the work item can be closed; the annotated evidence image is attached to it.');
+    expect(f.nextStep({ status: 'pass', source: 'audit', evidenceAttachmentId: null })).toMatch(/^Next: nothing to do/);
+  });
 });
 
 describe('manifest wiring for decide-review and the Fix Auditor starters', () => {

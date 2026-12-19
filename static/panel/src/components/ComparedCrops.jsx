@@ -2,23 +2,21 @@ import { useEffect, useRef, useState } from 'react';
 import { api } from '../api.js';
 import { CloseUp } from './Photo.jsx';
 import { handoffScope, recentlyVerified } from '../lib/handoff.js';
+import { fitCrop } from '../lib/closeups.js';
 
-/** A stored crop shown whole, with an optional box given in fractions (0..1) of the crop. */
-function wholeCrop(img, frac) {
-  const w = img.width;
-  const h = img.height;
-  const box = frac ? { x1: frac.x1 * w, y1: frac.y1 * h, x2: frac.x2 * w, y2: frac.y2 * h } : null;
-  return { x: 0, y: 0, w, h, box };
+/**
+ * One caption for the loading pair, the client close-ups standing in for the stored ones and the stored pair,
+ * so it keeps its line count when the crops arrive.
+ */
+export function comparedCaption(marked) {
+  return `Close-up of the reported area, before (left) and after (right), as Ghostline compared it${marked ? ', with what is still wrong marked' : ''}`;
 }
 
 /**
- * "What Ghostline compared": the exact close-ups the model judged (stored by the verify job), with the
- * reported defect on the before crop and, on a fail, what is still wrong on the after crop.
- * While loading, renders a placeholder pair (so the column does not jump when the crops arrive); when
- * none are stored (older verdicts, a different place) or none are `expected` (the verdict compared no
- * crops: hard photo flag, a different place, model unavailable), renders `children` without asking.
+ * `pairAspect`: the shape every tile of the pair takes (width / height); `region`: the after crop's region,
+ * the loading pair's shape when `pairAspect` is unknown; `marked`: the verdict has a "still wrong" box to show.
  */
-export function ComparedCrops({ afterId, verdictKey, vstate, expected = true, children }) {
+export function ComparedCrops({ afterId, verdictKey, vstate, expected = true, pairAspect = null, region = null, marked = false, children }) {
   // undefined = loading, null = none stored, object = the stored crops.
   const ask = Boolean(afterId) && expected;
   const [crops, setCrops] = useState(ask ? undefined : null);
@@ -65,20 +63,27 @@ export function ComparedCrops({ afterId, verdictKey, vstate, expected = true, ch
     );
   }
   if (crops === undefined) {
-    const placeholder = { x: 0, y: 0, w: 1, h: 1, box: null };
+    // The pair's shape is known before the crops arrive; failing that, the after crop's region (stored crops
+    // are near-square or portrait, so 3:4 is the closer guess than 1:1).
+    const placeholder = pairAspect
+      ? { x: 0, y: 0, w: pairAspect, h: 1, box: null }
+      : region && region.x2 > region.x1 && region.y2 > region.y1
+        ? { x: 0, y: 0, w: region.x2 - region.x1, h: region.y2 - region.y1, box: null }
+        : { x: 0, y: 0, w: 3, h: 4, box: null };
     return (
       <figure className="gl-closeups gl-compared" aria-busy="true">
         <div className="gl-closeup-pair">
           <CloseUp image={null} crop={placeholder} role="before" />
           <CloseUp image={null} crop={placeholder} role="after" rule={vstate} />
         </div>
-        <figcaption className="gl-caption">Close-up of the reported area</figcaption>
+        <figcaption className="gl-caption">{comparedCaption(marked)}</figcaption>
       </figure>
     );
   }
   if (!crops) return children ?? null;
-  const before = wholeCrop(crops.before, crops.reportedBox);
-  const after = wholeCrop(crops.after, crops.remainingDefectBox);
+  const aspect = pairAspect || crops.before.width / crops.before.height;
+  const before = fitCrop(crops.before, crops.reportedBox, aspect);
+  const after = fitCrop(crops.after, crops.remainingDefectBox, aspect);
   const stored = (
     <figure className={`gl-closeups gl-compared${showedFallback.current ? ' is-swapped' : ''}`}>
       <div className="gl-closeup-pair">
@@ -98,10 +103,7 @@ export function ComparedCrops({ afterId, verdictKey, vstate, expected = true, ch
           alt={after.box ? 'The after close-up Ghostline compared, with what is still wrong marked' : 'The after close-up Ghostline compared'}
         />
       </div>
-      <figcaption className="gl-caption">
-        Close-up of the reported area, as Ghostline compared it
-        {after.box ? ', with what is still wrong marked' : ''}
-      </figcaption>
+      <figcaption className="gl-caption">{comparedCaption(Boolean(after.box))}</figcaption>
     </figure>
   );
   // Once the client close-ups were shown, keep the same wrapper for good: switching the root element when the

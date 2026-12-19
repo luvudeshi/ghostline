@@ -13,10 +13,10 @@ const NEXT = {
 /**
  * Status line. No panel title: Jira already shows the app name above the panel.
  */
-export function Header({ status, refreshing, onRefresh, subtitle, checkedAt }) {
+export function Header({ status, refreshing, onRefresh, subtitle, checkedAt, reviewed = false }) {
   const meta = status ? statusMeta(status) : null;
   const checked = checkedAt && TERMINAL_STATUSES.includes(status) ? timeAgo(checkedAt) : '';
-  const sentence = subtitle ?? NEXT[status] ?? (checked ? `Checked ${checked}` : null);
+  const sentence = subtitle ?? NEXT[status] ?? (checked ? `${reviewed ? 'Reviewed' : 'Checked'} ${checked}` : null);
   return (
     <header className="gl-status">
       {meta ? (

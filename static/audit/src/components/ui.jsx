@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { openIssue } from '../lib/api.js';
-import { certaintyWord, cleanDetail, flagWords, verdictWord } from './copy.js';
+import { certaintyWord, flagSentence, flagWords, verdictWord } from './copy.js';
 import { CloseIcon, GhostGlyph, VerdictGlyph } from './Icons.jsx';
 
 /** Wordmark mark: the ghost glyph (two offset frames, the back one in blueline). Kept as GhostMark for existing callers. */
@@ -37,9 +37,8 @@ export function VerdictStamp({ verdict, override = false }) {
 /** A photo check (forensic flag) as a small tag. Hard checks fail the fix on their own and carry the square glyph. */
 export function FlagChip({ flag }) {
   const w = flagWords(flag);
-  const detail = cleanDetail(flag.detail);
   return (
-    <span className={`check-tag ${flag.hard ? 'check-tag--hard' : ''}`} title={[w.sentence, detail].filter(Boolean).join(' ')}>
+    <span className={`check-tag ${flag.hard ? 'check-tag--hard' : ''}`} title={flagSentence(flag) || undefined}>
       <VerdictGlyph verdict={flag.hard ? 'fail' : 'uncertain'} size={12} />
       {w.label}
     </span>

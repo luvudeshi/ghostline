@@ -2,6 +2,7 @@ import React from 'react';
 import { Glyph } from './Icons.jsx';
 import { Stamp } from './Stamp.jsx';
 import { fmtWhen, listKeys } from './ui.jsx';
+import { passMinCell, scopeCell, unsureCell } from '../lib/gateCopy.js';
 
 /*
  * The settings sheet's title block: like the ruled box in the corner of a drawing, it states the
@@ -9,7 +10,7 @@ import { fmtWhen, listKeys } from './ui.jsx';
  * cell where a drawing is signed, the setup sign-off as a review stamp. It reads the draft, so it
  * updates while you edit, and draws a revision cloud around the cells you changed but haven't saved.
  */
-export function TitleBlock({ draft, saved, data, setup, setupError = null, conn }) {
+export function TitleBlock({ draft, saved, data, setup, setupError = null, conn, ruleOn = null }) {
   const differs = (pick) => Boolean(saved) && JSON.stringify(pick(draft)) !== JSON.stringify(pick(saved));
   const e = draft.enforcement;
   const passMin = draft.thresholds.passMinConfidence;
@@ -33,26 +34,31 @@ export function TitleBlock({ draft, saved, data, setup, setupError = null, conn 
         : 'No API key yet';
   const connTone = conn.testing ? 'pending' : conn.result ? (conn.result.ok ? 'pass' : 'fail') : keyOk ? null : 'fail';
 
+  const scope = scopeCell(e, ruleOn, listKeys);
+  const unsure = unsureCell(e, ruleOn);
+  const bar = passMinCell(passMin, data.limits);
   const cells = [
     {
       id: 'scope',
       label: 'Done gate',
-      value: e.allProjects ? 'Every project with the rule' : e.projects.length ? listKeys(e.projects) : 'No projects chosen',
-      sub: e.allProjects ? 'Blocks Done until the fix is verified' : e.projects.length ? 'Blocks Done until the fix is verified' : 'Choose at least one project',
+      value: scope.value,
+      sub: scope.sub,
+      tone: scope.tone,
       changed: differs((d) => [d.enforcement.allProjects, d.enforcement.allProjects ? [] : d.enforcement.projects]),
     },
     {
       id: 'unsure',
       label: 'When Ghostline isn’t sure',
-      value: e.uncertainPolicy === 'allow' ? 'Done allowed' : 'Done blocked',
-      sub: e.uncertainPolicy === 'allow' ? 'The fix stays in the review queue' : 'Until a reviewer approves the fix',
+      value: unsure.value,
+      sub: unsure.sub,
       changed: differs((d) => d.enforcement.uncertainPolicy),
     },
     {
       id: 'bar',
       label: 'Passes on its own at',
-      value: passMin === '' ? 'Not set' : `${passMin}% certainty`,
-      sub: 'Reviewer decisions tune it per project',
+      value: bar.value,
+      sub: bar.sub,
+      tone: bar.tone,
       changed: differs((d) => Number(d.thresholds.passMinConfidence)),
     },
     {
@@ -87,14 +93,17 @@ export function TitleBlock({ draft, saved, data, setup, setupError = null, conn 
       }
     : setupError
       ? { tone: 'idle', word: 'Not checked', reason: 'Setup status didn’t load.' }
-      : { tone: 'pending', word: 'Checking', reason: 'Reading this site’s setup.' };
+      : // Same rows as the decided stamp (items and foot), so the title block doesn't grow when setup answers.
+        { tone: 'pending', word: 'Checking', reason: 'Reading this site’s setup.', foot: 'Not checked yet' };
   const stampItems = setup
     ? [
         { label: 'API key', ok: items.apiKey?.ok },
         { label: 'Workflow rule', ok: items.validator?.ok },
         { label: 'Photos to check', ok: items.sampleData?.ok },
       ].map((c) => ({ label: c.label, on: c.ok === true, tone: c.ok === true ? 'pass' : c.ok === false ? 'fail' : 'idle' }))
-    : null;
+    : setupError
+      ? null
+      : ['API key', 'Workflow rule', 'Photos to check'].map((label) => ({ label, on: false, tone: 'pending' }));
 
   return (
     <dl className="title-block" aria-label="Settings in force">

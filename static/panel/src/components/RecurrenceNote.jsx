@@ -1,13 +1,59 @@
+import { useEffect, useState } from 'react';
 import { router } from '@forge/bridge';
+import { api } from '../api.js';
 import { LoopIcon } from './Icons.jsx';
+import { Photo, PhotoPlaceholder } from './Photo.jsx';
+import { formatDay } from './format.js';
+import { cameBackText, canShowStrip, closestFirst, earlierRule } from '../lib/recurrence.js';
 
-/** "Came back": this work item repeats an earlier one that was closed as fixed (state.recurrenceOf). */
-export function RecurrenceNote({ recurrenceOf }) {
-  const items = Array.isArray(recurrenceOf) ? recurrenceOf.filter((r) => r?.issueKey) : [];
-  if (!items.length) return null;
-  const open = (issueKey) => {
-    router.open({ target: 'issue', issueKey }).catch(() => {});
-  };
+function openIssue(issueKey) {
+  router.open({ target: 'issue', issueKey }).catch(() => {});
+}
+
+// The earlier work item doesn't change while the panel is open: one lookup per key, shared by the
+// baseline view and the verdict card. Failures are not kept, so a later mount tries again; answers are,
+// so a later mount (the verdict after the baseline view) draws the strip in its first frame.
+const lookups = new Map();
+const answers = new Map();
+function lookupEarlier(issueKey) {
+  if (!lookups.has(issueKey)) {
+    const p = api.getRecurrence(issueKey);
+    p.then(
+      (res) => answers.set(issueKey, res || null),
+      () => lookups.delete(issueKey),
+    );
+    lookups.set(issueKey, p);
+  }
+  return lookups.get(issueKey);
+}
+
+/**
+ * The earlier work item behind the closest match: `{ pending, info }`. `info` is null when hidden and on
+ * any error; `pending` is true until the lookup has answered (the strip keeps its room meanwhile).
+ */
+function useEarlier(issueKey) {
+  const [got, setGot] = useState(() => (answers.has(issueKey) ? { key: issueKey, info: answers.get(issueKey) } : null));
+  useEffect(() => {
+    if (!issueKey) return undefined;
+    if (answers.has(issueKey)) {
+      setGot({ key: issueKey, info: answers.get(issueKey) });
+      return undefined;
+    }
+    let alive = true;
+    lookupEarlier(issueKey).then(
+      (res) => alive && setGot({ key: issueKey, info: res || null }),
+      () => alive && setGot({ key: issueKey, info: null }),
+    );
+    return () => {
+      alive = false;
+    };
+  }, [issueKey]);
+  const done = Boolean(got) && got.key === issueKey;
+  return { pending: Boolean(issueKey) && !done, info: done ? got.info : null };
+}
+
+/** The plain sentence: always shown, and all there is when the earlier work item can't be shown. */
+function RecurrenceText({ items }) {
   return (
     <div className="gl-note gl-note-fail gl-note-recur">
       <span className="gl-note-icon">
@@ -18,7 +64,7 @@ export function RecurrenceNote({ recurrenceOf }) {
         {items.slice(0, 3).map((r, i) => (
           <span key={r.issueKey}>
             {i ? (i === Math.min(items.length, 3) - 1 && items.length <= 3 ? ' and ' : ', ') : ''}
-            <button type="button" className="gl-link" onClick={() => open(r.issueKey)}>
+            <button type="button" className="gl-link" onClick={() => openIssue(r.issueKey)}>
               {r.issueKey}
             </button>
           </span>
@@ -26,6 +72,110 @@ export function RecurrenceNote({ recurrenceOf }) {
         {items.length > 3 ? ` and ${items.length - 3} more` : ''}, which {items.length > 1 ? 'were' : 'was'} closed as
         fixed.
       </p>
+    </div>
+  );
+}
+
+/**
+ * The strip's room while the earlier work item is looked up (QA sweep: nothing below the note jumps when
+ * the prints arrive). Same sheet, a 4:3 print on each side and the connector; it goes away only when the
+ * earlier work item turns out to be hidden or has no photo.
+ */
+function CameBackStripLoading({ issueKey, beforeId }) {
+  return (
+    <div className="gl-cameback-strip" role="group" aria-label={`${issueKey}, closed as fixed: loading`} aria-busy="true">
+      <figure className="gl-photo gl-cameback-print" style={{ maxWidth: '240px' }}>
+        <div className="gl-photo-mat">
+          <PhotoPlaceholder aspect={4 / 3} label="Loading photo" maxHeight={180} />
+        </div>
+        <figcaption className="gl-caption">
+          <span className="gl-caption-role">{issueKey}</span>, closed as fixed
+        </figcaption>
+      </figure>
+      <div className="gl-cameback-link">
+        <span className="gl-cameback-glyph" aria-hidden="true">
+          <LoopIcon />
+        </span>
+        <span className="gl-cameback-gap">came back</span>
+      </div>
+      <Photo
+        className="gl-cameback-print"
+        attachmentId={beforeId}
+        role="before"
+        maxHeight={180}
+        alt="Before photo on this work item, reported again"
+        caption={<span className="gl-caption-role">Reported again</span>}
+      />
+    </div>
+  );
+}
+
+/**
+ * Two prints on one sheet, oldest first: the after photo that closed the earlier work item, a redline with
+ * the loop glyph and how long the fix held, then this work item's before photo.
+ */
+function CameBackStrip({ earlier, beforeId }) {
+  const closedOn = formatDay(earlier.resolvedAt);
+  const reportedOn = formatDay(earlier.reportedAt);
+  const gap = cameBackText(earlier.resolvedAt, earlier.reportedAt);
+  return (
+    <div className="gl-cameback-strip" role="group" aria-label={`${earlier.issueKey} was closed as fixed, then this ${gap}`}>
+      <Photo
+        className="gl-cameback-print"
+        src={earlier.afterThumb.dataUrl}
+        role="after"
+        rule={earlierRule(earlier.verdictStatus)}
+        maxHeight={180}
+        alt={`After photo on ${earlier.issueKey}, when it was closed as fixed`}
+        caption={
+          <>
+            <button type="button" className="gl-link gl-caption-role" onClick={() => openIssue(earlier.issueKey)}>
+              {earlier.issueKey}
+            </button>
+            , closed as fixed{closedOn ? ` ${closedOn}` : ''}
+            {earlier.assignee ? `, ${earlier.assignee}` : ''}
+          </>
+        }
+      />
+      <div className="gl-cameback-link">
+        <span className="gl-cameback-glyph" aria-hidden="true">
+          <LoopIcon />
+        </span>
+        <span className="gl-cameback-gap">{gap}</span>
+      </div>
+      <Photo
+        className="gl-cameback-print"
+        attachmentId={beforeId}
+        role="before"
+        maxHeight={180}
+        alt="Before photo on this work item, reported again"
+        caption={
+          <>
+            <span className="gl-caption-role">Reported again</span>
+            {reportedOn ? `, ${reportedOn}` : ''}
+          </>
+        }
+      />
+    </div>
+  );
+}
+
+/**
+ * "Came back": this work item repeats an earlier one that was closed as fixed (state.recurrenceOf).
+ * The sentence names every match; under it, the closest match is shown as a two-print strip (the earlier
+ * after photo next to this item's before photo). If the earlier work item is hidden from this user, has no
+ * photo, or the lookup fails, only the sentence shows: never an error.
+ */
+export function RecurrenceNote({ recurrenceOf, beforeId = null }) {
+  const items = closestFirst(recurrenceOf);
+  const closest = beforeId ? items[0]?.issueKey : null;
+  const { pending, info } = useEarlier(closest);
+  if (!items.length) return null;
+  return (
+    <div className="gl-cameback">
+      <RecurrenceText items={items} />
+      {closest && pending ? <CameBackStripLoading issueKey={closest} beforeId={beforeId} /> : null}
+      {closest && !pending && canShowStrip(info) ? <CameBackStrip earlier={info} beforeId={beforeId} /> : null}
     </div>
   );
 }

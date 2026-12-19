@@ -38,3 +38,66 @@
   font: var(--gl-font-body-strong);
   color: var(--gl-text);
 }
+
+/* The sample tour (SampleTour.jsx): one quiet strip above the header on the open sample work items. It
+   says which sample this is and where the next one is; it is not a status, so it carries no state colour. */
+
+.gl-tour {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-areas: 'text nav close';
+  align-items: start;
+  gap: var(--gl-space-1) var(--gl-space-3);
+  padding: var(--gl-space-2) var(--gl-space-2) var(--gl-space-2) var(--gl-space-4);
+  border-radius: var(--gl-radius-control);
+  background: var(--gl-surface-sunken);
+  color: var(--gl-text);
+}
+
+.gl-tour-text {
+  grid-area: text;
+  display: grid;
+  gap: var(--gl-space-0-5);
+  max-width: var(--gl-measure);
+}
+
+.gl-tour-count {
+  margin: 0;
+  font: var(--gl-font-caption);
+  color: var(--gl-text-subtle);
+  font-variant-numeric: tabular-nums;
+}
+
+.gl-tour-what {
+  margin: 0;
+}
+
+.gl-tour-what strong {
+  font: var(--gl-font-body-strong);
+}
+
+.gl-tour-nav {
+  grid-area: nav;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gl-space-1) var(--gl-space-4);
+  min-height: 24px;
+  white-space: nowrap;
+}
+
+.gl-tour-close {
+  grid-area: close;
+  width: 24px;
+  height: 24px;
+}
+
+/* Narrow panel (a phone, Jira's side column): the links move under the sentence. */
+@media (max-width: 599px) {
+  .gl-tour {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      'text close'
+      'nav nav';
+  }
+}

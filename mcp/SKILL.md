@@ -16,9 +16,9 @@ The app exposes its tools through Atlassian's remote MCP gateway. Every call run
 2. **A site admin enables the tools.** Go to admin.atlassian.com → **Apps → Sites →** *your site* **→ Connected apps → Ghostline → Tools**, and turn on the Ghostline tools. Until this is done the MCP server lists no tools.
 3. **Add the server to your agent.** For Claude Code, run:
    ```bash
-   claude mcp add --transport http ghostline https://mcp.atlassian.com/forge/<APP_ID>
+   claude mcp add --transport http ghostline https://mcp.atlassian.com/forge/48cba205-2753-4edb-90e6-8dad3a7321b4
    ```
-   `<APP_ID>` is the UUID part of the app id (`ari:cloud:ecosystem::app/<APP_ID>`). Any MCP client that supports streamable HTTP and OAuth works the same way.
+   `48cba205-2753-4edb-90e6-8dad3a7321b4` is Ghostline's production app id (the UUID in `ari:cloud:ecosystem::app/48cba205-2753-4edb-90e6-8dad3a7321b4`). Any MCP client that supports streamable HTTP and OAuth works the same way.
 4. **Authenticate.** In Claude Code, run `/mcp`, select `ghostline` and complete the Atlassian OAuth flow in the browser. Choose the site where Ghostline is installed.
 5. **Check it.** `/mcp` should list the tools below. Some clients show them with a server prefix (e.g. `mcp__ghostline__get-fix-evidence`).
 
@@ -27,8 +27,8 @@ The app exposes its tools through Atlassian's remote MCP gateway. Every call run
 | Tool | Inputs | Returns (JSON) |
 |---|---|---|
 | `get-fix-evidence` | `issueKey` (string, required, e.g. `FAC-12`) | Stored state: `status`, `verdict`, `confidence`, `samePlace` / `defectResolved` / `claimSupported`, `reasons[]`, `flags[{code,hard,detail}]`, `defect{label,description}`, `gateOpen`, `review` (if any), `recurrenceOf[]`, `verifiedAt` and the current `job`. Read-only and fast. |
-| `verify-fix` | `issueKey` (string, required) | Queues verification and waits up to ~40s, then returns the same shape as above with `pending: false`. If the job is still running it returns `{status: "verifying", pending: true}`; call `get-fix-evidence` again later. |
-| `run-fix-audit` | `projectKey` (string, required), `days` (integer, optional, default 180) | Starts a background audit of resolved work items with photos. Returns `runId`, `state`, `total`, `eligible` and a `message` at once. |
+| `verify-fix` | `issueKey` (string, required), `force` (boolean, optional: re-run on an AFTER photo that already has a verdict; a reviewer decision is never overridden) | Queues verification and waits up to ~40s, then returns the same shape as above with `pending: false`. If the job is still running it returns `{status: "verifying", pending: true}`; call `get-fix-evidence` again later. |
+| `run-fix-audit` | `projectKey` (string, required), `days` (integer, optional, default 180), `force` (boolean, optional) | Starts a background audit of resolved work items with photos. Returns `runId`, `state`, `total`, `eligible`, `reused` and a `message` at once. If an audit covering the window finished in the last hour it returns that run (`reused: true`) instead of starting another; pass `force: true` only when the user asks for a fresh run. |
 | `get-audit-report` | `projectKey` (string, required) | `run` (`id`, `state`, `days`, `total`, `eligible`, `processed`), a one-line `headline` (rate, denominator, uncertain upper bound, worst contractor), `stillBrokenPercent`, `stillBrokenUpperBoundPercent` (uncertain counted as broken), `counts{pass,fail,uncertain,skipped}`, `worstContractor`, `assigneeRanking[{rank, name, audited, verifiedFixed, stillBroken, needsReview, realFixRatePercent, lowSample}]` (worst first; fewer than 3 items = `lowSample`, ranked last), `worstOffenders[{issueKey, title, assignee, confidence, reason, flags}]`, `reusedPhotoClusters[{issueKeys, assignees}]`, `recurrenceChains[{chain (oldest → newest), times, assignees}]`, plus the raw `byAssignee`, `reusedClusters`, `recurrences`, `worst`. |
 | `list-review-queue` | `projectKey` (string, optional) | Uncertain verifications: `count` and `items[{issueKey, summary, confidence, defect, topReason, flags[codes]}]`. |
 | `find-recurrences` | `issueKey` (string, required) | Earlier Done work items whose verified AFTER photo resembles this item's BEFORE photo: `recurrences[{issueKey, distance, confirmed, summary, status}]` and a `message`. Lower distance means more similar; only items the caller can see are returned. |

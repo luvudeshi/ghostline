@@ -96,14 +96,17 @@ describe('resetStatePatch / pickReopenTransition', () => {
     expect(VERDICT_LABELS).toEqual(['ghostline-verified', 'ghostline-fail', 'ghostline-review']);
   });
 
-  it('waits while a fresh pass / fail verdict is still getting its evidence image (verify writes job done first)', () => {
+  it('waits while a fresh verdict is still getting its evidence image (verify writes job done first)', () => {
     const now = Date.parse('2026-12-18T10:00:00Z');
     const at = (ms) => new Date(now - ms).toISOString();
     const st = (verdict, extra = {}, ago = 5000) => ({ ...baselined, status: verdict, updatedAt: at(ago), verdict: { verdict, createdAt: at(ago), ...extra } });
     expect(effectsPending(st('pass'), now)).toBe(true);
     expect(effectsPending(st('fail'), now)).toBe(true);
     expect(effectsPending(st('pass', { evidenceAttachmentId: '9' }), now)).toBe(false);
-    expect(effectsPending(st('uncertain'), now)).toBe(false); // no evidence image for uncertain verdicts
+    // Uncertain gets an evidence image only when both photos exist (planEffects).
+    expect(effectsPending(st('uncertain', { after: { attachmentId: '2' } }), now)).toBe(true);
+    expect(effectsPending({ ...st('uncertain', { after: { attachmentId: '2' } }), baseline: null }, now)).toBe(false);
+    expect(effectsPending(st('uncertain'), now)).toBe(false); // no after photo id: nothing to compare
     expect(effectsPending(st('pass', {}, EFFECTS_GRACE_MS + 1000), now)).toBe(false); // it never came: no longer blocks
     expect(effectsPending(baselined, now)).toBe(false);
     expect(effectsPending(null, now)).toBe(false);

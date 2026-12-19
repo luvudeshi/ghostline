@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { events, showFlag, view } from '@forge/bridge';
 import { api } from './api.js';
 import {
@@ -21,16 +21,21 @@ import { VerifyingView } from './components/VerifyingView.jsx';
 import { VerdictCard } from './components/VerdictCard.jsx';
 import { ContextView } from './components/ContextView.jsx';
 import { SampleAfterOffer } from './components/SampleAfterOffer.jsx';
+import { SampleTour } from './components/SampleTour.jsx';
 import { hasSampleAfter, loadSampleAfter } from './lib/sampleAfter.js';
+import { samplePreset, sendPreset } from './lib/samplePreset.js';
 
 const CONTEXT_MODULE_KEY = 'ghostline-status';
 /** Light follow-up poll for the evidence card after a fresh verdict (see startEvidenceWait). */
 const EVIDENCE_POLL_MS = 3000;
 const EVIDENCE_POLL_FOR_MS = 30000;
 
-/** Pass and fail verdicts get an evidence card (src/jobs/effects.js planEffects); uncertain ones never do. */
-function awaitsEvidence(verdict) {
-  return Boolean(verdict) && (verdict.verdict === 'pass' || verdict.verdict === 'fail') && !verdict.evidenceAttachmentId;
+/** Mirrors src/jobs/effects.js planEffects: pass and fail get an evidence card, uncertain only when both photos exist. */
+function awaitsEvidence(state) {
+  const v = state?.verdict;
+  if (!v || v.evidenceAttachmentId) return false;
+  if (v.verdict === 'pass' || v.verdict === 'fail') return true;
+  return v.verdict === 'uncertain' && Boolean(state?.baseline?.before?.attachmentId && v.after?.attachmentId);
 }
 
 function jobActive(job) {
@@ -59,6 +64,8 @@ export default function App() {
   const [banner, setBanner] = useState(null);
   const [mode, setMode] = useState('view'); // 'view' | 'capture'
   const [captureStart, setCaptureStart] = useState('camera'); // 'camera' | 'file'
+  // An already-loaded photo to review instead of capturing one (the sample after photo, lib/samplePreset.js).
+  const [capturePreset, setCapturePreset] = useState(null);
   const [wait, setWait] = useState(null); // verification we are waiting for
   const [timedOut, setTimedOut] = useState(false);
   const [busy, setBusy] = useState({});
@@ -121,8 +128,9 @@ export default function App() {
   // Side effects (auto-baseline, waiting + flags) belong to the panel only, once we know which view this is.
   const panelEffects = contextReady && !isContextView;
 
-  // Opening the panel while a verification is already running: attach to it.
-  useEffect(() => {
+  // Opening the panel while a verification is already running: attach to it. A layout effect, so the
+  // progress screen replaces the loading screen before the browser paints.
+  useLayoutEffect(() => {
     if (!panelEffects) return;
     if (screen === 'verifying' && !wait && mode === 'view') {
       setTimedOut(false);
@@ -191,7 +199,7 @@ export default function App() {
         const p = verificationProgress(next, w);
         if (p === 'done') {
           setWait(null);
-          if (awaitsEvidence(next.state?.verdict)) startEvidenceWait(next.state.verdict);
+          if (awaitsEvidence(next.state)) startEvidenceWait(next.state.verdict);
           const meta = statusMeta(next.state?.status);
           flag({
             id: `ghostline-${Date.now()}`,
@@ -219,7 +227,7 @@ export default function App() {
 
   // The job reports done as soon as the verdict is stored; the evidence card is uploaded a few seconds later
   // (src/jobs/effects.js writes state.verdict.evidenceAttachmentId). Keep polling lightly until it lands so
-  // "Show evidence image" appears without a refresh. Also covers opening the panel right after a verdict.
+  // "Show result card" appears without a refresh. Also covers opening the panel right after a verdict.
   const startEvidenceWait = useCallback((verdict) => {
     const key = verdict?.createdAt ?? 'unknown';
     if (evidenceTriedRef.current.has(key)) return;
@@ -230,7 +238,7 @@ export default function App() {
     if (!panelEffects || wait) return;
     const v = data?.state?.verdict;
     const age = Date.now() - Date.parse(v?.createdAt ?? '');
-    if (awaitsEvidence(v) && Math.abs(age) < EVIDENCE_POLL_FOR_MS) startEvidenceWait(v);
+    if (awaitsEvidence(data?.state) && Math.abs(age) < EVIDENCE_POLL_FOR_MS) startEvidenceWait(v);
   }, [data, wait, panelEffects, startEvidenceWait]);
   useEffect(() => {
     if (!evidenceWait) return undefined;
@@ -238,7 +246,7 @@ export default function App() {
       const next = await load({ silent: true });
       const v = next?.state?.verdict;
       const sameVerdict = (v?.createdAt ?? 'unknown') === evidenceWait.key;
-      if (!sameVerdict || !awaitsEvidence(v) || Date.now() > evidenceWait.until) setEvidenceWait(null);
+      if (!sameVerdict || !awaitsEvidence(next?.state) || Date.now() > evidenceWait.until) setEvidenceWait(null);
     }, EVIDENCE_POLL_MS);
     return () => clearInterval(id);
   }, [evidenceWait, load]);
@@ -290,9 +298,11 @@ export default function App() {
       await load({ silent: true });
     });
 
-  const onUploaded = ({ attachmentId, previewUrl, queueError = null }) => {
+  const onUploaded = ({ attachmentId, previewUrl, queueError = null, commentWarning = null }) => {
     setMode('view');
+    setCapturePreset(null);
     setClosedLocally(false);
+    if (commentWarning) setBanner({ tone: 'warning', title: 'The repair note was not posted', text: commentWarning });
     if (queueError) {
       // The photo is attached but no verification is running: say so, and offer to verify it.
       setBanner({ tone: 'warning', title: 'Photo attached, but the check didn’t start', text: `${queueError} Select Verify attached photo to try again.` });
@@ -303,16 +313,28 @@ export default function App() {
     load({ silent: true });
   };
 
-  // Open sample work item ("Load sample data"): attach the bundled after photo and verify it, no phone needed.
+  // Open sample work item ("Load sample data"): the bundled after photo, no phone needed. It opens on the
+  // line-up review step (the ghost of the before photo over it, the alignment score, the retake hint);
+  // "Verify with this photo" there attaches it and starts the check.
   const onUseSampleAfter = () =>
     withBusy('sample', async () => {
       const photo = await loadSampleAfter(dataRef.current?.sampleCase);
-      const res = await api.useSampleAfterPhoto(photo);
+      setCapturePreset(samplePreset(photo));
+      setMode('capture');
+    });
+
+  // The review step couldn't be shown (the photo or the ghost didn't load here): send the photo as before.
+  const onSamplePresetFailed = (preset) => {
+    setMode('view');
+    setCapturePreset(null);
+    withBusy('sample', async () => {
+      const sent = await sendPreset(api, preset);
       setClosedLocally(false);
-      startWaiting({ afterAttachmentId: res?.attachmentId ?? null, previewUrl: photo.previewUrl, afterId: res?.attachmentId ?? null });
-      if (res?.commentWarning) setBanner({ tone: 'warning', title: 'The repair note was not posted', text: res.commentWarning });
+      startWaiting({ afterAttachmentId: sent.attachmentId, previewUrl: preset.photo.previewUrl, afterId: sent.attachmentId });
+      if (sent.commentWarning) setBanner({ tone: 'warning', title: 'The repair note was not posted', text: sent.commentWarning });
       load({ silent: true });
     });
+  };
 
   const onCheckAgain = () => {
     if (!wait) return;
@@ -341,6 +363,8 @@ export default function App() {
           ? data?.state?.verdict?.verdict || STATUS.UNCERTAIN
           : STATUS.BASELINED
       : rawStatus;
+  // The header's time is the reviewer's when a reviewer decided the shown status, and says so.
+  const review = currentReview(data?.state);
   const headerStatus = wait
     ? STATUS.VERIFYING
     : screen === 'needs-baseline' || screen === 'baselining'
@@ -365,7 +389,20 @@ export default function App() {
   } else if (!data) {
     body = <Skeleton aspect={16 / 9} label="Loading the photos" />;
   } else if (mode === 'capture') {
-    body = <CaptureFlow state={data.state} photos={data.photos} initialStep={captureStart} onCancel={() => setMode('view')} onUploaded={onUploaded} />;
+    body = (
+      <CaptureFlow
+        state={data.state}
+        photos={data.photos}
+        initialStep={captureStart}
+        preset={capturePreset}
+        onPresetFailed={onSamplePresetFailed}
+        onCancel={() => {
+          setMode('view');
+          setCapturePreset(null);
+        }}
+        onUploaded={onUploaded}
+      />
+    );
   } else if (wait) {
     body = (
       <VerifyingView
@@ -390,6 +427,10 @@ export default function App() {
         job={data.job}
       />
     );
+  } else if (screen === 'verifying') {
+    // Still waiting for the context, or for the attach effect above to set `wait`: never show the verdict
+    // screen for a check that is still running.
+    body = <Skeleton aspect={16 / 9} label="Loading the check" />;
   } else if (screen === 'empty') {
     body = <EmptyState />;
   } else if (screen === 'needs-baseline' || screen === 'baselining') {
@@ -413,7 +454,9 @@ export default function App() {
         <BaselineView
           state={data.state}
           photos={data.photos}
+          gate={data.gate}
           onCapture={(how) => {
+            setCapturePreset(null);
             setCaptureStart(how === 'file' ? 'file' : 'camera');
             setMode('capture');
           }}
@@ -428,10 +471,12 @@ export default function App() {
       <VerdictCard
         state={data.state}
         photos={data.photos}
+        gate={data.gate}
         onCloseVerified={onCloseVerified}
         closing={busy.close}
         alreadyDone={closedLocally || data.issueStatusCategory === 'done'}
         onRecapture={() => {
+          setCapturePreset(null);
           setCaptureStart('camera');
           setMode('capture');
         }}
@@ -443,11 +488,13 @@ export default function App() {
 
   return (
     <main className="gl-app">
+      {mode === 'capture' ? null : <SampleTour sampleCase={data?.sampleCase} />}
       {mode === 'capture' ? null : (
         <Header
           status={headerStatus}
           refreshing={refreshing}
-          checkedAt={wait ? null : currentReview(data?.state)?.at || data?.state?.verdict?.createdAt}
+          checkedAt={wait ? null : review?.at || data?.state?.verdict?.createdAt}
+          reviewed={!wait && Boolean(review)}
           onRefresh={() => {
             setBaselineTimedOut(false);
             load();
@@ -456,7 +503,7 @@ export default function App() {
       )}
       {data && data.hasApiKey === false && !hideKeyNotice && mode !== 'capture' ? (
         <Banner tone="info" title="The visual check is off on this site" onDismiss={() => setHideKeyNotice(true)}>
-          Photo checks still run, but every result needs review until a Jira admin adds the Anthropic API key in Ghostline settings.
+          Photo checks still run, but every result needs review until the Claude API key is set. Ghostline settings shows how.
         </Banner>
       ) : null}
       {banner ? (

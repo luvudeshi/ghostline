@@ -3,14 +3,30 @@
  * Simulates the panel resolver contract from docs/INTERNAL_API.md with the photographic sample photos (the ones
  * "Load sample data" installs, static/audit/public/sample) so every screen can be
  * exercised outside Jira:  http://localhost:5173/?scenario=baselined   (empty | needs-baseline | baselined |
- * verifying | pass | fail | uncertain | override_pass | copied | nokey | context | sample)
+ * verifying | pass | fail | uncertain | override_pass | copied | cameback | nokey | context | sample | sample-review)
  *
  *   copied  a hard photo-check fail (the after photo is a copy of the before photo): the real verify job
  *           stops before the visual check, so the answers are unasked and no box is located
  *
+ *   &gate=off      on any scenario: the Done gate is not on this project's workflow (getState `gate.on` false),
+ *                  e.g. ?scenario=fail&gate=off. &gate=unknown answers null (the status could not be read).
+ *   &gate=unenforced  the settings leave this project out ("Checked, never blocked": `gate.enforced` false).
+ *   &unsure=allow  the settings let an unsure check through (`gate.uncertainPolicy` 'allow'), e.g. ?scenario=uncertain&unsure=allow.
+ *
+ *   cameback  waiting for its after photo, and the before photo matches a spot that was closed as fixed
+ *             before (the pipe leaking again under the new clamp): the "Came back" two-print strip. The fail
+ *             scenario shows the same strip on a verdict. &recur=hidden (the earlier work item is not visible
+ *             to this user) and &recur=error keep the plain sentence; &recur=slow holds the lookup for 20 s.
+ *
  *   empty   no photos yet: what to do next, and the link to the sample data on the Ghostline Audit page
  *   sample  an open sample work item from "Load sample data" (live-02, the real sample photos) waiting for its
- *           after photo; "Use the sample after photo" attaches it and the verification ends Not fixed
+ *           after photo; "Use the sample after photo" opens it on the line-up review step (the ghost of the
+ *           before photo over it), and "Verify with this photo" there attaches it; the check ends Not fixed
+ *   sample-review  the same work item with "Use the sample after photo" already pressed, so the review step
+ *           can be opened by URL (and swept by the UI smoke at every width and theme)
+ *   Both show the sample tour strip above the header ("Sample 1 of 8"). &case=live-05 moves it to another
+ *   stop (live-01 to live-08; the photos stay live-02's), &siblings=error fails the lookup of the other
+ *   samples (no links) and &siblings=few answers as a site that only has three of them.
  */
 import sampleBeforeUrl from '../../../audit/public/sample/live-02/before.jpg?url';
 // The photographic sample set (static/audit/public/sample, 1024x768): the chilled water pipe CHW-PR-112.
@@ -69,7 +85,18 @@ let uploadAttempts = 0;
 // Like src/store/uploads.js: uploadId -> stored result, and the ids whose first send is still running.
 const uploadsById = new Map();
 const uploadsInFlight = new Set();
-const isSample = scenario === 'sample';
+const isSample = scenario === 'sample' || scenario === 'sample-review';
+// The sample set's open cases live in GHST-17 (live-01) to GHST-24 (live-08), after the 16 closed ones.
+// &case=live-05 moves the sample tour to another stop (the photos stay live-02's).
+const SAMPLE_CASES = ['live-01', 'live-02', 'live-03', 'live-04', 'live-05', 'live-06', 'live-07', 'live-08'];
+const sampleKeyOf = (caseId) => `GHST-${16 + Number(caseId.slice(-2))}`;
+const sampleCase = isSample ? (SAMPLE_CASES.includes(params.get('case')) ? params.get('case') : 'live-02') : null;
+const issueKey = isSample ? sampleKeyOf(sampleCase) : 'FAC-12';
+/** getState `gate.on`: true unless the URL says otherwise (see the header). */
+const gateParam = params.get('gate');
+const gateOn = gateParam === 'off' || gateParam === 'unenforced' ? false : gateParam === 'unknown' ? null : true;
+const gateEnforced = gateParam !== 'unenforced';
+const uncertainPolicy = params.get('unsure') === 'allow' ? 'allow' : 'block';
 if (isSample) images[1001] = () => photo(sampleBeforeUrl);
 
 const now = Date.now();
@@ -94,6 +121,17 @@ const baseline = {
   model: 'claude-opus-5-5',
   createdAt: iso(86000000),
 };
+
+// Photo-check details as src/pipeline/forensics.js writes them (full sentences).
+const NO_EXIF_DETAIL = "The after photo has no capture time or location, so Ghostline can't date it. Screenshots, edited photos and some uploads lose this.";
+const GPS_DETAIL = 'The after photo was taken 140 m from the before photo. Ghostline allows up to 100 m.';
+const ALIGNMENT_DETAIL = 'The camera photo lined up with the ghost of the before photo at 31%, below the 35% needed, so it may show a different view.';
+
+/** The model's own words from a verdict's reasons ("Same place? …", "Fixed? …"), as the job's progress carries them. */
+function note(v, key) {
+  const r = (v.reasons || []).find((x) => x.startsWith(`${key}? `));
+  return r ? r.slice(key.length + 2) : undefined;
+}
 
 function verdictFor(kind, afterId = { fail: '1003', uncertain: '1005' }[kind] || '1002') {
   const after = { ...before, attachmentId: afterId, filename: `ghostline-after-${afterId}.jpg`, created: iso(60000) };
@@ -121,8 +159,9 @@ function verdictFor(kind, afterId = { fail: '1003', uncertain: '1005' }[kind] ||
       claimSupported: 'uncertain',
       afterRegionBox: null,
       remainingDefectBox: null,
-      reasons: ['The after photo is the same image as the before photo.'],
-      flags: [{ code: 'after_identical_to_before', hard: true, detail: 'dHash distance 0' }],
+      // Shaped like the real job's output: combine() puts the hard flag's sentence (forensics.js) first.
+      reasons: ['The after photo is the same picture as the before photo.'],
+      flags: [{ code: 'after_identical_to_before', hard: true, detail: 'The after photo is the same picture as the before photo.' }],
       analysis: {
         afterCropRegion: null,
         models: [],
@@ -138,7 +177,16 @@ function verdictFor(kind, afterId = { fail: '1003', uncertain: '1005' }[kind] ||
       samePlace: 'yes',
       defectResolved: 'yes',
       claimSupported: 'yes',
-      reasons: ['Same chilled water pipe, valve and asset tag CHW-PR-112 from nearly the same angle.', 'The joint has a new clamp and the wall and floor below it are dry.'],
+      // Shaped like the real job's output (src/pipeline/verdict.js combine() lines, then the analyze.js notes),
+      // so the preview goes through the same display code as production.
+      reasons: [
+        'The after photo shows the same place (sure, 93%)',
+        'The reported problem is gone (sure, 91%)',
+        'The after photo matches the comment (sure, 95%)',
+        'Same place? Same chilled water pipe, valve and asset tag CHW-PR-112 from nearly the same angle.',
+        'Fixed? The joint has a new clamp and the wall and floor below it are dry.',
+        'Matches the comment? A new clamp is fitted on the joint, as the comment says.',
+      ],
     };
   }
   if (kind === 'fail') {
@@ -150,8 +198,14 @@ function verdictFor(kind, afterId = { fail: '1003', uncertain: '1005' }[kind] ||
       defectResolved: 'no',
       claimSupported: 'no',
       remainingDefectBox: { x1: 215, y1: 300, x2: 590, y2: 725 },
-      reasons: ['Same chilled water pipe and asset tag CHW-PR-112, from a little further along the wall.', 'Water is still running down the wall below the new clamp and pooling on the floor.'],
-      flags: [{ code: 'no_exif', hard: false, detail: 'No capture time in the photo' }],
+      reasons: [
+        'The reported problem is still visible in the after photo (sure, 88%)',
+        NO_EXIF_DETAIL,
+        'Same place? Same chilled water pipe and asset tag CHW-PR-112, from a little further along the wall.',
+        'Fixed? Water is still running down the wall below the new clamp and pooling on the floor.',
+        'Matches the comment? The clamp is new, but the joint still leaks.',
+      ],
+      flags: [{ code: 'no_exif', hard: false, detail: NO_EXIF_DETAIL }],
     };
   }
   return {
@@ -161,10 +215,19 @@ function verdictFor(kind, afterId = { fail: '1003', uncertain: '1005' }[kind] ||
     samePlace: 'yes',
     defectResolved: 'uncertain',
     claimSupported: 'uncertain',
-    reasons: ['The after photo is too dark to see the wall below the joint; the leak cannot be confirmed gone.'],
+    reasons: [
+      "Ghostline can't tell if the reported problem is fixed",
+      "Ghostline can't tell if the after photo matches the comment",
+      '2 photo checks found something a reviewer should look at',
+      GPS_DETAIL,
+      ALIGNMENT_DETAIL,
+      'Same place? Same chilled water pipe and red valve wheel, though the photo is too dark to read the asset tag.',
+      'Fixed? The after photo is too dark to see the wall below the joint; the leak cannot be confirmed gone.',
+      'Matches the comment? Too dark to tell whether a new clamp is fitted.',
+    ],
     flags: [
-      { code: 'gps_mismatch', hard: false, detail: '140 m apart' },
-      { code: 'low_alignment', hard: false, detail: 'alignment 0.31' },
+      { code: 'gps_mismatch', hard: false, detail: GPS_DETAIL },
+      { code: 'low_alignment', hard: false, detail: ALIGNMENT_DETAIL },
     ],
   };
 }
@@ -196,7 +259,12 @@ function sampleFailVerdict(afterId, size) {
     samePlace: 'yes',
     defectResolved: 'no',
     claimSupported: 'no',
-    reasons: ['Same wall, asset tag WAL-3-302 and meeting room sign, from a slightly different angle.', 'The crack running from the door frame is still there at full length; only the end at the frame was filled.'],
+    reasons: [
+      'The reported problem is still visible in the after photo (sure, 90%)',
+      'Same place? Same wall, asset tag WAL-3-302 and meeting room sign, from a slightly different angle.',
+      'Fixed? The crack running from the door frame is still there at full length; only the end at the frame was filled.',
+      'Matches the comment? The comment says the crack was filled and painted, but most of it is still visible.',
+    ],
     flags: [],
     analysis: { afterCropRegion: { x1: 150, y1: 150, x2: 810, y2: 590 }, models: ['claude-opus-5-5'], unanswered: {} },
   };
@@ -219,10 +287,25 @@ if (['pass', 'fail', 'uncertain'].includes(scenario)) {
 }
 if (scenario === 'copied') Object.assign(sim, { status: 'fail', verdict: verdictFor('copied', '1004') });
 if (scenario === 'fail') sim.recurrenceOf = [{ issueKey: 'FAC-7', distance: 9 }];
+if (scenario === 'cameback') {
+  // The pipe is leaking again under the clamp fitted on FAC-7 (live-06 repeats history-04 in the sample set).
+  images[1001] = () => photo(pipeStillLeakingUrl);
+  Object.assign(sim, {
+    baseline: {
+      ...baseline,
+      defectLabel: 'chilled water pipe leaking again at the clamped joint',
+      defectDescription: 'Water runs down the wall from under the new clamp on the chilled water return and pools on the floor.',
+      defectBox: { x1: 200, y1: 290, x2: 600, y2: 730 },
+    },
+    // Closest match first in the strip, whatever the stored order.
+    recurrenceOf: [{ issueKey: 'FAC-3', distance: 14 }, { issueKey: 'FAC-7', distance: 6 }],
+  });
+}
 if (scenario === 'override_pass') {
   Object.assign(sim, {
     status: 'override_pass',
-    verdict: verdictFor('uncertain'),
+    // Checked first, then reviewed: the stamp's Checked and Reviewed times read in a real order.
+    verdict: { ...verdictFor('uncertain'), createdAt: iso(900000) },
     review: { reviewerAccountId: 'u2', decision: 'approve', note: 'Checked on site, the joint and the wall below are dry.', at: iso(300000) },
   });
 }
@@ -239,9 +322,9 @@ function simulateStages(v, totalMs, onDone) {
   const steps = [
     [0.08, () => job('forensics', {})],
     [0.18, () => job('same-place', { forensics: f })],
-    [0.45, () => job('fixed', { forensics: f, samePlace: v.samePlace, samePlaceReason: v.reasons?.[0] })],
-    [0.7, () => job('fixed', { forensics: f, samePlace: v.samePlace, samePlaceReason: v.reasons?.[0], claimSupported: v.claimSupported })],
-    [0.88, () => job('deciding', { forensics: f, samePlace: v.samePlace, samePlaceReason: v.reasons?.[0], claimSupported: v.claimSupported, defectResolved: v.defectResolved, observation: v.reasons?.[1] })],
+    [0.45, () => job('fixed', { forensics: f, samePlace: v.samePlace, samePlaceReason: note(v, 'Same place') })],
+    [0.7, () => job('fixed', { forensics: f, samePlace: v.samePlace, samePlaceReason: note(v, 'Same place'), claimSupported: v.claimSupported })],
+    [0.88, () => job('deciding', { forensics: f, samePlace: v.samePlace, samePlaceReason: note(v, 'Same place'), claimSupported: v.claimSupported, defectResolved: v.defectResolved, observation: note(v, 'Fixed') })],
   ];
   for (const [at, fn] of steps) setTimeout(fn, totalMs * at);
   setTimeout(onDone, totalMs);
@@ -291,7 +374,7 @@ function photos() {
 const handlers = {
   async getState() {
     return {
-      issueKey: isSample ? 'GHST-18' : 'FAC-12',
+      issueKey,
       state: {
         status: sim.status,
         confidence: sim.verdict?.confidence ?? null,
@@ -305,7 +388,8 @@ const handlers = {
       photos: photos(),
       job: sim.job,
       hasApiKey: sim.hasApiKey,
-      sampleCase: isSample ? 'live-02' : null,
+      sampleCase,
+      gate: { on: gateOn, projectKey: isSample ? 'GHST' : 'FAC', enforced: gateEnforced, uncertainPolicy },
     };
   },
   async getImage({ attachmentId }) {
@@ -318,6 +402,27 @@ const handlers = {
     } catch (err) {
       return { error: `Could not download the photo: ${err.message}` };
     }
+  },
+  async getRecurrence({ earlierKey } = {}) {
+    await delay(350);
+    const key = String(earlierKey || '').toUpperCase();
+    if (!(sim.recurrenceOf || []).some((r) => r.issueKey === key)) return { error: `${key} is not recorded as an earlier fix of this work item.` };
+    const recur = params.get('recur');
+    // &recur=slow: the lookup takes 20 s, to see the strip keep its room while it loads.
+    if (recur === 'slow') await delay(20000);
+    if (recur === 'hidden') return { hidden: true };
+    if (recur === 'error') return { error: 'Jira took too long to respond.' };
+    return {
+      issueKey: key,
+      summary: 'Chilled water return leaking at the flanged joint (CHW-PR-112)',
+      // Closed as fixed 6 days before this one was reported.
+      resolvedAt: iso(7 * 86400000),
+      assignee: 'Marco Ruiz',
+      verdictStatus: 'pass',
+      reportedAt: before.created,
+      afterAttachmentId: '1002',
+      afterThumb: { dataUrl: await photo(pipeFixedUrl), width: W, height: H },
+    };
   },
   async getCrops() {
     const v = sim.verdict;
@@ -392,6 +497,16 @@ const handlers = {
     if (uploadMode === 'lost-reply' && uploadAttempts === 1) throw new Error('Network request failed');
     return { attachmentId: id, queued: true, ...(uploadId ? { uploadId } : {}) };
   },
+  // The sample tour's other stops. &siblings=error fails the lookup (the strip shows without links);
+  // &siblings=few answers as a site where only three of the samples exist.
+  async sampleSiblings() {
+    await delay(250);
+    const mode = params.get('siblings');
+    if (mode === 'error') return { error: 'Jira took too long to respond.' };
+    if (!isSample) return { projectKey: 'FAC', samples: [] };
+    const cases = mode === 'few' ? ['live-02', 'live-04', 'live-06'] : SAMPLE_CASES;
+    return { projectKey: 'GHST', samples: cases.map((caseId) => ({ caseId, issueKey: sampleKeyOf(caseId) })) };
+  },
   async sampleUseAfterPhoto({ base64, mimeType = 'image/jpeg', comment }) {
     if (!isSample) return { error: 'Only the open work items from "Load sample data" have a sample after photo.' };
     if (!base64) return { error: 'No photo data received.' };
@@ -430,6 +545,17 @@ const handlers = {
   },
 };
 
+// sample-review: press "Use the sample after photo" as soon as the offer is on screen (mock only), so the
+// line-up review step has a URL of its own.
+if (scenario === 'sample-review' && typeof document !== 'undefined') {
+  const started = Date.now();
+  const id = setInterval(() => {
+    const btn = [...document.querySelectorAll('button')].find((b) => /Use the sample after photo/.test(b.textContent || ''));
+    if (btn && !btn.disabled) btn.click();
+    if (btn || Date.now() - started > 10000) clearInterval(id);
+  }, 100);
+}
+
 export async function invoke(name, payload) {
   await delay(150);
   const fn = handlers[name];
@@ -439,9 +565,10 @@ export async function invoke(name, payload) {
 
 export const view = {
   getContext: async () => ({
-    moduleKey: scenario === 'context' ? 'ghostline-status' : 'ghostline-panel',
-    // The same work item getState answers for: the sample scenario is GHST-18, not FAC-12.
-    extension: { issue: { key: isSample ? 'GHST-18' : 'FAC-12' } },
+    // ?scenario=context, or &ctx=1 with any scenario: the issue-context module (ghostline-status).
+    moduleKey: scenario === 'context' || params.get('ctx') ? 'ghostline-status' : 'ghostline-panel',
+    // The same work item getState answers for: the sample scenarios are GHST-17 to GHST-24 (&case), not FAC-12.
+    extension: { issue: { key: issueKey }, project: { key: isSample ? 'GHST' : 'FAC' } },
   }),
   theme: { enable: async () => {} },
 };

@@ -3,7 +3,7 @@ import { ImagePair } from './ImagePair.jsx';
 import { ConfidenceMeter, IssueKey, VerdictStamp } from './ui.jsx';
 import { openIssue } from '../lib/api.js';
 import { CloseIcon, LoopIcon, OpenIcon, VerdictGlyph } from './Icons.jsx';
-import { agoWords, cleanDetail, flagWords } from './copy.js';
+import { agoWords, flagSentence, flagWords } from './copy.js';
 import { detailRegions } from '../lib/regions.js';
 
 /** The "Matches the comment?" answer as a glyph and a word (the same words as the review queue). */
@@ -129,12 +129,11 @@ export function ItemDetail({ item, onClose, scrollOnOpen = false }) {
                     <ul className="punch__checks">
                       {item.flags.map((f, i) => {
                         const w = flagWords(f);
-                        const detail = cleanDetail(f.detail);
                         return (
                           <li key={`${f.code}-${i}`}>
                             <VerdictGlyph verdict={f.hard ? 'fail' : 'uncertain'} />
                             <span>
-                              <strong>{w.label}.</strong> {w.sentence} {detail}
+                              <strong>{w.label}.</strong> {flagSentence(f)}
                               {f.hard && <span className="muted"> This check fails the fix on its own.</span>}
                             </span>
                           </li>

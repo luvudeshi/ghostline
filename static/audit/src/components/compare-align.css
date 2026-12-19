@@ -91,8 +91,7 @@
 
 /*
  * Wipe and Ghost entry (#100), on a user switch only, the same motion as the panel's: the ghost trace fades in to
- * the slider's value, and the cut line sweeps from all-before to its rest over the gadget's drop curve (after the
- * registration slide when that plays). The React position stays at rest, so aria-valuenow does not chatter.
+ * the slider's value, and the cut line sweeps from all-before to its rest over the gadget's drop curve. The React position stays at rest, so aria-valuenow does not chatter.
  */
 .compare__ghost.is-entering {
   animation: compare-ghost-in var(--gl-dur-moment) var(--gl-ease-out) backwards;
@@ -110,10 +109,6 @@
 
 .compare__stage--wipe.is-sweeping {
   animation: compare-wipe-sweep var(--gl-dur-drop) var(--gl-ease-drop) backwards;
-}
-
-.compare__stage--wipe.is-sweeping.after-slide {
-  animation-delay: var(--gl-dur-moment);
 }
 
 @keyframes compare-wipe-sweep {

@@ -184,7 +184,7 @@ function StepGlyph({ state }) {
   return <VerdictGlyph verdict={state === 'done' ? 'pass' : 'pending'} size={16} className={`guide-step__glyph guide-step__glyph--${state}`} />;
 }
 
-function Suggestions({ items, compact = false }) {
+function Suggestions({ items, compact = false, showScenario = true }) {
   if (!items.length) return null;
   return (
     <ul className={`guide-live ${compact ? 'guide-live--inline' : ''}`}>
@@ -194,9 +194,10 @@ function Suggestions({ items, compact = false }) {
           <li key={it.issueKey} className="guide-live__item">
             <IssueKey issueKey={it.issueKey} />
             {!compact && <span className="guide-live__summary">{it.summary}</span>}
-            {it.scenario && (
-              <span className={`pill pill--${m.tone} pill--sm`} title={m.hint}>
-                {m.label}
+            {showScenario && it.scenario && (
+              // A preview of what the sample after photo will show, not a verdict: these work items are still open.
+              <span className="pill pill--sm" title={m.hint}>
+                Will show: {m.label.toLowerCase()}
               </span>
             )}
             {it.verified && <span className="guide-live__done">After photo added</span>}
@@ -318,7 +319,7 @@ export function FirstRunGuide({ mode, info, derived, suggestions, gate = null, p
               <p className="guide-step__text">
                 {step.sample.done
                   ? `${derived.history} closed and ${derived.live} open work items with photos are in ${where}.`
-                  : 'Creates the project GHST with 24 facilities work items and real photos: 16 closed as Done, 8 still open. You can pick an existing project instead.'}
+                  : 'Creates the project GHST with 24 facilities work items, each with before and after photos: 16 closed as Done, 8 still open. You can pick an existing project instead.'}
               </p>
             </div>
             <div className="guide-step__side">
@@ -374,10 +375,10 @@ export function FirstRunGuide({ mode, info, derived, suggestions, gate = null, p
       <p className="guide__foot">
         <button type="button" className="btn btn--link" onClick={onHide}>
           Hide the guide
-        </button>{' '}
+        </button>
         {mode === 'landing' && !sampleKey
-          ? `to audit ${projectName || 'your own project'} with your own photos. Getting started, at the top of the page, brings it back.`
-          : 'Getting started, at the top of the page, brings it back.'}
+          ? ` to audit ${projectName || 'your own project'} with your own photos. Getting started, at the top of the page, brings it back.`
+          : '. Getting started, at the top of the page, brings it back.'}
       </p>
     </section>
   );
@@ -500,7 +501,7 @@ function BlockStep({ step, sampleKey, gate, candidate, toast }) {
       <div className="guide-step__body">
         <h3 className="guide-step__title">See the gate block a fake fix</h3>
         {text && <p className="guide-step__text">{text}</p>}
-        {!shown?.blocked && gateOn && candidate && <Suggestions items={[candidate]} />}
+        {!shown?.blocked && gateOn && candidate && <Suggestions items={[candidate]} showScenario={false} />}
         {shown?.blocked && (
           <div className="guide-refusal" role="status">
             <p className="guide-refusal__lead">

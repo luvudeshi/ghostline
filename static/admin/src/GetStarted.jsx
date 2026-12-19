@@ -61,7 +61,7 @@ export default function GetStarted() {
         </p>
         <div className="getstarted__actions">
           <button type="button" className="btn btn--primary" onClick={() => go(AUDIT_PAGE)}>
-            Load sample data and take the tour
+            {setup?.items?.sampleData?.ok === false ? 'Load sample data' : 'Take the tour'}
           </button>
           <button type="button" className="btn btn--link" onClick={() => go(SETTINGS_PAGE)}>
             Ghostline settings

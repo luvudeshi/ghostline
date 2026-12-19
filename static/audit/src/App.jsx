@@ -54,6 +54,9 @@ export default function App() {
   const [toasts, setToasts] = useState([]);
   const [sampleOpen, setSampleOpen] = useState(false);
   const [auditNonce, setAuditNonce] = useState(0);
+  // Bumped after a review decision is saved, and when the Audit tab is shown again: the audit reloads in place.
+  const [reviewsSaved, setReviewsSaved] = useState(0);
+  const shownTab = useRef(null);
   // Getting started guide (first run): shown by itself on a site with nothing audited, or when asked for.
   const [guideForced, setGuideForced] = useState(false);
   const toastId = useRef(0);
@@ -86,6 +89,8 @@ export default function App() {
   }, []);
 
   const selectTab = useCallback((id) => {
+    if (id === 'audit' && shownTab.current && shownTab.current !== 'audit') setReviewsSaved((n) => n + 1);
+    shownTab.current = id;
     setTab(id);
     if (id === 'calibration') setCalibrationVisits((n) => n + 1);
   }, []);
@@ -158,7 +163,7 @@ export default function App() {
   };
 
   const project = projects?.find((p) => p.key === projectKey);
-  const guide = useFirstRun({ projectKey, projects, reloadToken: `${auditNonce}:${sampleOpen}`, forced: guideForced });
+  const guide = useFirstRun({ projectKey, projects, reloadToken: `${auditNonce}:${sampleOpen}:${reviewsSaved}`, forced: guideForced });
   const guideShown = !sampleOpen && guide.mode !== 'hidden' && guide.mode !== 'pending';
   // The guide replaces the empty dashboard until there is an audit to show; wait for it before drawing either.
   const showAudit = guide.mode !== 'landing' && guide.mode !== 'pending';
@@ -304,11 +309,12 @@ export default function App() {
               assignee={assignee}
               onAssigneeChange={setAssignee}
               revealList={revealList}
+              reloadToken={reviewsSaved}
             />
           )}
         </section>
         <section id="panel-review" role="tabpanel" aria-labelledby="tab-review" hidden={tab !== 'review'}>
-          <ReviewTab projectKey={projectKey} projects={projects || []} ready={projects !== null} toast={toast} onCountChange={setReviewCount} />
+          <ReviewTab projectKey={projectKey} projects={projects || []} ready={projects !== null} toast={toast} onCountChange={setReviewCount} onDecided={() => setReviewsSaved((n) => n + 1)} />
         </section>
         <section id="panel-calibration" role="tabpanel" aria-labelledby="tab-calibration" hidden={tab !== 'calibration'}>
           {tab === 'calibration' && <CalibrationTab projectKey={projectKey} projectName={project?.name} reloadToken={calibrationVisits} />}

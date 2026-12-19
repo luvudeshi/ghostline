@@ -14,7 +14,9 @@
   font: var(--gl-font-caption);
 }
 .twg > span:nth-child(2) {
-  flex: 1 1 24rem;
+  /* Never wider than the room beside the dot (10px), so on a phone the sentence stays next to it. */
+  flex: 1 1 min(24rem, calc(100% - 10px - var(--gl-space-3)));
+  min-width: 0;
   max-width: 80ch;
   text-wrap: pretty;
 }

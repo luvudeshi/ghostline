@@ -17,8 +17,17 @@
 }
 .sample__title {
   display: flex;
+  flex: 1 1 12rem;
+  min-width: 0;
   gap: 10px;
   align-items: flex-start;
+}
+/* The icon keeps its size and Close stays on the right, also on a phone. */
+.sample__title > svg {
+  flex: none;
+}
+.sample .card__head > .btn {
+  margin-left: auto;
 }
 .sample__title p {
   margin: 2px 0 0;
@@ -198,6 +207,24 @@
   .sample-row__kind,
   .sample-row__note {
     display: none;
+  }
+}
+/* Phones: the scenario pill moves under the summary, so the summary keeps its width. */
+@media (max-width: 520px) {
+  .sample-row {
+    grid-template-columns: 22px 64px minmax(0, 1fr);
+    row-gap: 4px;
+  }
+  .sample-row .pill {
+    grid-column: 3;
+  }
+  /* The live-sample rows: the scenario and the actions each take a full line instead of overflowing. */
+  .sample-live__item .pill,
+  .sample-live__actions {
+    grid-column: 1 / -1;
+  }
+  .sample-live__actions {
+    flex-wrap: wrap;
   }
 }
 .sample-row__icon {

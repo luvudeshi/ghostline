@@ -51,7 +51,7 @@ export const FLAG_TEXT = {
     help: 'This after photo already appears on another work item.',
   },
   after_similar_to_other_issue: {
-    label: 'Looks like another ticket’s photo',
+    label: 'Looks like another work item’s photo',
     help: 'This after photo closely resembles a photo on another work item. A reviewer should check it is a new photo.',
   },
   after_captured_before_ticket: {
@@ -70,12 +70,15 @@ export const FLAG_TEXT = {
 export function flagText(flag) {
   const code = typeof flag === 'string' ? flag : flag?.code;
   const known = FLAG_TEXT[code];
-  const detail = typeof flag === 'object' && flag?.detail ? String(flag.detail) : '';
-  if (known) return { ...known, detail, hard: Boolean(flag?.hard) };
+  const detail = typeof flag === 'object' && flag?.detail ? String(flag.detail).trim() : '';
+  // One sentence to show, as the server's describeFlag picks it: the backend's own detail when it is a full
+  // sentence (src/pipeline/forensics.js writes those), otherwise the help text. Short fragments are not shown.
+  const sentence = /[.!?]$/.test(detail) ? detail : '';
+  if (known) return { ...known, detail, text: sentence || known.help, hard: Boolean(flag?.hard) };
   const label = String(code || 'Unknown check')
     .replace(/_/g, ' ')
     .replace(/^\w/, (c) => c.toUpperCase());
-  return { label, help: detail, detail, hard: Boolean(flag?.hard) };
+  return { label, help: detail, detail, text: detail, hard: Boolean(flag?.hard) };
 }
 
 export const QUESTIONS = [

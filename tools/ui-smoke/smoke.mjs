@@ -101,8 +101,11 @@ function expectedConsole(key) {
 
 /** Open a page with all listeners attached. Returns { page, ctx, problems, finish }. */
 async function openPage(browser, { app, query, width, theme, key }) {
+  const height = width < 600 ? 812 : 900;
   const ctx = await browser.newContext({
-    viewport: { width, height: width < 600 ? 812 : 900 },
+    viewport: { width, height },
+    // The screen matches the viewport (headless Chromium otherwise reports 800x600). See the portrait note below.
+    screen: { width, height },
     deviceScaleFactor: 1,
     colorScheme: theme,
     reducedMotion: 'reduce', // settle animations so color-contrast is measured on final colors
@@ -128,6 +131,15 @@ async function openPage(browser, { app, query, width, theme, key }) {
     },
     { theme, tokens: DARK_DS_TOKENS },
   );
+  if (width < 600) {
+    // A phone held upright. isMobile stays off (it would shrink an overflowing page to fit and hide the
+    // overflow check), and without it Chromium keeps screen.orientation 'landscape-primary', so the panel's
+    // capture flow (useCaptureViewport) would read a landscape phone and shoot the cramped side-rail layout.
+    await ctx.addInitScript(() => {
+      const proto = window.ScreenOrientation?.prototype;
+      if (proto) Object.defineProperty(proto, 'type', { configurable: true, get: () => 'portrait-primary' });
+    });
+  }
   const page = await ctx.newPage();
   const problems = [];
   const origin = `http://127.0.0.1:${APPS[app].port}`;

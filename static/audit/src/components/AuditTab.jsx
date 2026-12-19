@@ -52,7 +52,7 @@ const drawnRuns = new Set();
  * `filter` / `onFilterChange`, `assignee` / `onAssigneeChange`. `revealList` changes when a deep link asks to show
  * the filtered list: the page scrolls to it once the report is in.
  */
-export function AuditTab({ projectKey, projectName, toast, onOpenReview, filter = 'all', onFilterChange, assignee = null, onAssigneeChange, revealList = 0 }) {
+export function AuditTab({ projectKey, projectName, toast, onOpenReview, filter = 'all', onFilterChange, assignee = null, onAssigneeChange, revealList = 0, reloadToken = 0 }) {
   const [report, setReport] = useState(null); // { run, items, summary }
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
@@ -103,6 +103,16 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview, filter 
     setPage(1);
     load();
   }, [load]);
+
+  // A review decision changed verdicts: reload the report in place (no remount, so paging, search and the open row stay).
+  // Not on mount: the load above is already running, and a quiet load started next to it would supersede it and
+  // leave `loading` set (a failed quiet load then shows the spinner forever instead of the error).
+  const seenToken = useRef(reloadToken);
+  useEffect(() => {
+    if (reloadToken === seenToken.current) return;
+    seenToken.current = reloadToken;
+    load({ quiet: true });
+  }, [reloadToken]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const run = report?.run || null;
   // When this page last saw the run move (processed count or state). A run that has not moved for
@@ -212,7 +222,14 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview, filter 
     }
   }, [revealList, items.length]);
 
-  // The wall redlines itself once, on the first render of a finished audit.
+  // The wall redlines itself once, on the first render of a finished audit. A run watched live has already shown its
+  // tiles lit, so it does not replay when it finishes (that blink was right on the verifying-to-verdict moment).
+  if (run?.id && active) drawnRuns.add(run.id);
+  // The progress line of a run watched live stays (as "Checked all N") when it finishes, so the headline and the
+  // wall don't jump up the page at the moment the verdict lands.
+  const watchedRef = useRef(null);
+  if (run?.id && active) watchedRef.current = run.id;
+  const showProgress = active || (run?.state === 'done' && watchedRef.current === run.id);
   const drawRef = useRef({ id: null, draw: false });
   if (run?.id && run.id !== drawRef.current.id && run.state === 'done') {
     drawRef.current = { id: run.id, draw: !drawnRuns.has(run.id) };
@@ -286,9 +303,10 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview, filter 
         {active ? 'Running audit' : starting ? 'Starting audit' : 'Run audit'}
       </button>
       {run && !active && <PublishReportButton projectKey={projectKey} toast={toast} />}
-      {run && !active && (
+      {/* Also shown during a run, so on a phone the line it wraps to is already there when the run ends. */}
+      {run && (
         <span className="runbar__meta">
-          Last run {agoWords(run.finishedAt || run.startedAt, now)}, covering {periodWords(run.days)}.
+          {active ? 'Started' : 'Last run'} {agoWords(active ? run.startedAt : run.finishedAt || run.startedAt, now)}, covering {periodWords(run.days)}.
         </span>
       )}
     </div>
@@ -396,13 +414,17 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview, filter 
       )}
 
       <section className="headline" aria-labelledby="audit-headline">
-        {active && (
+        {showProgress && (
           <div className="headline__progress" aria-live="polite">
             <p className="headline__progress-text">
-              <VerdictGlyph verdict="pending" />
-              {run.state === 'queued' || !denom ? 'Finding work items closed as Done' : `Checked ${run.processed ?? 0} of ${denom} work items`}
+              <VerdictGlyph verdict={active ? 'pending' : 'pass'} />
+              {!active
+                ? `Checked all ${denom || run.processed || 0} work items`
+                : run.state === 'queued' || !denom
+                  ? 'Finding work items closed as Done'
+                  : `Checked ${run.processed ?? 0} of ${denom} work items`}
             </p>
-            <ProgressBar value={progress} indeterminate={run.state === 'queued' || !denom} label="Audit progress" />
+            <ProgressBar value={active ? progress : 100} indeterminate={active && (run.state === 'queued' || !denom)} label="Audit progress" />
           </div>
         )}
         <div className={`headline__grid ${audited > 0 ? 'headline__grid--pair' : ''}`}>
@@ -425,7 +447,8 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview, filter 
                 )}
                 {counts.skipped > 0 && ` ${counts.skipped} could not be checked; the reasons are in the table.`}
               </p>
-              {!active && <RepeatVisits stillBroken={counts.fail} />}
+              {/* While a run is watched its estimate's room is held (not shown), so the page doesn't move when it lands. */}
+              {active ? <RepeatVisits stillBroken={Math.max(1, counts.fail)} reserve /> : <RepeatVisits stillBroken={counts.fail} />}
               <ReportedVsVerified counts={counts} audited={audited} />
             </>
           ) : (
@@ -585,8 +608,11 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview, filter 
               {filtered.length > visibleRows.length && (
                 <div className="table-more">
                   <button type="button" className="btn btn--subtle" onClick={() => setPage((p) => p + 1)}>
-                    Show {Math.min(PAGE, filtered.length - visibleRows.length)} more of {filtered.length - visibleRows.length}
+                    Show {Math.min(PAGE, filtered.length - visibleRows.length)} more
                   </button>
+                  <span className="muted small">
+                    {visibleRows.length} of {filtered.length} shown
+                  </span>
                 </div>
               )}
             </div>
@@ -629,11 +655,11 @@ function RowChips({ item }) {
  * never Needs review) times the sourced visits-per-missed-fix benchmark. Always "estimated", always with the
  * multiplication and the source on screen; the disclosure says where the number comes from. Hidden at 0.
  */
-function RepeatVisits({ stillBroken }) {
+function RepeatVisits({ stillBroken, reserve = false }) {
   const copy = repeatVisitsCopy(estimateRepeatVisits({ stillBroken }));
   if (!copy) return null;
   return (
-    <div className="headline__impact impact">
+    <div className={`headline__impact impact${reserve ? ' is-reserved' : ''}`} aria-hidden={reserve || undefined} inert={reserve || undefined}>
       <p className="impact__line" data-gl-numeric>
         <span className="impact__lead">{copy.lead}</span>: {copy.math}
       </p>

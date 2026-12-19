@@ -28,7 +28,7 @@ export function FilePicker({ ghost, mode, opacity, defectBox, defectSpace, reaso
     if (!file) return;
     setError(null);
     if (!looksLikeImage(file)) {
-      setError('That file is not a photo. Choose a JPEG or PNG image.');
+      setError('That file is not a photo. Choose a JPEG or PNG photo.');
       return;
     }
     if (file.size > MAX_FILE_BYTES) {
