@@ -1,5 +1,6 @@
 // Retroactive fix audit: finds Done work items with a before/after photo pair and verifies each one
 // in a queue consumer (audit mode: no comments, labels or evidence uploads on the audited items).
+import { InvocationError, InvocationErrorCode } from '@forge/events';
 import { FLAGS, VERDICT, STATUS, THRESHOLDS } from '../contracts.js';
 import { searchJql, getIssue, getState, setState } from '../pipeline/jira.js';
 import { listImageAttachments, classifyPhotos } from '../pipeline/attachments.js';
@@ -37,6 +38,10 @@ export const AUDIT_EVENT_BUDGET_MS = 720 * 1000;
 /** Do not start another work item in an event with less than this left (one verification's budget). */
 export const AUDIT_ITEM_MIN_MS = 500 * 1000;
 export const SKIPPED = 'skipped';
+/** Redeliveries of an audit event whose work item hit an Anthropic rate limit (429 / 529) before it is skipped. */
+export const MAX_RATE_LIMIT_RETRIES = 3;
+/** Forge's longest retryAfter (seconds). */
+const MAX_RETRY_AFTER_SEC = 900;
 
 const PROJECT_KEY_RE = /^[A-Za-z][A-Za-z0-9_]{0,49}$/;
 const ISSUE_KEY_IN_TEXT_RE = /\b[A-Z][A-Z0-9_]+-\d+\b/g;
@@ -437,17 +442,43 @@ async function recurrenceFor(issue, result, state) {
 }
 
 /**
- * Verifies one issue in audit mode and writes its audit_items row. Never throws.
- * Logs one `[ghostline] audit item` timing line per item (#78).
+ * Pure: `{ status, retryAfterSec }` when the verdict is only "uncertain" because Anthropic rate limited
+ * the key (429) or was overloaded (529) (analysis.rateLimit, set by verifyFix), else null.
  */
-export async function auditOne(auditRunId, issueKey) {
+export function rateLimitOf(verdict) {
+  const limit = verdict?.verdict === VERDICT.UNCERTAIN ? verdict.analysis?.rateLimit : null;
+  if (!limit || ![429, 529].includes(limit.status)) return null;
+  const unanswered = Object.values(verdict.analysis?.unanswered ?? {});
+  return unanswered.includes('model-unavailable') ? { status: limit.status, retryAfterSec: limit.retryAfterSec ?? null } : null;
+}
+
+/** Pure: seconds Forge waits before redelivering: the API's retry-after (1..900), else 30-60 s with jitter. */
+export function retryDelaySec(retryAfterSec, random = Math.random) {
+  const ra = Number(retryAfterSec);
+  if (retryAfterSec != null && Number.isFinite(ra) && ra > 0) return Math.min(MAX_RETRY_AFTER_SEC, Math.max(1, Math.ceil(ra)));
+  return 30 + Math.floor(random() * 31);
+}
+
+class RateLimitedError extends Error {}
+
+/**
+ * Verifies one issue in audit mode and writes its audit_items row. Never throws.
+ * A verdict that is only uncertain because of an Anthropic rate limit is not recorded (no row, no
+ * review-queue entry): `{ rateLimited: true, issueKey, retryAfterSec }` asks the caller to redeliver the
+ * event, and once `retryCount` reaches MAX_RATE_LIMIT_RETRIES the item is recorded as skipped instead.
+ * Logs one `[ghostline] audit item` timing line per item decision (#78); a redelivery request logs
+ * verdict=rate-limited-retry.
+ * @param {{retryCount?: number}} [opts] the audit event's retryContext.retryCount
+ */
+export async function auditOne(auditRunId, issueKey, { retryCount = 0 } = {}) {
   const started = Date.now();
-  const item = await auditOneItem(auditRunId, issueKey);
-  console.info(`[ghostline] audit item run=${auditRunId} issue=${issueKey} verdict=${item?.verdict ?? '-'} ms=${Date.now() - started}`);
+  const item = await auditOneItem(auditRunId, issueKey, retryCount);
+  const verdict = item?.rateLimited ? 'rate-limited-retry' : item?.verdict ?? '-';
+  console.info(`[ghostline] audit item run=${auditRunId} issue=${issueKey} verdict=${verdict} ms=${Date.now() - started}`);
   return item;
 }
 
-async function auditOneItem(auditRunId, issueKey) {
+async function auditOneItem(auditRunId, issueKey, retryCount) {
   let issue = null;
   let pair = { before: null, after: null };
   try {
@@ -460,16 +491,26 @@ async function auditOneItem(auditRunId, issueKey) {
     const state = pickVerdict(result, null) ? null : await getState(issueKey);
     const verdict = pickVerdict(result, state);
     if (!verdict) throw new Error('verification produced no verdict');
+    // A reviewer's decision on this work item outranks any model verdict (the model's reasons stay
+    // as context). Stored as override_pass / override_fail so reports can mark it as reviewed.
+    const liveStatus = result?.state?.status ?? state?.status;
+    const reviewed = liveStatus === STATUS.OVERRIDDEN_PASS || liveStatus === STATUS.OVERRIDDEN_FAIL;
+    const limited = reviewed ? null : rateLimitOf(verdict);
+    if (limited) {
+      const retry = retryCount < MAX_RATE_LIMIT_RETRIES;
+      const retryAfterSec = retry ? retryDelaySec(limited.retryAfterSec) : null;
+      console.log(
+        `[ghostline] audit ${auditRunId} ${issueKey}: Anthropic HTTP ${limited.status} (rate limited), ${retry ? `retry ${retryCount + 1}/${MAX_RATE_LIMIT_RETRIES} in ${retryAfterSec}s` : 'retries used up, recorded as skipped'}`,
+      );
+      if (retry) return { rateLimited: true, issueKey, retryAfterSec };
+      throw new RateLimitedError('rate limited');
+    }
     let recurrenceOf = null;
     try {
       recurrenceOf = await recurrenceFor(issue ?? { key: issueKey }, result, state);
     } catch (err) {
       console.warn(`[ghostline] audit recurrence lookup failed for ${issueKey}:`, err?.message);
     }
-    // A reviewer's decision on this work item outranks any model verdict (the model's reasons stay
-    // as context). Stored as override_pass / override_fail so reports can mark it as reviewed.
-    const liveStatus = result?.state?.status ?? state?.status;
-    const reviewed = liveStatus === STATUS.OVERRIDDEN_PASS || liveStatus === STATUS.OVERRIDDEN_FAIL;
     const review = result?.state?.review ?? state?.review;
     // An uncertain audit verdict needs a person, like a live one: put it on the work item so the
     // review queue (ghostlineStatus = uncertain) lists it and a reviewer can decide it.
@@ -494,7 +535,7 @@ async function auditOneItem(auditRunId, issueKey) {
     await addAuditItem(item);
     return item;
   } catch (err) {
-    console.error(`[ghostline] audit of ${issueKey} failed:`, err);
+    if (!(err instanceof RateLimitedError)) console.error(`[ghostline] audit of ${issueKey} failed:`, err);
     const item = {
       runId: auditRunId,
       issueKey,
@@ -546,8 +587,11 @@ async function eligibleOf(auditRunId) {
  * Runs under a wall-clock budget: keys it has no time left for are pushed back as a new event, so a
  * slow model never leaves work items without an audit_items row (and the run stuck 'running').
  * Keys already recorded for the run (a redelivered event) are not verified again.
+ * A work item hit by an Anthropic rate limit stops the batch: the result carries `retry: { issueKey,
+ * retryAfterSec }` and auditJob asks Forge to redeliver the event (its finished items are skipped then).
+ * @param {{retryCount?: number}} [opts] the event's retryContext.retryCount
  */
-export async function runAuditBatch({ auditRunId, issueKeys, scan, sweep } = {}) {
+export async function runAuditBatch({ auditRunId, issueKeys, scan, sweep } = {}, { retryCount = 0 } = {}) {
   if (auditRunId && scan && typeof scan === 'object') return runAuditScan({ auditRunId, ...scan });
   if (auditRunId && sweep && typeof sweep === 'object') {
     const recurrenceSweep = await continueSweep(auditRunId, Date.now() + AUDIT_EVENT_BUDGET_MS, sweep);
@@ -566,6 +610,7 @@ export async function runAuditBatch({ auditRunId, issueKeys, scan, sweep } = {})
   const results = [];
   let progress = null;
   let deferred = [];
+  let rateLimited = null;
   for (let i = 0; i < keys.length; i++) {
     const key = keys[i];
     if (recorded.has(key)) continue;
@@ -573,12 +618,20 @@ export async function runAuditBatch({ auditRunId, issueKeys, scan, sweep } = {})
       deferred = keys.slice(i).filter((k) => !recorded.has(k));
       break;
     }
-    results.push(await withDeadline(deadline, () => auditOne(auditRunId, key)));
+    const item = await withDeadline(deadline, () => auditOne(auditRunId, key, { retryCount }));
+    if (item?.rateLimited) {
+      rateLimited = item;
+      break;
+    }
+    results.push(item);
     // Progress after every item, so the UI moves even if this invocation is cut short later.
     progress = await refreshRunProgress(auditRunId, eligible).catch((e) => {
       console.warn(`[ghostline] audit progress refresh failed for ${auditRunId}:`, e?.message);
       return progress;
     });
+  }
+  if (rateLimited) {
+    return { processed: results.length, deferred: 0, run: progress, retry: { issueKey: rateLimited.issueKey, retryAfterSec: rateLimited.retryAfterSec } };
   }
   if (deferred.length) {
     await enqueueAuditBatches(auditRunId, deferred).catch((e) =>
@@ -633,7 +686,11 @@ async function continueSweep(auditRunId, deadline, { onlyIssueKeys = null, round
 
 export const auditJob = async (event) => {
   try {
-    return await runAuditBatch(event?.body ?? event ?? {});
+    const retryCount = Math.max(0, Number(event?.retryContext?.retryCount) || 0);
+    const out = await runAuditBatch(event?.body ?? event ?? {}, { retryCount });
+    // Rate limited: Forge redelivers this event after retryAfter seconds (event.retryContext.retryCount + 1).
+    if (out?.retry) return new InvocationError({ retryAfter: out.retry.retryAfterSec, retryReason: InvocationErrorCode.FUNCTION_RETRY_REQUEST });
+    return out;
   } catch (err) {
     // Swallow so Forge does not retry a batch whose items are already recorded.
     console.error('[ghostline] audit job failed:', err);
