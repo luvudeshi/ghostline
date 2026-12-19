@@ -282,4 +282,22 @@ describe('Reset live samples e2e (audit resolver -> Jira + KVS)', () => {
     expect(codes(state(keys['live-07']))).not.toContain('after_reused_from_other_issue');
     expect(codes(state(keys['live-07']))).not.toContain('after_similar_to_other_issue');
   }, 120000);
+  it('R7. after a reset, Rovo answers from the live state, not the pre-reset audit row', async () => {
+    const keys = await install(['history-01', 'live-01']);
+    const k = keys['live-01'];
+    expect((await useSampleAfter(k)).status).toBe('pass');
+    expect((await world.jira.transitionAs(ADMIN, k, 'done')).status).toBe(204);
+    await drain();
+    expect((await audit('startAudit', { projectKey: 'GHST', days: 30 }, ADMIN)).error).toBeUndefined();
+    await drain();
+    expect((await call('sampleResetLive', { issueKey: k })).reset).toBe(true);
+    expect(state(k)).toMatchObject({ status: 'baselined', verdict: null });
+    const ev = await h.rovo('get-fix-evidence', { issueKey: k }, ADMIN);
+    expect(ev.source).not.toBe('audit');
+    expect(ev.status).toBe('baselined');
+    expect(ev.summary).not.toMatch(/Verified|evidence image is attached/);
+    const why = await h.rovo('explain-verdict', { issueKey: k }, ADMIN);
+    expect(why.source).not.toBe('audit');
+    expect(why.summary ?? '').not.toMatch(/Verified/);
+  }, 120000);
 });

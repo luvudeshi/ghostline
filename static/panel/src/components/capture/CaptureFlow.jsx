@@ -8,9 +8,12 @@ import {
   edgeGhostDataUrl,
   encodeForUpload,
   grayTemplate,
+  imageToCanvas,
   loadImageElement,
   newUploadId,
+  scoreSource,
 } from '../../lib/capture.js';
+import { presetBytes, sendPreset } from '../../lib/samplePreset.js';
 import { CameraStage } from './CameraStage.jsx';
 import { FilePicker } from './FilePicker.jsx';
 import { ConfirmStep } from './ConfirmStep.jsx';
@@ -83,14 +86,19 @@ function useGhost(image) {
 /**
  * Screen 3: capture an after photo with the ghost overlay.
  * Steps: camera (or file fallback) -> confirm -> compress + upload -> onUploaded.
+ *
+ * With a `preset` (lib/samplePreset.js: an already-loaded photo, e.g. the sample after photo) the flow
+ * opens straight on the confirm step, as if that photo had just been picked: same ghost, alignment score
+ * and retake hint. Verify then sends the preset's own resolver call, and Back closes the flow. If the
+ * photo can't be prepared here, `onPresetFailed(preset)` lets the caller fall back to sending it directly.
  */
-export function CaptureFlow({ state, photos, onCancel, onUploaded, initialStep = 'camera' }) {
+export function CaptureFlow({ state, photos, onCancel, onUploaded, initialStep = 'camera', preset = null, onPresetFailed = null }) {
   const baseline = state?.baseline;
   const beforeId = baseline?.before?.attachmentId || photos?.before?.id;
   const { image, error: imageError, retry } = useImage(beforeId, 1024);
   const { ghost, error: ghostError } = useGhost(image);
 
-  const [step, setStep] = useState(cameraSupported() && initialStep !== 'file' ? 'camera' : 'file');
+  const [step, setStep] = useState(preset ? 'preset' : cameraSupported() && initialStep !== 'file' ? 'camera' : 'file');
   const [cameraReason, setCameraReason] = useState(
     cameraSupported() ? null : 'This browser does not allow live camera access here.',
   );
@@ -142,8 +150,49 @@ export function CaptureFlow({ state, photos, onCancel, onUploaded, initialStep =
     setStep('confirm');
   }, []);
 
+  // A preset photo is scored against the ghost exactly like a picked file, then shown on the confirm step.
+  // If it (or the ghost) can't be prepared here, the caller is told once and sends the photo directly.
+  const presetFailedRef = useRef(onPresetFailed);
+  presetFailedRef.current = onPresetFailed;
+  const presetGaveUpRef = useRef(false);
+  const [presetError, setPresetError] = useState(null);
+  const presetFailed = useCallback(
+    (err) => {
+      if (presetGaveUpRef.current) return;
+      presetGaveUpRef.current = true;
+      if (presetFailedRef.current) presetFailedRef.current(preset, err);
+      else setPresetError(err?.message || 'The photo could not be prepared.');
+    },
+    [preset],
+  );
+  useEffect(() => {
+    if (!preset || !ghost) return undefined;
+    let alive = true;
+    loadImageElement(preset.photo.previewUrl)
+      .then((img) => {
+        if (!alive) return;
+        const canvas = imageToCanvas(img);
+        const alignment = scoreSource(img, ghost.gray, ghost.aspect);
+        setShot({ canvas, alignment, capturedAt: null, gps: null, source: 'preset', previewUrl: preset.photo.previewUrl, preset });
+        setUploadError(null);
+        setStep('confirm');
+      })
+      .catch((err) => alive && presetFailed(err));
+    return () => {
+      alive = false;
+    };
+  }, [preset, ghost, presetFailed]);
+  const ghostUnavailable = imageError || ghostError;
+  useEffect(() => {
+    if (preset && ghostUnavailable && onPresetFailed) presetFailed(new Error(String(ghostUnavailable)));
+  }, [preset, ghostUnavailable, onPresetFailed, presetFailed]);
+
   const retake = () => {
     if (uploadingRef.current) return;
+    if (shot?.preset) {
+      onCancel();
+      return;
+    }
     encodedRef.current = null;
     const back = shot?.source === 'file' || cameraReason ? 'file' : 'camera';
     setShot(null);
@@ -180,6 +229,14 @@ export function CaptureFlow({ state, photos, onCancel, onUploaded, initialStep =
     setUploadError(null);
     const signal = aliveRef.current;
     try {
+      if (shot.preset) {
+        // Already encoded, and its own resolver call (the sample path also posts the repair note).
+        setUploadStatus({ phase: 'uploading', bytes: presetBytes(shot.preset), startedAt: Date.now() });
+        const sent = await sendPreset(api, shot.preset);
+        uploadedRef.current = true;
+        onUploaded({ attachmentId: sent.attachmentId, previewUrl: shot.previewUrl, queueError: null, commentWarning: sent.commentWarning });
+        return;
+      }
       let encoded = encodedRef.current?.shot === shot ? encodedRef.current.encoded : null;
       if (!encoded) {
         setUploadStatus({ phase: 'preparing' });
@@ -262,7 +319,10 @@ export function CaptureFlow({ state, photos, onCancel, onUploaded, initialStep =
   );
 
   let body;
-  if (imageError || ghostError) {
+  if (ghostUnavailable && preset && onPresetFailed && !shot) {
+    // No ghost to line the preset up with: the caller sends the photo directly instead.
+    body = <Skeleton aspect={4 / 3} label="Sending the photo" />;
+  } else if (imageError || ghostError) {
     body = (
       <Banner
         tone="danger"
@@ -276,8 +336,14 @@ export function CaptureFlow({ state, photos, onCancel, onUploaded, initialStep =
         {imageError || ghostError}
       </Banner>
     );
-  } else if (!ghost) {
-    body = <Skeleton aspect={image ? image.width / image.height : 4 / 3} label="Preparing the ghost" />;
+  } else if (presetError) {
+    body = (
+      <Banner tone="danger" title="Ghostline couldn’t open that photo">
+        {presetError}
+      </Banner>
+    );
+  } else if (!ghost || step === 'preset') {
+    body = <Skeleton aspect={image ? image.width / image.height : 4 / 3} label={ghost ? 'Lining up the photo' : 'Preparing the ghost'} />;
   } else if (step === 'camera') {
     body = (
       <CameraStage
@@ -336,6 +402,10 @@ export function CaptureFlow({ state, photos, onCancel, onUploaded, initialStep =
         viewport={viewport}
         error={uploadError}
         onRetry={upload}
+        caption={shot?.preset?.caption || null}
+        confirmLabel={shot?.preset?.confirmLabel || undefined}
+        retakeLabel={shot?.preset?.backLabel || null}
+        note={shot?.preset?.note || null}
       />
     );
   }

@@ -3,7 +3,7 @@
 import ResolverModule from '@forge/resolver';
 import api, { route } from '@forge/api';
 import { STATUS, GATE_ALLOWED_STATUSES, THRESHOLDS } from '../contracts.js';
-import { getIssue, getState as readState, setState, transitionToDone } from '../pipeline/jira.js';
+import { getIssue, getIssueAsUser, getState as readState, searchJql, setState, transitionToDone } from '../pipeline/jira.js';
 import {
   listImageAttachments,
   classifyPhotos,
@@ -19,6 +19,8 @@ import { getUploadRecord, putUploadRecord, deleteUploadRecord, UPLOAD_ID_RE, UPL
 import { enqueueBaseline, enqueueVerify } from '../jobs/enqueue.js';
 import { settledStatus, OVERRIDE_STATUSES } from '../jobs/status.js';
 import { canReview } from '../security/access.js';
+import { gateOn } from '../pipeline/gateStatus.js';
+import { getSettings, isEnforcedFor } from '../settings.js';
 
 /** Max decoded size of an after photo sent from the browser (invoke payload limit is 500 KB). */
 export const MAX_UPLOAD_BYTES = 500 * 1024;
@@ -30,6 +32,8 @@ export const MAX_DATA_URL_CHARS = 4.5 * 1024 * 1024;
 export const JOB_IN_FLIGHT_MS = 10 * 60 * 1000;
 
 const PHOTO_FIELDS = ['summary', 'reporter', 'created', 'attachment', 'project', 'status', 'labels'];
+/** getState also needs the issue type: a project can gate one issue type's workflow and not another's. */
+const STATE_FIELDS = [...PHOTO_FIELDS, 'issuetype'];
 const ATTACHMENT_ID_RE = /^\d{1,20}$/;
 const ISSUE_KEY_RE = /^[A-Za-z][A-Za-z0-9_]*-\d+$/;
 
@@ -245,9 +249,18 @@ export async function assertMayVerify(issueKey, { state, after, newestAfterId })
 
 export async function handleGetState(req) {
   const issueKey = issueKeyFromContext(req);
-  const [state, issue, job] = await Promise.all([readState(issueKey), getIssue(issueKey, PHOTO_FIELDS), getJob(issueKey)]);
+  // The project's gate status is cached (src/pipeline/gateStatus.js); asking by the key's prefix here
+  // starts a cold lookup alongside the reads below, and the per-issue-type answer then costs nothing.
+  const keyPrefix = issueKey.replace(/-\d+$/, '').toUpperCase();
+  const gateWarm = gateOn(keyPrefix);
+  // The same admin settings the Done gate validator reads (memoised; defaults when unreadable).
+  const settingsRead = getSettings().catch(() => null);
+  const [state, issue, job] = await Promise.all([readState(issueKey), getIssue(issueKey, STATE_FIELDS), getJob(issueKey)]);
   if (!issue) throw new UserError(`Work item ${issueKey} was not found.`);
   const photos = photosForIssue(issue, state?.verdict?.after?.attachmentId);
+  const projectKey = String(issue.fields?.project?.key || keyPrefix).toUpperCase();
+  await gateWarm;
+  const settings = await settingsRead;
   return {
     issueKey,
     state: state ?? { status: STATUS.NONE, confidence: null, baseline: null, verdict: null, review: null, recurrenceOf: [] },
@@ -256,12 +269,104 @@ export async function handleGetState(req) {
     hasApiKey: Boolean(process.env.ANTHROPIC_API_KEY),
     issueStatusCategory: issue.fields?.status?.statusCategory?.key ?? null,
     sampleCase: liveSampleCaseOf(issue.fields?.labels),
+    // Whether Jira really blocks Done here: true | false | null (unknown, the panel keeps its usual wording).
+    // enforced: the admin setting checks this project and blocks (false = "Checked, never blocked").
+    // uncertainPolicy: 'allow' lets Done through on an unsure check (it stays in the review queue).
+    gate: {
+      on: await gateOn(projectKey, { issueTypeId: issue.fields?.issuetype?.id ?? null }),
+      projectKey,
+      enforced: settings ? isEnforcedFor(settings, projectKey) : null,
+      uncertainPolicy: settings?.enforcement?.uncertainPolicy ?? null,
+    },
   };
 }
 
 export async function handleGetImage(req) {
   const { attachmentId, maxEdge = 1024 } = req.payload ?? {};
   return loadImageDataUrl(attachmentId, maxEdge);
+}
+
+const RECURRENCE_FIELDS = ['summary', 'assignee', 'resolutiondate', 'statuscategorychangedate', 'status', 'reporter', 'created', 'attachment'];
+
+/** Keys of the earlier work items in `state.recurrenceOf` (entries are `{ issueKey, distance }`, or a bare key in old states). */
+export function recurrenceKeys(state) {
+  return (Array.isArray(state?.recurrenceOf) ? state.recurrenceOf : [])
+    .map((r) => String((typeof r === 'string' ? r : r?.issueKey) ?? '').toUpperCase())
+    .filter(Boolean);
+}
+
+/**
+ * "Came back": what the panel shows about an earlier work item this one repeats, for the two-print strip.
+ * { earlierKey } -> { issueKey, summary, resolvedAt, assignee, verdictStatus, reportedAt, afterAttachmentId, afterThumb }
+ *                 | { hidden: true }   the caller can't browse the earlier item (or it is gone)
+ * Only a key recorded in this work item's `state.recurrenceOf` is answered: this is not a general
+ * "read any work item" resolver. The earlier item and its photo are both checked as the user.
+ * `afterThumb` is `{ dataUrl, width, height }` (Jira's small thumbnail, FAST_THUMB_EDGE) or null.
+ */
+export async function handleGetRecurrence(req) {
+  const issueKey = issueKeyFromContext(req);
+  const earlierKey = String(req.payload?.earlierKey ?? '').trim().toUpperCase();
+  if (!ISSUE_KEY_RE.test(earlierKey)) throw new UserError('Invalid earlierKey.');
+  const state = await readState(issueKey);
+  if (!recurrenceKeys(state).includes(earlierKey)) {
+    throw new UserError(`${earlierKey} is not recorded as an earlier fix of this work item.`);
+  }
+  // Authorization: the earlier work item may sit behind issue security or in a project this user can't browse.
+  if (!(await getIssueAsUser(earlierKey))) return { hidden: true };
+
+  const [earlier, earlierState, current] = await Promise.all([
+    getIssue(earlierKey, RECURRENCE_FIELDS),
+    readState(earlierKey).catch(() => null),
+    getIssue(issueKey, ['created']).catch(() => null),
+  ]);
+  if (!earlier) return { hidden: true };
+
+  // The photo that closed it: the one Ghostline verified, else the item's after photo by the usual
+  // classification (work items closed before Ghostline checked them have no verdict).
+  const verifiedId = earlierState?.verdict?.after?.attachmentId;
+  const afterId = String(verifiedId ?? photosForIssue(earlier).after?.id ?? '');
+  let afterThumb = null;
+  if (ATTACHMENT_ID_RE.test(afterId)) {
+    try {
+      afterThumb = await loadImageDataUrl(afterId, FAST_THUMB_EDGE);
+    } catch (err) {
+      console.warn(`[ghostline] came back: after photo of ${earlierKey} unavailable: ${err?.message || err}`);
+    }
+  }
+  const f = earlier.fields ?? {};
+  const done = f.status?.statusCategory?.key === 'done';
+  return {
+    issueKey: earlierKey,
+    summary: typeof f.summary === 'string' ? f.summary : '',
+    resolvedAt: f.resolutiondate ?? (done ? f.statuscategorychangedate ?? null : null),
+    assignee: f.assignee?.displayName ?? null,
+    verdictStatus: earlierState?.status && earlierState.status !== STATUS.NONE ? earlierState.status : null,
+    reportedAt: current?.fields?.created ?? null,
+    afterAttachmentId: afterThumb ? afterId : null,
+    afterThumb,
+  };
+}
+
+/** Most sample sets are 24 work items; the cap only bounds a project someone labelled by hand. */
+const SAMPLE_SIBLINGS_MAX = 200;
+
+/**
+ * The open ("live") sample work items of this work item's project, for the panel's sample tour
+ * (static/panel/src/lib/sampleTour.js): – -> { projectKey, samples: [{ caseId, issueKey }] }.
+ * One JQL search on the sample label; the first work item created for a case wins. Keys and case ids only:
+ * the tour's words live in the panel. Someone who can't browse this work item gets an empty list.
+ */
+export async function handleSampleSiblings(req) {
+  const issueKey = issueKeyFromContext(req);
+  const projectKey = issueKey.replace(/-\d+$/, '').toUpperCase();
+  if (!(await userHasPermissions({ issueKey }, ['BROWSE_PROJECTS']))) return { projectKey, samples: [] };
+  const issues = await searchJql(`project = "${projectKey}" AND labels = ghostline-sample ORDER BY created ASC`, ['labels'], SAMPLE_SIBLINGS_MAX);
+  const byCase = new Map();
+  for (const it of issues ?? []) {
+    const caseId = liveSampleCaseOf(it?.fields?.labels);
+    if (caseId && it?.key && !byCase.has(caseId)) byCase.set(caseId, String(it.key));
+  }
+  return { projectKey, samples: [...byCase].map(([caseId, key]) => ({ caseId, issueKey: key })) };
 }
 
 /** A box in analysed-image pixels as fractions (0..1) of `region`, the crop's source rectangle. */
@@ -508,6 +613,8 @@ const resolver = new Resolver();
 resolver.define('getState', safe('getState', handleGetState));
 resolver.define('getImage', safe('getImage', handleGetImage));
 resolver.define('getCrops', safe('getCrops', handleGetCrops));
+resolver.define('getRecurrence', safe('getRecurrence', handleGetRecurrence));
+resolver.define('sampleSiblings', safe('sampleSiblings', handleSampleSiblings));
 resolver.define('requestBaseline', safe('requestBaseline', handleRequestBaseline));
 resolver.define('uploadAfterPhoto', safe('uploadAfterPhoto', handleUploadAfterPhoto));
 resolver.define('requestVerify', safe('requestVerify', handleRequestVerify));

@@ -28,7 +28,11 @@ function UploadStatus({ status, slow }) {
   );
 }
 
-/** Review the frozen after photo against the ghost before uploading it. */
+/**
+ * Review the frozen after photo against the ghost before uploading it.
+ * A preset photo (the sample after photo, CaptureFlow `preset`) brings its own words: `caption` under the
+ * stage, `confirmLabel` on the primary button, `retakeLabel` for the way back and `note` above the buttons.
+ */
 export function ConfirmStep({
   shot,
   ghost,
@@ -45,6 +49,10 @@ export function ConfirmStep({
   viewport = null,
   error = null,
   onRetry,
+  caption = null,
+  confirmLabel = 'Verify fix',
+  retakeLabel = null,
+  note = null,
 }) {
   const score = shot.alignment?.score;
   const poor = Number.isFinite(score) && score < POOR_ALIGNMENT;
@@ -54,11 +62,13 @@ export function ConfirmStep({
   // into one specific move for a retake ("Step back a little", "Move left", "Level the phone").
   const reg = useRegistration(good ? null : ghost?.dataUrl, good ? null : shot.previewUrl);
   const move = good ? null : captureHint(reg.result)?.text;
+  // A preset photo can't be retaken here, so the hint doesn't offer it.
+  const canRetake = !shot.preset;
   const hint = good
     ? 'Lined up with the before photo.'
     : poor
       ? `This photo is from a different angle.${move ? ` To line it up, ${move.charAt(0).toLowerCase()}${move.slice(1)}` : ''} Ghostline will still check it, but a mismatched angle is more likely to need review.`
-      : `Nearly lined up.${move ? ` To line it up, ${move.charAt(0).toLowerCase()}${move.slice(1)}` : ''} Ghostline will check it as it is, or you can retake it.`;
+      : `Nearly lined up.${move ? ` To line it up, ${move.charAt(0).toLowerCase()}${move.slice(1)}` : ''} Ghostline will check it as it is${canRetake ? `, or you can ${shot.source === 'file' ? 'choose another photo' : 'retake it'}` : ''}.`;
 
   return (
     <div className="gl-capture-grid gl-capture-body">
@@ -77,6 +87,7 @@ export function ConfirmStep({
         >
           <img className="gl-stage-base" src={shot.previewUrl} alt="After photo preview" draggable={false} />
         </GhostStage>
+        {caption ? <p className="gl-subtle gl-confirm-caption">{caption}</p> : null}
       </div>
       <div className="gl-capture-side">
         {viewport?.landscape ? <div className="gl-rail gl-rail-docked">{controls}</div> : null}
@@ -96,7 +107,9 @@ export function ConfirmStep({
             {error.network ? ' Try again sends the same photo.' : ''}
           </Banner>
         ) : (
-          <p className="gl-subtle gl-confirm-note">Ghostline checks this photo against the before photo and the resolution comment on the work item.</p>
+          <p className="gl-subtle gl-confirm-note">
+            {note || 'Ghostline checks this photo against the before photo and the resolution comment on the work item.'}
+          </p>
         )}
         <div className="gl-shutter-bar">
           <Button
@@ -106,11 +119,17 @@ export function ConfirmStep({
             onClick={error ? onRetry || onConfirm : onConfirm}
             loading={busy}
           >
-            {busy ? (status?.phase === 'preparing' ? 'Preparing photo' : 'Uploading photo') : error ? 'Try again' : 'Verify fix'}
+            {busy ? (status?.phase === 'preparing' ? 'Preparing photo' : 'Uploading photo') : error ? 'Try again' : confirmLabel}
           </Button>
           <div className="gl-camera-tools">
-            <Button appearance="link" className="gl-btn-touch gl-btn-tool" icon={<RefreshIcon size={20} />} onClick={onRetake} disabled={busy}>
-              {shot.source === 'file' ? 'Choose another photo' : 'Retake'}
+            <Button
+              appearance="link"
+              className="gl-btn-touch gl-btn-tool"
+              icon={retakeLabel ? null : <RefreshIcon size={20} />}
+              onClick={onRetake}
+              disabled={busy}
+            >
+              {retakeLabel || (shot.source === 'file' ? 'Choose another photo' : 'Retake')}
             </Button>
           </div>
         </div>

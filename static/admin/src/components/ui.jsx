@@ -73,7 +73,7 @@ export function Pill({ tone = 'neutral', children, title }) {
   );
 }
 
-export function Field({ label, hint, htmlFor, error, children, as = 'div' }) {
+export function Field({ label, hint, htmlFor, error, errorId, children, as = 'div' }) {
   const Tag = as;
   const LabelTag = as === 'fieldset' ? 'legend' : 'label';
   return (
@@ -83,7 +83,7 @@ export function Field({ label, hint, htmlFor, error, children, as = 'div' }) {
       </LabelTag>
       {children}
       {error ? (
-        <p className="field__error">
+        <p className="field__error" id={errorId}>
           <Glyph tone="fail" />
           <span>{error}</span>
         </p>

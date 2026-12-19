@@ -25,10 +25,10 @@ export const SCENARIO_META = {
   pass: { label: 'Repaired', tone: 'success', hint: 'after photo shows the fix' },
   fail: { label: 'Still broken', tone: 'danger', hint: 'defect still visible after the "fix"' },
   'wrong-place': { label: 'Wrong place', tone: 'danger', hint: 'after photo shows a different spot' },
-  reused: { label: 'Reused photo', tone: 'danger', hint: 'after photo copied from another ticket' },
+  reused: { label: 'Reused photo', tone: 'danger', hint: 'after photo copied from another work item' },
   identical: { label: 'Same photo twice', tone: 'danger', hint: 'after photo is the before photo' },
   uncertain: { label: 'Unclear', tone: 'warning', hint: 'dark, tilted, blurry after photo' },
-  recurrence: { label: 'Came back', tone: 'discovery', hint: 'same spot as an older "fixed" ticket' },
+  recurrence: { label: 'Came back', tone: 'discovery', hint: 'same spot as an older "fixed" work item' },
 };
 
 export function scenarioMeta(scenario) {

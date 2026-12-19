@@ -40,7 +40,8 @@ function findingGlyph(item) {
 export function FindingWall({ items, openKey, onOpen, draw = false, limit = 16, id }) {
   const [all, setAll] = useState(false);
   const [lit, setLit] = useState(!draw);
-  // A run that finishes while the wall is already showing (it fills in during the run) still gets its moment.
+  // If `draw` turns on while the wall is mounted (another project's unseen finished audit), the moment plays then.
+  // A run watched live never turns it on: AuditTab counts it as drawn, so its lit tiles don't blink off at the end.
   const [wasDraw, setWasDraw] = useState(draw);
   const [settled, setSettled] = useState(() => new Set());
   const [ready, setReady] = useState(false);

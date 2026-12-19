@@ -307,9 +307,9 @@ describe('Ghostline e2e (real handlers, fake Forge + Jira + Claude)', () => {
       content: [{ type: 'media', attrs: { type: 'file', id: attachmentMediaId(evidence[0].id), collection: '' } }],
     });
     expect(verdictComment.content[2].content.filter((n) => n.type === 'status').map((n) => n.attrs)).toEqual([
-      { text: 'YES', color: 'green' },
-      { text: 'YES', color: 'green' },
-      { text: 'YES', color: 'green' },
+      { text: 'Yes', color: 'green' },
+      { text: 'Yes', color: 'green' },
+      { text: 'Yes', color: 'green' },
     ]);
     expect(verdictComment.content.at(-1).content[0].text).toMatch(
       /^Sure, \d+%\. Checked by Ghostline with photo checks and Claude vision, .+ UTC\.$/,

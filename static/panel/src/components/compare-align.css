@@ -88,14 +88,9 @@
   left: calc(var(--wipe-pos) * 1%);
 }
 
-/* Wipe entry, on a user switch only: from all-before to the rest over the gadget's drop curve, after the
-   registration slide when that plays. React's position stays at rest, so aria-valuenow does not chatter. */
+/* Wipe entry, on a user switch only: from all-before to the rest over the gadget's drop curve. React's position stays at rest, so aria-valuenow does not chatter. */
 .gl-compare-stage.is-sweeping {
   animation: gl-wipe-sweep var(--gl-dur-drop) var(--gl-ease-drop) backwards;
-}
-
-.gl-compare-stage.is-sweeping.after-slide {
-  animation-delay: var(--gl-dur-moment);
 }
 
 @keyframes gl-wipe-sweep {

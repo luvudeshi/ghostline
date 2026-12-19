@@ -152,8 +152,11 @@ ul {
   align-items: center;
   gap: var(--gl-space-2);
   min-height: 40px;
-  margin-right: calc(var(--gl-space-1) * -1);
   border-bottom: 1px solid var(--gl-border);
+}
+/* the refresh glyph sits 4px into the margin (optical edge); the rule itself ends with the content, as the footer's does */
+.fr__head > .icon-btn {
+  margin-right: calc(var(--gl-space-1) * -1);
 }
 .fr__scope {
   margin-right: auto;
@@ -234,6 +237,10 @@ ul {
     padding-left: var(--gl-space-6);
     border-left: 1px solid var(--gl-border);
   }
+  /* the loading frame's placeholder column keeps the lead's width but draws no divider: the data may not need one */
+  .fr__side:empty {
+    border-left-color: transparent;
+  }
 }
 
 /* =====================================================================================================
@@ -297,6 +304,8 @@ ul {
 }
 .pair__value--none {
   font: var(--gl-weight-medium) var(--gl-size-12) / var(--gl-leading-12) var(--gl-family-body);
+  /* the row keeps the figure's 24px height, as the loading draft's value does, so the ruler stays put */
+  line-height: var(--gl-leading-20);
   color: var(--gl-text-subtlest);
 }
 
@@ -501,7 +510,9 @@ ul {
   height: calc(var(--gl-ruler-tick-major) + 4px + var(--gl-leading-12));
   margin-top: var(--gl-space-2);
 }
-/* room for the dimension line and its label under the verified bar */
+/* room for the dimension line and its label under the verified bar. "Not checked" keeps the same room, so the
+ * loading draft (which reserves it too) hands over without the ruler jumping up. */
+.pair--unchecked .ruler,
 .pair:has(> .dim) .ruler {
   margin-top: calc(var(--gl-dim-offset) + 6px + var(--gl-space-2));
 }
@@ -540,6 +551,10 @@ ul {
 .claim__lead {
   font: var(--gl-font-h3);
   color: var(--gl-text);
+}
+/* "6 more need review." wraps as one unit, never leaving the count at a line end */
+.claim__more {
+  white-space: nowrap;
 }
 /* #77 estimated repeat visits: a 12/500 caption tucked under the claim (8px, not the lead's 16px gap), the
  * estimate in ink and the derivation and source subtle. No new colour. */
@@ -729,11 +744,7 @@ ul {
 /* =====================================================================================================
  * Still broken (360px and wider): after-photo prints on a small lightbox plate, captions in plate text.
  * ===================================================================================================== */
-.fr__side {
-  order: 2;
-}
 .worst {
-  order: 1;
   display: none;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--gl-space-2);
@@ -860,6 +871,29 @@ ul {
   border-radius: inherit;
   box-shadow: inset 0 0 0 1px var(--gl-photo-keyline-plate);
 }
+/* waiting for the crop: a dark plate with the fail rule dimmed (as the audit wall's .tile--dark) */
+.worst__photo.is-pending::before {
+  opacity: 0.35;
+}
+.worst__photo::before {
+  transition: opacity var(--gl-dur-light) var(--gl-ease-out);
+}
+/* the crop and its marks switch on as the audit wall's prints do (BLUELINE_V2 3.10) */
+.worst__photo img,
+.worst__photo .worst__marks,
+.worst__photo .tag {
+  animation: gl-worst-on var(--gl-dur-light) var(--gl-ease-out) both;
+}
+@keyframes gl-worst-on {
+  from {
+    opacity: 0;
+    filter: brightness(0.45) saturate(0.6);
+  }
+  to {
+    opacity: 1;
+    filter: none;
+  }
+}
 .worst__photo img {
   position: absolute;
   inset: 0;
@@ -887,9 +921,6 @@ ul {
   .worst__marks {
     --mk: var(--gl-mark-stroke-thumb);
     --mk-halo: var(--gl-mark-halo-stroke-thumb);
-  }
-  .tag {
-    display: none;
   }
 }
 .worst__marks path {
@@ -933,6 +964,12 @@ ul {
 }
 .tag svg {
   flex: none;
+}
+/* prints under 160px: no tag (the caption carries the reason). After the base .tag rule so it wins the cascade. */
+@container (max-width: 159px) {
+  .tag {
+    display: none;
+  }
 }
 .worst__key {
   font: var(--gl-weight-semibold) var(--gl-size-12) / var(--gl-leading-12) var(--gl-family-body);
@@ -1164,7 +1201,10 @@ select:focus-visible {
   .dim__line,
   .dim__ext,
   .dim__tick,
-  .dim__label {
+  .dim__label,
+  .worst__photo img,
+  .worst__photo .worst__marks,
+  .worst__photo .tag {
     animation: none;
   }
 }

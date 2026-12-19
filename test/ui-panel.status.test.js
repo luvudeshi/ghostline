@@ -121,6 +121,15 @@ describe('ui-panel formatting', () => {
     });
     expect(flagText({ code: 'brand_new_check' }).label).toBe('Brand new check');
   });
+  it('flagText shows one sentence: the backend detail when it is a full sentence, else the help', () => {
+    const gps = 'The after photo was taken 140 m from the before photo. Ghostline allows up to 100 m.';
+    const t = flagText({ code: 'gps_mismatch', hard: false, detail: gps });
+    expect(t.text).toBe(gps);
+    expect(t.text).not.toContain(t.help);
+    expect(flagText({ code: 'gps_mismatch', detail: '140 m apart' }).text).toBe('The two photos were taken far apart.');
+    expect(flagText({ code: 'no_exif' }).text).toBe('No capture time or location could be read from the photo.');
+    expect(flagText({ code: 'after_similar_to_other_issue' }).label).not.toMatch(/ticket/i);
+  });
   it('answers and confidence', () => {
     expect(answerMeta('yes').tone).toBe('success');
     expect(answerMeta('no').tone).toBe('danger');

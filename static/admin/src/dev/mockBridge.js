@@ -3,6 +3,7 @@
  * Simulates the admin resolver contract (src/resolvers/admin.js) in memory so every screen can be
  * exercised outside Jira:  http://localhost:5173/?scenario=default
  *   default | getstarted (the Get started module) | nokey | forbidden | fresh (nothing configured yet) | slow | broken (resolver errors)
+ *   &module=getstarted opens the Get started module on any scenario, e.g. ?scenario=fresh&module=getstarted (a fresh install)
  *   | sqldown (reviewer history unreadable: each calibration row is an error, like the resolver reports it)
  */
 
@@ -216,8 +217,11 @@ export async function invoke(name, payload = {}) {
 
 export const view = {
   theme: { enable: async () => {} },
-  // ?scenario=getstarted opens the Get started module (manifest useAsGetStarted); it loads the same data as default.
-  getContext: async () => ({ moduleKey: scenario === 'getstarted' ? 'ghostline-get-started' : 'ghostline-admin', extension: {} }),
+  // ?scenario=getstarted, or &module=getstarted with any scenario, opens the Get started module (manifest useAsGetStarted).
+  getContext: async () => ({
+    moduleKey: scenario === 'getstarted' || params.get('module') === 'getstarted' ? 'ghostline-get-started' : 'ghostline-admin',
+    extension: {},
+  }),
 };
 
 export const router = {

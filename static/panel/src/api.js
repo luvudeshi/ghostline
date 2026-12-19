@@ -12,7 +12,7 @@ export class ApiError extends Error {
 
 const FRIENDLY = [
   [/payload.*(too large|exceed)|413/i, 'The photo is too large to send. Try again; it will be compressed further.'],
-  [/timed? ?out|timeout/i, 'Jira took too long to respond. Please try again.'],
+  [/timed? ?out|timeout/i, 'Jira took too long to respond. Try again.'],
   [/network|failed to fetch/i, 'Network problem talking to Jira. Check your connection and try again.'],
 ];
 
@@ -46,6 +46,13 @@ export const api = {
   getImage: (attachmentId, maxEdge = 1024) => call('getImage', { attachmentId: String(attachmentId), maxEdge }),
   /** The two crops the model compared for an AFTER photo (default: the verdict's), or { crops: null }. */
   getCrops: (afterAttachmentId) => call('getCrops', afterAttachmentId != null ? { afterAttachmentId: String(afterAttachmentId) } : {}),
+  /**
+   * "Came back": the earlier work item behind one key of `state.recurrenceOf`, with the after photo that
+   * closed it (`afterThumb`), or `{ hidden: true }` when this user can't browse it.
+   */
+  getRecurrence: (earlierKey) => call('getRecurrence', { earlierKey: String(earlierKey) }),
+  /** Sample tour: where the project's other open sample work items live, `{ projectKey, samples: [{ caseId, issueKey }] }`. */
+  sampleSiblings: () => call('sampleSiblings'),
   requestBaseline: () => call('requestBaseline'),
   /** `uploadId`: one per captured photo, reused on retry (idempotent; may answer `{ pending: true }`). */
   uploadAfterPhoto: ({ base64, mimeType, alignmentScore, source, uploadId }) =>

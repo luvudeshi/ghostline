@@ -23,6 +23,7 @@ import { getIssue, getState, setState, addComment, removeLabels, adfText } from 
 import { getJob, clearJob, listIssuePhotoIndex, unindexPhoto, updateIssuePhotoStatus } from '../store/kvs.js';
 import { cropsKey } from '../store/crops.js';
 import { jobIsInFlight, isStaleVerifying } from '../jobs/status.js';
+import { planEffects } from '../jobs/effects.js';
 import { UserError } from './panel.js';
 // sampleData.js imports this file (SAMPLE_RESOLVERS): only use its bindings inside functions.
 import { SAMPLE_LABEL, caseIdFromLabels, sampleMapKey, normalizeIssueKey, normalizeProjectKey } from './sampleData.js';
@@ -98,12 +99,12 @@ export function resetStatePatch(state) {
 }
 
 /**
- * True while a fresh pass/fail verdict is still getting its evidence image (and labels) attached.
- * After EFFECTS_GRACE_MS an evidence image that never arrived no longer blocks the reset.
+ * True while a fresh verdict that gets an evidence image (planEffects: pass, fail, and uncertain with both photos)
+ * is still getting it (and its labels) attached. After EFFECTS_GRACE_MS an image that never arrived no longer blocks.
  */
 export function effectsPending(state, now = Date.now()) {
   const v = state?.verdict;
-  if (!v || !['pass', 'fail'].includes(v.verdict) || v.evidenceAttachmentId) return false;
+  if (!v?.verdict || v.evidenceAttachmentId || !planEffects(state).evidence) return false;
   const at = Math.max(Date.parse(v.createdAt ?? '') || 0, Date.parse(state?.updatedAt ?? '') || 0);
   return at > 0 && now - at < EFFECTS_GRACE_MS;
 }
