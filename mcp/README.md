@@ -28,9 +28,13 @@ claude mcp add --transport http ghostline https://mcp.atlassian.com/forge/<APP_I
 Then run `/mcp` in Claude Code and sign in with Atlassian. A site admin must first enable the tools: **Admin → Apps → Sites → *site* → Connected apps → Ghostline → Tools**. The full steps are in [SKILL.md](SKILL.md).
 
 ## Try it
-- "Is FAC-12 really fixed?"
-- "Audit FAC for the last 6 months and tell me which vendor has the worst real fix rate."
+On a new install, first load the sample project: Jira → Apps → **Ghostline Audit** → **Load sample data** (it creates project `GHST` and audits it). These prompts then work as written:
+- "Audit the Ghostline sample project (GHST): what share of Done work is really fixed?"
+- "Which contractor has the worst real fix rate in GHST?"
+- "Which GHST work item has the strongest evidence the fix wasn't done, and why?"
 - "What's waiting in the Ghostline review queue?"
+
+To try a decision, verify one of the open GHST work items from its Ghostline panel (**Use the sample after photo**). If it lands on Needs review, a project admin can say "Approve GHST-<n>, I checked it on site". The agent calls `decide-review`, and Ghostline refuses if you are the assignee or took the after photo.
 
 ## License
 MIT. You may copy, modify and redistribute this skill.
