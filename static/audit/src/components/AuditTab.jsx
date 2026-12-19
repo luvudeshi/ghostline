@@ -381,6 +381,8 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview, filter 
   const visibleRows = filtered.slice(0, page * PAGE);
   const audited = headline.audited;
   const denom = Number(run.eligible) || Number(run.total) || 0;
+  // The run was capped at the admin's "most work items per audit" (src/jobs/audit.js records truncatedFrom).
+  const capped = Number(run.truncatedFrom) > Number(run.eligible) && Number(run.eligible) > 0;
   const wallDetail = openKey && openWhere === 'wall' ? itemsByKey.get(openKey) : null;
 
   let sentence;
@@ -464,6 +466,11 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview, filter 
             ))
           )}
         </div>
+        {capped && (
+          <p className="caption headline__scope" data-gl-numeric>
+            Audited the {run.eligible} most recent of {run.truncatedFrom} Done work items with both photos.
+          </p>
+        )}
       </section>
 
       {(findings.length > 0 || active) && (
