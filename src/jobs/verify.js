@@ -415,7 +415,13 @@ async function verifyWithinBudget({ issueKey, afterAttachmentId, mode = 'live', 
     const error = errMsg(e);
     console.error(`[ghostline] verify failed for ${issueKey}: ${error}`);
     await job('error', error);
-    const verdict = uncertainVerdict({ reason: `Automatic verification failed (${error}). A reviewer needs to check this fix.`, after: afterRef, resolutionComment });
+    // A 0-byte / truncated photo (photoSource 'Unreadable photo: ...', also via "Baseline failed: ...")
+    // gets a reason the technician can act on.
+    const unreadable = /Unreadable photo: .*/.exec(error)?.[0];
+    const reason = unreadable
+      ? `${unreadable.replace(/\.$/, '')}. Upload a JPEG or PNG photo and verify the fix again.`
+      : `Automatic verification failed (${error}). A reviewer needs to check this fix.`;
+    const verdict = uncertainVerdict({ reason, after: afterRef, resolutionComment });
     let state = null;
     if (live) {
       try {
