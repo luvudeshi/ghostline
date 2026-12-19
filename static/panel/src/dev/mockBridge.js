@@ -10,6 +10,8 @@
  *
  *   &gate=off      on any scenario: the Done gate is not on this project's workflow (getState `gate.on` false),
  *                  e.g. ?scenario=fail&gate=off. &gate=unknown answers null (the status could not be read).
+ *   &gate=unenforced  the settings leave this project out ("Checked, never blocked": `gate.enforced` false).
+ *   &unsure=allow  the settings let an unsure check through (`gate.uncertainPolicy` 'allow'), e.g. ?scenario=uncertain&unsure=allow.
  *
  *   cameback  waiting for its after photo, and the before photo matches a spot that was closed as fixed
  *             before (the pipe leaking again under the new clamp): the "Came back" two-print strip. The fail
@@ -92,7 +94,9 @@ const sampleCase = isSample ? (SAMPLE_CASES.includes(params.get('case')) ? param
 const issueKey = isSample ? sampleKeyOf(sampleCase) : 'FAC-12';
 /** getState `gate.on`: true unless the URL says otherwise (see the header). */
 const gateParam = params.get('gate');
-const gateOn = gateParam === 'off' ? false : gateParam === 'unknown' ? null : true;
+const gateOn = gateParam === 'off' || gateParam === 'unenforced' ? false : gateParam === 'unknown' ? null : true;
+const gateEnforced = gateParam !== 'unenforced';
+const uncertainPolicy = params.get('unsure') === 'allow' ? 'allow' : 'block';
 if (isSample) images[1001] = () => photo(sampleBeforeUrl);
 
 const now = Date.now();
@@ -385,7 +389,7 @@ const handlers = {
       job: sim.job,
       hasApiKey: sim.hasApiKey,
       sampleCase,
-      gate: { on: gateOn, projectKey: isSample ? 'GHST' : 'FAC' },
+      gate: { on: gateOn, projectKey: isSample ? 'GHST' : 'FAC', enforced: gateEnforced, uncertainPolicy },
     };
   },
   async getImage({ attachmentId }) {

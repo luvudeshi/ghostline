@@ -3,7 +3,7 @@ import { ReviewStamp } from './ReviewStamp.jsx';
 import { Button, printCaption } from './ui.jsx';
 import { CameraIcon, UploadIcon } from './Icons.jsx';
 import { RecurrenceNote } from './RecurrenceNote.jsx';
-import { GateOffNote, gateIsOff } from './GateNote.jsx';
+import { GateNote } from './GateNote.jsx';
 import { sentenceCase } from './format.js';
 
 /**
@@ -93,7 +93,7 @@ export function BaselineView({ state, photos, gate = null, onCapture, onVerifyAt
           <div className="gl-notes">
             <RecurrenceNote recurrenceOf={state?.recurrenceOf} beforeId={beforeId} />
             {/* Said before the after photo is taken too, so nobody expects a block this project won't give. */}
-            {gateIsOff(gate) ? <GateOffNote /> : null}
+            <GateNote gate={gate} outcome="baseline" />
           </div>
         </div>
       </div>
