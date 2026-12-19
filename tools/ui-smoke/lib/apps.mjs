@@ -4,7 +4,7 @@
 export const APPS = {
   panel: {
     port: 6173,
-    scenarios: ['empty', 'needs-baseline', 'baselined', 'verifying', 'pass', 'fail', 'fail&gate=off', 'fail&gate=unenforced', 'uncertain', 'uncertain&unsure=allow', 'uncertain&closed=1', 'override_pass', 'cameback', 'nokey', 'context', 'sample', 'sample-review'],
+    scenarios: ['empty', 'needs-baseline', 'baselined', 'verifying', 'pass', 'fail', 'fail&gate=off', 'fail&gate=unenforced', 'uncertain', 'uncertain&unsure=allow', 'uncertain&closed=1', 'override_pass', 'cameback', 'cameback&visits=4', 'nokey', 'context', 'sample', 'sample-review'],
   },
   audit: {
     port: 6174,
@@ -156,6 +156,59 @@ export const INTERACTIONS = [
         throw new Error(`Verify did not use the sample resolver (${calls.join(' | ') || 'no call seen'})`);
       }
       t.step('verification started through sampleUseAfterPhoto');
+    },
+  },
+  {
+    app: 'panel',
+    name: 'repair history ledger',
+    // Two earlier visits to the pipe joint (FAC-3, FAC-7).
+    url: 'scenario=cameback',
+    async run(page, t) {
+      const history = page.getByRole('region', { name: 'Repair history of this spot' });
+      await history.getByText('Visit 3 to this spot in 46 days.').waitFor({ timeout: 8000 });
+      const rows = await history.getByRole('listitem').allInnerTexts();
+      if (rows.length !== 3) throw new Error(`the ledger has ${rows.length} rows, expected 3 (two earlier visits and this work item)`);
+      if (!/FAC-3/.test(rows[0]) || !/Held 37 days/.test(rows[0])) throw new Error(`first row is not the oldest visit: ${rows[0]}`);
+      if (!/FAC-7/.test(rows[1]) || !/Held 6 days/.test(rows[1]) || !/\u201cFitted a repair clamp over the joint\.\u201d/.test(rows[1])) throw new Error(`second row is not FAC-7 in the technician's words: ${rows[1]}`);
+      if (/"/.test(rows.join(' '))) throw new Error(`a straight quote from the resolver reached the page: ${rows.join(' | ')}`);
+      if (!/This work item/.test(rows[2])) throw new Error(`last row is not this work item: ${rows[2]}`);
+      t.step('ledger: FAC-3 held 37 days, FAC-7 held 6 days, then this work item');
+      // A key in the ledger opens that work item.
+      const opened = [];
+      page.on('console', async (m) => {
+        if (!/\[mock\] router\.(navigate|open)/.test(m.text())) return;
+        opened.push(await m.args()[1]?.jsonValue().catch(() => null));
+      });
+      await history.getByRole('button', { name: 'FAC-3' }).click();
+      await page.waitForTimeout(150);
+      if (opened.at(-1)?.issueKey !== 'FAC-3') throw new Error(`the FAC-3 link opened ${opened.at(-1)?.issueKey}`);
+      t.step('FAC-3 opens from its row');
+      await t.a11y('repair history');
+      await t.shot('repair-history');
+    },
+  },
+  {
+    app: 'panel',
+    name: 'repair history keeps its room while it loads',
+    // &history=slow holds the lookup: the placeholder must already be as tall as the ledger will be.
+    url: 'scenario=cameback&history=slow',
+    async run(page, t) {
+      const history = page.getByRole('region', { name: 'Repair history of this spot' });
+      const slow = page.url();
+      // At the desktop width, and on a phone in portrait, where "Held 6 days" moves under the words.
+      for (const width of [1280, 375]) {
+        await page.setViewportSize({ width, height: 900 });
+        await page.goto(slow, { waitUntil: 'load' });
+        await history.waitFor({ state: 'visible', timeout: 8000 });
+        if ((await history.getAttribute('aria-busy')) !== 'true') throw new Error('the section is not marked busy while it loads');
+        const loading = await history.boundingBox();
+        await page.goto(slow.replace('&history=slow', ''), { waitUntil: 'load' });
+        await history.getByText('Visit 3 to this spot in 46 days.').waitFor({ timeout: 8000 });
+        const loaded = await history.boundingBox();
+        // The same rows, each with room for two lines of the technician's words: the same height.
+        if (Math.abs(loaded.height - loading.height) > 2) throw new Error(`at ${width}px the section jumps by ${Math.round(loaded.height - loading.height)}px when the history arrives (${Math.round(loading.height)} -> ${Math.round(loaded.height)})`);
+        t.step(`${width}px: placeholder ${Math.round(loading.height)}px, ledger ${Math.round(loaded.height)}px`);
+      }
     },
   },
   {

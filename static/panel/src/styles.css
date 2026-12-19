@@ -552,6 +552,104 @@ body {
   }
 }
 
+/* Repair history (under the Came back strip): every earlier visit to the spot as a ruled ledger, oldest
+   first. A number, who closed it and when, the technician's own words, and on the right how long that repair
+   held. Rows, not cards; the last row is this work item. As wide as the strip above it. While it loads the
+   same rows are drawn with blank lines, so nothing below jumps when the words arrive. */
+.gl-history {
+  display: grid;
+  gap: var(--gl-space-3);
+  min-width: 0;
+  max-width: 608px;
+  padding-top: var(--gl-space-2);
+}
+
+.gl-history-head,
+.gl-history-last {
+  display: grid;
+  gap: var(--gl-space-0-5);
+  margin: 0;
+}
+
+.gl-history-head strong {
+  font: var(--gl-font-body-strong);
+}
+
+/* The one line of words in the placeholder: same line box as what replaces it, quieter ink. */
+.gl-history .gl-history-wait {
+  font-weight: var(--gl-weight-regular);
+  color: var(--gl-text-subtlest);
+}
+
+.gl-history-last p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Room for two lines of the technician's words in every state (the rule the strip's captions follow): a
+   row is as tall while it loads as when the words arrive, unless they run past two lines. */
+.gl-history .gl-quote,
+.gl-history-body > .gl-caption,
+.gl-history-last > .gl-caption {
+  min-height: calc(2 * var(--gl-leading-14));
+}
+
+.gl-history-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--gl-rule);
+}
+
+.gl-history-row {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) auto;
+  gap: var(--gl-space-0-5) var(--gl-space-2);
+  align-items: start;
+  padding: var(--gl-space-2) 0;
+  border-bottom: 1px solid var(--gl-rule);
+}
+
+.gl-history-num {
+  padding-top: 2px;
+  font: var(--gl-font-caption);
+  font-weight: var(--gl-weight-semibold);
+  font-variant-numeric: tabular-nums;
+  color: var(--gl-text-subtlest);
+}
+
+.gl-history-body {
+  display: grid;
+  gap: var(--gl-space-0-5);
+  min-width: 0;
+}
+
+.gl-history-body p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* How long the repair held: the number the ledger is read for, so it keeps its own column. */
+.gl-history-held {
+  padding-top: 2px;
+  font: var(--gl-font-caption);
+  font-weight: var(--gl-weight-semibold);
+  color: var(--gl-text);
+  white-space: nowrap;
+}
+
+/* A phone in portrait: how long the repair held moves under the technician's words. */
+@container gl-cameback (max-width: 439px) {
+  .gl-history-row {
+    grid-template-columns: 20px minmax(0, 1fr);
+  }
+
+  .gl-history-held {
+    grid-column: 2;
+    padding-top: 0;
+  }
+}
+
 /* ------------------------------------------------------------------ loading */
 
 .gl-skeleton,
