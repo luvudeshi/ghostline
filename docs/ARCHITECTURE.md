@@ -88,6 +88,7 @@ Workflow "Done" ────────▶ done-gate (reads property only)     
 | Issue panel (ghost capture, verdict, evidence) | `jira:issuePanel` `ghostline-panel` | `static/panel/`, resolver `src/resolvers/panel.js` (`panelResolver`) |
 | Status lozenge | `jira:issueContext` `ghostline-status` | `src/validator/doneGate.js` `statusLozenge` (dynamic properties, exported via `src/index.js`) |
 | Audit page (headline, review queue, calibration) | `jira:globalPage` `ghostline-audit` | `static/audit/`, resolver `src/resolvers/audit.js` (`auditResolver`) |
+| Admin settings (where the gate applies, check thresholds, models, API key test, usage, calibration reset) | `jira:adminPage` `ghostline-admin`, plus `ghostline-admin-config` and `ghostline-get-started` on the same page | `static/admin/`, resolver `src/resolvers/admin.js` (`adminResolver`; every handler checks the caller is a Jira admin), settings in `src/settings.js` |
 | Done gate | `jira:workflowValidator` `ghostline-done-gate` | `src/validator/doneGate.js` (`doneGate`; label `ghostline-exempt` is the audited emergency bypass) |
 | JQL index | `jira:entityProperty` `ghostline-index` | `ghostlineStatus`, `ghostlineConfidence` |
 | Event triggers | `trigger` `ghostline-issue-created/updated` | `src/triggers/issueCreated.js`, `src/triggers/issueUpdated.js` |
