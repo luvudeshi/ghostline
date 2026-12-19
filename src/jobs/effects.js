@@ -15,6 +15,7 @@
 // comment or labels from being written. The result lists what was done and what failed.
 import { VERDICT, ANSWER, STATUS } from '../contracts.js';
 import { addComment, addLabels, getIssue, removeLabels, setState } from '../pipeline/jira.js';
+import { cleanUserText } from '../rovo/untrusted.js';
 import { getAttachmentMediaId, uploadAttachment } from '../pipeline/attachments.js';
 import { downloadAttachmentDecodable } from '../pipeline/photoSource.js';
 import { sideBySide } from '../pipeline/image.js';
@@ -150,18 +151,48 @@ export function buildVerdictComment(verdict, { baseline, evidenceFilename, evide
   return { type: 'doc', version: 1, content };
 }
 
+/** Longest defect label the public reply quotes. */
+const REPLY_LABEL_MAX = 80;
+/** Nothing a description of a defect needs: links, addresses, mentions, markup, work item keys, long numbers. */
+const REPLY_LABEL_UNSAFE = /https?:|www\.|[@<>{}[\]\\`|]|\b[A-Z][A-Z0-9_]+-\d+\b|\d{5,}/;
+
+/**
+ * The defect label as a requester may read it, or '' when it must not be quoted. The label is model
+ * output, read from a photo and from ticket text, so it goes through the guard Rovo results use
+ * (src/rovo/untrusted.js). It is quoted only when that guard had nothing to remove or cut and the
+ * text holds no link, address, mention, markup, work item key or long number.
+ */
+export function requesterSafeLabel(label) {
+  if (typeof label !== 'string') return '';
+  const raw = label.trim();
+  const clean = cleanUserText(raw, REPLY_LABEL_MAX);
+  if (!clean || clean !== raw || !/\p{L}/u.test(clean) || REPLY_LABEL_UNSAFE.test(clean)) return '';
+  return clean.replace(/"/g, "'");
+}
+
 /**
  * The public reply a requester sees on a Jira Service Management request after a PASS: one plain
- * sentence about their problem. No certainty, no photo checks, no other work item keys.
+ * sentence about their problem. No certainty, no photo checks, no other work item keys. A label that
+ * does not pass `requesterSafeLabel` is left out.
  */
 export function buildRequesterReply(baseline) {
-  const label = typeof baseline?.defectLabel === 'string' ? baseline.defectLabel.trim() : '';
-  const problem = label ? `"${label}"` : 'the reported problem';
+  const label = requesterSafeLabel(baseline?.defectLabel);
+  const shows = label ? `"${label}" fixed` : 'the fix';
   return {
     type: 'doc',
     version: 1,
-    content: [para(text(`Your request has been checked: the after photo shows ${problem} fixed. The photo is attached to this request.`))],
+    content: [para(text(`Your request has been checked: the after photo shows ${shows}. The photo is attached to this request.`))],
   };
+}
+
+/**
+ * Does this state earn the requester a public reply? Only a fresh PASS from a check. Never a FAIL,
+ * never a Needs review, never a reviewer's decision (override_pass / override_fail).
+ */
+export function repliesToRequester(state) {
+  if (state?.verdict?.verdict !== VERDICT.PASS) return false;
+  if (state.status != null && state.status !== STATUS.PASS) return false;
+  return !state.review;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -269,8 +300,9 @@ export async function isServiceRequest(issueKey) {
 /**
  * Apply comment / evidence PNG / labels for the verdict in `state` (live mode only).
  * On a Jira Service Management request the evidence comment is an internal note, and a PASS adds one
- * short public reply (action `public-reply`). When the project type can't be read the evidence comment
- * is still marked internal (it changes nothing outside service projects) and no public reply is sent.
+ * short public reply (action `public-reply`; see `repliesToRequester`). When the project type can't be
+ * read the evidence comment is still marked internal (it changes nothing outside service projects) and
+ * no public reply is sent.
  * Never throws. @returns {Promise<{actions:string[], errors:string[], evidenceAttachmentId:string|null}>}
  */
 export async function applyVerdictEffects(issueKey, state, { summary = null } = {}) {
@@ -314,7 +346,7 @@ export async function applyVerdictEffects(issueKey, state, { summary = null } = 
     // Unchanged call on software and business projects; an internal note on a service project or an unknown one.
     onServiceProject === false ? addComment(issueKey, evidenceComment) : addComment(issueKey, evidenceComment, { internal: true }),
   );
-  if (onServiceProject === true && plan.verdict === VERDICT.PASS) {
+  if (onServiceProject === true && repliesToRequester(state)) {
     await step('public-reply', () => addComment(issueKey, buildRequesterReply(state.baseline)));
   }
   if (plan.removeLabels.length) await step('remove-labels', () => removeLabels(issueKey, plan.removeLabels));

@@ -3,7 +3,8 @@
  *  - on a service project the evidence comment is an internal note, so the requester never reads
  *    certainty, photo checks or "Done is blocked" in the portal;
  *  - a PASS adds exactly one short public reply; FAIL adds none;
- *  - software projects keep posting one plain comment, with no comment properties.
+ *  - software and business projects (the GHST sample project is one or the other) keep posting one
+ *    plain public comment, with no comment properties.
  */
 import { describe, it, expect, vi } from 'vitest';
 
@@ -93,10 +94,12 @@ describe('#73 Jira Service Management requests', () => {
     expect(labels(issue.key)).toContain('ghostline-fail');
   }, 60000);
 
-  it('software project: one plain evidence comment, no comment properties, no public reply', async () => {
+  // The sample data installer creates GHST as a software project, or a business one where software is not offered.
+  it.each(['software', 'business'])('%s project, like the GHST samples: one plain public comment, no properties, no reply', async (projectTypeKey) => {
     const seed = SAFE_SEEDS[1];
     const p = await photosFor(seed);
-    const issue = await baselinedIssue('SOFT', seed);
+    world.jira.addProject('GHST', 'Ghostline samples', { projectTypeKey });
+    const issue = await baselinedIssue('GHST', seed);
     world.jira.addCommentAs(issue.key, TECH, 'Replaced the cracked panel and sealed the edges.');
 
     await uploadAfter(issue.key, p.afterFixed);
