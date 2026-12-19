@@ -171,11 +171,19 @@ export async function setState(issueKey, patch = {}) {
 // Comments, labels, links
 // ---------------------------------------------------------------------------
 
-export async function addComment(issueKey, adfDoc) {
+/** Comment property that makes a comment an internal note on a Jira Service Management request. */
+const JSM_INTERNAL_COMMENT = Object.freeze({ key: 'sd.public.comment', value: Object.freeze({ internal: true }) });
+
+/**
+ * Posts an ADF comment as the app. `internal: true` marks it as an internal note on a Jira Service
+ * Management request, so the requester never sees it in the portal. On software and business projects
+ * the property has no effect and the comment posts as usual.
+ */
+export async function addComment(issueKey, adfDoc, { internal = false } = {}) {
   const res = await jira().requestJira(route`/rest/api/3/issue/${issueKey}/comment`, {
     method: 'POST',
     headers: JSON_HEADERS,
-    body: JSON.stringify({ body: adfDoc }),
+    body: JSON.stringify({ body: adfDoc, ...(internal ? { properties: [JSM_INTERNAL_COMMENT] } : {}) }),
   });
   await ensureOk(res, `POST comment on ${issueKey}`);
   const json = await readJson(res);

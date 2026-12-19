@@ -15,7 +15,7 @@ getIssue(issueKey, fields = ['summary','description','reporter','assignee','crea
 getIssueAsUser(issueKey) -> Promise<object|null> // api.asUser(); null if the user can't see it (authorization check for Rovo actions)
 getState(issueKey) -> Promise<GhostlineIssueState|null>          // GET issue property 'ghostline'
 setState(issueKey, patch) -> Promise<GhostlineIssueState>        // read-merge-write, sets updatedAt
-addComment(issueKey, adfDoc) -> Promise<{id}>
+addComment(issueKey, adfDoc, { internal = false } = {}) -> Promise<{id}>  // internal: true adds the comment property sd.public.comment {internal:true}: an internal note on a Jira Service Management request, no effect on software and business projects
 addLabels(issueKey, labels[]) / removeLabels(issueKey, labels[])
 transitionToDone(issueKey) -> Promise<{ok:boolean, error?:string}>  // finds the transition whose to.statusCategory.key === 'done'
 searchJql(jql, fields[], maxResults=100) -> Promise<object[]>       // POST /rest/api/3/search/jql, follows nextPageToken, caps at 1000
@@ -241,10 +241,15 @@ verify.js    runVerify({ issueKey, afterAttachmentId?, mode: 'live'|'audit', aud
 audit.js     startAudit({ projectKey, days }) -> AuditRun  (called from resolver/action; enqueues batches)
              runAuditBatch({ auditRunId, issueKeys[] })     // QUEUES.AUDIT, ≤10 keys per event
 effects.js   applyVerdictEffects(issueKey, state)           // comments, evidence PNG, labels (live mode only)
+             isServiceRequest(issueKey) -> Promise<true|false|null>  // project type 'service_desk'? null when it can't be read; never throws
+             buildRequesterReply(baseline) -> ADF                    // the one public sentence a requester gets on PASS
+             requesterSafeLabel(label) -> string                     // the defect label as the reply may quote it, '' when it must not be quoted
+             repliesToRequester(state) -> boolean                    // only a fresh PASS; never FAIL, Needs review or a reviewer's decision
 enqueue.js   enqueueBaseline(issueKey) ; enqueueVerify(issueKey, opts) ; enqueueAuditBatches(runId, keys)
 ```
 - `enqueueVerify` opts: `{ afterAttachmentId?, mode?, auditRunId?, alignmentScore?, captureSource? }`; the verify event body carries the same fields.
 - `runVerify` also reads `state.capture = {attachmentId, alignmentScore, source, at}` (written by panel `uploadAfterPhoto`) when the event has no score, so re-runs and audits keep the alignment check.
+- `applyVerdictEffects` on a Jira Service Management request (`fields.project.projectTypeKey === 'service_desk'`): the evidence comment is posted as an internal note, and a PASS also posts one short public reply (action `public-reply`; a refused reply is listed in `errors` and stops nothing else). FAIL, UNCERTAIN and reviewer decisions post no public reply. The reply quotes the baseline's defect label only when the untrusted-text guard (`src/rovo/untrusted.js`) would leave it unchanged and it holds no link, address, mention, markup, work item key or long number; otherwise it says "the after photo shows the fix". When the project type can't be read, the evidence comment is still marked internal and no reply is sent.
 - `runAuditBatch` records `verdict: 'skipped'` for items `runVerify` could not judge (`ok:false`); they are excluded from rates.
 
 ## Resolver API (Custom UI `invoke(name, payload)`)
