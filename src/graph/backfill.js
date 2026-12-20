@@ -10,6 +10,7 @@ import { buildEvidenceObject, resolveBaseUrl, sendObjects, isSecurityRestricted,
 import { getConnection, getStats, recordStats } from './connection.js';
 import { excludeLivecheck } from '../pipeline/livecheck.js';
 import { recordProblem, moveLookups } from '../rovo/trust.js';
+import { graphSealMatches } from '../security/stateSeal.js';
 
 const PROJECT_KEY_RE = /^[A-Za-z][A-Za-z0-9_]{0,49}$/;
 export const BACKFILL_MAX = 1000;
@@ -143,8 +144,8 @@ export async function backfillEvidence({ projectKey = null, max = BACKFILL_MAX, 
       let state = issue.properties?.[ISSUE_PROPERTY_KEY] ?? null;
       // Some sites omit properties from search; fall back to reading the property directly.
       if (!state) state = await getState(issue.key).catch(() => null);
-      // The property is user-writable: publish only a record that matches Ghostline's own seal.
-      if (await recordProblem(issue.key, state, lookups)) {
+      // The property is user-writable: publish only a record that matches Ghostline's own seal, text included.
+      if (await recordProblem(issue.key, state, lookups, graphSealMatches)) {
         result.skipped++;
         continue;
       }

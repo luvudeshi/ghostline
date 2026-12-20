@@ -43,22 +43,28 @@ const JSON_HEADERS = { Accept: 'application/json', 'Content-Type': 'application/
 
 /** Extracts a readable message from a Jira error response without ever throwing. */
 async function errorText(res) {
+  return (await errorDetail(res)).text;
+}
+
+/** `{ text, fields }`: errorText's message, and the names of the fields Jira refused (`errors`). Never throws. */
+async function errorDetail(res) {
   try {
     const text = await res.text();
     try {
       const body = JSON.parse(text);
+      const fields = Object.keys(body?.errors ?? {});
       const parts = [
         ...(Array.isArray(body.errorMessages) ? body.errorMessages : []),
         ...Object.values(body.errors ?? {}),
       ].filter(Boolean);
-      if (parts.length) return parts.join('; ');
-      if (body.message) return String(body.message);
+      if (parts.length) return { text: parts.join('; '), fields };
+      if (body.message) return { text: String(body.message), fields };
     } catch {
       /* not JSON */
     }
-    return text ? text.slice(0, 300) : res.statusText || 'Unknown Jira error';
+    return { text: text ? text.slice(0, 300) : res.statusText || 'Unknown Jira error', fields: [] };
   } catch {
-    return res.statusText || 'Unknown Jira error';
+    return { text: res.statusText || 'Unknown Jira error', fields: [] };
   }
 }
 
@@ -289,6 +295,10 @@ export function doneResolution(transition) {
   return { name: pick?.name || 'Done' };
 }
 
+/** transitionToDone as the user, when Jira would not let them set the Done transition's resolution. */
+export const RESOLVE_REFUSED =
+  "You can't close this work item because setting its resolution needs the Resolve issues permission in this project. Ask someone who has that permission to close it.";
+
 /**
  * Moves the issue to the first transition whose target status is in the `done` category.
  * Never throws: workflow validators (including our own gate) surface as `{ ok:false, error }`.
@@ -316,7 +326,12 @@ export async function transitionToDone(issueKey, { asUser = false } = {}) {
       headers: JSON_HEADERS,
       body: JSON.stringify({ transition: { id: done.id }, ...(resolution ? { fields: { resolution } } : {}) }),
     });
-    if (!post.ok) return { ok: false, error: await errorText(post) };
+    if (!post.ok) {
+      const { text, fields } = await errorDetail(post);
+      // Jira refuses the resolution field (as if it weren't on the screen) when the user lacks Resolve issues.
+      if (asUser && post.status === 400 && fields.includes('resolution')) return { ok: false, error: RESOLVE_REFUSED };
+      return { ok: false, error: text };
+    }
     return { ok: true };
   } catch (err) {
     return { ok: false, error: err?.message ?? String(err) };

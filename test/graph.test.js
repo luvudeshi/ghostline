@@ -32,7 +32,7 @@ import {
   ISSUE_FIELDS,
   _resetBaseUrlCache,
 } from '../src/graph/publish.js';
-import { sealOf } from '../src/security/stateSeal.js';
+import { sealOf, graphDigestOf } from '../src/security/stateSeal.js';
 import {
   backfillJql,
   backfillEvidence,
@@ -348,7 +348,7 @@ describe('publishEvidence', () => {
 describe('backfillEvidence', () => {
   const searchResponse = (issues) => ({ ok: true, json: async () => ({ issues, isLast: true }) });
   // Ghostline's own seal of what it wrote (src/security/stateSeal.js): only sealed records are published.
-  const seal = (...keys) => keys.forEach((k) => store.set(`seal:${k}`, { ...sealOf(mkState()), at: '2026-12-01T00:00:00.000Z' }));
+  const seal = (...keys) => keys.forEach((k) => store.set(`seal:${k}`, { ...sealOf(mkState()), graphDigest: graphDigestOf(mkState()), at: '2026-12-01T00:00:00.000Z' }));
 
   it('reports not-connected', async () => {
     const r = await backfillEvidence({ projectKey: 'FAC' });
@@ -435,6 +435,27 @@ describe('backfillEvidence', () => {
     );
     const r = await backfillEvidence({ projectKey: 'FAC' });
     expect(r).toMatchObject({ total: 2, published: 0, skipped: 2 });
+    expect(graph.setObjects).not.toHaveBeenCalled();
+  });
+
+  it('security: a sealed record whose quoted text was edited by hand, or sealed before the text was, is never published', async () => {
+    store.set(CONNECTION_KEY, { connectionId: 'conn-1' });
+    seal('FAC-12', 'FAC-14');
+    // FAC-13: sealed before the seal covered the text (no graphDigest).
+    store.set('seal:FAC-13', { ...sealOf(mkState()), at: '2026-12-01T00:00:00.000Z' });
+    const edited = mkState({ verdict: { ...mkState().verdict, reasons: ['FORGED'] } });
+    requestJiraRaw.mockImplementation(async (path) =>
+      String(path).includes('serverInfo')
+        ? { ok: true, json: async () => ({ baseUrl: 'https://acme.atlassian.net' }) }
+        : searchResponse([
+            { ...issue, properties: { ghostline: edited } },
+            { ...issue, id: '10043', key: 'FAC-13', properties: { ghostline: mkState() } },
+            { ...issue, id: '10044', key: 'FAC-14', properties: { ghostline: mkState({ baseline: { ...mkState().baseline, defectDescription: 'FORGED' } }) } },
+          ]),
+    );
+    graph.setObjects.mockResolvedValue({ success: true, results: { accepted: [{}], rejected: [] } });
+    const r = await backfillEvidence({ projectKey: 'FAC' });
+    expect(r).toMatchObject({ total: 3, published: 0, skipped: 3 });
     expect(graph.setObjects).not.toHaveBeenCalled();
   });
 

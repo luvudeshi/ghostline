@@ -402,7 +402,9 @@ export async function handleOpenRootCause(req) {
     // issue security level: not this one's summary or key, and not a restricted visit's. They are linked.
     const restricted = Boolean(h.current.fields?.security);
     const current = { issueKey, reportedAt: h.current.fields?.created ?? null, restricted };
-    const labels = [ROOT_CAUSE_LABEL, EXEMPT_LABEL];
+    // The exempt label is added by the app after the create: set at create, the Done gate would count it
+    // as added by the person who opened the item, and block Done once they are its assignee.
+    const labels = [ROOT_CAUSE_LABEL];
     const checked = await Promise.all(
       h.visits.map(async (v) => (mayCopyFrom(await getIssue(v.issueKey, VISIT_GUARD_FIELDS).catch(() => null), projectKey) ? v : { ...v, restricted: true })),
     );
@@ -416,7 +418,7 @@ export async function handleOpenRootCause(req) {
     };
     const warnings = [];
     let res = await createAsUser({ ...fields, labels });
-    let labelled = res.ok;
+    const labelled = res.ok;
     if (!res.ok && res.status === 400) {
       const msg = await errorText(res);
       // Labels are not on this project's create screen: create without, then label as the app.
@@ -426,16 +428,13 @@ export async function handleOpenRootCause(req) {
     if (!res.ok) throw new UserError(createRefusal(res.status, await errorText(res), projectKey));
     const created = (await readJson(res)) ?? {};
     if (!created.key) throw new UserError('Jira created the work item but did not say where. Look for "Repeat failure" in the project before trying again.');
-    if (!labelled) {
-      try {
-        await addLabels(created.key, labels);
-        labelled = true;
-      } catch (e) {
-        warnings.push('labels');
-        console.warn(`[ghostline] root cause ${created.key}: labels not set: ${errMsg(e)}`);
-        // Without its label the links do not find it: keep the key, so a reload or a second click does.
-        await kvs.set(keptKey(issueKey), { issueKey: created.key, at: new Date().toISOString() }).catch(() => {});
-      }
+    try {
+      await addLabels(created.key, labelled ? [EXEMPT_LABEL] : [...labels, EXEMPT_LABEL]);
+    } catch (e) {
+      warnings.push('labels');
+      console.warn(`[ghostline] root cause ${created.key}: labels not set: ${errMsg(e)}`);
+      // Without its label the links do not find it: keep the key, so a reload or a second click does.
+      if (!labelled) await kvs.set(keptKey(issueKey), { issueKey: created.key, at: new Date().toISOString() }).catch(() => {});
     }
     // This work item first: its link is what a second click (or another tab) finds.
     let linked = 0;

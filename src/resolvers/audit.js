@@ -273,6 +273,18 @@ export function visibleRun(run, items, hidden) {
   return { ...rest, total: eligible, eligible, processed, counts, reusedPhotos, recurrences };
 }
 
+/**
+ * visibleRun for a caller that has the run row but not its items (the item drill-down, starting an audit,
+ * Rovo): reads the run's items and recounts the row over the ones the caller can see.
+ */
+export async function visibleRunFor(run, cache = createAccessCache()) {
+  if (!run?.id) return run;
+  const unique = dedupeItems(await listAuditItems(run.id));
+  const visible = await visibleIssueKeys(unique.map((i) => i.issueKey), cache);
+  const items = unique.filter((i) => visible.has(String(i.issueKey ?? '').toUpperCase())).map(normalizeItem);
+  return visibleRun(run, items, unique.length - items.length);
+}
+
 /** Most work items outside the audit a report describes for "Came back" (one getIssue + getState each). */
 export const MAX_RECURRENCE_STUBS = 20;
 
@@ -613,9 +625,12 @@ export async function startAuditAuthorized(projectKey, days, { reuseRecentDone =
   const windowDays = snapAuditDays(days);
   const latest = await getLatestAuditRun(key).catch(() => null);
   const lastItemAt = await lastItemAtFor(latest);
-  if (activeRun(latest, Date.now(), lastItemAt)) return { projectKey: key, run: withLastItemAt(latest, lastItemAt) };
-  if (reuseRecentDone && recentDoneRun(latest, windowDays)) return { projectKey: key, run: latest, reused: true };
-  return { projectKey: key, run: await startAudit({ projectKey: key, days: windowDays }) };
+  // The run row was counted as the app: recounted over the work items this caller can see, as in the report.
+  if (activeRun(latest, Date.now(), lastItemAt)) return { projectKey: key, run: withLastItemAt(await visibleRunFor(latest), lastItemAt) };
+  if (reuseRecentDone && recentDoneRun(latest, windowDays)) return { projectKey: key, run: await visibleRunFor(latest), reused: true };
+  const started = await startAudit({ projectKey: key, days: windowDays });
+  // The run has started: a failed recount must not report the start as failed.
+  return { projectKey: key, run: await visibleRunFor(started).catch(() => started) };
 }
 
 export async function handleStartAudit(req) {
@@ -689,11 +704,13 @@ export async function handleGetAuditItem(req) {
   if (!run || run.projectKey !== key) return { run: null, item: null };
   // Issue security: the project check above does not cover a restricted work item (security review).
   const cache = createAccessCache();
-  if (!(await canBrowseIssue(issueKey, cache))) return { run, item: null };
+  // The run row was counted as the app: recounted over the work items this caller can see, as in the report.
+  const answer = async (shown) => ({ run: await visibleRunFor(run, cache), item: shown });
+  if (!(await canBrowseIssue(issueKey, cache))) return answer(null);
   const item = await getAuditItem(run.id, issueKey);
-  if (!item) return { run, item: null };
+  if (!item) return answer(null);
   const { items } = await visibleAuditView([normalizeItem(item)], [], cache);
-  return { run, item: items[0] ?? null };
+  return answer(items[0] ?? null);
 }
 
 export async function handleListReviewQueue(req) {

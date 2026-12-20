@@ -68,14 +68,15 @@ async function sealOfWorkItem(issueKey, lookups = null) {
  * can't be reported (RECORD). Fails closed and never throws: an unknown status and a missing or
  * different seal leave the record unreported as changed; a seal, or the history of a work item with no
  * seal under its current key, that could not be read leaves it unreported as unchecked.
- * `lookups` (moveLookups) bounds the history reads of an answer that checks many work items.
+ * `lookups` (moveLookups) bounds the history reads of an answer that checks many work items. `matches`
+ * compares the record with the seal (graphSealMatches also checks the text the Teamwork Graph quotes).
  */
-export async function recordProblem(issueKey, state, lookups = null) {
+export async function recordProblem(issueKey, state, lookups = null, matches = sealMatches) {
   if (state == null) return null;
   if (typeof state !== 'object' || typeof state.status !== 'string' || !KNOWN_STATUSES.has(state.status)) return RECORD.CHANGED;
   const { seal, unread } = await sealOfWorkItem(issueKey, lookups);
   if (unread) return RECORD.UNCHECKED;
-  return sealMatches(state, seal) ? null : RECORD.CHANGED;
+  return matches(state, seal) ? null : RECORD.CHANGED;
 }
 
 /** The fields that mark an answer whose stored record was left out. */

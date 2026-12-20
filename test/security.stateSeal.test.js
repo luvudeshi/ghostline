@@ -11,7 +11,7 @@ vi.mock('@forge/kvs', () => ({
   },
 }));
 
-const { sealOf, writeStateSeal, readStateSeal, sealMatches } = await import('../src/security/stateSeal.js');
+const { sealOf, writeStateSeal, readStateSeal, sealMatches, graphSealMatches } = await import('../src/security/stateSeal.js');
 
 const pass = (afterId = '200', status = 'pass') => ({ status, verdict: { verdict: 'pass', after: { attachmentId: afterId } } });
 
@@ -60,5 +60,35 @@ describe('state seal', () => {
     // A pass with a photo is never backed by a seal that names none.
     expect(sealMatches(pass('200', 'baselined'), legacy)).toBe(false);
     expect(sealOf(null)).toEqual({ status: null, afterId: null });
+  });
+
+  it('graphSealMatches also needs the text the Teamwork Graph quotes to be what the app wrote, in any key order', async () => {
+    const wrote = {
+      status: 'pass',
+      confidence: 91,
+      baseline: { defectLabel: 'leak', defectDescription: 'Oil under the pump', sceneDescription: 'Pump 3', createdAt: '2026-12-01T10:00:00.000Z' },
+      verdict: { verdict: 'pass', confidence: 91, reasons: ['dry'], flags: [{ code: 'x', hard: false }], resolutionComment: 'Replaced gasket', after: { attachmentId: '200' } },
+      review: { decision: 'approve', at: '2026-12-02T10:00:00.000Z', note: 'ok' },
+      recurrenceOf: [{ issueKey: 'FAC-2' }],
+    };
+    await writeStateSeal('FAC-1', wrote);
+    const seal = await readStateSeal('FAC-1');
+    expect(graphSealMatches(structuredClone(wrote), seal)).toBe(true);
+    // Jira may hand the property back with its keys in another order.
+    const reordered = { ...wrote, verdict: Object.fromEntries(Object.entries(wrote.verdict).reverse()), baseline: Object.fromEntries(Object.entries(wrote.baseline).reverse()) };
+    expect(graphSealMatches(reordered, seal)).toBe(true);
+    for (const edited of [
+      { ...wrote, baseline: { ...wrote.baseline, defectDescription: 'FORGED' } },
+      { ...wrote, verdict: { ...wrote.verdict, reasons: ['FORGED'] } },
+      { ...wrote, verdict: { ...wrote.verdict, resolutionComment: 'FORGED' } },
+      { ...wrote, verdict: { ...wrote.verdict, flags: [{ code: 'x', hard: false, detail: 'FORGED' }] } },
+      { ...wrote, review: { ...wrote.review, note: 'FORGED' } },
+      { ...wrote, recurrenceOf: [{ issueKey: 'FAC-9' }] },
+    ]) {
+      expect(sealMatches(edited, seal)).toBe(true); // the gate's check is unchanged
+      expect(graphSealMatches(edited, seal)).toBe(false);
+    }
+    // A seal written before it covered the text never matches.
+    expect(graphSealMatches(wrote, { status: 'pass', afterId: '200' })).toBe(false);
   });
 });

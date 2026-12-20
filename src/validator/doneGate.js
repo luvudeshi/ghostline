@@ -126,12 +126,18 @@ export function issueRefOf(payload) {
 const selfExemptMessage = (label) =>
   clip(`Ghostline: Done is blocked because the "${label}" label was added by the person whose fix is being checked. Ask a project admin or reviewer to add it, or capture an after photo in the Ghostline panel.`);
 
+/** Older history pages the self-exempt check reads looking for who added the label, after the newest one. */
+export const EXEMPT_HISTORY_EXTRA_PAGES = 5;
+
 /**
- * The work item's latest 100 history entries, read once for the self-exempt check:
- * `addedBy` is the account id of whoever last added `label` (or null), and `assignees` holds every
- * account id that was assigned or unassigned in those changes, so stepping off the work item before
- * adding the label does not hide whose fix it is. Null when the history can't be read.
- * @returns {Promise<{addedBy:string|null, assignees:Set<string>}|null>}
+ * The work item's history, read for the self-exempt check: `addedBy` is the account id of whoever last
+ * added `label` (or null), and `assignees` holds every account id that was assigned or unassigned in the
+ * latest 100 changes, so stepping off the work item before adding the label does not hide whose fix it
+ * is. The newest 100 entries are read first; when the label was not added in them, older pages are read
+ * back to the first entry (at most EXEMPT_HISTORY_EXTRA_PAGES more). `complete` is true when every entry
+ * was read, so a null `addedBy` then means the label was set when the work item was created.
+ * Null when the history can't be read.
+ * @returns {Promise<{addedBy:string|null, assignees:Set<string>, complete:boolean}|null>}
  */
 export async function exemptLabelHistory(issueKey, label) {
   const page = async (startAt) => {
@@ -141,25 +147,41 @@ export async function exemptLabelHistory(issueKey, label) {
     if (!res?.ok) return null;
     return res.json();
   };
-  let body = await page(0);
-  if (!body) return null;
-  const total = Number(body.total);
-  if (Number.isFinite(total) && total > (body.values?.length ?? 0)) body = (await page(Math.max(0, total - 100))) ?? body;
+  const first = await page(0);
+  if (!first) return null;
   const words = (s) => String(s ?? '').split(/\s+/).filter(Boolean);
   const isField = (i, name) => i?.field === name || i?.fieldId === name;
-  let addedBy = null;
+  const adder = (body) => {
+    for (const h of [...(body?.values ?? [])].reverse()) {
+      if ((h?.items ?? []).some((i) => isField(i, 'labels') && words(i.toString).includes(label) && !words(i.fromString).includes(label))) {
+        return h?.author?.accountId ?? null;
+      }
+    }
+    return null;
+  };
+  const total = Number(first.total);
+  const long = Number.isFinite(total) && total > (first.values?.length ?? 0);
+  let start = long ? Math.max(0, total - 100) : 0;
+  const newest = long ? await page(start) : first;
   const assignees = new Set();
-  for (const h of [...(body.values ?? [])].reverse()) {
-    const items = h?.items ?? [];
-    for (const i of items) {
+  for (const h of (newest ?? first).values ?? []) {
+    for (const i of h?.items ?? []) {
       if (!isField(i, 'assignee')) continue;
       for (const id of [i.from, i.to]) if (id) assignees.add(String(id));
     }
-    if (addedBy == null && items.some((i) => isField(i, 'labels') && words(i.toString).includes(label) && !words(i.fromString).includes(label))) {
-      addedBy = h?.author?.accountId ?? null;
-    }
   }
-  return { addedBy, assignees };
+  if (!newest) return { addedBy: adder(first), assignees, complete: false };
+  let addedBy = adder(newest);
+  // Older pages, newest first, until the label's add is found or the first page (already read) is reached.
+  let complete = start === 0;
+  for (let extra = 0; addedBy == null && !complete && extra < EXEMPT_HISTORY_EXTRA_PAGES; extra++) {
+    start = Math.max(0, start - 100);
+    const body = start === 0 ? first : await page(start);
+    if (!body) break;
+    addedBy = adder(body);
+    complete = start === 0;
+  }
+  return { addedBy, assignees, complete };
 }
 
 /** Old keys whose seal the gate looks up (a work item is rarely moved more than once or twice). */
@@ -306,9 +328,10 @@ async function checkGate(ref) {
     const judged = new Set([issue.fields?.assignee?.accountId, afterPhoto?.author?.accountId, capturer].filter(Boolean));
     const history = await exemptLabelHistory(key, usedExempt).catch(() => null);
     for (const id of history?.assignees ?? []) judged.add(id);
-    // A label set when the work item was created is in no history entry: the creator added it.
+    // A label set when the work item was created is in no history entry: the creator added it. Only
+    // when the whole history was read: an add in an unread part of a long history is not the creator's.
     const creator = issue.fields?.creator?.accountId ?? null;
-    const addedBy = history ? (history.addedBy ?? creator) : null;
+    const addedBy = history ? (history.addedBy ?? (history.complete ? creator : null)) : null;
     if (addedBy && judged.has(addedBy)) {
       return applyGatePolicy({ result: false, errorMessage: selfExemptMessage(usedExempt) }, { settings, issueKey: key, labels: plainLabels, state });
     }
