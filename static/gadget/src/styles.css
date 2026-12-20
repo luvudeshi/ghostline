@@ -1506,10 +1506,12 @@ body {
   line-height: 14px;
   box-shadow: 0 0 14px color-mix(in srgb, var(--bp-lit-cyan) 55%, transparent);
 }
-/* a narrow gap: the chip hangs centred under the dimension line, clear of the big figure at the bar end */
+/* a narrow gap: the chip hangs centred under the dimension line, clear of the big figure at the bar end. Clamped
+   inside the track by its width (--lw, measured in Dimension): at a low rate the lead would clip its number, at a
+   full one it would run under the figure */
 .fr__lead .dim--narrow .dim__label {
   top: calc(var(--y) + 6px);
-  left: calc((var(--v) + var(--r)) * 50%);
+  left: clamp(calc(var(--lw, 0px) / 2), calc((var(--v) + var(--r)) * 50%), calc(100% - var(--lw, 0px) / 2));
   transform: translateX(-50%);
   background: var(--bp-lit-cyan);
 }

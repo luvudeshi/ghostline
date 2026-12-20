@@ -144,3 +144,26 @@ describe('gadget: the top bar is named for what it measures', () => {
     );
   });
 });
+
+// Regression (#351 made the chip "N points not verified", about 121px): centred on the gap at a low reported rate, the
+// chip ran past the left end of the track and .fr__lead (overflow: hidden) cut off its number; at 100% it ran under
+// the big figure. The smoke (`gap chip fits at every rate`, scenario `lowrate`) measures it in a browser.
+describe('gadget: the gap chip fits at every rate', () => {
+  const dim = view.slice(view.indexOf('function Dimension'), view.indexOf('function Ruler'));
+
+  it('the narrow chip stays centred on the gap but is clamped inside the track by its measured width', () => {
+    const body = ruleBody('.fr__lead .dim--narrow .dim__label');
+    expect(body).toMatch(/left: clamp\(calc\(var\(--lw, 0px\) \/ 2\), calc\(\(var\(--v\) \+ var\(--r\)\) \* 50%\), calc\(100% - var\(--lw, 0px\) \/ 2\)\);/);
+    expect(body).toMatch(/transform: translateX\(-50%\);/);
+  });
+
+  it('Dimension measures the chip (re-measuring when its text or the track resizes) and hands the width to CSS as --lw', () => {
+    expect(dim).toMatch(/setLw\(w\)/);
+    expect(dim).toMatch(/ro\.observe\(labelRef\.current\)/);
+    expect(dim).toMatch(/style=\{lw \? \{ '--lw': `\$\{lw\}px` \} : undefined\}/);
+  });
+
+  it('keeps the full words and the number first', () => {
+    expect(dim).toMatch(/\{points\} \{plural\(points, 'point', 'points'\)\} not verified/);
+  });
+});

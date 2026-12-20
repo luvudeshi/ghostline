@@ -10,6 +10,7 @@
  *   - an empty #root (no visible text)
  *   - a scenario's key sentence missing from #root (EXPECT_TEXT in lib/apps.mjs)
  *   - horizontal overflow at 375px
+ *   - a scenario's layout checks (PAGE_CHECKS in lib/apps.mjs, e.g. the gadget's gap chip inside its track)
  *   - axe-core violations of serious/critical impact
  * and runs key interactions (wipe slider keyboard, fake-camera capture, photo upload, audit tabs + review approve,
  * admin invalid save, gadget edit-mode save).
@@ -27,7 +28,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { chromium } from 'playwright-core';
-import { APPS, SETTLE, EXPECTED_CONSOLE, EXPECT_TEXT, INTERACTIONS } from './lib/apps.mjs';
+import { APPS, SETTLE, EXPECTED_CONSOLE, EXPECT_TEXT, INTERACTIONS, PAGE_CHECKS } from './lib/apps.mjs';
 import { serveDir } from './lib/serve.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -264,6 +265,7 @@ async function runScenario(browser, job) {
     await waitSettled(page, key);
     await checkRoot(page, problems, key);
     if (width < 600) await checkOverflow(page, problems);
+    for (const check of PAGE_CHECKS[key] || []) for (const detail of await check(page)) problems.push({ kind: 'layout', detail });
     if (!flag('no-axe')) await runAxe(page, problems);
     await page.screenshot({ path: shot, fullPage: true });
   } catch (e) {

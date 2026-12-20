@@ -14,8 +14,9 @@ export const APPS = {
   },
   gadget: {
     port: 6175,
-    // `edit` is the ?mode=edit entry point (config form), not a mock scenario.
-    scenarios: ['demo', 'empty', 'auditing', 'audit-error', 'noconfig', 'error', 'slow', 'edit'],
+    // `edit` is the ?mode=edit entry point (config form), not a mock scenario. `lowrate`: Jira's reported rate at 10%,
+    // so the gap chip sits at the left end of the track.
+    scenarios: ['demo', 'lowrate', 'empty', 'auditing', 'audit-error', 'noconfig', 'error', 'slow', 'edit'],
     query: (s) => (s === 'edit' ? 'mode=edit' : `scenario=${s}`),
   },
   admin: {
@@ -41,6 +42,32 @@ export const EXPECT_TEXT = {
   // Forge SQL unreadable: each calibration row shows the resolver's error instead of a bar.
   'admin:sqldown': [/Reviewer history is unavailable right now/],
 };
+
+/**
+ * Where the gadget's gap chip ("N points not verified") sits against the measuring track it labels, in px, or null
+ * when there is no chip. The lead clips (overflow: hidden), so a chip past the track's left end loses its number.
+ */
+export function gapChipFit(page) {
+  return page.evaluate(() => {
+    const chip = document.querySelector('.fr__lead .dim__label');
+    const track = document.querySelector('.fr__lead .pair--checked .pair__track');
+    if (!chip || !track) return null;
+    const c = chip.getBoundingClientRect();
+    const t = track.getBoundingClientRect();
+    return { text: chip.textContent, left: Math.round(c.left - t.left), right: Math.round(t.right - c.right), trackWidth: Math.round(t.width) };
+  });
+}
+const chipFits = (fit) => !fit || (fit.left >= 0 && fit.right >= 0);
+
+/** Layout checks run on a scenario's settled page (every width and theme); each returns problem details. */
+export const PAGE_CHECKS = {
+  'gadget:demo': [gapChipInTrack],
+  'gadget:lowrate': [gapChipInTrack],
+};
+async function gapChipInTrack(page) {
+  const fit = await gapChipFit(page);
+  return chipFits(fit) ? [] : [`gap chip "${fit.text}" sticks out of the ${fit.trackWidth}px track (left ${fit.left}, right ${fit.right})`];
+}
 
 /**
  * Console errors a scenario is expected to produce (the mock simulates a failure on purpose).
@@ -570,6 +597,33 @@ export const INTERACTIONS = [
       await page.getByRole('button', { name: 'Refresh' }).waitFor({ timeout: 8000 });
       t.step(`saved project ${pick}; back in view mode`);
       await t.shot('edit-saved');
+    },
+  },
+  {
+    app: 'gadget',
+    name: 'gap chip fits at every rate',
+    url: 'scenario=demo',
+    async run(page, t) {
+      // Jira's reported rate from 3% to 100% (the mock's ?rate=), at the gadget's narrowest (300px) to desktop widths.
+      const rates = [0.03, 0.05, 0.08, 0.1, 0.12, 0.15, 0.2, 0.3, 0.5, 0.8, 0.95, 1];
+      const bad = [];
+      let n = 0;
+      for (const width of [300, 375, 760, 1280]) {
+        await page.setViewportSize({ width, height: 900 });
+        for (const rate of rates) {
+          const url = new URL(page.url());
+          url.searchParams.set('rate', String(rate));
+          await page.goto(url.toString(), { waitUntil: 'load' });
+          await page.locator('.fr__lead .pair--checked').waitFor({ timeout: 8000 });
+          await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+          const fit = await gapChipFit(page);
+          if (fit) n++;
+          if (!chipFits(fit)) bad.push(`${width}px rate ${rate}: "${fit.text}" left ${fit.left} right ${fit.right} of ${fit.trackWidth}px`);
+        }
+      }
+      if (n < 30) throw new Error(`only ${n} of ${4 * rates.length} loads drew the gap chip`);
+      if (bad.length) throw new Error(`gap chip leaves the track: ${bad.join('; ')}`);
+      t.step(`${n} chips inside the track at 300-1280px, rates 3-100%`);
     },
   },
 ];
