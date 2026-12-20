@@ -39,15 +39,23 @@ describe('fresh install (no workflow has the rule)', () => {
 });
 
 describe('rule on a workflow', () => {
+  it('a selected project whose workflow lacks the rule is never claimed as blocked', () => {
+    // ruleOn true only means some workflow has the rule (e.g. GHST after sample data), not this project's.
+    for (const allProjects of [true, false]) {
+      expect(projectGate({ on: true, ruleOn: true, allProjects }).text).not.toMatch(/Done blocked until verified/);
+      expect(projectGate({ on: true, ruleOn: true, allProjects }).text).toMatch(/if its workflow has the rule/);
+    }
+    expect(scopeCell(some, true, listKeys).sub).toBe('Blocks Done where the workflow has the rule');
+  });
   it('"every project" rows depend on each workflow having the rule', () => {
     expect(projectGate({ on: true, ruleOn: true, allProjects: true })).toEqual({ blocked: true, text: 'Blocked if its workflow has the rule' });
-    expect(projectGate({ on: true, ruleOn: true, allProjects: false })).toEqual({ blocked: true, text: 'Done blocked until verified' });
+    expect(projectGate({ on: true, ruleOn: true, allProjects: false })).toEqual({ blocked: true, text: 'Blocked if its workflow has the rule' });
     expect(projectGate({ on: false, ruleOn: true, allProjects: false })).toEqual({ blocked: false, text: 'Checked, never blocked' });
   });
   it('keeps the plain wording while setup is loading', () => {
-    expect(scopeCell(some, null, listKeys)).toEqual({ value: 'FAC and FLEET', sub: 'Blocks Done until the fix is verified', tone: null });
+    expect(scopeCell(some, null, listKeys)).toEqual({ value: 'FAC and FLEET', sub: 'Blocks Done where the workflow has the rule', tone: null });
     expect(unsureCell(some, null).value).toBe('Done blocked');
-    expect(projectGate({ on: true, ruleOn: null, allProjects: false }).text).toBe('Done blocked until verified');
+    expect(projectGate({ on: true, ruleOn: null, allProjects: false }).text).toBe('Blocked if its workflow has the rule');
   });
   it('asks for a project when none is chosen, whatever the rule', () => {
     expect(scopeCell({ ...some, projects: [] }, false, listKeys).sub).toBe('Select at least one project');

@@ -706,7 +706,7 @@ export const INTERACTIONS = [
       await page.locator('.punch__row.is-next').waitFor({ timeout: 8000 });
       await page.locator('.scope__list').waitFor({ timeout: 8000 });
       await page.getByText('No workflow has the Done gate rule yet, so nothing is blocked.').waitFor({ timeout: 3000 });
-      const claims = await page.getByText(/Done blocked until verified|Blocks Done until the fix is verified/).count();
+      const claims = await page.getByText(/Blocked if its workflow has the rule|Blocks Done where the workflow has the rule/).count();
       if (claims) throw new Error(`${claims} "Done blocked" claim(s) with no rule on any workflow`);
       t.step('no blocking claims; the gate says nothing is blocked yet');
     },

@@ -166,7 +166,10 @@ export function SetupSection({ setup, setupError, checking, onReload, data, conn
               In <strong>Atlassian Administration</strong>, open <strong>Apps</strong>, then <strong>Sites</strong>, then your site.
             </li>
             <li>
-              Open <strong>Connected apps</strong>, then <strong>Ghostline</strong>, then <strong>Tools</strong>, and switch the tools on.
+              Open <strong>Connected apps</strong>, then <strong>Ghostline</strong>, then <strong>View app details</strong>, then <strong>Details</strong>.
+            </li>
+            <li>
+              Scroll to <strong>Tools</strong>, select <strong>Enable tools</strong>, confirm <strong>Enable</strong>, and check that <strong>Expose tools to MCP-compatible apps</strong> shows <strong>Enabled</strong>.
             </li>
           </ol>
         </>
