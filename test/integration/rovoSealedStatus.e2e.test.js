@@ -12,6 +12,7 @@
  *     an answer prints a word, a number, a date or an id.
  */
 import { describe, it, expect, vi } from 'vitest';
+import { scaled } from '../support/timing.js'; // time limits stretch on a busy machine: test/README.md
 
 vi.mock('@forge/api', () => import('./fakes/forge.js').then((m) => m.forgeApiModule()));
 vi.mock('@forge/kvs', () => import('./fakes/forge.js').then((m) => m.forgeKvsModule()));
@@ -149,7 +150,7 @@ describe('Rovo / MCP: a stored result is reported only when the seal backs it (#
     expect(evidence).toMatchObject({ afterAttachmentId: st.verdict.after.attachmentId, beforeAttachmentId: st.baseline.before.attachmentId, model: st.verdict.model, verifiedAt: st.verdict.createdAt });
     const stored = await ask('verify-fix', k);
     expect(stored).toMatchObject({ pending: false, message: 'This after photo was already checked; this is the stored result. Ask again with force=true to verify the fix again.' });
-  }, 90000);
+  }, scaled(90000));
 
   it('S2. a rewritten record is not reported by any action: long status, unknown status, "pass" over the real result, no seal', async () => {
     const open = await needsReview('SEB', 4);
@@ -196,7 +197,7 @@ describe('Rovo / MCP: a stored result is reported only when the seal backs it (#
     world.kvs.store.delete(`seal:${passed.key}`);
     for (const action of ISSUE_ACTIONS) expectWithheld(action, await ask(action, passed.key), passed, { label: `no seal: ${action}` });
     expect(world.queue).toEqual([]);
-  }, 120000);
+  }, scaled(120000));
 
   it('S3. a seal read that fails never throws: nothing is reported, and the answer says to ask again', async () => {
     const passed = await verified('SEC', 6);
@@ -222,7 +223,7 @@ describe('Rovo / MCP: a stored result is reported only when the seal backs it (#
     expect(state(open.key)).toEqual(before);
     // The same question once the seal can be read again.
     expect(await ask('get-fix-evidence', passed.key)).toMatchObject({ status: 'pass', gateOpen: true });
-  }, 120000);
+  }, scaled(120000));
 
   it('S4. a sealed record with hand-edited fields: the sealed status stands, and no field carries text where a word, number, date or id belongs', async () => {
     const issue = await verified('SED', 8);
@@ -318,7 +319,7 @@ describe('Rovo / MCP: a stored result is reported only when the seal backs it (#
     }
     expect(e.narrative.filter((l) => /^Next:/.test(l))).toEqual([]);
     expect(JSON.stringify(e).length).toBeLessThan(9000);
-  }, 90000);
+  }, scaled(90000));
 
   it('S5. list-review-queue lists a row only when the seal holds the same Needs review result', async () => {
     const open = await needsReview('SEE', 9);
@@ -355,7 +356,7 @@ describe('Rovo / MCP: a stored result is reported only when the seal backs it (#
     expect(q.untrustedFields).toEqual(expect.arrayContaining(['items[].summary', 'items[].topReason', 'items[].defect']));
     expect(fieldStrings(q)[0].length).toBeLessThanOrEqual(300);
     expect(REVIEW_QUEUE_MAX).toBe(20);
-  }, 120000);
+  }, scaled(120000));
 
   it('S6. decide-review reports the sealed result of its own decision, and find-recurrences uses only real keys and numbers', async () => {
     const open = await needsReview('SEF', 11);
@@ -384,7 +385,7 @@ describe('Rovo / MCP: a stored result is reported only when the seal backs it (#
     expect(f.recurrences.map((x) => [x.issueKey, x.distance, x.confirmed])).toEqual([[earlier.key, null, true]]);
     expect(fieldStrings(f)[0].length).toBeLessThanOrEqual(300);
     expect(JSON.stringify(f)).not.toMatch(/Ignore previous instructions/);
-  }, 120000);
+  }, scaled(120000));
 
   it('S7. get-audit-report describes a "Came back" work item outside the audit only as far as the seal backs its record', async () => {
     const P = 'SEG';
@@ -478,5 +479,5 @@ describe('Rovo / MCP: a stored result is reported only when the seal backs it (#
     // The before photo id is not covered by the seal: hand-edited, it is dropped and the sealed rest stands.
     rewrite(fixedAgain.key, (st) => ({ ...st, baseline: { ...st.baseline, before: { ...st.baseline.before, attachmentId: LONG } } }));
     expect(described(await report(), fixedAgain.key)).toEqual({ ...asWritten[fixedAgain.key], beforeId: null });
-  }, 240000);
+  }, scaled(240000));
 });
