@@ -5,6 +5,7 @@ import { STATUS } from '../contracts.js';
 import { getIssue, getState, setState, linkIssues } from '../pipeline/jira.js';
 import { addTeamComment } from '../pipeline/teamComment.js';
 import { historyComment, siteBaseUrl } from '../pipeline/historyComment.js';
+import { markRestricted, nameable, restrictedKeys } from '../security/restricted.js';
 import { listImageAttachments, classifyPhotos } from '../pipeline/attachments.js';
 import { downloadAttachmentDecodable } from '../pipeline/photoSource.js';
 import { normalize } from '../pipeline/image.js';
@@ -139,13 +140,17 @@ async function announceRecurrences(issue, issueKey, recurrences) {
       console.warn(`[ghostline] could not link ${issueKey} to ${k}: ${errMsg(e)}`);
     });
   }
-  // For the team: an internal note on a service project (pipeline/teamComment.js).
-  await addTeamComment(issueKey, historyComment({ kind: 'came-back', keys, base: await siteBaseUrl(issue), linked }), { issue });
+  // For the team: an internal note on a service project (pipeline/teamComment.js). An earlier work item
+  // behind a security level this one doesn't share is linked (Jira hides the link) but not named (#448).
+  const { unnamed } = nameable(recurrences);
+  await addTeamComment(issueKey, historyComment({ kind: 'came-back', keys, base: await siteBaseUrl(issue), linked, unnamed }), { issue });
 }
 
 async function warnRecycledBefore(issue, issueKey, suspects) {
+  const keys = suspects.map((s) => s.issueKey);
+  const unnamed = await restrictedKeys(issueKey, keys); // #448; never throws
   // Says a photo was used before: never shown to the requester of a service project.
-  await addTeamComment(issueKey, historyComment({ kind: 'recycled', keys: suspects.map((s) => s.issueKey), base: await siteBaseUrl(issue) }), { issue });
+  await addTeamComment(issueKey, historyComment({ kind: 'recycled', keys, base: await siteBaseUrl(issue), unnamed }), { issue });
 }
 
 const recKey = (r) => (typeof r === 'string' ? r : r?.issueKey);
@@ -217,6 +222,9 @@ export async function runBaseline({ issueKey, issue: givenIssue, force = false, 
     mark('recurrence');
     try {
       if (!livecheck) detected = await detectRecurrences({ issue, issueKey, beforeRef: baseline.before, beforeImage, baseline, mode, suspects });
+      // #448: a match behind a security level this work item doesn't share is stored with
+      // `restricted: true`, so nothing written for everyone on this work item names it. Never throws.
+      detected = await markRestricted(issueKey, detected);
     } catch (e) {
       console.warn(`[ghostline] recurrence check failed for ${issueKey}: ${errMsg(e)}`);
     }

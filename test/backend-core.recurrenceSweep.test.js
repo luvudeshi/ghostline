@@ -148,6 +148,30 @@ describe('sweepRecurrences (after an audit run)', () => {
     expect(m.kvs.recordRecurrenceLinks).toHaveBeenCalledWith('FAC', [{ issueKey: 'FAC-20', of: 'FAC-3', distance: 6, method: 'hash' }]);
   });
 
+  it('#448 a match behind a security level the open work item does not share is stored as restricted, linked, and not named', async () => {
+    m.kvs.index = [
+      { issueKey: 'FAC-20', attachmentId: '50', role: 'before', dhash: H, status: 'baselined' },
+      { issueKey: 'FAC-3', attachmentId: '7', role: 'after', dhash: near, status: 'uncertain', created: '2026-10-30T00:00:00.000Z' },
+    ];
+    const restricted = done();
+    restricted.fields.security = { id: '10000', name: 'Restricted' };
+    m.jira.getIssue.mockImplementation(async (k) => (k === 'FAC-20' ? open('FAC-20') : restricted));
+    m.jira.getState.mockResolvedValue(baselined());
+    const r = await sweepRecurrences({ projectKey: 'FAC' });
+    expect(r.linked).toEqual([{ issueKey: 'FAC-20', of: 'FAC-3', distance: 6, method: 'hash' }]);
+    expect(m.jira.setState).toHaveBeenCalledWith('FAC-20', { recurrenceOf: [{ issueKey: 'FAC-3', distance: 6, restricted: true }] });
+    expect(m.jira.linkIssues).toHaveBeenCalledWith('FAC-20', 'FAC-3', 'Relates');
+    expect(m.jira.addComment).toHaveBeenCalledTimes(1);
+    const body = m.jira.addComment.mock.calls[0][1];
+    expect(JSON.stringify(body)).not.toContain('FAC-3');
+    expect(body.content[0].content.map((p) => p.content[0].text ?? p.content[0].attrs.url)).toEqual([
+      'This problem came back.',
+      'The before photo matches the after photo of a work item that was closed as fixed.',
+      'That work item is restricted, so it is not named here.',
+      'Linked as Relates, so the history stays together.',
+    ]);
+  });
+
   it.each([
     ['service_desk', { internal: true }],
     ['software', undefined],

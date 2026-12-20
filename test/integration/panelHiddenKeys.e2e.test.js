@@ -38,6 +38,12 @@ describe('#448 panel getState: a work item hidden by issue security is not named
     await uploadAfter(b.key, pa.afterFixed); // the very same photo, on a work item the technician can see
     await drain();
     expect(state(b.key).status).toBe('fail');
+    // The write side of #448 no longer puts A's key in this text (restrictedWrites.e2e.test.js). Records
+    // written before it still hold the key, and this is the test for those: put it back as it was written.
+    const fresh = state(b.key).verdict;
+    const named = (t) => String(t).replace(HIDDEN, a.key);
+    await setState(b.key, { verdict: { ...fresh, reasons: fresh.reasons.map(named), flags: fresh.flags.map((f) => ({ ...f, detail: named(f.detail) })) } });
+    expect(state(b.key).verdict.reasons[0]).toBe(`The after photo is already attached to ${a.key}.`);
     const stored = JSON.stringify(state(b.key));
 
     const tech = await panel('getState', {}, b.key, TECH);

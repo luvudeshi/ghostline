@@ -258,6 +258,42 @@ describe('runBaseline', () => {
     expect(addComment.mock.calls[0]).toHaveLength(2);
   });
 
+  // #448: FAC-0 sits behind an issue security level FAC-1 doesn't share.
+  const withRestricted = (...restricted) => async (key) => (restricted.includes(key) ? { key, fields: { security: { id: '10000', name: 'Restricted' } } } : mkIssue());
+
+  it('#448 a recurrence of a restricted work item is stored as restricted, linked, and not named in the comment', async () => {
+    getIssue.mockImplementation(withRestricted('FAC-0'));
+    findRecurrenceCandidates.mockResolvedValueOnce([
+      { issueKey: 'FAC-0', attachmentId: '5', distance: 6 },
+      { issueKey: 'FAC-8', attachmentId: '6', distance: 7 },
+    ]);
+    const r = await runBaseline({ issueKey: 'FAC-1' });
+    expect(r.recurrenceOf).toEqual([{ issueKey: 'FAC-0', distance: 6, restricted: true }, { issueKey: 'FAC-8', distance: 7 }]);
+    expect(db.state.get('FAC-1').recurrenceOf).toEqual(r.recurrenceOf);
+    // Both are linked: Jira hides a link from anyone who can't see the linked work item.
+    expect(linkIssues).toHaveBeenCalledWith('FAC-1', 'FAC-0', 'Relates');
+    expect(linkIssues).toHaveBeenCalledWith('FAC-1', 'FAC-8', 'Relates');
+    expect(addComment).toHaveBeenCalledTimes(1);
+    const body = JSON.stringify(addComment.mock.calls[0][1]);
+    expect(body).not.toContain('FAC-0');
+    expect(body).toContain('https://acme.atlassian.net/browse/FAC-8');
+    expect(body).toContain('One of them is restricted, so it is not named here.');
+    expect(body).toContain('Linked as Relates');
+    getIssue.mockReset();
+  });
+
+  it('#448 a before photo recycled from a restricted work item: the warning does not name it', async () => {
+    getIssue.mockImplementation(withRestricted('FAC-0'));
+    findRecurrenceCandidates.mockResolvedValueOnce([{ issueKey: 'FAC-0', attachmentId: '5', distance: 2 }]);
+    await runBaseline({ issueKey: 'FAC-1' });
+    expect(addComment).toHaveBeenCalledTimes(1);
+    const body = JSON.stringify(addComment.mock.calls[0][1]);
+    expect(body).toContain('This before photo was used before.');
+    expect(body).toContain('That work item is restricted, so it is not named here.');
+    expect(body).not.toContain('FAC-0');
+    getIssue.mockReset();
+  });
+
   it('does not claim "Linked as Relates" when the link could not be made', async () => {
     getIssue.mockResolvedValue(mkIssue());
     findRecurrenceCandidates.mockResolvedValueOnce([{ issueKey: 'FAC-0', attachmentId: '5', distance: 6 }]);

@@ -114,7 +114,9 @@ export const FLAGS = {
  * @property {Baseline|null} baseline
  * @property {Verdict|null} verdict
  * @property {{decision:'approve'|'reject', note:string, at:string}|null} review  (who reviewed stays in SQL only)
- * @property {{issueKey:string, distance:number}[]} recurrenceOf   earlier Done issues this one repeats
+ * @property {{issueKey:string, distance:number, restricted?:true}[]} recurrenceOf   earlier Done issues this one repeats;
+ *           `restricted: true` when the earlier one sat behind an issue security level this one doesn't share
+ *           at the time it was matched: it is linked, and nothing written on this work item names it (#448)
  * @property {string} updatedAt
  */
 

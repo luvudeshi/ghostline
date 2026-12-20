@@ -15,6 +15,7 @@ import { certaintyText, describeFlag } from '../pipeline/verdict.js';
 import { getIssue, getState, requestJiraRaw, route } from '../pipeline/jira.js';
 import { getConnection, recordStats } from './connection.js';
 import { isLivecheckIssue } from '../pipeline/livecheck.js';
+import { nameable, unnamedPhrase } from '../security/restricted.js';
 
 export const EVIDENCE_OBJECT_TYPE = 'atlassian:document';
 export const SCHEMA_VERSION = '1.0';
@@ -143,10 +144,13 @@ export function buildEvidenceText(issue, state) {
     lines.push('');
     lines.push(`Reviewer decision: ${r.decision === 'approve' ? 'approved' : 'rejected'}${r.at ? ` on ${r.at.slice(0, 10)}` : ''}${r.note ? `. Note: "${clip(r.note, 300)}"` : ''}.`);
   }
-  const rec = (state?.recurrenceOf || []).filter((x) => x && x.issueKey);
-  if (rec.length) {
+  // A match stored as restricted (#448) is counted, never named: this text is read by everyone who can
+  // see this work item, and the earlier one sits behind a security level this one doesn't share.
+  const rec = nameable((state?.recurrenceOf || []).filter((x) => x && x.issueKey));
+  const earlier = [...rec.keys, ...(rec.unnamed.length ? [unnamedPhrase(rec.unnamed.length)] : [])];
+  if (earlier.length) {
     lines.push('');
-    lines.push(`Came back: this problem was closed as Done before in ${rec.map((x) => x.issueKey).join(', ')} (same asset, matched by photo similarity).`);
+    lines.push(`Came back: this problem was closed as Done before in ${earlier.join(', ')} (same asset, matched by photo similarity).`);
   }
   if (v.evidenceAttachmentId) lines.push(`The evidence image (before and after photos, marked up) is attached to ${key} (attachment ${v.evidenceAttachmentId}).`);
   lines.push('');

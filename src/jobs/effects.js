@@ -25,6 +25,7 @@ import { publishEvidence } from '../graph/publish.js';
 import { describeFlag, certaintyText } from '../pipeline/verdict.js';
 import { gateOn } from '../pipeline/gateStatus.js';
 import { getSettings, isEnforcedFor } from '../settings.js';
+import { nameable, unnamedPhrase } from '../security/restricted.js';
 
 export const LABELS = {
   VERIFIED: 'ghostline-verified',
@@ -291,6 +292,16 @@ export function evidenceBoxes(verdict, baseline) {
 }
 
 /**
+ * The earlier work items the evidence card's "Came back" note names. The card is an attachment everyone
+ * who sees this work item can open, so a match stored as restricted (#448) is counted, never named:
+ * "Closed as fixed before in FAC-3 and another work item."
+ */
+export function cardRecurrences(recurrenceOf) {
+  const { keys, unnamed } = nameable(recurrenceOf);
+  return unnamed.length ? [...keys, unnamedPhrase(unnamed.length)] : keys;
+}
+
+/**
  * Render and upload the evidence card PNG. `ctx.summary` is the work item summary for the header.
  * @returns {Promise<{id:string, filename:string}>}
  */
@@ -334,7 +345,7 @@ export async function uploadEvidence(issueKey, state, { summary = null, gate = n
     // EXIF times without an offset tag are camera wall-clock, not UTC; Jira's `created` is zoned.
     beforeZoned: baseline?.before?.capturedAt ? baseline.before.capturedAtZoned === true : true,
     afterZoned: verdict?.after?.capturedAt ? verdict.after.capturedAtZoned === true : true,
-    recurrenceOf: (state.recurrenceOf ?? []).map((r) => (typeof r === 'string' ? r : r?.issueKey)).filter(Boolean),
+    recurrenceOf: cardRecurrences(state.recurrenceOf),
     doneNote: doneNoteFor(verdict?.verdict, gate),
   });
   const kind = VERDICT_COPY[verdict?.verdict] ? verdict.verdict : VERDICT.UNCERTAIN;

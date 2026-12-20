@@ -12,6 +12,7 @@ import { verifyFix } from '../pipeline/analyze.js';
 import { indexPhoto, listPhotoIndex, setJob, getJob, projectOf } from '../store/kvs.js';
 import { createStageTimer, queueWaitMs, jobSummaryLine } from './timing.js';
 import { isLivecheckIssue } from '../pipeline/livecheck.js';
+import { unnameRestrictedMatches } from '../security/restricted.js';
 import { saveCrops } from '../store/crops.js';
 import { recordLiveVerdict } from '../store/guide.js';
 import { calibration, recentReviews } from '../store/sql.js';
@@ -450,6 +451,10 @@ async function verifyStages({ issueKey, afterAttachmentId, mode = 'live', auditR
       evidenceAttachmentId: verdict.evidenceAttachmentId ?? null,
       createdAt: verdict.createdAt || new Date().toISOString(),
     };
+    // #448: a matched work item behind an issue security level this one doesn't share is not named in the
+    // verdict's text. The record, the evidence comment and the evidence card are read by everyone who can
+    // see this work item, and they are built from that text. The flag keeps the key in `sources`.
+    verdict = await unnameRestrictedMatches(issueKey, verdict, otherPhotos.map((p) => p.issueKey));
     const status = statusForVerdict(verdict.verdict);
 
     // 5. Persist (live only). The photo index always learns the AFTER photo's hash; its status is the
