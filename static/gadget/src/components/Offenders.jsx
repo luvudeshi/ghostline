@@ -23,7 +23,7 @@ export function Offenders({ offenders, projectKey }) {
                 onClick={() => openAudit({ project: projectKey, assignee: o.name })}
               >
                 <span className="off__name">{o.name}</span>
-                <span className="off__count" data-gl-numeric>
+                <span className={`off__count off__count--${o.broken > 0 ? 'fail' : o.review > 0 ? 'review' : 'pass'}`} data-gl-numeric>
                   {' '}
                   {o.verified} of {o.judged} verified
                 </span>

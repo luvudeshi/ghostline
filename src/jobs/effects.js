@@ -19,7 +19,7 @@ import { isServiceRequest, SERVICE_PROJECT_TYPE } from '../pipeline/teamComment.
 import { cleanUserText } from '../rovo/untrusted.js';
 import { getAttachmentMediaId, uploadAttachment } from '../pipeline/attachments.js';
 import { downloadAttachmentDecodable } from '../pipeline/photoSource.js';
-import { sideBySide } from '../pipeline/image.js';
+import { sideBySide, normalize } from '../pipeline/image.js';
 import { publishEvidence } from '../graph/publish.js';
 import { describeFlag, certaintyText } from '../pipeline/verdict.js';
 import { gateOn } from '../pipeline/gateStatus.js';
@@ -287,8 +287,11 @@ export async function uploadEvidence(issueKey, state, { summary = null, gate = n
   const beforeId = baseline?.before?.attachmentId;
   const afterId = verdict?.after?.attachmentId;
   if (!beforeId || !afterId) throw new Error('missing before/after attachment for evidence');
-  // HEIC/WebP or oversized originals come back as Jira's rendered thumbnail; boxes are rescaled via analysedSize.
-  const [before, after] = await Promise.all([beforeId, afterId].map(async (id) => (await downloadAttachmentDecodable(id)).buffer));
+  // HEIC/WebP, oversized or undecodable originals come back as Jira's rendered thumbnail, the same
+  // way the analysis read them (decode check below); boxes are rescaled via analysedSize.
+  const [before, after] = await Promise.all(
+    [beforeId, afterId].map(async (id) => (await downloadAttachmentDecodable(id, { decode: (b) => normalize(b) })).buffer),
+  );
   const { beforeBoxes, afterBoxes } = evidenceBoxes(verdict, baseline);
   // Boxes live in the analysed (normalized) pixel space; sideBySide rescales them to the panels.
   const png = await sideBySide({

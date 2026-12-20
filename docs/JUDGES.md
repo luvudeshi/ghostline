@@ -19,3 +19,18 @@ Create a disposable **Task** in the configured space. With no verification evide
 Ghostline should reject the transition with `Ghostline: Done is blocked because there is no before photo yet. Attach a photo of the problem, then capture an after photo of the repair in the Ghostline panel.` Reload the work item to confirm its original status. A transition dialog can display the proposed Done status before Jira accepts the change.
 
 This check passed on the development installation using [FAC-277](https://one-atlas-l1q1g.atlassian.net/browse/FAC-277). The work item remained **Open** after reload.
+
+## Connect an external MCP client
+
+1. In [Atlassian Administration](https://admin.atlassian.com/), open **Apps → Sites → your site → Connected apps** and select Ghostline's **View app details** link.
+2. On the **Details** tab, scroll down to **Tools**. Select **Enable tools**, confirm **Enable**, and check that **Expose tools to MCP-compatible apps** shows **Enabled**. This setting applies to the selected site.
+3. In Claude Code, add the Ghostline endpoint and use `/mcp` to connect:
+
+   ```sh
+   claude mcp add --transport http ghostline https://mcp.atlassian.com/forge/48cba205-2753-4edb-90e6-8dad3a7321b4
+   ```
+
+4. Select the site where Ghostline is installed and approve the Atlassian OAuth consent. The custom read-only Jira MCP client used `read:me read:account offline_access email read:jira-work`. See [Atlassian's OAuth troubleshooting guide](https://support.atlassian.com/rovo/kb/mcp-v2-oauth-required-base-scopes-for-custom-clients/) for the required base scopes.
+5. List the tools and call `get-audit-report` with `{"projectKey":"GHST"}`. Then use `explain-verdict` with an existing sample work item key from the report. Use the exact names returned by the server, including any environment suffix.
+
+On the development demo site, the enablement setting, OAuth login and `tools/list` were verified with the TypeScript MCP SDK 2.6.0. All nine actions were exposed, including `get-audit-report_development` and `explain-verdict_development`. Claude Code connection, tool-call results and live Rovo conversations are tracked in [issue #15](https://github.com/luvudeshi/ghostline/issues/15).
