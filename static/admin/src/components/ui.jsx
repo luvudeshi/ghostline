@@ -3,10 +3,14 @@ import { Glyph } from './Icons.jsx';
 
 export { GhostMark } from './Icons.jsx';
 
-/** The pending indicator: a dotted circle being traced (never a spinner). */
+/**
+ * The pending indicator: a dotted circle being traced (never a spinner). Every use sits inside a button whose
+ * own text (or aria-label) already says what is happening, so it is hidden from assistive tech: a labelled
+ * status inside the button would double its name ("Saving Saving"). `label` is kept for the call sites' clarity.
+ */
 export function Spinner({ label = 'Loading' }) {
   return (
-    <span className="tracing" role="status" aria-label={label}>
+    <span className="tracing" aria-hidden="true">
       <Glyph tone="pending" />
     </span>
   );
