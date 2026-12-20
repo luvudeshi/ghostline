@@ -8,7 +8,7 @@ import { STATUS, GATE_ALLOWED_STATUSES } from '../contracts.js';
 import { getIssue, getIssueAsUser, getState } from '../pipeline/jira.js';
 import { getJob } from '../store/kvs.js';
 import { ensureSchema, getLatestAuditRun, getAuditItem } from '../store/sql.js';
-import { pickResolutionComment } from '../jobs/verify.js';
+import { pickResolutionComment, verdictUnfinished } from '../jobs/verify.js';
 import { findRecurrenceCandidates } from '../pipeline/recurrence.js';
 import { recurrenceMaxDistance } from '../settings.js';
 import { normalizeDays } from '../jobs/audit.js';
@@ -179,7 +179,11 @@ async function verifyFix(payload, inv) {
   // model call and, for a reviewer override, discard the human decision. `force` re-runs anyway
   // (except over a reviewer decision, which only a new AFTER photo can reopen).
   const force = payload?.force === true || String(payload?.force).toLowerCase() === 'true';
-  const judged = current?.verdict?.model && current.verdict.model !== 'none' && String(current.verdict.after?.attachmentId ?? '') === String(after.id);
+  const judged =
+    current?.verdict?.model &&
+    current.verdict.model !== 'none' &&
+    !verdictUnfinished(current.verdict) &&
+    String(current.verdict.after?.attachmentId ?? '') === String(after.id);
   if (reviewerDecided(current, after.id) || (!force && judged && SETTLED_VERDICT_STATUSES.has(current?.status))) {
     return {
       ...compactState(issueKey, current),

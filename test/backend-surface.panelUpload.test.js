@@ -142,6 +142,25 @@ describe('uploadAfterPhoto idempotency (uploadId)', () => {
     expect(m.enqueue.enqueueVerify).toHaveBeenCalledWith('FAC-7', { mode: 'live', afterAttachmentId: '77', alignmentScore: 0.8, captureSource: 'camera' });
   });
 
+  it('without Edit work items, neither a new photo nor one that landed earlier starts a check', async () => {
+    const NEEDS_EDITOR = 'Photo attached. Someone who can edit this work item needs to run the check.';
+    m.requestJira.mockImplementation(async (r) => {
+      const perms = new URLSearchParams(r.value.split('?')[1]).get('permissions').split(',');
+      return jsonRes({ permissions: Object.fromEntries(perms.filter((p) => p !== 'EDIT_ISSUES').map((p) => [p, { havePermission: true }])) });
+    });
+    expect(await upload(ID_A)).toEqual({ attachmentId: '100', queued: false, queueError: NEEDS_EDITOR, needsEditor: true, uploadId: ID_A });
+    // The repeat answers from the record: no second photo, still no check.
+    expect(await upload(ID_A)).toEqual({ attachmentId: '100', queued: false, queueError: NEEDS_EDITOR, needsEditor: true, uploadId: ID_A, duplicate: true });
+
+    // A photo that landed without a record (the first call ran out of time).
+    m.jira.getIssue.mockResolvedValue({ key: 'FAC-7', fields: { attachment: [{ id: '77', filename: `ghostline-after-1-${ID_B}.jpg` }] } });
+    expect(await upload(ID_B)).toEqual({ attachmentId: '77', queued: false, queueError: NEEDS_EDITOR, needsEditor: true, uploadId: ID_B, duplicate: true });
+
+    expect(m.att.uploadAttachment).toHaveBeenCalledTimes(1);
+    expect(m.enqueue.enqueueVerify).not.toHaveBeenCalled();
+    expect(m.jira.setState).not.toHaveBeenCalled();
+  });
+
   it('a failed upload releases the pending marker so "Try again" uploads at once', async () => {
     m.att.uploadAttachment.mockRejectedValueOnce(new Error('Jira 503'));
     expect((await upload(ID_A)).error).toMatch(/503/);

@@ -25,6 +25,17 @@ describe('modelJudged', () => {
     expect(modelJudged({ status: 'uncertain', verdict: { verdict: 'uncertain', after: { attachmentId: '11' } } }, '11')).toBe(false);
   });
 
+  it('is false when an outage left the check unfinished, even though a model answered part of it', () => {
+    const unfinished = (reason) => ({
+      status: 'uncertain',
+      verdict: { verdict: 'uncertain', model: 'claude-x', after: { attachmentId: '11' }, analysis: { unanswered: { defectResolved: reason } } },
+    });
+    expect(modelJudged(unfinished('model-unavailable'), '11')).toBe(false);
+    expect(modelJudged(unfinished('check-failed'), '11')).toBe(false);
+    // Questions skipped for a reason that is the model's (or the photo checks') final answer still count.
+    for (const reason of ['photo-check-failed', 'different-place', 'no-comment']) expect(modelJudged(unfinished(reason), '11')).toBe(true);
+  });
+
   it('is false after a reviewer override or before any verdict', () => {
     expect(modelJudged(state('override_pass'), '11')).toBe(false);
     expect(modelJudged(state('override_fail'), '11')).toBe(false);
