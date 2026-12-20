@@ -57,12 +57,26 @@ describe('decideGate', () => {
     );
   });
 
-  it('blocks a baselined issue asking for an after photo', () => {
-    const r = decideGate({ state: { status: STATUS.BASELINED } });
-    expect(r.result).toBe(false);
-    expect(r.errorMessage).toBe(
-      'Ghostline: Done is blocked because there is no after photo yet. Open the Ghostline panel to capture an after photo of the repair.',
+  it('blocks a baselined issue asking for an after photo, or to verify one already attached', () => {
+    // True whether or not an after photo was added with Jira's attach button and not verified yet.
+    for (const attachmentIds of [[], ['100', '300']]) {
+      const r = decideGate({ state: { status: STATUS.BASELINED, baseline: { before: { attachmentId: '100' } } }, attachmentIds });
+      expect(r.result).toBe(false);
+      expect(r.errorMessage).toBe(
+        'Ghostline: Done is blocked because no after photo has been verified yet. Open the Ghostline panel to capture an after photo of the repair, or to verify one that is already attached.',
+      );
+    }
+  });
+
+  it('a queued baseline job says the before photo is being checked, not the fix', () => {
+    const now = Date.now();
+    const job = { kind: 'baseline', state: 'running', at: new Date(now - 1000).toISOString() };
+    expect(decideGate({ state: null, job, now }).errorMessage).toBe(
+      'Ghostline: Done is blocked while Ghostline checks the before photo, which usually takes under a minute. Try again shortly.',
     );
+    // A verify job, or one that only reports its baseline stage, still says it verifies the fix.
+    expect(decideGate({ state: { status: STATUS.BASELINED }, job: { ...job, kind: 'verify', stage: 'baseline' }, now }).errorMessage).toBe(VERIFYING_MSG);
+    expect(decideGate({ state: { status: STATUS.VERIFYING }, job, now }).errorMessage).toBe(VERIFYING_MSG);
   });
 
   it('blocks while verifying (status or fresh job)', () => {
@@ -497,6 +511,34 @@ describe('status lozenge', () => {
     const r = await statusLozenge({ extension: { issue: { key: 'FAC-2' } } });
     expect(r).toEqual({ status: { type: 'lozenge', value: { label: 'Not fixed', type: 'removed' } } });
     expect(getState).toHaveBeenCalledWith('FAC-2');
+  });
+
+  it('security: a pass whose verified after photo was removed no longer shows Verified', async () => {
+    getState.mockResolvedValue({ status: STATUS.PASS, verdict: verdict() });
+    getIssue.mockResolvedValue({ fields: { attachment: [{ id: '100' }] } });
+    let r = await statusLozenge({ extension: { issue: { key: 'FAC-2' } } });
+    expect(r.status.value).toEqual({ label: 'After photo removed', type: 'removed' });
+    expect(getIssue).toHaveBeenCalledWith('FAC-2', ['attachment']);
+    getState.mockResolvedValue({ status: STATUS.OVERRIDDEN_PASS, verdict: verdict() });
+    r = await statusLozenge({ extension: { issue: { key: 'FAC-2' } } });
+    expect(r.status.value).toEqual({ label: 'After photo removed', type: 'removed' });
+    // Still attached: Verified / Approved as before.
+    getIssue.mockResolvedValue({ fields: { attachment: [{ id: 200 }] } });
+    expect((await statusLozenge({ extension: { issue: { key: 'FAC-2' } } })).status.value).toEqual({ label: 'Approved', type: 'success' });
+    getState.mockResolvedValue({ status: STATUS.PASS, verdict: verdict() });
+    expect((await statusLozenge({ extension: { issue: { key: 'FAC-2' } } })).status.value).toEqual({ label: 'Verified', type: 'success' });
+  });
+
+  it('keeps the status-only lozenge when the attachment read fails, and skips it for other statuses', async () => {
+    getState.mockResolvedValue({ status: STATUS.PASS, verdict: verdict() });
+    getIssue.mockRejectedValue(new Error('x'));
+    expect((await statusLozenge({ extension: { issue: { key: 'FAC-2' } } })).status.value).toEqual({ label: 'Verified', type: 'success' });
+    getIssue.mockResolvedValue(null);
+    expect((await statusLozenge({ extension: { issue: { key: 'FAC-2' } } })).status.value).toEqual({ label: 'Verified', type: 'success' });
+    getIssue.mockClear();
+    getState.mockResolvedValue({ status: STATUS.FAIL });
+    await statusLozenge({ extension: { issue: { key: 'FAC-2' } } });
+    expect(getIssue).not.toHaveBeenCalled();
   });
 
   it('degrades when the property read fails', async () => {

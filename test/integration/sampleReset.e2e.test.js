@@ -132,10 +132,10 @@ describe('Reset live samples e2e (audit resolver -> Jira + KVS)', () => {
     expect(sealMatches(s, await readStateSeal(k))).toBe(true);
     expect(world.jira.issue(k).fields.status.name).toBe('To Do');
     expect(labels(k).filter((l) => verdictLabels.includes(l))).toEqual([]);
-    // The Done gate is back to "no after photo yet".
+    // The Done gate is back to "no after photo has been verified yet".
     const g = await gate(k);
     expect(g.result).toBe(false);
-    expect(g.errorMessage).toMatch(/no after photo yet/);
+    expect(g.errorMessage).toMatch(/no after photo has been verified yet/);
     // Earlier comments stay; one short note by the app names who reset it.
     const comments = world.jira.commentTexts(k);
     expect(comments).toHaveLength(commentsBefore + 1);

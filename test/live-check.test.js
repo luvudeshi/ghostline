@@ -315,7 +315,7 @@ describe('live-check: photos', () => {
 const BLOCK = {
   fail: "Ghostline: Done is blocked because the after photo doesn't show the fix yet.",
   uncertain: 'Ghostline: Done is blocked because the fix is waiting for a reviewer.',
-  baselined: 'Ghostline: Done is blocked because there is no after photo yet.',
+  baselined: 'Ghostline: Done is blocked because no after photo has been verified yet.',
 };
 
 function fakeJira({ verdicts = { pass: 'pass', fail: 'fail' }, apiKey = true, baselinePolls = 2, verdictPolls = 2, gate = true, panel = false, baseline = true } = {}) {
@@ -455,7 +455,7 @@ describe('live-check: full run against a fake Jira', () => {
     expect(by('3 baseline')[0].detail).toMatch(/baseline after 5s/);
     const gate = by('6 done gate');
     expect(gate.filter((r) => r.result === 'PASS')).toHaveLength(2);
-    expect(by('6 done gate', 'pass').find((r) => r.result === 'PASS').detail).toMatch(/no after photo yet.*reset to baselined/);
+    expect(by('6 done gate', 'pass').find((r) => r.result === 'PASS').detail).toMatch(/no after photo has been verified yet.*reset to baselined/);
     expect(by('6 done gate', 'pass').find((r) => r.result === 'SKIP').detail).toMatch(/--trigger panel/);
     expect(by('6 done gate', 'fail')[0].detail).toMatch(/doesn't show the fix/);
     expect(summary).toMatchObject({ overall: 'PASS', exitCode: 0 });

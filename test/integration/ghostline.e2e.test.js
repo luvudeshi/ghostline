@@ -241,7 +241,7 @@ describe('Ghostline e2e (real handlers, fake Forge + Jira + Claude)', () => {
     const g = await gate(issue.key);
     expect(g.result).toBe(false);
     expect(g.errorMessage).toBe(
-      'Ghostline: Done is blocked because there is no after photo yet. Open the Ghostline panel to capture an after photo of the repair.',
+      'Ghostline: Done is blocked because no after photo has been verified yet. Open the Ghostline panel to capture an after photo of the repair, or to verify one that is already attached.',
     );
   }, scaled(60000));
 
