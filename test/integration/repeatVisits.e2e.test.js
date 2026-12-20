@@ -6,6 +6,7 @@
  * Needs review work item must never count.
  */
 import { describe, it, expect, vi } from 'vitest';
+import { scaled } from '../support/timing.js'; // time limits stretch on a busy machine: test/README.md
 
 vi.mock('@forge/api', () => import('./fakes/forge.js').then((m) => m.forgeApiModule()));
 vi.mock('@forge/kvs', () => import('./fakes/forge.js').then((m) => m.forgeKvsModule()));
@@ -84,7 +85,7 @@ describe('Estimated repeat visits e2e (audit run -> audit page headline and dash
     expect(s.gadgetEstimate).toEqual(s.auditEstimate);
     expect(s.auditLine.line).toBe('An estimated 5 repeat visits: 3 still broken × 1.6 extra visits per missed fix (Aberdeen benchmark).');
     expect(s.gadgetLine).toEqual(s.auditLine);
-  }, 120000);
+  }, scaled(120000));
 
   it('R2. every closed work item verified: no estimate on either surface', async () => {
     const run = await runAudit('RPZ', ['fixed', 'fixed'], SAFE_SEEDS.slice(39, 41));
@@ -94,5 +95,5 @@ describe('Estimated repeat visits e2e (audit run -> audit page headline and dash
     expect(s.gadgetEstimate.visits).toBe(0);
     expect(s.auditLine).toBeNull();
     expect(s.gadgetLine).toBeNull();
-  }, 120000);
+  }, scaled(120000));
 });

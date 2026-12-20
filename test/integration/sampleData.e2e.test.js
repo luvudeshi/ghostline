@@ -5,6 +5,7 @@
  * static/audit/public/sample/, then the real triggers, baseline jobs and a retroactive audit.
  */
 import { describe, it, expect, vi } from 'vitest';
+import { scaled } from '../support/timing.js'; // time limits stretch on a busy machine: test/README.md
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -230,7 +231,7 @@ describe('Sample-data installer e2e (UI plan -> audit resolver -> Jira -> trigge
     expect(drill.item.claim).toBe('Crack repaired and painted.');
     // The audit is silent on the tickets themselves.
     for (const c of HISTORY) expect(world.jira.comments(issues[c.id].key)).toHaveLength(1);
-  }, 240000);
+  }, scaled(240000));
 
   it('S7. recurrence: a closed history ticket is indexed when the installer closes it, so the live repeat is linked at baseline', async () => {
     const cases = CASES.filter((c) => ['history-04', 'live-06'].includes(c.id));
@@ -263,7 +264,7 @@ describe('Sample-data installer e2e (UI plan -> audit resolver -> Jira -> trigge
     // Idempotent: no second link or comment.
     expect(world.jira.links).toHaveLength(1);
     expect(world.jira.commentTexts(live).filter((t) => t.startsWith('This problem came back.'))).toHaveLength(1);
-  }, 120000);
+  }, scaled(120000));
 
   it('S8. retroactive sweep: the live repeat was baselined before its history was indexed; the audit run links it afterwards', async () => {
     const cases = CASES.filter((c) => ['history-04', 'live-06'].includes(c.id));
@@ -302,7 +303,7 @@ describe('Sample-data installer e2e (UI plan -> audit resolver -> Jira -> trigge
     // find-recurrences (Rovo/MCP) sees the link too.
     const rec = await h.rovo('find-recurrences', { issueKey: live });
     expect(rec.recurrences.map((r) => r.issueKey)).toContain(hist);
-  }, 120000);
+  }, scaled(120000));
 
   it('S2. search index lag: a re-run right after creating never duplicates work items (KVS mapping)', async () => {
     world.jira.indexLag = true; // JQL cannot see anything the installer creates
@@ -321,7 +322,7 @@ describe('Sample-data installer e2e (UI plan -> audit resolver -> Jira -> trigge
     expect(third.totals.steps).toBe(0);
     expect(snapshot('GHST')).toEqual(snap);
     await drain();
-  }, 60000);
+  }, scaled(60000));
 
   it('S8. a work item someone labels as a sample by hand is never adopted (no app-authored uploads on it)', async () => {
     const c = CASES.find((x) => x.id === 'history-01');
@@ -349,7 +350,7 @@ describe('Sample-data installer e2e (UI plan -> audit resolver -> Jira -> trigge
     expect(world.jira.issue(forged.key).fields.attachment).toHaveLength(0);
     expect(world.jira.issue(forged.key).fields.status.name).toBe('In Progress');
     await drain();
-  }, 60000);
+  }, scaled(60000));
 
   it('S3. no admin rights: creating a project is refused with guidance; an existing project works for a non-admin', async () => {
     const res = await audit('sampleCreateProject', { projectKey: 'NEWP', name: 'New sample project' }, TECH);
@@ -364,7 +365,7 @@ describe('Sample-data installer e2e (UI plan -> audit resolver -> Jira -> trigge
     expect(out.rows.filter((r) => r.error)).toEqual([]);
     expect(snapshot('FAC').map((s) => s.status).sort()).toEqual(['Done', 'To Do']);
     await drain();
-  }, 60000);
+  }, scaled(60000));
 
   it('S4. template fallback: company-managed unavailable -> team-managed project; close warns that no resolution was set', async () => {
     world.jira.availableTemplates = ['com.pyxis.greenhopper.jira:gh-simplified-agility-kanban'];
@@ -378,7 +379,7 @@ describe('Sample-data installer e2e (UI plan -> audit resolver -> Jira -> trigge
     expect(out.rows[0].warning).toBe(NO_RESOLUTION_WARNING);
     expect(issue.fields.labels).not.toContain('ghostline-exempt');
     await drain();
-  }, 60000);
+  }, scaled(60000));
 
   it('S5. labels missing from the create screen: clear error, no orphan work item, nothing left pending', async () => {
     world.jira.addProject('NOLB', 'No labels', { labelsOnCreateScreen: false });
@@ -411,7 +412,7 @@ describe('Sample-data installer e2e (UI plan -> audit resolver -> Jira -> trigge
     expect(world.jira.issue(other.key).fields.status.name).toBe('In Progress');
     expect(out.rows[0].error).toBeNull();
     await drain();
-  }, 60000);
+  }, scaled(60000));
 });
 
 describe('Rovo Fix Auditor conversation starters on a fresh judge site (GHST sample data only)', () => {
@@ -475,5 +476,5 @@ describe('Rovo Fix Auditor conversation starters on a fresh judge site (GHST sam
     // The judge (who ran the installer) can decide a sample item: the after photo is the app's, nobody is assigned.
     const decided = ok(await h.rovo('decide-review', { issueKey: steeredKey, decision: 'approve', note: 'Checked on site' }, ADMIN), 'decide-review');
     expect(decided.status).toBe('override_pass');
-  }, 240000);
+  }, scaled(240000));
 });

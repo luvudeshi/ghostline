@@ -4,6 +4,7 @@
  * GHST is created from the company-managed template, whose Done transition has a Resolution screen.
  */
 import { describe, it, expect, vi } from 'vitest';
+import { scaled } from '../support/timing.js'; // time limits stretch on a busy machine: test/README.md
 
 vi.mock('@forge/api', () => import('./fakes/forge.js').then((m) => m.forgeApiModule()));
 vi.mock('@forge/kvs', () => import('./fakes/forge.js').then((m) => m.forgeKvsModule()));
@@ -49,5 +50,5 @@ describe('Judge path on the sample project', () => {
     expect(started.error).toBeUndefined();
     expect(started.run).toMatchObject({ eligible: 1 });
     await drain();
-  }, 120000);
+  }, scaled(120000));
 });

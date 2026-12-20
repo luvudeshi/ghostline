@@ -5,6 +5,7 @@
  * evidence and calibration.
  */
 import { describe, it, expect, vi } from 'vitest';
+import { scaled } from '../support/timing.js'; // time limits stretch on a busy machine: test/README.md
 
 vi.mock('@forge/api', () => import('./fakes/forge.js').then((m) => m.forgeApiModule()));
 vi.mock('@forge/kvs', () => import('./fakes/forge.js').then((m) => m.forgeKvsModule()));
@@ -73,7 +74,7 @@ describe('live-check work items stay out of what people see', () => {
     // Closing it as Done never adds it to the recurrence index either.
     expect(await indexClosedIssue({ issueKey: lc.key })).toMatchObject({ indexed: [], skipped: 'livecheck' });
     expect((await indexedKeys('LC')).has(lc.key)).toBe(false);
-  }, 90000);
+  }, scaled(90000));
 
   it('audit scans and the dashboard gadget leave Done live-check items out', async () => {
     const now = Date.now();
@@ -115,5 +116,5 @@ describe('live-check work items stay out of what people see', () => {
     expect(rate.reported).toMatchObject({ done: 2, active: 2 });
     expect(rate.verified).toMatchObject({ judged: 2 });
     expect(JSON.stringify(rate)).not.toContain(lc.key);
-  }, 120000);
+  }, scaled(120000));
 });

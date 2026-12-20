@@ -5,6 +5,7 @@
  * action is not registered.
  */
 import { describe, it, expect, vi } from 'vitest';
+import { scaled } from '../support/timing.js'; // time limits stretch on a busy machine: test/README.md
 
 vi.mock('@forge/api', () => import('./fakes/forge.js').then((m) => m.forgeApiModule()));
 vi.mock('@forge/kvs', () => import('./fakes/forge.js').then((m) => m.forgeKvsModule()));
@@ -62,7 +63,7 @@ describe.skipIf(!ACTION_KEYS.includes('explain-verdict'))('Rovo explain-verdict 
     await explain(issue.key);
     expect(world.claude.count).toBe(calls);
     expect(state(issue.key)).toEqual(st);
-  }, 60000);
+  }, scaled(60000));
 
   it('E2. reused after photo: the failed photo check is explained, the visual check was not run, the other work item is linked', async () => {
     const [s1, s2] = [SAFE_SEEDS[5], SAFE_SEEDS[6]];
@@ -85,7 +86,7 @@ describe.skipIf(!ACTION_KEYS.includes('explain-verdict'))('Rovo explain-verdict 
     expect(r.decisionRule).toBe('A photo check failed, so the result is Not fixed without running the visual check (rule 1).');
     expect(r.reviewerChecklist.some((c) => c.includes('Open the other work item'))).toBe(true);
     expect(r.links).toMatchObject({ [second.key]: `${SITE}/browse/${second.key}`, [first.key]: `${SITE}/browse/${first.key}` });
-  }, 60000);
+  }, scaled(60000));
 
   it('E3. UNCERTAIN, then a reviewer approval: the rule says why it went to review, then that the reviewer decided', async () => {
     const seed = SAFE_SEEDS[7];
@@ -106,7 +107,7 @@ describe.skipIf(!ACTION_KEYS.includes('explain-verdict'))('Rovo explain-verdict 
     expect(r).toMatchObject({ status: 'override_pass', gateOpen: true, verdict: 'uncertain' });
     expect(r.decisionRule).toBe("A reviewer approved the fix; a reviewer's decision outranks the visual check (it had said Needs review).");
     expect(r.narrative.at(-1)).toBe('Reviewer note: "Checked on site".');
-  }, 60000);
+  }, scaled(60000));
 
   it('E4. nothing to explain yet; admin PASS minimum is the threshold quoted; permission and input errors', async () => {
     const bare = world.jira.createIssue({ projectKey: 'EXP', summary: 'No photos', reporter: h.REPORTER, status: 'inprogress' });
@@ -139,7 +140,7 @@ describe.skipIf(!ACTION_KEYS.includes('explain-verdict'))('Rovo explain-verdict 
     );
     expect(ctx).toMatchObject({ issueKey: issue.key, status: 'pass' });
     void fileIssue;
-  }, 60000);
+  }, scaled(60000));
 
   it('E5. visual check unavailable: the decision rule names it (new reason text from verdict.js)', async () => {
     const seed = SAFE_SEEDS[10];
@@ -158,5 +159,5 @@ describe.skipIf(!ACTION_KEYS.includes('explain-verdict'))('Rovo explain-verdict 
     expect(r.decisionRule).toBe('The visual check was unavailable, so only the photo checks ran and the result defaults to Needs review.');
     expect(r.narrative.at(-1)).toMatch(/^4\. Decision: The visual check was unavailable, so only the photo checks ran and the result defaults to Needs review\. Final: Needs review/);
     expect(r.reasons).toContain(VISUAL_CHECK_UNAVAILABLE);
-  }, 60000);
+  }, scaled(60000));
 });

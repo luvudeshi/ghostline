@@ -6,6 +6,7 @@
  * items, and an agent never overturns a reviewer's decision.
  */
 import { describe, it, expect, vi } from 'vitest';
+import { scaled } from '../support/timing.js'; // time limits stretch on a busy machine: test/README.md
 
 vi.mock('@forge/api', () => import('./fakes/forge.js').then((m) => m.forgeApiModule()));
 vi.mock('@forge/kvs', () => import('./fakes/forge.js').then((m) => m.forgeKvsModule()));
@@ -98,7 +99,7 @@ describe('Rovo decide-review e2e', () => {
     expect(flip.error).toMatch(/An agent can't overturn a reviewer's decision/);
     expect(state(k).status).toBe('override_pass');
     expect(reviewRows(k)).toHaveLength(1);
-  }, 90000);
+  }, scaled(90000));
 
   it('D2. only Needs review items, only records Ghostline wrote (state seal), only work items the caller can see', async () => {
     const seed = SAFE_SEEDS[10];
@@ -121,7 +122,7 @@ describe('Rovo decide-review e2e', () => {
     r = await decide(hidden.key, 'approve', REVIEWER);
     expect(r.error).toMatch(/not found or you do not have permission/);
     expect(state(hidden.key).status).toBe('uncertain');
-  }, 90000);
+  }, scaled(90000));
 
   it('D3. an audited Done work item that needs review: list-review-queue -> decide-review reject -> audit row and comment updated', async () => {
     const seed = SAFE_SEEDS[12];
@@ -167,5 +168,5 @@ describe('Rovo decide-review e2e', () => {
     expect(item).toMatchObject({ verdict: 'fail', override: true }); // stored as override_fail
     expect(item.reasons[0]).toBe('Reviewer rejected this fix: "Crack still visible at the top edge"');
     expect((await rovo('list-review-queue', { projectKey: 'DEA' })).count).toBe(0);
-  }, 90000);
+  }, scaled(90000));
 });

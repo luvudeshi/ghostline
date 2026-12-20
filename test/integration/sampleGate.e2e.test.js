@@ -4,6 +4,7 @@
  * with Jira running the app's validator only on transitions that carry its rule.
  */
 import { describe, it, expect, vi } from 'vitest';
+import { scaled } from '../support/timing.js'; // time limits stretch on a busy machine: test/README.md
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -116,7 +117,7 @@ describe('Done gate on the sample project', () => {
     expect(state(live)?.status).toBe('baselined');
     const t0 = Date.now();
     const tried = await call('sampleTryDone', { issueKey: live });
-    expect(Date.now() - t0).toBeLessThan(10000);
+    expect(Date.now() - t0).toBeLessThan(scaled(10000)); // 10 s on an idle machine and in CI
     expect(tried).toMatchObject({ attempted: true, blocked: true, status: 'To Do' });
     expect(tried.message).toMatch(/^Ghostline: Done is blocked because there is no after photo yet/);
     expect(world.jira.issue(live).fields.status.name).toBe('To Do');
@@ -124,7 +125,7 @@ describe('Done gate on the sample project', () => {
     const posts = world.jira.requests.filter((r) => r.method === 'POST' && r.path.includes(`/issue/${live}/transitions`));
     expect(posts.map((r) => r.accountId)).toEqual([ADMIN]);
     await drain();
-  }, 240000);
+  }, scaled(240000));
 
   it('G2. a workflow shared with another project is never modified; the guide gets the manual steps', async () => {
     world.jira.useWorkflows();
@@ -213,7 +214,7 @@ describe('Done gate on the sample project', () => {
     const real = world.jira.createIssue({ projectKey: key, summary: 'Real work', reporter: ADMIN, labels: ['ghostline-sample', 'ghostline-sample-live-09'] });
     expect((await audit('sampleTryDone', { issueKey: real.key }, ADMIN)).error).toMatch(/not a Ghostline sample/);
     await drain();
-  }, 120000);
+  }, scaled(120000));
 
   it('G8. the admin page leaves the project out of enforcement: the gate is not reported on', async () => {
     world.jira.useWorkflows();

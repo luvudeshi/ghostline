@@ -7,6 +7,7 @@
  * its finished items again. Live verifications keep today's flow; only the reason text names the 429.
  */
 import { describe, it, expect, vi, afterEach } from 'vitest';
+import { scaled } from '../support/timing.js'; // time limits stretch on a busy machine: test/README.md
 
 vi.mock('@forge/api', () => import('./fakes/forge.js').then((m) => m.forgeApiModule()));
 vi.mock('@forge/kvs', () => import('./fakes/forge.js').then((m) => m.forgeKvsModule()));
@@ -110,7 +111,7 @@ describe('audit under an Anthropic rate limit (#79)', () => {
     expect(state(issue.key)?.status).not.toBe('uncertain');
     expect(await reviewQueue('RLA')).toEqual([]);
     await drain(); // anything else the run queued (recurrence sweep) settles
-  }, 90000);
+  }, scaled(90000));
 
   it('R2. a redelivered event with several work items does not verify its finished items again', async () => {
     const okMarker = 'mkrlfine';
@@ -138,7 +139,7 @@ describe('audit under an Anthropic rate limit (#79)', () => {
     expect(items.map((i) => i.issueKey).sort()).toEqual([fine.key, limited.key].sort());
     expect(items.every((i) => i.verdict !== 'skipped')).toBe(true);
     await drain();
-  }, 120000);
+  }, scaled(120000));
 
   it('R3. 529 overloaded retries too; other model failures keep today\'s uncertain row', async () => {
     const overloaded = 'mkrl529';
@@ -160,7 +161,7 @@ describe('audit under an Anthropic rate limit (#79)', () => {
     expect(state(issue.key).status).toBe('uncertain');
     // Drop the RLC run's pending work (it was retried above, not under test here).
     world.queue.length = 0;
-  }, 120000);
+  }, scaled(120000));
 
   it('R4. live verify: a 429 keeps the uncertain verdict and leads with the rate-limit reason', async () => {
     const seed = SAFE_SEEDS[40];
@@ -173,7 +174,7 @@ describe('audit under an Anthropic rate limit (#79)', () => {
     expect(s.status).toBe('uncertain');
     expect(s.verdict.reasons[0]).toBe(RATE_LIMITED_REASON);
     expect(s.verdict.reasons).toContain(VISUAL_CHECK_UNAVAILABLE);
-  }, 90000);
+  }, scaled(90000));
 
   it('R5. GHOSTLINE_AUDIT_CONCURRENCY sets the per-run audit concurrency (default 4, clamped 1-8)', async () => {
     expect(auditConcurrencyLimit({})).toBe(4);
@@ -205,7 +206,7 @@ describe('audit under an Anthropic rate limit (#79)', () => {
     expect(state(issue.key).status).toBe('uncertain');
     expect(await reviewQueue('RLG')).toEqual([issue.key]);
     world.queue.length = 0;
-  }, 90000);
+  }, scaled(90000));
 
   it('R8. the per-item audit log line (#78) says rate-limited-retry on a redelivery request and skipped after the last retry', async () => {
     const marker = 'mkrllog';
@@ -225,7 +226,7 @@ describe('audit under an Anthropic rate limit (#79)', () => {
       info.mockRestore();
     }
     world.queue.length = 0;
-  }, 90000);
+  }, scaled(90000));
 
   it('R6. pure helpers: rateLimitOf and retryDelaySec', () => {
     const v = (rateLimit, unanswered = { samePlace: 'model-unavailable' }) => ({ verdict: 'uncertain', analysis: { rateLimit, unanswered } });

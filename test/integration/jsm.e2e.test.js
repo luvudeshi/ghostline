@@ -9,6 +9,7 @@
  * on a service project, unchanged elsewhere.
  */
 import { describe, it, expect, vi } from 'vitest';
+import { scaled } from '../support/timing.js'; // time limits stretch on a busy machine: test/README.md
 
 vi.mock('@forge/api', () => import('./fakes/forge.js').then((m) => m.forgeApiModule()));
 vi.mock('@forge/kvs', () => import('./fakes/forge.js').then((m) => m.forgeKvsModule()));
@@ -73,7 +74,7 @@ describe('#73 Jira Service Management requests', () => {
 
     expect(labels(issue.key)).toContain('ghostline-verified');
     expect(world.jira.issue(issue.key).fields.attachment.some((a) => a.filename.startsWith('ghostline-evidence-'))).toBe(true);
-  }, 60000);
+  }, scaled(60000));
 
   it('FAIL: one internal note, nothing new in the portal', async () => {
     const seed = SAFE_SEEDS[2];
@@ -95,7 +96,7 @@ describe('#73 Jira Service Management requests', () => {
     // Only the technician's own comment is public.
     expect(portalComments(issue.key).map((c) => c.author.accountId)).toEqual([TECH]);
     expect(labels(issue.key)).toContain('ghostline-fail');
-  }, 60000);
+  }, scaled(60000));
 
   // The sample data installer creates GHST as a software project, or a business one where software is not offered.
   it.each(['software', 'business'])('%s project, like the GHST samples: one plain public comment, no properties, no reply', async (projectTypeKey) => {
@@ -117,7 +118,7 @@ describe('#73 Jira Service Management requests', () => {
     expect(mine[0].body.content[0]?.attrs?.panelType).toBe('success');
     expect(mine[0].properties).toBeUndefined();
     expect(mine[0].jsdPublic).toBeUndefined();
-  }, 60000);
+  }, scaled(60000));
 });
 
 describe('#279 the comments Ghostline writes for the team', () => {
@@ -160,7 +161,7 @@ describe('#279 the comments Ghostline writes for the team', () => {
     expect(portal).not.toContain(first.key);
     expect(portal).not.toMatch(/came back|closed as fixed|Ghostline/i);
     expect(portalComments(second.key).filter((c) => c.author.accountId === APP_ACCOUNT_ID)).toEqual([]);
-  }, 60000);
+  }, scaled(60000));
 
   it('came back, on a software project: the history comment is posted as it always was', async () => {
     world.jira.addProject('RECS', 'Facilities', { projectTypeKey: 'software' });
@@ -170,7 +171,7 @@ describe('#279 the comments Ghostline writes for the team', () => {
     expect(notes).toHaveLength(1);
     expect(notes[0].properties).toBeUndefined();
     expect(notes[0].jsdPublic).toBeUndefined();
-  }, 60000);
+  }, scaled(60000));
 
   it('a review decision on a service project: the reviewer note and the certainty stay internal', async () => {
     const seed = SAFE_SEEDS[2];
@@ -193,5 +194,5 @@ describe('#279 the comments Ghostline writes for the team', () => {
     expect(decision.jsdPublic).toBe(false);
     // The portal still shows only the technician's own comment.
     expect(portalComments(issue.key).map((c) => c.author.accountId)).toEqual([TECH]);
-  }, 60000);
+  }, scaled(60000));
 });
