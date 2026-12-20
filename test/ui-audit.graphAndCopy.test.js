@@ -41,7 +41,8 @@ describe('Teamwork Graph strip', () => {
 describe('audit copy says work item, and names the panel buttons', () => {
   it('Publish to Confluence never says ticket', () => {
     const src = read(`${COMPONENTS}/PublishReportButton.jsx`);
-    expect(src).toContain('still-broken work items and method.');
+    expect(src).toContain('work items not fixed and method.');
+    expect(src).not.toMatch(/still.broken/i);
     expect(src).toContain('work item summaries and assignee names');
     expect(src).not.toMatch(/\btickets?\b/i);
   });

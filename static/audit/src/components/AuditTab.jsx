@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../lib/api.js';
 import {
   DEFAULT_WINDOW,
@@ -17,6 +17,7 @@ import {
   runProgress,
   sortItems,
 } from '../lib/report.js';
+import { dimLabelPlace } from '../lib/dimLabel.js';
 import { IMPACT_METHOD, estimateRepeatVisits, repeatVisitsCopy } from '../lib/impact.js';
 import { AssigneeChart, Ruler } from './AssigneeChart.jsx';
 import { ItemDetail } from './ItemDetail.jsx';
@@ -771,19 +772,50 @@ function ReportedVsVerified({ counts, audited }) {
 
 /**
  * An architectural dimension line from `from`% to the reported end (100%): extension lines rising to both bar
- * ends, 45-degree slash ticks, and the measurement set in a break in the line. A narrow gap takes its label
- * outside, to the left of the verified end.
+ * ends, 45-degree slash ticks, and the measurement set in a break in the line.
+ * Where the measurement goes is measured, not guessed from the percentage (the label, "22 points not verified", is
+ * about 125px since #344): in the line while at least 12px of line shows on each side of it; else outside, to the
+ * left of the verified end, when it fits there; else hanging under the line, centred on the gap. The label's text
+ * width goes to CSS as --lw so the outside positions stay inside the track (the gadget's Dimension does this, #359).
  */
 function DimensionLine({ from, label }) {
-  const narrow = 100 - from < 22;
+  const ref = useRef(null);
+  const labelRef = useRef(null);
+  const [place, setPlace] = useState(100 - from < 45 ? 'left' : 'in');
+  const [lw, setLw] = useState(0);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    const lab = labelRef.current;
+    if (!el || !lab) return undefined;
+    const check = () => {
+      // The text width without the padding, which differs between the placements (else the choice could flip-flop).
+      const cs = getComputedStyle(lab);
+      const w = Math.ceil(lab.offsetWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0));
+      const track = el.getBoundingClientRect().width;
+      if (!(track > 0 && w > 0)) return;
+      setLw(w);
+      setPlace(dimLabelPlace(((100 - from) / 100) * track, (from / 100) * track, w));
+    };
+    check();
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const ro = new ResizeObserver(check);
+    ro.observe(el);
+    ro.observe(lab);
+    return () => ro.disconnect();
+  }, [from, label]);
   return (
-    <span className={`dim ${narrow ? 'dim--narrow' : ''}`} style={{ '--from': `${from}%` }} aria-hidden="true">
+    <span
+      ref={ref}
+      className={`dim${place === 'in' ? '' : ` dim--narrow dim--${place}`}`}
+      style={{ '--from': `${from}%`, ...(lw ? { '--lw': `${lw}px` } : null) }}
+      aria-hidden="true"
+    >
       <span className="dim__ext dim__ext--from" />
       <span className="dim__ext dim__ext--to" />
       <span className="dim__line" />
       <span className="dim__tick dim__tick--from" />
       <span className="dim__tick dim__tick--to" />
-      <span className="dim__label" data-gl-numeric>
+      <span ref={labelRef} className="dim__label" data-gl-numeric>
         {label}
       </span>
     </span>

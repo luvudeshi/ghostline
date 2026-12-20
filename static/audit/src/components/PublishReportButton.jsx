@@ -193,7 +193,7 @@ export function PublishReportButton({ projectKey, disabled = false, toast }) {
         <div className="publish__pop card" role="dialog" aria-label="Publish Fix Quality Report">
           <div className="publish__head">
             <strong>Fix Quality Report</strong>
-            <span className="muted small">A Confluence page with the headline, real fix rate by assignee, still-broken work items and method.</span>
+            <span className="muted small">A Confluence page with the headline, real fix rate by assignee, work items not fixed and method.</span>
           </div>
 
           {spaces === null && !loadError && <div className="muted small publish__row">Finding spaces you can write to…</div>}
