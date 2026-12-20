@@ -13,7 +13,7 @@ import {
   readBlocked,
   sampleCandidates,
 } from '../lib/firstRun.js';
-import { SAMPLE_MANIFEST_URL, parseManifest, scenarioMeta, sleep } from '../lib/samplePlan.js';
+import { SAMPLE_MANIFEST_URL, parseManifest, scenarioTest, sleep } from '../lib/samplePlan.js';
 import { GuideSpecimen } from './GuideSpecimen.jsx';
 import { VerdictGlyph } from './Icons.jsx';
 import { verdictWord } from './copy.js';
@@ -210,15 +210,15 @@ function Suggestions({ items, compact = false, showScenario = true }) {
   return (
     <ul className={`guide-live ${compact ? 'guide-live--inline' : ''}`}>
       {items.map((it) => {
-        const m = scenarioMeta(it.scenario);
+        const t = scenarioTest(it.scenario);
         return (
           <li key={it.issueKey} className="guide-live__item">
             <IssueKey issueKey={it.issueKey} />
             {!compact && <span className="guide-live__summary">{it.summary}</span>}
-            {showScenario && it.scenario && (
-              // A preview of what the sample after photo will show, not a verdict: these work items are still open.
-              <span className="pill pill--sm" title={m.hint}>
-                Will show: {m.label.toLowerCase()}
+            {showScenario && t && (
+              // What the sample tests, not how it should end: the verdict comes from the check (as in the panel tour).
+              <span className="pill pill--sm" title={t.sentence}>
+                Tests: {t.short}
               </span>
             )}
             {it.verified && <span className="guide-live__done">After photo added</span>}

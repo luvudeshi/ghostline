@@ -1152,6 +1152,13 @@ kbd {
   }
 }
 
+/* Wide: a wall of more than one row gets even rows (wallColumns), so the last tile never sits alone. */
+@container app (min-width: 900px) {
+  .wall--balanced {
+    grid-template-columns: repeat(var(--wall-cols, 6), minmax(0, 1fr));
+  }
+}
+
 .tile {
   display: block;
   width: 100%;
@@ -4452,7 +4459,7 @@ body {
   color: var(--bp-cyan);
 }
 
-/* "Will show: still broken": a blueprint chip. */
+/* "Tests: repair note vs. after photo": a blueprint chip. */
 .app .guide-live .pill {
   border-radius: 999px;
   background: color-mix(in srgb, var(--bp-cyan) 12%, var(--bp-sheet));
