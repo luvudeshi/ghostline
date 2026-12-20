@@ -395,7 +395,7 @@ describe('human summaries, links and explain-verdict', () => {
     ]);
     const res = await rovoActions({ projectKey: 'FAC' }, { moduleKey: 'get-audit-report' });
     expect(res.headline).toBe(
-      '25% of 8 audited Done work items still show the problem (up to 37.5% including 1 needing review); worst real fix rate: Northside 33.3% (1 of 3).',
+      "25% of 8 audited Done work items still show the problem (up to 37.5% counting 1 the photos can't settle); worst real fix rate: Northside 33.3% (1 of 3).",
     );
     expect(res.worstContractor).toMatchObject({ rank: 1, name: 'Northside', realFixRatePercent: 33.3, audited: 3, stillBroken: 2 });
     expect(res.assigneeRanking.map((r) => [r.name, r.realFixRatePercent, r.lowSample])).toEqual([
@@ -688,5 +688,45 @@ describe('prompt-injection guard: user-written text in tool results', () => {
     m.jira.searchJql.mockResolvedValue([]);
     expect((await rovoActions({ projectKey: 'FAC' }, { moduleKey: 'run-fix-audit' })).untrustedFields).toEqual([]);
     expect(await rovoActions({}, { moduleKey: 'verify-fix' })).not.toHaveProperty('untrustedFields');
+  });
+});
+
+// Issue #59 (live Fix Auditor test): the audit's uncertain rows are not the review queue, and photo
+// flags are explained as what the photos show, never as what a technician did.
+describe('#59 wording: audit uncertain vs review queue, photo flags without conduct', () => {
+  const CONDUCT = /re-?photographed|nothing new was|didn't|did not|never went|\blied\b|faked|cheat/i;
+  const QUEUE = /review queue|waiting for (a )?(human )?review|needing review|needs? a reviewer/i;
+
+  it('get-audit-report never says the audit uncertain items are waiting in the review queue', async () => {
+    m.sql.getLatestAuditRun.mockResolvedValue({ id: 'run-59', state: 'done', days: 180, total: 16, eligible: 16, processed: 16 });
+    const row = (n, verdict) => ({ issueKey: `GHST-${n}`, verdict, confidence: 50, assignee: 'Tech', flags: [], reasons: [], summary: `S${n}` });
+    // No still-broken rows: the summary's "Next" line is the one that used to say "clear the review queue".
+    m.sql.listAuditItems.mockResolvedValue([row(1, 'pass'), row(2, 'pass'), row(3, 'uncertain'), row(4, 'uncertain')]);
+    const res = await rovoActions({ projectKey: 'GHST' }, { moduleKey: 'get-audit-report' });
+    expect(res.counts.uncertain).toBe(2);
+    expect(res.headline).toMatch(/counting 2 the photos can't settle/);
+    expect(res.headline).not.toMatch(QUEUE);
+    expect(res.summary).not.toMatch(QUEUE);
+    expect(res.summary).toMatch(/the photos can't settle 2, so a person would need to look/);
+    expect(res.countsMeaning.uncertain).toMatch(/^the photos can't settle it; a person would need to look\./);
+    expect(res.countsMeaning.uncertain).toMatch(/not the review queue: only list-review-queue/);
+  });
+
+  it('a reused or identical photo is explained as what the photos show, with no conduct inferred', async () => {
+    const st = verdictState('2026-12-02T10:05:00.000Z');
+    st.verdict.verdict = 'fail';
+    st.verdict.flags = [{ code: 'after_identical_to_before', hard: true, detail: '' }];
+    st.verdict.reasons = [];
+    m.jira.getState.mockResolvedValue(st);
+    const evidence = await rovoActions({ issueKey: 'FAC-12' }, { moduleKey: 'get-fix-evidence' });
+    expect(evidence.summary).toMatch(/the after photo matches the before photo's fingerprint, so it can't show a change/);
+    const explained = await rovoActions({ issueKey: 'FAC-12' }, { moduleKey: 'explain-verdict' });
+    m.sql.getLatestAuditRun.mockResolvedValue({ id: 'run-59', state: 'done', days: 180, total: 2, eligible: 2, processed: 2 });
+    m.sql.listAuditItems.mockResolvedValue([
+      { issueKey: 'GHST-9', verdict: 'fail', confidence: 95, assignee: 'Tech', reasons: [], summary: 'Door', flags: [{ code: 'after_identical_to_before', hard: true, detail: '' }] },
+      { issueKey: 'GHST-8', verdict: 'fail', confidence: 95, assignee: 'Tech', reasons: [], summary: 'Leak', flags: [{ code: 'after_reused_from_other_issue', hard: true, detail: 'GHST-15' }] },
+    ]);
+    const audit = await rovoActions({ projectKey: 'GHST' }, { moduleKey: 'get-audit-report' });
+    for (const out of [evidence, explained, audit]) expect(JSON.stringify(out)).not.toMatch(CONDUCT);
   });
 });

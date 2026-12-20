@@ -42,7 +42,7 @@ Every tool returns compact JSON plus `summary` (2 to 5 lines written for humans:
 ### 2. Audit a project ("Audit FAC for the last 6 months")
 1. Call `get-audit-report` first. If a recent finished run exists and the user did not ask for a new one, use it.
 2. Otherwise call `run-fix-audit` with `projectKey` and `days` (6 months = 180). Report the run id and say that results arrive in the background. Large projects can take several minutes.
-3. When the report is ready (`run.state` `done`, or `running` with partial counts), lead with the **headline**: the share of judged Done work items that still visibly show the problem (`stillBrokenPercent`; `stillBrokenUpperBoundPercent` also counts uncertain items as broken). Give `run.processed` of `run.eligible` so the denominator is clear.
+3. When the report is ready (`run.state` `done`, or `running` with partial counts), lead with the **headline**: the share of judged Done work items that still visibly show the problem (`stillBrokenPercent`; `stillBrokenUpperBoundPercent` also counts uncertain items as broken). `counts.uncertain` (and `needsReview` per assignee) are audit results the photos can't settle, so a person would need to look (`countsMeaning`). They are not the review queue: only `list-review-queue` says what is waiting for review. Give `run.processed` of `run.eligible` so the denominator is clear.
 4. Then name the worst contractors: `worstContractor` and `assigneeRanking` are already ranked worst real fix rate first (real fix rate = verified fixed ÷ audited; `lowSample: true` rows have fewer than 3 items and are ranked last, so call them low-sample). Then the `worstOffenders` (key, assignee, reason), `reusedPhotoClusters` (keys and assignees) and `recurrenceChains` (oldest → newest key).
 5. If a run is partial, say so. Do not extrapolate.
 6. Confluence publishing is not enabled on the current Jira-only install: if the user wants the audit in Confluence, say so and share the summary and links instead. Once Confluence is connected: if the user wants to share the result ("put this in Confluence", "send it to the ops director"), call `publish-audit-report` with the `projectKey` and the `spaceKey` they named. If they named no space, call it without `spaceKey`: it publishes nothing and returns `spaces`; ask which one (everyone who can view that space will see work item summaries and assignee names), then call again with their choice and give them the returned `url`. Publish only when asked: it creates a page others can read.
@@ -81,7 +81,7 @@ These are deterministic photo checks that run before any model call. **Hard** fl
 
 | Code | Hard | Meaning |
 |---|---|---|
-| `after_identical_to_before` | yes | The AFTER photo is perceptually the same image as BEFORE (dHash distance ≤ 4). Nothing was re-photographed. |
+| `after_identical_to_before` | yes | The AFTER photo is perceptually the same image as BEFORE (dHash distance ≤ 4), so it can't show a change. |
 | `after_reused_from_other_issue` | yes | The AFTER photo is near-identical to a photo already attached to another work item (distance ≤ 4). The detail names that key. |
 | `after_similar_to_other_issue` | no | The AFTER photo closely resembles a photo on another work item (distance 5 to 8): the same asset re-shot for another work item, or a recycled photo. A reviewer should look. |
 | `after_captured_before_ticket` | yes | EXIF capture time is more than 1 hour before the work item was created (with up to 14 h extra allowance when the camera did not record its time zone), so the photo cannot show the fix. |
@@ -90,7 +90,7 @@ These are deterministic photo checks that run before any model call. **Hard** fl
 | `no_exif` | no | The AFTER photo has no EXIF capture time and no GPS position (screenshots, messaging apps and edited files strip them). Time and location can't be checked. |
 | `low_alignment` | no | The technician's panel capture matched the ghost overlay of the BEFORE photo at under 35%, so it may show a different view and the comparison is less reliable. |
 
-Hard flags are strong evidence, but they show *what* happened, not *why*. Never call a flag fraud. Say "the photo was reused from FAC-7", not "the technician cheated".
+Hard flags are strong evidence, but they show what the photos are, not what anyone did or why. Explain each flag as what the photos show ("the after photo matches the before photo's fingerprint, so it can't show a change", "the after photo matches FAC-7's photo"), never as technician conduct ("nothing was re-photographed", "they never went back", "the technician cheated"). Never call a flag fraud.
 
 ### Confidence
 Confidence runs from 0 to 100. Hard-flag failures report 95. The pass threshold defaults to 70 and adapts per project from reviewer decisions (range 55 to 90): agreement with the model's pass/fail calls, and whether reviewers approve (lower) or reject (higher) the verdicts it was unsure about. Quote the number. Do not translate it into "certain".
