@@ -400,6 +400,12 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview, filter 
     sentence = audited === 1 ? 'The checked work item shows the fix.' : `All ${audited} checked work items show the fix.`;
   else if (audited > 0) sentence = `No checked work item still shows the problem.`;
   else if (active) sentence = `Checking work items closed as Done in ${periodWords(run.days)}.`;
+  // A stalled or stopped run with nothing checked yet: not the finished "None ... have both photos" (eligible ones do).
+  else if (partial && denom > 0)
+    sentence =
+      counts.skipped > 0
+        ? `So far, ${plural(counts.skipped, 'work item')} could not be checked.`
+        : `So far, none of the ${plural(denom, 'work item')} with both photos has been checked.`;
   else if (Number(run.eligible) > 0 && counts.skipped > 0)
     sentence = `None of the ${plural(counts.skipped, 'work item')} with both photos could be checked.`;
   else sentence = `None of the ${plural(run.total || 0, 'work item')} closed as Done in ${periodWords(run.days)} have both photos.`;

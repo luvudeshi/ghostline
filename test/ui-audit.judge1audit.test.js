@@ -35,6 +35,13 @@ describe('a stalled or stopped audit reads as partial (J9)', () => {
     expect(tab).toMatch(/\? partial\s*\? `Checked \$\{run\.processed \?\? audited\} of \$\{denom\} work items`/);
     expect(tab).toContain('<ProgressBar value={active || partial ? progress : 100}');
   });
+  it('with nothing checked yet, it does not say the eligible work items lack photos', () => {
+    const at = tab.indexOf('else if (partial && denom > 0)');
+    expect(at).toBeGreaterThan(tab.indexOf('else if (active) sentence'));
+    expect(at).toBeLessThan(tab.indexOf('have both photos.`'));
+    expect(tab).toContain('`So far, none of the ${plural(denom, \'work item\')} with both photos has been checked.`');
+    expect(tab).toContain('`So far, ${plural(counts.skipped, \'work item\')} could not be checked.`');
+  });
 });
 
 describe('review queue quote sits under the answer (J10)', () => {
