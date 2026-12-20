@@ -39,7 +39,7 @@ Jira already holds the facts: who closed what, when, and with which photos. What
 ## Setup for a third-party agent (Claude Code)
 
 1. Install Ghostline on the Jira site with the install link (see [JUDGES.md](JUDGES.md)).
-2. A **site admin enables the tools**: admin.atlassian.com → **Apps → Sites →** *site* **→ Connected apps → Ghostline → Tools**, then turn on all of them.
+2. A **site admin enables the tools**: admin.atlassian.com → **Apps → Sites →** *site* **→ Connected apps → Ghostline → View app details → Details**. Scroll down to **Tools**, select **Enable tools**, confirm **Enable**, and check that **Expose tools to MCP-compatible apps** says **Enabled**.
 3. Add the server:
    ```bash
    claude mcp add --transport http ghostline https://mcp.atlassian.com/forge/48cba205-2753-4edb-90e6-8dad3a7321b4
@@ -49,6 +49,8 @@ Jira already holds the facts: who closed what, when, and with which photos. What
    ```bash
    mkdir -p ~/.claude/skills/ghostline-mcp && cp mcp/SKILL.md ~/.claude/skills/ghostline-mcp/
    ```
+
+Development connection verified with the TypeScript MCP SDK 2.6.0: OAuth succeeded and `tools/list` returned all nine actions with a `_development` suffix. Use the names returned by the live server (for example, `get-audit-report_development`). For custom OAuth clients, [Atlassian requires identity and refresh scopes](https://support.atlassian.com/rovo/kb/mcp-v2-oauth-required-base-scopes-for-custom-clients/) in addition to the relevant product scopes. The direct audit and verdict calls and Claude Code session are tracked in [#15](https://github.com/luvudeshi/ghostline/issues/15).
 
 ## Example prompts and expected outputs
 
