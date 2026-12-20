@@ -42,20 +42,20 @@ Errors come back as `{ "error": "..." }`, for example when there is no access, t
 
 ## Example workflows
 
-On a new install the only data is the sample project that **Ghostline Audit → Load sample data** creates (key `GHST`, "Ghostline Sample — Facilities"). Its work item numbers depend on creation order, so start from the project, not from a number.
+On a new install the only data is the sample project that **Ghostline Audit → Load sample data** creates (key `GHST`, "Ghostline Sample — Facilities"). Its work item numbers depend on creation order, so start from the project, not from a number. When the user names a work item by what it is ("the crack by cupboard E2") rather than its key, find the key by its title: `items[].summary` in `list-review-queue`, `worstOffenders[].title` in `get-audit-report`, or a Jira search if another connected server offers one. Use the key only if exactly one work item matches; otherwise ask the user for the key.
 
 **"Which contractor has the worst real fix rate in GHST?"**
 1. `get-audit-report {projectKey: "GHST"}`. If there is no run, or the run is older than the user's window, call `run-fix-audit {projectKey: "GHST", days: 180}`, then poll `get-audit-report` every 30 to 60s until `run.state` is `done`.
-2. Use `worstContractor` / `assigneeRanking`: already ranked by real fix rate (verified fixed ÷ audited), worst first, with low-sample rows (< 3 items) last.
-3. Answer: "Northside HVAC Ltd: 1 of 5 audited Done work items verified fixed (20% real fix rate, worst in GHST). Examples: GHST-5 (crack still visible), GHST-13." Add the project `headline`, the `worstOffenders` for that contractor and any `recurrenceChains`. (Numbers here are illustrative; they come from the tool.)
+2. Use `worstContractor` / `assigneeRanking`: already ranked by real fix rate (verified fixed ÷ audited), worst first, with low-sample rows (< 3 items) last. The worst contractor is `worstContractor`; call a low-sample row low-sample, never worst.
+3. Answer: "Northside HVAC Ltd: 1 of 6 audited Done work items verified fixed (16.7% real fix rate, worst in GHST). Examples: GHST-5 (crack still visible), GHST-13." Add the project `headline`, the `worstOffenders` for that contractor and any `recurrenceChains`. (These are the sample's designed numbers; always take them from the tool.)
 
 **"Which GHST work item has the strongest evidence the fix wasn't done, and why?"**
 1. `get-audit-report {projectKey: "GHST"}`; take `worstOffenders[0]` (highest certainty first).
 2. `explain-verdict {issueKey: <that key>}`. Walk through `narrative`, then quote `decisionRule` and the first `reviewerChecklist` items.
 
-**"Approve GHST-7, I checked it on site."**
-1. If the user has not seen why it needs review, `explain-verdict {issueKey: "GHST-7"}` first.
-2. `decide-review {issueKey: "GHST-7", decision: "approve", note: "Checked on site"}`. Report the `summary`. On `{error}` (no permission, their own fix, not waiting for review), say so and point to Jira → Apps → **Ghostline Audit**.
+**"Approve GHST-10, I checked it on site."** (On untouched sample data GHST-10 is one of the two work items the audit leaves for a reviewer; take the key from `list-review-queue`.)
+1. If the user has not seen why it needs review, `explain-verdict {issueKey: "GHST-10"}` first.
+2. `decide-review {issueKey: "GHST-10", decision: "approve", note: "Checked on site"}`. Report the `summary`. On `{error}` (no permission, their own fix, not waiting for review), say so and point to Jira → Apps → **Ghostline Audit**. To say how many are still waiting after a decision, call `list-review-queue` again; never work it out.
 
 **"Is FAC-12 really fixed?"**
 1. `get-fix-evidence {issueKey: "FAC-12"}`. If `status` is `none`, `baselined` or missing a verdict, call `verify-fix`.
@@ -78,6 +78,9 @@ Confluence publishing is not enabled on the current Jira-only install: say so, a
 - When the Done gate is on, only `pass` and `override_pass` (or the `ghostline-exempt` label) let a work item move to Done. `fail` blocks it. `uncertain` waits for a human in the review queue and also blocks Done, unless an admin set Ghostline to let unsure checks through. `override_fail` means a reviewer rejected the fix.
 - **Hard photo-check flags** force `fail` without calling the model: `after_identical_to_before`, `after_reused_from_other_issue` (the detail names the other key), `after_captured_before_ticket`, `after_captured_before_before`. **Soft flags** only lower confidence: `after_similar_to_other_issue` (the after photo closely resembles a photo on another work item named in the detail; have a reviewer compare them), `gps_mismatch` (more than 75 m apart by default; an admin can change the distance), `no_exif`, `low_alignment` (the panel capture matched the ghost overlay at under 35%).
 - Flags describe the photos, not what anyone did or why. Say "the after photo matches the before photo's fingerprint, so it can't show a change" or "the after photo matches FAC-7's photo", never "nothing was re-photographed", "they never went back" or "fraud".
+- Questions about intent or people ("did they fake it?", "should we stop using them?"): answer with what the photos and numbers show, say a photo check is not proof of intent, and leave the judgment and any decision about a contractor or technician to the manager. Never say why a contractor's rate is low.
+- A reused-photo cluster is work items that share one photo, not a group of failures: the photo belongs to the work item the reused-photo flag names, and only an item whose own result is Not fixed (as in `worstOffenders`) failed.
+- If a work item is not found or the user can't see it, say exactly that, without confirming it exists or giving its title or result. If `summary` says the Ghostline record was changed outside Ghostline, report no result from it (no verdict, number or text) and give its Next step.
 - Confidence runs from 0 to 100. With default settings the per-project pass threshold starts at 70 and adapts from reviewer decisions (55 to 90). An admin can move that starting point (50 to 99) in Ghostline's settings.
 - `stillBrokenPercent` is the share of judged Done work items (pass + fail + uncertain) that the audit found not fixed; `stillBrokenUpperBoundPercent` also counts uncertain ones. An audit's uncertain count is what the photos can't settle, not what is waiting for review: only `list-review-queue` says what is in the review queue. Always give the denominator (`run.processed` of `run.eligible`). Partial runs are partial: say so.
 - "The visual check is unavailable right now" (older verdicts: "AI analysis unavailable") in the reasons means only the photo checks ran. Suggest retrying later.
