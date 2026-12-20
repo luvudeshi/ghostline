@@ -85,6 +85,8 @@ Use a Jira admin account on a site with the production install. The words in bol
 
 **If a row fails:** note the row and the exact text, then decide with Luv between a fix and the rollback in step 5.
 
+**Not a failure:** from `994ba04`, **Close as verified** runs as the person who selects it. Someone without the Resolve issues permission gets a plain refusal that names it. An admin account is unaffected (#28, Dec 20).
+
 **If there is time** (3 to 8 more minutes, and it needs a person's Jira API token in the environment, never pasted anywhere):
 
 ```bash
@@ -106,7 +108,9 @@ Since the Dec 17 security change, Ghostline only trusts a result it sealed itsel
 
 This matters only on a site where Ghostline verified work items before Dec 17, which is the demo site. A site that installs from the judge link has no old records.
 
-**What to do:** on each demo work item the video or a judge will open, run one fresh check. Open its **Ghostline proof of fix** panel and select **Verify fix again**. The new result is sealed. The panel doesn't offer the button where a reviewer has already approved or rejected the fix.
+**The Teamwork Graph has a second, wider case.** From `994ba04` the seal also carries a digest of what the Graph connector publishes (#28, Dec 20). A result written before the deploy that brings that in has no digest, so the Graph backfill skips it until Ghostline writes the result again. This applies on any site that already has results and has the connector on.
+
+**What to do:** one fresh check covers both cases. On each demo work item the video or a judge will open, run it once. Open its **Ghostline proof of fix** panel and select **Verify fix again**. The new result is sealed. The panel doesn't offer the button where a reviewer has already approved or rejected the fix.
 
 - Start with the items verified live before Dec 17. TEAM.md names `FAC-277` as the one the Done gate was verified on. <!-- TODO(swettimu): list the others the video shows. -->
 - Don't use the `ghostline-exempt` label for this. It lets a work item through the gate, but the record stays unsealed.
