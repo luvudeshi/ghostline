@@ -119,7 +119,7 @@ describe('Done gate on the sample project', () => {
     const tried = await call('sampleTryDone', { issueKey: live });
     expect(Date.now() - t0).toBeLessThan(scaled(10000)); // 10 s on an idle machine and in CI
     expect(tried).toMatchObject({ attempted: true, blocked: true, status: 'To Do' });
-    expect(tried.message).toMatch(/^Ghostline: Done is blocked because there is no after photo yet/);
+    expect(tried.message).toMatch(/^Ghostline: Done is blocked because no after photo has been verified yet/);
     expect(world.jira.issue(live).fields.status.name).toBe('To Do');
     // It was tried as the user, so Jira ran the validator for them.
     const posts = world.jira.requests.filter((r) => r.method === 'POST' && r.path.includes(`/issue/${live}/transitions`));

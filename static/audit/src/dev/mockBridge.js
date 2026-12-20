@@ -780,7 +780,7 @@ const sampleHandlers = {
     const hasAfter = it.attachments.some((n) => /^after/i.test(n));
     const message = hasAfter
       ? "Ghostline: Done is blocked because the after photo doesn't show the fix yet. A crack is still visible across the wall next to the door frame. Open the Ghostline panel to capture a new after photo."
-      : 'Ghostline: Done is blocked because there is no after photo yet. Open the Ghostline panel to capture an after photo of the repair.';
+      : 'Ghostline: Done is blocked because no after photo has been verified yet. Open the Ghostline panel to capture an after photo of the repair, or to verify one that is already attached.';
     return { attempted: true, blocked: true, message, status: 'To Do', ms: 1700 };
   },
   async sampleStatus({ projectKey, indexOnly }) {

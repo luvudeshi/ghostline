@@ -129,3 +129,52 @@ describe('Done gate: the exempt label next to a record changed outside Ghostline
     expect(await doneGate({ issue: { key: 'FAC-1' } })).toEqual({ result: true });
   });
 });
+
+describe("Done gate: 'When Ghostline isn't sure: allow' needs an uncertain verdict the app wrote", () => {
+  const allow = () => getSettings.mockResolvedValue({ ...DEFAULT_SETTINGS, enforcement: { ...DEFAULT_SETTINGS.enforcement, uncertainPolicy: 'allow' } });
+  const uncertain = { status: STATUS.UNCERTAIN, verdict: { verdict: 'uncertain', after: { attachmentId: '100' } } };
+
+  it('lets a sealed uncertain verdict through', async () => {
+    allow();
+    getIssue.mockResolvedValue(issue([]));
+    getState.mockResolvedValue(uncertain);
+    readStateSeal.mockResolvedValue({ status: STATUS.UNCERTAIN, afterId: '100' });
+    expect(await doneGate({ issue: { key: 'FAC-1' } })).toEqual({ result: true });
+  });
+
+  it('security: a hand-written uncertain property does not use the allow policy', async () => {
+    allow();
+    getIssue.mockResolvedValue(issue([]));
+    history([]);
+    // PUT /rest/api/3/issue/FAC-1/properties/ghostline {"status":"uncertain"} on a work item the app judged Not fixed:
+    getState.mockResolvedValue({ status: STATUS.UNCERTAIN });
+    readStateSeal.mockResolvedValue({ status: STATUS.FAIL, afterId: '100' });
+    let r = await doneGate({ issue: { key: 'FAC-1' } });
+    expect(r.result).toBe(false);
+    expect(r.errorMessage).toMatch(/waiting for a reviewer/);
+    // ...or on one with no seal at all.
+    readStateSeal.mockResolvedValue(null);
+    r = await doneGate({ issue: { key: 'FAC-1' } });
+    expect(r.result).toBe(false);
+  });
+
+  it('security: a hand-written uncertain property does not get a self-added exempt label through', async () => {
+    allow();
+    getIssue.mockResolvedValue(issue([EXEMPT_LABEL]));
+    history([assign(MANAGER, null, TECH), labelChange(TECH, '', EXEMPT_LABEL)]);
+    getState.mockResolvedValue({ status: STATUS.UNCERTAIN });
+    readStateSeal.mockResolvedValue(null);
+    const r = await doneGate({ issue: { key: 'FAC-1' } });
+    expect(r.result).toBe(false);
+    expect(r.errorMessage).toMatch(SELF_EXEMPT);
+  });
+
+  it("with the default block policy the seal is not read for an uncertain verdict", async () => {
+    getSettings.mockResolvedValue(DEFAULT_SETTINGS);
+    getIssue.mockResolvedValue(issue([]));
+    getState.mockResolvedValue(uncertain);
+    const r = await doneGate({ issue: { key: 'FAC-1' } });
+    expect(r.result).toBe(false);
+    expect(readStateSeal).not.toHaveBeenCalled();
+  });
+});

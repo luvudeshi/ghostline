@@ -10,14 +10,15 @@
 //      `labels = ghostline-exempt`).
 // Anything else is blocked with a message that tells the technician what to do next.
 // The gate is read-only and fast: one issue fetch, one property read and one KVS read, in parallel
-// (plus one issue-history read when the exempt label is used, or when a passing work item has no seal
+// (plus one KVS seal read for an uncertain verdict under the allow policy, one issue-history read when
+// the exempt label is used, or when a passing work item has no seal
 // under its current key because it was moved from another project).
 // On any internal error, or past GATE_DEADLINE_MS, it fails CLOSED with a clear message.
 import { STATUS, GATE_ALLOWED_STATUSES } from '../contracts.js';
 import { getIssue, getState, requestJiraRaw, route } from '../pipeline/jira.js';
 import { getJob } from '../store/kvs.js';
 import { isStaleVerifying, jobIsInFlight, JOB_STALE_MS } from '../jobs/status.js';
-import { getSettings, applyGatePolicy } from '../settings.js';
+import { getSettings, applyGatePolicy, UNCERTAIN_POLICY } from '../settings.js';
 import { readStateSeal, sealMatches } from '../security/stateSeal.js';
 import { capturerOf } from '../security/capturer.js';
 
@@ -72,6 +73,13 @@ export function decideGate({ state, labels = [], attachmentIds = [], job = null,
   }
 
   if (status === STATUS.VERIFYING || jobInFlight(job, now)) {
+    // A queued baseline job is still reading the before photo: there is no fix to verify yet.
+    if (status !== STATUS.VERIFYING && job?.kind === 'baseline') {
+      return {
+        result: false,
+        errorMessage: 'Ghostline: Done is blocked while Ghostline checks the before photo, which usually takes under a minute. Try again shortly.',
+      };
+    }
     return {
       result: false,
       errorMessage: 'Ghostline: Done is blocked while Ghostline verifies the fix, which usually takes under a minute. Try again shortly.',
@@ -105,7 +113,9 @@ export function decideGate({ state, labels = [], attachmentIds = [], job = null,
       return {
         result: false,
         errorMessage:
-          'Ghostline: Done is blocked because there is no after photo yet. Open the Ghostline panel to capture an after photo of the repair.',
+          // True whether or not an after photo is attached: one added with Jira's attach button is not
+          // verified until someone selects Verify attached photo in the panel.
+          'Ghostline: Done is blocked because no after photo has been verified yet. Open the Ghostline panel to capture an after photo of the repair, or to verify one that is already attached.',
       };
     default:
       return {
@@ -315,7 +325,14 @@ async function checkGate(ref) {
       const seal = await readSealFollowingMoves(key);
       if (!sealMatches(state, seal)) decision = { result: false, errorMessage: UNSEALED_MESSAGE };
     }
-    if (decision.result || !usedExempt) return applyGatePolicy(decision, { settings, issueKey: key, labels: plainLabels, state });
+    // 'When Ghostline isn't sure: allow' lets an uncertain verdict through, so that status must also be
+    // one the app wrote: a hand-written 'uncertain' property gets no help from the policy.
+    let policyState = state;
+    if (!decision.result && state?.status === STATUS.UNCERTAIN && settings?.enforcement?.uncertainPolicy === UNCERTAIN_POLICY.ALLOW) {
+      const seal = await readSealFollowingMoves(key);
+      if (!sealMatches(state, seal)) policyState = null;
+    }
+    if (decision.result || !usedExempt) return applyGatePolicy(decision, { settings, issueKey: key, labels: plainLabels, state: policyState });
     // Escape hatch (security review): honoured unless the person whose work is being judged (the
     // assignee, anyone assigned or unassigned in the recent history, or whoever took the after
     // photo) added the exempt label themselves. The history is always read: unassigning yourself
@@ -333,7 +350,7 @@ async function checkGate(ref) {
     const creator = issue.fields?.creator?.accountId ?? null;
     const addedBy = history ? (history.addedBy ?? (history.complete ? creator : null)) : null;
     if (addedBy && judged.has(addedBy)) {
-      return applyGatePolicy({ result: false, errorMessage: selfExemptMessage(usedExempt) }, { settings, issueKey: key, labels: plainLabels, state });
+      return applyGatePolicy({ result: false, errorMessage: selfExemptMessage(usedExempt) }, { settings, issueKey: key, labels: plainLabels, state: policyState });
     }
     return { result: true };
   } catch (e) {
@@ -389,5 +406,16 @@ export async function statusLozenge(payload) {
       return { status: { type: 'lozenge', value: { label: 'Unavailable', type: 'default' } } };
     }
   }
-  return { status: { type: 'lozenge', value: lozengeFor(state, job) } };
+  let value = lozengeFor(state, job);
+  if (ref && GATE_ALLOWED_STATUSES.includes(state?.status)) {
+    // Same rule as the Done gate: a pass whose verified after photo was removed no longer shows as verified.
+    try {
+      const issue = await getIssue(ref, ['attachment']);
+      const attachmentIds = (issue?.fields?.attachment ?? []).map((a) => String(a.id));
+      if (issue && !decideGate({ state, attachmentIds, job }).result) value = { label: 'After photo removed', type: 'removed' };
+    } catch {
+      /* keep the status-only lozenge */
+    }
+  }
+  return { status: { type: 'lozenge', value } };
 }
