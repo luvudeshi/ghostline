@@ -1,0 +1,15 @@
+# Check out text files with LF on every platform, so the tests that compare
+# file contents pass on Windows the same as on macOS and Linux.
+* text=auto eol=lf
+
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.heic binary
+*.ico binary
+*.pdf binary
+*.zip binary
+*.woff binary
+*.woff2 binary
