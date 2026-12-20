@@ -240,12 +240,31 @@ export async function linkIssues(inwardKey, outwardKey, typeName = 'Relates') {
 // ---------------------------------------------------------------------------
 
 /**
+ * Resolution to send with a Done transition whose screen has the field (prefers "Done"), else null.
+ * Same choice as the sample installer (src/resolvers/sampleData.js resolutionFieldFor).
+ */
+export function doneResolution(transition) {
+  const field = transition?.fields?.resolution;
+  if (!field) return null;
+  const allowed = Array.isArray(field.allowedValues) ? field.allowedValues : [];
+  const pick =
+    allowed.find((v) => String(v?.name).toLowerCase() === 'done') ||
+    allowed.find((v) => /fixed|resolved|complete/i.test(String(v?.name))) ||
+    allowed[0];
+  if (pick?.id) return { id: String(pick.id) };
+  return { name: pick?.name || 'Done' };
+}
+
+/**
  * Moves the issue to the first transition whose target status is in the `done` category.
  * Never throws: workflow validators (including our own gate) surface as `{ ok:false, error }`.
  */
 export async function transitionToDone(issueKey) {
   try {
-    const res = await jira().requestJira(route`/rest/api/3/issue/${issueKey}/transitions`, {
+    // transitions.fields: a Done transition with a Resolution screen (company-managed, e.g. the GHST
+    // sample project) needs the resolution sent, or Jira refuses it / leaves the work item unresolved
+    // (the audit and the fix-rate gadget only count resolved work items).
+    const res = await jira().requestJira(route`/rest/api/3/issue/${issueKey}/transitions?expand=${'transitions.fields'}`, {
       headers: { Accept: 'application/json' },
     });
     if (!res.ok) return { ok: false, error: `Could not load transitions: ${await errorText(res)}` };
@@ -254,10 +273,11 @@ export async function transitionToDone(issueKey) {
     if (!done) {
       return { ok: false, error: 'No transition to a Done status is available from the current status' };
     }
+    const resolution = doneResolution(done);
     const post = await jira().requestJira(route`/rest/api/3/issue/${issueKey}/transitions`, {
       method: 'POST',
       headers: JSON_HEADERS,
-      body: JSON.stringify({ transition: { id: done.id } }),
+      body: JSON.stringify({ transition: { id: done.id }, ...(resolution ? { fields: { resolution } } : {}) }),
     });
     if (!post.ok) return { ok: false, error: await errorText(post) };
     return { ok: true };
