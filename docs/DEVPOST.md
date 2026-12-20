@@ -20,15 +20,15 @@ Before submitting (issue #19). Paste each section into the matching Devpost fiel
 
 **Category:** Apps for Specialized Industries (facilities, fleet, field service, construction and manufacturing maintenance).
 
-**Bonus prize:** Best app with Atlassian MCP (primary). Best Rovo Agents is our second choice. The bonus write-up is in [BONUS_MCP.md](BONUS_MCP.md).
+**Bonus prize:** Best app with Atlassian MCP (primary). Best Rovo Agents is our second choice. The bonus write-up is in [BONUS_MCP.md](https://github.com/luvudeshi/ghostline/blob/main/docs/BONUS_MCP.md).
 
 **Links:**
 - Demo video: `<YOUTUBE_LINK>`
-- Installation link: `<INSTALL_LINK>` (judge setup: [JUDGES.md](JUDGES.md))
+- Installation link: `<INSTALL_LINK>` (judge setup: [JUDGES.md](https://github.com/luvudeshi/ghostline/blob/main/docs/JUDGES.md))
 - Source code: https://github.com/luvudeshi/ghostline
-- Image gallery: upload [`media/gallery/`](media/gallery/README.md) in order (`00-cover.jpg` is the thumbnail); the captions to paste are in that README.
+- Image gallery: upload [`docs/media/gallery/`](https://github.com/luvudeshi/ghostline/blob/main/docs/media/gallery/README.md) in order (`00-cover.jpg` is the thumbnail); the captions to paste are in that README.
 
-![Ghostline cover](media/gallery/00-cover.jpg)
+![Ghostline cover](https://raw.githubusercontent.com/luvudeshi/ghostline/main/docs/media/gallery/00-cover.jpg)
 
 ---
 
@@ -62,7 +62,7 @@ Ghostline is a Forge app for Jira. It turns the reporter's photo into a baseline
 
 ## How we built it
 
-![How Ghostline works](media/architecture.png)
+![How Ghostline works](https://raw.githubusercontent.com/luvudeshi/ghostline/main/docs/media/architecture.png)
 
 - **Forge, Jira and Rovo.** Modules: `jira:issuePanel`, `jira:issueContext`, `jira:workflowValidator`, `jira:entityProperty`, `jira:globalPage`, `jira:dashboardGadget`, `jira:adminPage`, `rovo:agent`, `rovo:skill`, `rovo:mcp`, nine `action` modules, `graph:connector`, triggers, a scheduled trigger and three queue consumers. Backend on the Node.js 24 runtime.
 - **Four Custom UI apps** (React and Vite): the issue panel, the audit page, the dashboard gadget and the admin page. Each one runs on its own against mock data, so the UI can be developed and tested without Jira.
@@ -87,7 +87,7 @@ Ghostline is a Forge app for Jira. It turns the reporter's photo into a baseline
 
 - The full loop works inside Jira: capture with the ghost overlay, verdict, evidence comment, and a Done transition that Jira refuses until the check passes.
 - The retroactive audit turns closed tickets into one sentence a manager can act on, with the photos to back it.
-- The Fix Auditor agent answered all four of its conversation starters live in Rovo on the GHST sample project (development 4.3.0, #59), reading the stored audit and evidence rather than a canned answer. When the photos can't settle a case, it says so instead of guessing.
+- The Fix Auditor agent has an [acceptance pack](https://github.com/luvudeshi/ghostline/blob/main/docs/ROVO_ACCEPTANCE.md) of 15 questions a judge might ask on the GHST sample project, each with the facts its answer must contain and the wording it must not use. Every test run asks all 15 of the real Rovo actions over the sample data and checks those facts. An [early live run](https://github.com/luvudeshi/ghostline/blob/main/docs/rovo-transcripts.md) of its four conversation starters (development 4.3.0, #59) answered from the stored audit and evidence, and showed two wording problems that we then fixed ([#306](https://github.com/luvudeshi/ghostline/issues/306), [#307](https://github.com/luvudeshi/ghostline/issues/307)).
 - An independent MCP client (TypeScript MCP SDK 2.6.0) connected through Atlassian's remote MCP server with OAuth, listed all nine Ghostline tools, and got the same audit report and a verdict explanation back.
 - A judge can see every scenario on a fresh install with one button: **Load sample data** creates 24 work items (16 closed for the audit, 8 open to try live), and **Reset live samples** puts them back so the demo can run again.
 
@@ -113,11 +113,11 @@ Atlassian Forge, Jira, Rovo (agent, skill and actions), Atlassian MCP (`rovo:mcp
 
 ## Bonus: Best app with Atlassian MCP
 
-Short version for the Devpost bonus field (the full write-up, with setup steps and example prompts, is in [BONUS_MCP.md](BONUS_MCP.md)):
+Short version for the Devpost bonus field (the full write-up, with setup steps and example prompts, is in [BONUS_MCP.md](https://github.com/luvudeshi/ghostline/blob/main/docs/BONUS_MCP.md)):
 
 Ghostline exposes its proof-of-fix checks as tools through one `rovo:mcp` module. The same nine Forge actions power the in-Jira Rovo agent, so there is one implementation behind three surfaces. An MCP client such as Claude Code can verify a fix, read the stored evidence, explain a verdict, run or read a retroactive audit, list the review queue, find a fault that came back with its repair history, and record a reviewer's decision. Eight tools are active on a Jira-only install; Confluence publishing returns a clear error.
 
-Every tool checks access as the calling user, returns compact JSON with a short human summary and no image bytes, and lists which fields hold text written by Jira users. Separation of duties is enforced by the server, not the agent: a person can't approve their own fix. The repo ships an MIT-licensed [`SKILL.md`](../mcp/SKILL.md) that teaches any agent which tool to call and how to read the results, and a Claude Code command ([`fix-audit-followup`](../mcp/commands/fix-audit-followup.md)) that combines Ghostline's MCP server with Atlassian's Rovo MCP server to open one re-inspection work item per failed fix.
+Every tool checks access as the calling user, returns compact JSON with a short human summary and no image bytes, and lists which fields hold text written by Jira users. Separation of duties is enforced by the server, not the agent: a person can't approve their own fix. The repo ships an MIT-licensed [`SKILL.md`](https://github.com/luvudeshi/ghostline/blob/main/mcp/SKILL.md) that teaches any agent which tool to call and how to read the results, and a Claude Code command ([`fix-audit-followup`](https://github.com/luvudeshi/ghostline/blob/main/mcp/commands/fix-audit-followup.md)) that combines Ghostline's MCP server with Atlassian's Rovo MCP server to open one re-inspection work item per failed fix.
 
 Live proof on the development site: OAuth and `tools/list` returned all nine actions, `get-audit-report` returned the stored GHST audit, and `explain-verdict` returned `fail` for GHST-8 with its reasons. The tools answer from real data stored in Jira and Forge, not from fixtures.
 

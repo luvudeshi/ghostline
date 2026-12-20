@@ -1,6 +1,6 @@
 # Bonus write-up: Best app with Atlassian MCP (primary) and Best Rovo Agents (secondary)
 
-> Draft for the Devpost bonus section (#19). Replace `<VIDEO_TIMESTAMP>` and the sample numbers with real values from the production deploy before submission.
+<!-- Before submission (#19): replace `<VIDEO_TIMESTAMP>` with the time of the MCP segment in the final video, and re-check the sample numbers against the production deploy. -->
 
 ## One-line pitch
 Ghostline turns "is this repair really fixed?" into a tool that any agent can call. Nine proof-of-fix tools (eight active on the Jira-only install) are exposed through Atlassian's remote MCP server (`rovo:mcp`), together with an open-source `SKILL.md`. Claude Code, or any MCP client, can verify fixes, audit months of closed maintenance tickets and find recurring faults, with the user's own Jira permissions.
@@ -52,16 +52,16 @@ Jira already holds the facts: who closed what, when, and with which photos. What
 
 Development connection verified with the TypeScript MCP SDK 2.6.0: OAuth succeeded, `tools/list` returned all nine actions with a `_development` suffix, and two read-only tool calls succeeded on version 4.2.0. With `projectKey: GHST`, `get-audit-report_development` returned the stored 180-day GHST audit, and with `issueKey: GHST-8`, `explain-verdict_development` returned `fail` with its reasons. This shows the tools answer live from real data stored in Jira and Forge. It is not an accuracy measure: that run used early demo data with no API key set, so most audit rows could not be settled by the photos. <!-- TODO(Luv): replace with the numbers from a fresh sample run with the API key set. --> See the [sanitized live results](https://github.com/luvudeshi/ghostline/issues/15#issuecomment-7880584999). Use the names returned by the live server. For custom OAuth clients, [Atlassian requires identity and refresh scopes](https://support.atlassian.com/rovo/kb/mcp-v2-oauth-required-base-scopes-for-custom-clients/) in addition to the relevant product scopes. The four Fix Auditor starters were answered live in Rovo on development 4.3.0 ([#59](https://github.com/luvudeshi/ghostline/issues/59)). A Claude Code session is still pending.
 
-## Try it: record the MCP segment in about 10 minutes
+## Try it in Claude Code: five prompts and the answers to expect
 
-A recipe for shot 8 of [VIDEO_SCRIPT.md](VIDEO_SCRIPT.md): five prompts, what each should answer on fresh GHST sample data, and what to point at. Plan about 5 minutes off camera and 5 minutes on camera.
+Five prompts, and what each should answer on fresh GHST sample data. Allow about 10 minutes: 5 to set up, 5 for the prompts. The video's MCP segment uses prompt 1 (asking it to explain the worst failure too, which adds prompt 2's `explain-verdict` call) and prompt 5.
 
-**Where the expected answers come from.** They are the tools' own `summary` text from the offline acceptance run ([ROVO_ACCEPTANCE.md](ROVO_ACCEPTANCE.md)): the real actions over freshly loaded sample data, with the visual check steered to each sample's designed result. This recipe has not been run in Claude Code against a live site, so do one dry run first. Claude Code words its own answer, so compare the facts, not the sentences.
+**Where the expected answers come from.** They are the tools' own `summary` text from the offline acceptance run ([ROVO_ACCEPTANCE.md](ROVO_ACCEPTANCE.md)): the real actions over freshly loaded sample data, with the visual check steered to each sample's designed result. These prompts have not yet been run in Claude Code against a live site. Claude Code words its own answer, so compare the facts, not the sentences.
 
 - **Fixed** facts hold on any fresh sample load, whatever the visual check says. They are in bold below.
-- **Designed** facts need the visual check to agree with the sample's design: the 7, 7 and 2 split, every percentage, and each "still visible" result. If one differs on the live site, record the real one. Never edit an answer.
+- **Designed** facts need the visual check to agree with the sample's design: the 7, 7 and 2 split, every percentage, and each "still visible" result. If one differs on a live site, trust the tools: `explain-verdict` on that work item says why.
 
-### Off camera (about 5 minutes)
+### Before you start (about 5 minutes)
 
 1. **Data.** Fresh **Load sample data** (project `GHST`: 24 work items, 16 closed as Done). Then **Run audit** on the Ghostline Audit page and wait until it finishes, so prompt 1 answers at once. An audit takes a few minutes.
 2. **Tools on.** The site admin step in [Setup](#setup-for-a-third-party-agent-claude-code), step 2. For prompt 5, the org admin also allows the `read_jira`, `search_jira` and `write_jira` permission groups on Atlassian's Rovo MCP server ([mcp/commands/README.md](../mcp/commands/README.md)).
@@ -79,23 +79,18 @@ A recipe for shot 8 of [VIDEO_SCRIPT.md](VIDEO_SCRIPT.md): five prompts, what ea
    ```bash
    mkdir -p ~/.claude/skills/ghostline-mcp && cp mcp/SKILL.md ~/.claude/skills/ghostline-mcp/
    ```
-5. **Sign in.** Start `claude` in the repo root and run `/mcp`. Select `ghostline`, complete the Atlassian sign-in in the browser and pick the site where Ghostline is installed. Do the same for `atlassian`. Both must show as connected. Keep this off camera: the sign-in screen shows the account email and the site name.
-6. **Dry run.** Type prompt 1 once. Development adds a `_development` suffix to the tool names; the prompts below work with either.
+5. **Sign in.** Start `claude` in the repo root and run `/mcp`. Select `ghostline`, complete the Atlassian sign-in in the browser and pick the site where Ghostline is installed. Do the same for `atlassian`. Both must show as connected.
 
-### On camera (about 5 minutes raw, cut down to shot 8)
+Development adds a `_development` suffix to the tool names; the prompts below work with either. The keys are the ones a new GHST project normally gets (they follow creation order), so check them in Jira if your project was not new.
 
-Type each prompt as written. The keys are the ones a new GHST project normally gets (they follow creation order), so check them in Jira before recording. If an answer shows a real account name instead of a sample contractor, blur it (VIDEO_SCRIPT, Privacy).
-
-**Opening frame.** `/mcp` with `ghostline` and `atlassian` both connected. Point at: two servers in one session.
-
-Prompts 1 and 2 together are the script's first prompt. The script's second prompt, "Is GHST-18 really fixed?", needs the after photo of the meeting room 3.02 crack captured in the panel first (shot 3). Expected then: Not fixed (sure, 91%), the same place, the crack still visible, Done blocked.
+### The prompts
 
 **1. "What share of Done work in GHST is really fixed, and which contractor has the worst real fix rate?"**
 - Calls: `get-audit-report {projectKey:"GHST"}`. One read, nothing else.
 - Expected:
   > 43.8% of **16 audited Done work items** still show the problem, up to 56.3% counting 2 the photos can't settle. 7 are verified fixed, 7 still show the problem.
   > Worst real fix rate: Northside HVAC Ltd, 16.7% (1 of **6**). Apex Building Services and Brightline Facilities are level at 60% (3 of **5** each).
-- Point at: the single tool call, the one-sentence headline, and "1 of 6" next to the two 60% rates.
+- What this shows: one tool call answers a manager's question in one sentence, and each rate comes with its count ("1 of 6" next to the two 60% rates).
 
 **2. "Which GHST work item has the strongest evidence the fix wasn't done, and why?"**
 - Calls: `get-audit-report`, then `explain-verdict` on the first of `worstOffenders`.
@@ -104,22 +99,21 @@ Prompts 1 and 2 together are the script's first prompt. The script's second prom
   - **GHST-9**, broken tile at main entrance mat well: the after photo is the same picture as the before photo.
   - **GHST-14**, water stain on ceiling in open office zone D: the after photo is already attached to GHST-2.
   > Checked by the audit after it was closed as Done. A photo check failed, so the visual check was skipped: these photos cannot prove this fix. Final: Not fixed (sure, 95%).
-- Point at: `explain-verdict` in the tool calls, and "the visual check was skipped". This result needed no model, and the answer says what the photos show, not what anyone did.
+- What this shows: this result needed no model ("the visual check was skipped"), and the answer says what the photos show, not what anyone did.
 
 **3. "GHST-22 is the chilled water pipe in the plant room, leaking again. Has this been fixed before?"**
 - Calls: `find-recurrences {issueKey:"GHST-22"}`.
 - Expected:
   > **GHST-22 is visit 2 to this spot.** It was closed as fixed once before: **GHST-4**, Verified in the audit, held under a day. The technician wrote: **"Replaced the joint gasket and fitted a new clamp. No more dripping after 30 min."** That repair was verified and still did not hold, so find the cause before GHST-22 is closed again. A root-cause work item can be opened from the Ghostline panel on GHST-22.
-- Point at: "visit 2", the technician's words in quotes, and that the agent names the next step without claiming to have created anything.
+- What this shows: the repair history of one spot, matched by photo rather than text, in the technician's own words. The agent names the next step without claiming to have created anything.
 - "Held under a day" is right for the sample: every sample work item is created on the same day.
 
 **4. "What's waiting for review in GHST? Don't decide anything."**
 - Calls: `list-review-queue {projectKey:"GHST"}`.
 - Expected:
   > 2 verifications are waiting for a reviewer: GHST-15, leak at domestic cold water pipe coupling, and GHST-10, stained ceiling tile above server room door. For each, Ghostline is unsure (55%) and this project needs 70% to verify a fix. A project admin approves or rejects each one.
-- Point at: an unsure result goes to a person. The agent lists the two and decides nothing.
+- What this shows: an unsure result goes to a person. The agent lists the two and decides nothing.
 - The count is 3 once the after photo of GHST-21 has been captured in the panel.
-- Cut this prompt first if the segment runs long.
 
 **5. `/fix-audit-followup GHST label=ghostline-livecheck`** (both servers)
 - Calls before the plan: on **ghostline**, `get-audit-report`, then `explain-verdict` five times. On **atlassian**, reads only: the site, each original, the link types, a search for earlier follow-ups. Then it stops and shows the plan.
@@ -137,13 +131,9 @@ Prompts 1 and 2 together are the script's first prompt. The script's second prom
   The plan ends with **"Create these 5 work items, 5 links and 5 comments? Reply yes to go ahead."**
 - Type `yes`.
 - Expected report: "5 re-inspection work items created in GHST, nothing was transitioned", with a table from each original to its new key. On untouched sample data the new keys are GHST-25 to GHST-29. Each is a Task named "Re-inspect: GHST-8" and so on, linked to its original, labelled `ghostline-livecheck` and assigned like its original.
-- Point at: reads come from Ghostline's server and every write goes through Atlassian's. Nothing exists until "yes". The report says "nothing was transitioned". Then cut to Jira: one "Re-inspect" work item, its link to the original, and the comment on the original.
-- This prompt makes a few dozen tool calls. Record it in full and cut the wait.
-
-### Retakes
-
-- Prompts 1 to 4 only read. Repeat them freely.
-- Prompt 5 writes. A second run finds the open "Re-inspect" work items and skips all five, so it has nothing to create. For another take, delete the five "Re-inspect" work items in Jira first. The comments on the originals can stay: they start with "Ghostline:", so Ghostline never reads them as a technician's words.
+- What this shows: two MCP servers in one session. Every read comes from Ghostline's server and every write goes through Atlassian's. Nothing exists until "yes", and nothing is transitioned. In Jira, each "Re-inspect" work item is linked to its original, and the original has a comment.
+- This prompt makes a few dozen tool calls, so it takes a while.
+- Prompts 1 to 4 only read. Prompt 5 writes, once: a second run finds the open "Re-inspect" work items and skips all five, so it has nothing to create. Its comments on the originals start with "Ghostline:", so Ghostline never reads them as a technician's words.
 
 ### If something is off
 
@@ -152,35 +142,11 @@ Prompts 1 and 2 together are the script's first prompt. The script's second prom
 | Ghostline's tools don't show up in `/mcp` | The site admin has not enabled them (Setup, step 2). |
 | "No audit has been run for GHST yet" | Run the audit on the Ghostline Audit page first. The agent can also start one (`run-fix-audit` needs Administer Projects); ask again in a few minutes. |
 | "Work item GHST-22 was not found or you do not have permission to see it." | A different key, another site picked at sign-in, or an account that can't browse GHST. Check the key in Jira. |
-| The split is not 7, 7 and 2 | The visual check disagreed with the sample's design on some work item. Record the real numbers; `explain-verdict` on that work item says why. The bold facts still hold. |
+| The split is not 7, 7 and 2 | The visual check disagreed with the sample's design on some work item. `explain-verdict` on that work item says why. The bold facts still hold. |
 | Nearly everything is "can't settle" | The AI connection is not set. The three photo-check failures are still Not fixed: prompt 2 works as written, prompt 3 still names visit 2, GHST-4 and the technician's words, and prompt 5 plans 3 work items. |
 | Prompt 5 stops before the plan | It says which server is missing or not signed in. Sign in to it in `/mcp`. |
 | A write in prompt 5 fails | The org admin has not allowed `write_jira` on Atlassian's server. The command reports the error, skips the rest of that work item and goes on to the next. |
 | Prompt 5 asks which link type to use | The site has no "Relates" link type. Pick one from the list it shows. |
-
-## Example prompts and expected outputs
-
-The examples use the sample project that **Ghostline Audit → Load sample data** creates on a fresh install (key `GHST`). The outputs are illustrative: the real numbers, contractors and work item numbers come from the tools on your site (GHST work item numbers depend on creation order).
-
-**1. "What share of Done work in GHST is really fixed, and which contractor has the worst real fix rate?"**
-Tool calls: `get-audit-report {projectKey:"GHST"}` first. Only if there is no run, or `run.days` is narrower than the window the user asked for, `run-fix-audit {projectKey:"GHST", days:180}`, then `get-audit-report` polled until `run.state: "done"`.
-Expected answer:
-> GHST: **about a third of the audited Done work items still show the problem** (illustrative; the headline gives the real share and denominator).
-> - Worst real fix rate: the contractor at the top of `assigneeRanking`, with its still-broken examples from `worstOffenders`.
-> - Reused photos: two Done work items that share the same "after" image (`reusedPhotoClusters`).
-> Next step: send that contractor's failures for re-inspection before the next invoice run.
-
-**2. "Is the crack above the fire door in stairwell C really fixed?"**
-Tool calls: `get-fix-evidence {issueKey:"GHST-<n>"}` (the key the user or the audit report names).
-> GHST-<n>: **Not fixed** (sure). Checked by the audit after it was closed as Done: the after photo shows the same wall and the crack is still visible. Next step: reopen it and ask for a new after photo taken on site with the Ghostline panel.
-
-**3. "What's waiting for review in GHST?"**
-Tool calls: `list-review-queue {projectKey:"GHST"}`.
-> 2 items, for example the stained ceiling tile above the server room door (Needs review: the after photo is the same tile, but the stain area is unclear). Review them in Jira → Apps → Ghostline Audit, or ask the agent to approve or reject one (`decide-review`).
-
-**4. "The chilled water pipe in the plant room is leaking again. Has this been fixed before?"**
-Tool calls: `find-recurrences {issueKey:"GHST-<n>"}`, then `get-fix-evidence` on each match.
-> Yes: an earlier work item for the leaking joint on the chilled water pipe was closed as Done and verified, so the earlier repair held visually but the leak returned. This looks like a root-cause problem, not a missing repair.
 
 ## The open-source skill
 
@@ -192,14 +158,14 @@ Tool calls: `find-recurrences {issueKey:"GHST-<n>"}`, then `get-fix-evidence` on
 
 ## Secondary: Best Rovo Agents
 
-Sanitized transcripts of the four live Fix Auditor conversation starters on development 4.3.0 are in [rovo-transcripts.md](rovo-transcripts.md).
+[ROVO_ACCEPTANCE.md](ROVO_ACCEPTANCE.md) is Fix Auditor's acceptance pack: 15 questions a judge might ask on the GHST sample, each with the action the agent should call, the facts the answer must contain and the wording it must not use. `test/rovo.acceptance.test.js` asks all 15 of the real Rovo actions over the sample data and checks those facts on every `npm test` run. [rovo-transcripts.md](rovo-transcripts.md) is an early live run of the four conversation starters on development 4.3.0, before the wording fixes for [#306](https://github.com/luvudeshi/ghostline/issues/306) and [#307](https://github.com/luvudeshi/ghostline/issues/307).
 
 Inside Jira, the same actions power the Rovo agent **Fix Auditor** (`rovo:agent` `fix-auditor`), with:
 - a **skeptical QA persona** ([`prompts/fix-auditor.txt`](../prompts/fix-auditor.txt)). It never calls a fix verified without a `pass`/`override_pass`, it always cites keys, verdicts and reasons, and it explains uncertain cases with concrete next steps such as re-capturing with the ghost overlay or sending to review;
 - a **reusable `rovo:skill`**, `ghostline-verifier` ([`skills/ghostline-verifier/SKILL.md`](../skills/ghostline-verifier/SKILL.md)). It packages the four workflows (verify one fix, audit a project, triage the review queue, investigate recurrences) and the flag reference, so any other Rovo agent on the site can reuse Ghostline's know-how;
 - conversation starters that work on a fresh install with the sample data (project GHST): "What share of Done work in the Ghostline sample project (GHST) is really fixed?", "Which contractor has the worst real fix rate in GHST?", "Which GHST work item has the strongest evidence the fix wasn't done, and why?", "What's waiting in the Ghostline review queue?".
 
-The demo video shows the MCP flow in Claude Code at `<VIDEO_TIMESTAMP>` and the Rovo agent in Jira right after.
+The demo video shows the MCP flow in Claude Code at `<VIDEO_TIMESTAMP>`, including prompt 5 writing through Atlassian's server, and the Rovo agent in Jira right after.
 
 ## How it is built (for judges)
 - Manifest: nine `action` modules → `rovo:mcp` (`ghostline-mcp`), `rovo:agent` (`fix-auditor`) and `rovo:skill` (`ghostline-verifier`). All of them use one handler, `rovoActions`, which dispatches on `context.moduleKey`.
