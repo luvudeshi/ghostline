@@ -4,7 +4,7 @@
 //         crops:<KEY>:*           the compared close-ups ("What the AI saw")
 //         job:<KEY>, seal:<KEY>, upload:<KEY>
 //         rootcause:<KEY>         the root-cause work item's key, kept when Jira did not link or label it
-//         capturer:<KEY>:*        who captured each after photo in the panel (#338)
+//         capturer:<ID>:*         who captured each after photo in the panel, by work item id (#338)
 //         reclinks:<PROJECT>      recurrence links to or from it
 //         guide:liveverdict:<PROJECT>  its live verdict in the audit guide's record
 //   SQL   review_decisions row, audit_items + audit_item_evidence rows (audit runs are recounted)
@@ -38,9 +38,9 @@ async function deletePrefix(prefix) {
 }
 
 /** The keys a deleted work item leaves behind (pure; exported for tests). */
-export function issueKeys(issueKey, projectKey = projectOf(issueKey)) {
+export function issueKeys(issueKey, projectKey = projectOf(issueKey), issueId = null) {
   return {
-    prefixes: [`hash:${projectKey}:${issueKey}:`, `crops:${issueKey}:`, capturerPrefix(issueKey)],
+    prefixes: [`hash:${projectKey}:${issueKey}:`, `crops:${issueKey}:`, capturerPrefix(issueId)].filter(Boolean),
     keys: [`job:${issueKey}`, `seal:${issueKey.toUpperCase()}`, `upload:${issueKey}`, `rootcause:${issueKey.toUpperCase()}`],
   };
 }
@@ -48,7 +48,7 @@ export function issueKeys(issueKey, projectKey = projectOf(issueKey)) {
 /** Forget one deleted work item. @returns {Promise<object>} what was removed, plus `errors` */
 export async function forgetIssue({ issueKey, issueId = null, projectKey = null }) {
   const project = projectKey || projectOf(issueKey);
-  const { prefixes, keys } = issueKeys(issueKey, project);
+  const { prefixes, keys } = issueKeys(issueKey, project, issueId);
   const out = { issueKey, kvs: 0, recurrenceLinks: 0, auditRuns: 0, graph: false, errors: [] };
   const step = async (name, fn) => {
     try {

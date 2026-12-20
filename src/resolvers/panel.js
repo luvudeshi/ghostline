@@ -604,7 +604,7 @@ export async function handleUploadAfterPhoto(req) {
     // KVS first (security/capturer.js): that person can't review this fix later (#338). Unlike the
     // dedupe bookkeeping above, a failure here stops the upload: no photo lands without its record.
     try {
-      await recordCapturer(issueKey, filename, req.context?.accountId);
+      await recordCapturer(req.context?.extension?.issue?.id, filename, req.context?.accountId);
     } catch (err) {
       console.error('[ghostline] uploadAfterPhoto capture record failed (nothing uploaded):', err);
       throw new UserError("Ghostline couldn't record who is taking this photo, so it was not attached. Try again in a moment.");

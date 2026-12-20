@@ -73,6 +73,9 @@ async function useSampleAfter(issueKey, id = 'live-01') {
   const a = await photo(id, 'after');
   const r = await panel('sampleUseAfterPhoto', { base64: a.base64, mimeType: a.mimeType, comment: c.meta.resolutionComment }, issueKey, ADMIN);
   expect(r.error).toBeUndefined();
+  // The sample photo stands in for the sample technician's: whoever clicked is not recorded as having
+  // captured it (src/security/capturer.js, #338), so a judge on one account can still review it.
+  expect([...world.kvs.store.keys()].filter((k) => k.startsWith('capturer:'))).toEqual([]);
   await drain();
   return state(issueKey);
 }

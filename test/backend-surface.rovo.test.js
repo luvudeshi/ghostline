@@ -770,11 +770,12 @@ describe('decide-review (separation of duties enforced server-side)', () => {
 
   it('refuses whoever captured the after photo in the panel, where Jira names the app as its author (#338)', async () => {
     // The panel uploads as the app: no assignee, and the attachment author is not a person.
-    m.jira.getIssue.mockResolvedValue({ ...photoIssue(), fields: { ...photoIssue().fields, assignee: null, attachment: [att('2', 'ghostline-after-1.jpg', 'x', 'app')] } });
-    m.capturer.wasCapturedBy.mockImplementation(async (key, filename, accountId) => accountId === 'cap');
+    m.jira.getIssue.mockResolvedValue({ ...photoIssue(), id: '10012', fields: { ...photoIssue().fields, assignee: null, attachment: [att('2', 'ghostline-after-1.jpg', 'x', 'app')] } });
+    m.capturer.wasCapturedBy.mockImplementation(async (issueId, filename, accountId) => accountId === 'cap');
     const own = await rovoActions({ issueKey: 'FAC-12', decision: 'approve' }, ctx('cap'));
     expect(own.error).toBe("You can't review your own fix: you are its assignee or you took its after photo. Ask another reviewer to approve or reject it.");
-    expect(m.capturer.wasCapturedBy).toHaveBeenCalledWith('FAC-12', 'ghostline-after-1.jpg', 'cap');
+    // Asked by the work item's id, which a move to another project does not change (the key does).
+    expect(m.capturer.wasCapturedBy).toHaveBeenCalledWith('10012', 'ghostline-after-1.jpg', 'cap');
     expect(m.jira.setState).not.toHaveBeenCalled();
     expect(m.sql.recordReview).not.toHaveBeenCalled();
     // Someone else reviews it as before.

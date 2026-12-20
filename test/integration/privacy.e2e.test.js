@@ -134,7 +134,7 @@ describe('#128 personal data reporting (privacy.reportPersonalData)', () => {
     expect((await world.kvs.get('calibrationReset:PRA')).by).toBe(ADMIN);
     expect(reviewerIds()).toEqual([REVIEWER]);
     // The technician captured the after photo in the panel: app-only storage keeps who (#338).
-    const captures = () => [...world.kvs.store.keys()].filter((k) => k.startsWith(`capturer:${issue.key}:`));
+    const captures = () => [...world.kvs.store.keys()].filter((k) => k.startsWith(`capturer:${issue.id}:`));
     expect(captures()).toHaveLength(1);
     expect((await world.kvs.get(captures()[0])).by).toBe(TECH);
 
@@ -186,6 +186,9 @@ describe('#128 a deleted work item leaves nothing behind in Ghostline storage', 
     const key = issue.key;
     const kvsKeys = () => [...world.kvs.store.keys()].filter((k) => k.includes(key));
     expect(kvsKeys().length).toBeGreaterThan(0);
+    // Who captured its after photo is kept under the work item's id, not its key (#338).
+    const captureKeys = () => [...world.kvs.store.keys()].filter((k) => k.startsWith(`capturer:${issue.id}:`));
+    expect(captureKeys()).toHaveLength(1);
     const guideRecord = async () => JSON.stringify((await world.kvs.get('guide:liveverdict:PRD')) ?? null);
     expect(await guideRecord()).toContain(`"${key}"`);
     expect(world.sql.tables.get('review_decisions').rows.some((r) => r.issue_key === key)).toBe(true);
@@ -200,6 +203,7 @@ describe('#128 a deleted work item leaves nothing behind in Ghostline storage', 
     expect(r).toMatchObject({ ok: true, issueKey: key, graph: true });
     expect(r.kvs).toBeGreaterThan(0);
     expect(kvsKeys()).toEqual([]);
+    expect(captureKeys()).toEqual([]);
     expect(await guideRecord()).not.toContain(`"${key}"`);
     expect(world.sql.tables.get('review_decisions').rows.some((r2) => r2.issue_key === key)).toBe(false);
     expect(world.graph.objects.has(objectId)).toBe(false);

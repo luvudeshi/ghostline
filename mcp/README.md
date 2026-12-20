@@ -34,7 +34,7 @@ On a new install, first load the sample project: Jira → Apps → **Ghostline A
 - "Which GHST work item has the strongest evidence the fix wasn't done, and why?"
 - "What's waiting in the Ghostline review queue?"
 
-To try a decision, verify one of the open GHST work items from its Ghostline panel (**Use the sample after photo**). If it lands on Needs review, a project admin can say "Approve GHST-<n>, I checked it on site". The agent calls `decide-review`, and Ghostline refuses if you are the assignee or took the after photo. Verifying it from the panel yourself counts as taking the after photo, so ask from a second account, or approve it on the Ghostline Audit page as a Jira admin.
+To try a decision, verify one of the open GHST work items from its Ghostline panel (**Use the sample after photo**). If it lands on Needs review, a project admin can say "Approve GHST-<n>, I checked it on site". The agent calls `decide-review`, and Ghostline refuses if you are the assignee or took the after photo. The sample after photo is not yours, so the agent can approve it for you. A photo you capture or pick in the panel is: for that one, ask from a second account, or approve it on the Ghostline Audit page as a Jira admin.
 
 ## License
 MIT. You may copy, modify and redistribute this skill.

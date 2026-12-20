@@ -117,11 +117,15 @@ describe('personal data report helpers', () => {
 describe('deleted work item cleanup keys', () => {
   it('scopes every key to the work item (FAC-1 never matches FAC-10)', () => {
     const { prefixes, keys } = issueKeys('FAC-1');
-    expect(prefixes).toEqual(['hash:FAC:FAC-1:', 'crops:FAC-1:', 'capturer:FAC-1:']);
+    expect(prefixes).toEqual(['hash:FAC:FAC-1:', 'crops:FAC-1:']);
     expect(keys).toEqual(['job:FAC-1', 'seal:FAC-1', 'upload:FAC-1', 'rootcause:FAC-1']);
     expect('crops:FAC-10:5'.startsWith(prefixes[1])).toBe(false);
-    // The record of who captured an after photo (#338) goes with its work item, and only with it.
-    expect('capturer:FAC-10:ghostline-after-1.jpg'.startsWith(prefixes[2])).toBe(false);
+    // The record of who captured an after photo (#338) is kept under the work item's id and goes
+    // with it, and only with it. Without an id there is no prefix, never one that matches them all.
+    const withId = issueKeys('FAC-1', 'FAC', '10001').prefixes;
+    expect(withId).toEqual(['hash:FAC:FAC-1:', 'crops:FAC-1:', 'capturer:10001:']);
+    expect('capturer:100010:ghostline-after-1.jpg'.startsWith(withId[2])).toBe(false);
+    expect(issueKeys('FAC-1', 'FAC', 'not-an-id').prefixes).toEqual(prefixes);
   });
 
   it('forgets the root-cause key kept for the work item, under the key panelRootCause.js writes', () => {

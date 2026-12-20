@@ -243,4 +243,31 @@ describe('security: the exempt label escape hatch', () => {
     await drain();
     expect((await gate(issue.key)).result).toBe(true);
   }, scaled(60000));
+
+  it('SEC-3b: whoever captured the after photo in the panel cannot exempt it either, though they were never the assignee (#338)', async () => {
+    const seed = SAFE_SEEDS[13];
+    const marker = 'mksecexemptcap';
+    world.claude.when(marker, { compare: { defectResolved: 'no', resolvedConfidence: 92 } });
+    const issue = await baselinedIssue('SECY', seed, { summary: `Cracked panel ${marker}` });
+    // Someone else is, and always was, the assignee. The technician captures the after photo in the
+    // panel, which uploads it as the app: Jira's attachment author is not the technician.
+    world.jira.issue(issue.key).fields.assignee = world.jira.userRef(h.REPORTER);
+    await uploadAfter(issue.key, (await photosFor(seed)).afterFixed);
+    await drain();
+    expect(state(issue.key).status).toBe('fail');
+    const after = world.jira.issue(issue.key).fields.attachment.find((a) => a.filename.startsWith('ghostline-after-'));
+    expect(after.author.accountId).not.toBe(TECH);
+    world.jira.setLabelsAs(TECH, issue.key, [...world.jira.issue(issue.key).fields.labels, 'ghostline-exempt']);
+    await drain();
+    const g = await gate(issue.key);
+    expect(g.result).toBe(false);
+    expect(g.errorMessage).toMatch(/added by the person whose fix is being checked/);
+    expect((await world.jira.transitionAs(TECH, issue.key, 'done')).status).toBe(400);
+    // A reviewer removes and re-adds it: the escape hatch still works.
+    const others = world.jira.issue(issue.key).fields.labels.filter((l) => l !== 'ghostline-exempt');
+    world.jira.setLabelsAs(REVIEWER, issue.key, others);
+    world.jira.setLabelsAs(REVIEWER, issue.key, [...others, 'ghostline-exempt']);
+    await drain();
+    expect((await gate(issue.key)).result).toBe(true);
+  }, scaled(60000));
 });

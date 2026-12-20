@@ -40,7 +40,7 @@ const { UPLOAD_PENDING_MS, MAX_UPLOAD_RECORDS, getUploadRecord, putUploadRecord 
 
 const call = (functionKey, payload, issueKey = 'FAC-7') =>
   panelResolver(
-    { call: { functionKey, payload }, context: { extension: { issue: { key: issueKey } } } },
+    { call: { functionKey, payload }, context: { extension: { issue: { key: issueKey, id: '10007' } } } },
     { principal: { accountId: 'acc-me' } },
   );
 
@@ -111,7 +111,7 @@ describe('uploadAfterPhoto idempotency (uploadId)', () => {
     expect(filename).toMatch(/^ghostline-after-\d+\.jpg$/);
     // No upload record. What is kept: who captured this photo (#338) and the verify enqueue lock
     // (released by the verify job, which is mocked here).
-    expect([...m.kv.keys()].sort()).toEqual([`capturer:FAC-7:${filename}`, 'lock:verify:FAC-7:100']);
+    expect([...m.kv.keys()].sort()).toEqual([`capturer:10007:${filename}`, 'lock:verify:FAC-7:100']);
   });
 
   it('rejects a malformed uploadId before uploading', async () => {

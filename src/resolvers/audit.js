@@ -429,7 +429,7 @@ export async function applyReview({ issueKey, decision, note, reviewerAccountId,
   const uploader = afterPhoto?.author?.accountId ?? null;
   const assignee = issue?.fields?.assignee?.accountId ?? null;
   if (reviewerAccountId && (!jiraAdmin || strictSeparation)) {
-    const own = reviewerAccountId === assignee || reviewerAccountId === uploader || (afterPhoto?.filename ? await wasCapturedBy(issueKey, afterPhoto.filename, reviewerAccountId) : false);
+    const own = reviewerAccountId === assignee || reviewerAccountId === uploader || (afterPhoto?.filename ? await wasCapturedBy(issue?.id, afterPhoto.filename, reviewerAccountId) : false);
     if (own) throw new UserError("You can't review your own fix: you are its assignee or you took its after photo. Ask another reviewer to approve or reject it.");
   }
 

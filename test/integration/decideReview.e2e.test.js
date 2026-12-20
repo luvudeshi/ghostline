@@ -175,7 +175,7 @@ describe('Rovo decide-review e2e', () => {
   it('D4. whoever captured the after photo in the panel cannot review it, though Jira names the app as its author (#338)', async () => {
     const refusal = "You can't review your own fix: you are its assignee or you took its after photo. Ask another reviewer to approve or reject it.";
     const afterPhoto = (key) => world.jira.issue(key).fields.attachment.find((a) => a.filename.startsWith('ghostline-after-'));
-    const captures = (key) => [...world.kvs.store.keys()].filter((x) => x.startsWith(`capturer:${key}:`));
+    const captures = (key) => [...world.kvs.store.keys()].filter((x) => x.startsWith(`capturer:${world.jira.issue(key).id}:`));
 
     // The technician captured the after photo in the panel, and someone else is the assignee:
     // nothing in Jira says whose photo it is.
@@ -200,9 +200,10 @@ describe('Rovo decide-review e2e', () => {
     expect((await decide(k, 'reject', TECH)).error).toBe(refusal);
     unchanged();
 
-    // Who captured it is kept once, in app-only storage, under the photo's own file name. The work
-    // item's property, which anyone who can see the work item can read, still names nobody (#128).
-    expect(captures(k)).toEqual([`capturer:${k}:${afterPhoto(k).filename}`]);
+    // Who captured it is kept once, in app-only storage, under the work item's id (a move to another
+    // project changes the key, never the id) and the photo's own file name. The work item's property,
+    // which anyone who can see the work item can read, still names nobody (#128).
+    expect(captures(k)).toEqual([`capturer:${issue.id}:${afterPhoto(k).filename}`]);
     expect(await world.kvs.get(captures(k)[0])).toEqual({ by: TECH, at: expect.any(String) });
     expect(JSON.stringify(state(k))).not.toContain(TECH);
 

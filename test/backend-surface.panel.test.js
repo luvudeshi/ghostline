@@ -39,7 +39,7 @@ const { panelResolver, decodeUpload, MAX_UPLOAD_BYTES } = await import('../src/r
 
 const call = (functionKey, payload, issueKey = 'FAC-7') =>
   panelResolver(
-    { call: { functionKey, payload }, context: { extension: { issue: { key: issueKey } } } },
+    { call: { functionKey, payload }, context: { extension: { issue: { key: issueKey, id: '10007' } } } },
     { principal: { accountId: 'acc-me' } },
   );
 
@@ -253,12 +253,12 @@ describe('panel resolver', () => {
     });
   });
 
-  it('uploadAfterPhoto records who is capturing, under the same file name, before the photo is attached (#338)', async () => {
+  it('uploadAfterPhoto records who is capturing, under the work item id and the same file name, before the photo is attached (#338)', async () => {
     m.att.uploadAttachment.mockResolvedValue({ id: '99', filename: 'ghostline-after-1.jpg' });
     await call('uploadAfterPhoto', { base64: Buffer.from('fake-jpeg-bytes').toString('base64'), mimeType: 'image/jpeg', source: 'camera' });
     const filename = m.att.uploadAttachment.mock.calls[0][1];
     expect(m.capturer.recordCapturer).toHaveBeenCalledTimes(1);
-    expect(m.capturer.recordCapturer).toHaveBeenCalledWith('FAC-7', filename, 'acc-me');
+    expect(m.capturer.recordCapturer).toHaveBeenCalledWith('10007', filename, 'acc-me');
     expect(m.capturer.recordCapturer.mock.invocationCallOrder[0]).toBeLessThan(m.att.uploadAttachment.mock.invocationCallOrder[0]);
   });
 
