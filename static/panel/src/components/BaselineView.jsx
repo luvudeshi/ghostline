@@ -93,12 +93,14 @@ export function BaselineView({ state, photos, gate = null, onCapture, onVerifyAt
           />
 
           <div className="gl-notes">
-            <RecurrenceNote recurrenceOf={state?.recurrenceOf} beforeId={beforeId} />
             {/* Said before the after photo is taken too, so nobody expects a block this project won't give. */}
             <GateNote gate={gate} outcome="baseline" />
           </div>
         </div>
       </div>
+
+      {/* Came back, with the spot's repair history: a full-width row under the split (two columns from 760px). */}
+      <RecurrenceNote recurrenceOf={state?.recurrenceOf} beforeId={beforeId} />
     </section>
   );
 }

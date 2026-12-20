@@ -513,6 +513,31 @@ body {
   min-width: 0;
 }
 
+/* The chain (sentence and strip) and the ledger (repair history and root cause). Each is its own gl-cameback
+   container, so the strip and the ledger rows stack by the room their own column has. The row sits under the
+   split, full width: from 760px of panel the two sit side by side, the chain on the left. */
+.gl-cameback-chain,
+.gl-cameback-ledger {
+  container: gl-cameback / inline-size;
+  display: grid;
+  align-content: start;
+  gap: var(--gl-space-2);
+  min-width: 0;
+}
+
+.gl-cameback-ledger:empty {
+  display: none;
+}
+
+@container gl-app (min-width: 760px) {
+  .gl-cameback {
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    align-items: start;
+    column-gap: var(--gl-space-5);
+  }
+}
+
 .gl-cameback-strip {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
@@ -2406,6 +2431,16 @@ body {
   align-items: center;
 }
 
+/* Checking the after photo at desktop widths: the photo on the left, the alignment, the note and "Verify" beside
+ * it, the verdict screen's 3:2 split. The live camera keeps its stacked layout; a landscape phone keeps its own. */
+@container gl-app (min-width: 1000px) {
+  .gl-capture:not(.is-landscape) .gl-confirm-grid {
+    grid-template-columns: minmax(0, 3fr) minmax(280px, 2fr);
+    align-items: start;
+    column-gap: var(--gl-space-5);
+  }
+}
+
 .gl-capture.is-landscape .gl-capture-grid {
   grid-template-columns: minmax(0, 1fr) minmax(240px, 38%);
   align-items: start;
@@ -2932,6 +2967,14 @@ body {
   border-radius: 8px;
 }
 
+/* Room outside the photo in a close-up (only where a mark needs more than the tile's trim): a fine blueprint
+   hatch on the ink, so a band reads as outside the photo, never as a photo that failed to load. */
+.gl-closeup-frame {
+  background:
+    repeating-linear-gradient(45deg, color-mix(in srgb, var(--bp-cyan) 28%, transparent) 0 1px, transparent 1px 7px),
+    var(--bp-ink);
+}
+
 .gl-photo-frame::after,
 .gl-closeup-frame::after,
 .gl-compare-layer::after {
@@ -2962,7 +3005,7 @@ body {
   color: var(--bp-coral);
 }
 
-.gl-cameback > .gl-note-recur .gl-note-icon {
+.gl-cameback-chain > .gl-note-recur .gl-note-icon {
   color: var(--bp-coral);
 }
 
@@ -3254,6 +3297,7 @@ html[data-color-mode='dark'] .gl-btn-primary:not(:disabled) {
   .gl-split-detail > .gl-punch,
   .gl-split-detail > .gl-why,
   .gl-notes > *,
+  .gl-stack > .gl-cameback,
   .gl-baseline-split > .gl-split-detail,
   .gl-hero > .gl-sheet,
   .gl-hero > .gl-compare,
@@ -3269,6 +3313,7 @@ html[data-color-mode='dark'] .gl-btn-primary:not(:disabled) {
   .gl-notes > *:nth-child(1) { animation-delay: 200ms; }
   .gl-notes > *:nth-child(2) { animation-delay: 230ms; }
   .gl-notes > *:nth-child(n + 3) { animation-delay: 250ms; }
+  .gl-stack > .gl-cameback { animation-delay: 250ms; }
 
   .gl-btn:not(.gl-btn-link):hover:not(:disabled) {
     transform: translateY(-2px);
