@@ -5,16 +5,17 @@
       <circle cx="4" cy="4" r="0.75" fill="#E4ECEF" fill-opacity="0.07"/>
     </pattern>
   </defs>
-  <!-- A small lightbox plate (#95): the mark, then the gadget's signature drop drawn small. -->
-  <rect width="64" height="64" rx="6" fill="#1A242B"/>
+  <!-- A small lightbox plate (#95): the mark, then the gadget's signature drop drawn small. Thumbnail palette (brand v4):
+       a navy plate, the before frame coral, the after frame and the dimension line aqua. -->
+  <rect width="64" height="64" rx="6" fill="#0E1C36"/>
   <rect width="64" height="64" rx="6" fill="url(#gl-dots)"/>
   <!-- the tile's 14% white edge, so the plate holds on Jira dark surfaces -->
   <rect x="0.5" y="0.5" width="63" height="63" rx="5.5" stroke="#FFFFFF" stroke-opacity="0.14"/>
-  <rect x="10" y="10" width="10" height="10" stroke="#7CCBE6" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter"/>
-  <rect x="14" y="14" width="10" height="10" stroke="#FFFFFF" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter"/>
-  <rect x="14" y="38" width="40" height="5" fill="#E4ECEF"/>
+  <rect x="10" y="10" width="10" height="10" stroke="#FF6B81" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter"/>
+  <rect x="14" y="14" width="10" height="10" stroke="#3DD8E8" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter"/>
+  <rect x="14" y="38" width="40" height="5" fill="#FFF2E0"/>
   <rect x="14" y="46" width="26" height="5" fill="#1F845A"/>
-  <g stroke="#7CCBE6" stroke-width="1" stroke-linecap="square">
+  <g stroke="#3DD8E8" stroke-width="1" stroke-linecap="square">
     <path d="M40 54H54"/>
     <path d="M40 51.5V56M54 43.5V56"/>
     <path d="M38.6 55.4L41.4 52.6M52.6 55.4L55.4 52.6"/>
