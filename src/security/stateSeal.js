@@ -6,7 +6,11 @@
 // which only the app can write. The gate only trusts a passing status when the property still
 // matches this seal; a forged or hand-edited property fails closed.
 //
-//   seal:<issueKey> -> { status, afterId, at }
+//   seal:<issueKey> -> { status, afterId, graphDigest, at }
+//
+// `graphDigest` covers the text the Teamwork Graph evidence document quotes from the record, so the
+// backfill (src/graph/backfill.js) never publishes words someone typed into the property by hand.
+import { createHash } from 'node:crypto';
 import { kvs } from '@forge/kvs';
 
 const sealKey = (issueKey) => `seal:${String(issueKey).toUpperCase()}`;
@@ -19,9 +23,35 @@ export function sealOf(state) {
   };
 }
 
+/** JSON with object keys sorted at every level, so the same record always gives the same text. */
+function canonical(value) {
+  if (Array.isArray(value)) return `[${value.map((v) => canonical(v ?? null)).join(',')}]`;
+  if (value && typeof value === 'object') {
+    const keys = Object.keys(value).filter((k) => value[k] !== undefined).sort();
+    return `{${keys.map((k) => `${JSON.stringify(k)}:${canonical(value[k])}`).join(',')}}`;
+  }
+  return JSON.stringify(value ?? null);
+}
+
+const pick = (obj, keys) => (obj && typeof obj === 'object' ? Object.fromEntries(keys.map((k) => [k, obj[k] ?? null])) : null);
+
+/** Digest of what the Teamwork Graph evidence document quotes from a state (src/graph/publish.js buildEvidenceText). */
+export function graphDigestOf(state) {
+  const text = canonical({
+    b: pick(state?.baseline, ['defectLabel', 'defectDescription', 'sceneDescription', 'createdAt']),
+    v: pick(state?.verdict, [
+      'verdict', 'confidence', 'reasons', 'flags', 'resolutionComment', 'samePlace', 'defectResolved', 'claimSupported', 'model', 'createdAt', 'evidenceAttachmentId',
+    ]),
+    r: pick(state?.review, ['decision', 'note', 'at']),
+    c: state?.confidence ?? null,
+    rec: Array.isArray(state?.recurrenceOf) ? state.recurrenceOf.map((x) => x?.issueKey ?? null) : null,
+  });
+  return createHash('sha256').update(text).digest('hex');
+}
+
 /** Records the seal for a state the app just wrote. */
 export async function writeStateSeal(issueKey, state) {
-  await kvs.set(sealKey(issueKey), { ...sealOf(state), at: new Date().toISOString() });
+  await kvs.set(sealKey(issueKey), { ...sealOf(state), graphDigest: graphDigestOf(state), at: new Date().toISOString() });
 }
 
 export async function readStateSeal(issueKey) {
@@ -33,4 +63,12 @@ export function sealMatches(state, seal) {
   if (!state || !seal) return false;
   const s = sealOf(state);
   return seal.status === s.status && (seal.afterId ?? null) === s.afterId;
+}
+
+/**
+ * Pure: sealMatches, and the text the evidence document quotes is what the app last wrote. A seal written
+ * before the digest was recorded never matches: such a record is published again once Ghostline next writes it.
+ */
+export function graphSealMatches(state, seal) {
+  return sealMatches(state, seal) && typeof seal?.graphDigest === 'string' && seal.graphDigest === graphDigestOf(state);
 }
