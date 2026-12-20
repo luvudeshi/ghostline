@@ -1,5 +1,9 @@
 # Ghostline architecture
 
+![How Ghostline works: Jira and agents call Forge resolvers, triggers, the Done gate and nine Rovo actions; queue jobs run photo checks first, then localize, crop and compare with Claude; results land in the issue property, an app-only KVS seal and Forge SQL, and become the verdict, the evidence comment, the audit report and the Done gate decision.](media/architecture.png)
+
+*One-picture overview ([SVG source](media/architecture.svg)). The sections below give the detail.*
+
 Ghostline is a Forge app for Jira. It checks that maintenance work marked "Done" is really fixed. It compares the reporter's BEFORE photo with the technician's AFTER photo and the resolution comment, then gates the Done transition on the result. This document describes the components, the data flows, the method, and how the design fits inside Forge's limits.
 
 Function-level contracts are in [INTERNAL_API.md](INTERNAL_API.md). Shared data shapes are in [`src/contracts.js`](../src/contracts.js).

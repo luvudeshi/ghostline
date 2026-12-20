@@ -1,0 +1,255 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1680 1050" width="1680" height="1050" role="img" aria-labelledby="t d">
+  <title id="t">How Ghostline works</title>
+  <desc id="d">Ghostline architecture. Jira surfaces (issue panel, audit page, dashboard gadget, admin page, work item events, the Done transition) and agents (the Rovo agent Fix Auditor and MCP clients such as Claude Code) call Forge resolvers, triggers, the Done gate validator and nine Rovo actions, which are also served as MCP tools by the rovo:mcp server. Resolvers, triggers and actions put work item ids on three Forge queues (baseline, verify, audit). The queue consumers run the verification pipeline: deterministic photo checks first (EXIF time and GPS, dHash fingerprints), then localize, crop and compare with Claude vision on api.anthropic.com, then combine into pass, fail or uncertain. Results go to the ghostline issue property, an app-only Forge KVS seal and fingerprint index, and Forge SQL for audits and reviews. Outputs are the verdict and evidence comment on the work item, the audit report, and the Done gate decision, which reads the property and its seal and makes no model call.</desc>
+  <defs>
+    <pattern id="grid-minor" width="20" height="20" patternUnits="userSpaceOnUse">
+      <path d="M20 0H0V20" fill="none" stroke="#22B8E6" stroke-opacity="0.07" stroke-width="1"/>
+    </pattern>
+    <pattern id="grid-major" width="100" height="100" patternUnits="userSpaceOnUse">
+      <rect width="100" height="100" fill="url(#grid-minor)"/>
+      <path d="M100 0H0V100" fill="none" stroke="#22B8E6" stroke-opacity="0.15" stroke-width="1"/>
+    </pattern>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" orient="auto-start-reverse" markerUnits="userSpaceOnUse">
+      <path d="M0 1L10 5L0 9z" fill="#8FD3EA"/>
+    </marker>
+    <style>
+      text { font-family: 'Barlow Condensed', 'Arial Narrow', 'Roboto Condensed', system-ui, -apple-system, 'Segoe UI', Arial, sans-serif; }
+      .h1 { font-size: 44px; font-weight: 600; fill: #FFFFFF; }
+      .lede { font-size: 21px; font-weight: 500; fill: #8FD3EA; }
+      .col { font-size: 18px; font-weight: 600; fill: #22B8E6; letter-spacing: 0.06em; }
+      .bt { font-size: 23px; font-weight: 600; fill: #FFFFFF; }
+      .rt { font-size: 20px; font-weight: 600; fill: #FFFFFF; }
+      .rs { font-size: 17.5px; font-weight: 500; fill: #B8D4E6; }
+      .lbl { font-size: 17px; font-weight: 500; fill: #8FD3EA; }
+      .num { font-size: 16px; font-weight: 600; fill: #0B2F4A; }
+      .box { fill: #0E3A5A; fill-opacity: 0.88; stroke: #FFFFFF; stroke-opacity: 0.85; stroke-width: 1.5; }
+      .ext { fill: #0B2F4A; stroke: #22B8E6; stroke-width: 2; stroke-dasharray: 7 5; }
+      .row { fill: #FFFFFF; fill-opacity: 0.045; stroke: #22B8E6; stroke-opacity: 0.35; stroke-width: 1; }
+      .rule { stroke: #22B8E6; stroke-opacity: 0.45; stroke-width: 1; }
+      .flow { fill: none; stroke: #8FD3EA; stroke-width: 2; }
+      .read { fill: none; stroke: #8FD3EA; stroke-width: 2; stroke-dasharray: 6 5; }
+      .dot { fill: #22B8E6; }
+    </style>
+  </defs>
+
+  <!-- Blueprint ground -->
+  <rect x="-200" y="-200" width="2080" height="1450" fill="#0B2F4A"/>
+  <rect x="-200" y="-200" width="2080" height="1450" fill="url(#grid-major)"/>
+
+  <!-- Title -->
+  <text class="h1" x="40" y="70">How Ghostline works</text>
+  <text class="lede" x="40" y="104">Photo checks run before Claude is asked. Done waits for the verdict. Agents use the same nine actions.</text>
+
+  <!-- Legend -->
+  <line class="flow" x1="1330" y1="58" x2="1384" y2="58" marker-end="url(#arrow)"/>
+  <text class="lbl" x="1396" y="64">calls, enqueues, writes</text>
+  <line class="read" x1="1330" y1="92" x2="1384" y2="92" marker-end="url(#arrow)"/>
+  <text class="lbl" x="1396" y="98">reads</text>
+
+  <!-- Column headings -->
+  <text class="col" x="40" y="156">1<tspan dx="10">Jira and agents</tspan></text>
+  <text class="col" x="320" y="156">2<tspan dx="10">Forge entry points</tspan></text>
+  <text class="col" x="600" y="156">3<tspan dx="10">Queues</tspan></text>
+  <text class="col" x="820" y="156">4<tspan dx="10">Pipeline</tspan></text>
+  <text class="col" x="1140" y="156">5<tspan dx="10">Storage</tspan></text>
+  <text class="col" x="1420" y="156">6<tspan dx="10">Results</tspan></text>
+
+  <!-- ============ Column 1: Jira and agents ============ -->
+  <rect class="box" x="40" y="180" width="230" height="388" rx="6"/>
+  <text class="bt" x="58" y="214">Jira</text>
+  <line class="rule" x1="58" y1="228" x2="252" y2="228"/>
+  <text class="rt" x="58" y="266">Issue panel</text>
+  <text class="rs" x="58" y="288">ghost capture, verdict</text>
+  <text class="rt" x="58" y="330">Audit page</text>
+  <text class="rs" x="58" y="352">headline, review queue</text>
+  <text class="rt" x="58" y="394">Dashboard gadget</text>
+  <text class="rs" x="58" y="416">real fix rate</text>
+  <text class="rt" x="58" y="458">Admin page</text>
+  <text class="rs" x="58" y="480">settings, get started</text>
+  <text class="rt" x="58" y="522">Work item events</text>
+  <text class="rs" x="58" y="544">created, updated, photo added</text>
+
+  <rect class="box" x="40" y="610" width="230" height="190" rx="6"/>
+  <text class="bt" x="58" y="644">Agents</text>
+  <line class="rule" x1="58" y1="658" x2="252" y2="658"/>
+  <text class="rt" x="58" y="694">Rovo agent Fix Auditor</text>
+  <text class="rs" x="58" y="716">chat inside Jira</text>
+  <text class="rt" x="58" y="756">MCP clients</text>
+  <text class="rs" x="58" y="778">Claude Code and others</text>
+
+  <rect class="box" x="40" y="850" width="230" height="120" rx="6"/>
+  <text class="bt" x="58" y="884">Jira workflow</text>
+  <line class="rule" x1="58" y1="898" x2="252" y2="898"/>
+  <text class="rt" x="58" y="930">Done transition</text>
+  <text class="rs" x="58" y="952">someone moves it to Done</text>
+
+  <!-- ============ Column 2: Forge entry points ============ -->
+  <rect class="box" x="320" y="180" width="230" height="314" rx="6"/>
+  <text class="bt" x="338" y="214">UI resolvers</text>
+  <text class="lbl" x="532" y="213" text-anchor="end">25 s each</text>
+  <line class="rule" x1="338" y1="228" x2="532" y2="228"/>
+  <text class="rt" x="338" y="266">panel</text>
+  <text class="rs" x="338" y="288">upload, ask for a check</text>
+  <text class="rt" x="338" y="330">audit</text>
+  <text class="rs" x="338" y="352">start an audit, review</text>
+  <text class="rt" x="338" y="394">gadget</text>
+  <text class="rs" x="338" y="416">read only</text>
+  <text class="rt" x="338" y="458">admin</text>
+  <text class="rs" x="338" y="480">Jira admins only</text>
+
+  <rect class="box" x="320" y="504" width="230" height="64" rx="6"/>
+  <text class="rt" x="338" y="530">Triggers</text>
+  <text class="rs" x="338" y="552">backup path for events</text>
+
+  <rect class="box" x="320" y="610" width="230" height="190" rx="6"/>
+  <text class="bt" x="338" y="644">Rovo actions</text>
+  <line class="rule" x1="338" y1="658" x2="532" y2="658"/>
+  <text class="rt" x="338" y="694">Nine shared actions</text>
+  <text class="rs" x="338" y="716">verify, audit, explain, review</text>
+  <text class="rt" x="338" y="756">rovo:mcp server</text>
+  <text class="rs" x="338" y="778">same actions as MCP tools</text>
+
+  <rect class="box" x="320" y="850" width="230" height="120" rx="6"/>
+  <text class="bt" x="338" y="884">Done gate</text>
+  <line class="rule" x1="338" y1="898" x2="532" y2="898"/>
+  <text class="rt" x="338" y="930">Workflow validator</text>
+  <text class="rs" x="338" y="952">never calls a model</text>
+
+  <!-- Column 1 to column 2 -->
+  <line class="flow" x1="270" y1="272" x2="318" y2="272" marker-end="url(#arrow)"/>
+  <line class="flow" x1="270" y1="336" x2="318" y2="336" marker-end="url(#arrow)"/>
+  <line class="flow" x1="270" y1="400" x2="318" y2="400" marker-end="url(#arrow)"/>
+  <line class="flow" x1="270" y1="464" x2="318" y2="464" marker-end="url(#arrow)"/>
+  <line class="flow" x1="270" y1="536" x2="318" y2="536" marker-end="url(#arrow)"/>
+  <line class="flow" x1="270" y1="700" x2="318" y2="700" marker-end="url(#arrow)"/>
+  <line class="flow" x1="270" y1="762" x2="318" y2="762" marker-end="url(#arrow)"/>
+  <line class="flow" x1="270" y1="924" x2="318" y2="924" marker-end="url(#arrow)"/>
+
+  <!-- ============ Column 3: queues ============ -->
+  <rect class="box" x="600" y="236" width="170" height="494" rx="6"/>
+  <text class="bt" x="616" y="270">Forge queues</text>
+  <line class="rule" x1="616" y1="284" x2="754" y2="284"/>
+  <rect class="row" x="614" y="304" width="142" height="64" rx="4"/>
+  <text class="rt" x="628" y="331">baseline</text>
+  <text class="rs" x="628" y="353">up to 300 s</text>
+  <rect class="row" x="614" y="410" width="142" height="64" rx="4"/>
+  <text class="rt" x="628" y="437">verify</text>
+  <text class="rs" x="628" y="459">up to 600 s</text>
+  <rect class="row" x="614" y="516" width="142" height="64" rx="4"/>
+  <text class="rt" x="628" y="543">audit</text>
+  <text class="rs" x="628" y="565">up to 900 s</text>
+  <text class="rs" x="616" y="626">Events carry ids,</text>
+  <text class="rs" x="616" y="648">never image bytes.</text>
+  <text class="rs" x="616" y="680">Every model call</text>
+  <text class="rs" x="616" y="702">runs from here.</text>
+
+  <!-- Column 2 to column 3 -->
+  <line class="flow" x1="550" y1="336" x2="598" y2="336" marker-end="url(#arrow)"/>
+  <line class="flow" x1="550" y1="536" x2="598" y2="536" marker-end="url(#arrow)"/>
+  <line class="flow" x1="550" y1="700" x2="598" y2="700" marker-end="url(#arrow)"/>
+
+  <!-- ============ Column 4: pipeline ============ -->
+  <rect class="box" x="820" y="180" width="270" height="510" rx="6"/>
+  <text class="bt" x="838" y="214">Verification pipeline</text>
+  <line class="rule" x1="838" y1="228" x2="1072" y2="228"/>
+  <line x1="852" y1="262" x2="852" y2="614" stroke="#22B8E6" stroke-opacity="0.5" stroke-width="2"/>
+
+  <circle class="dot" cx="852" cy="260" r="13"/>
+  <text class="num" x="852" y="266" text-anchor="middle">1</text>
+  <text class="rt" x="876" y="267">Photo checks first</text>
+  <text class="rs" x="876" y="289">EXIF time and GPS, dHash</text>
+  <text class="rs" x="876" y="311">hard flag: fail, no model call</text>
+
+  <circle class="dot" cx="852" cy="348" r="13"/>
+  <text class="num" x="852" y="354" text-anchor="middle">2</text>
+  <text class="rt" x="876" y="355">Localize</text>
+  <text class="rs" x="876" y="377">box the defect before, then</text>
+  <text class="rs" x="876" y="399">find the same spot after</text>
+
+  <circle class="dot" cx="852" cy="436" r="13"/>
+  <text class="num" x="852" y="442" text-anchor="middle">3</text>
+  <text class="rt" x="876" y="443">Crop and zoom</text>
+  <text class="rs" x="876" y="465">both regions, same size</text>
+
+  <circle class="dot" cx="852" cy="512" r="13"/>
+  <text class="num" x="852" y="518" text-anchor="middle">4</text>
+  <text class="rt" x="876" y="519">Compare</text>
+  <text class="rs" x="876" y="541">is the defect gone? does it</text>
+  <text class="rs" x="876" y="563">match the resolution comment?</text>
+
+  <circle class="dot" cx="852" cy="604" r="13"/>
+  <text class="num" x="852" y="610" text-anchor="middle">5</text>
+  <text class="rt" x="876" y="611">Combine</text>
+  <text class="rs" x="876" y="633">pass, fail or uncertain,</text>
+  <text class="rs" x="876" y="655">calibrated per project</text>
+
+  <!-- Column 3 to column 4: jobs -->
+  <line class="flow" x1="770" y1="336" x2="818" y2="336" marker-end="url(#arrow)"/>
+  <line class="flow" x1="770" y1="442" x2="818" y2="442" marker-end="url(#arrow)"/>
+  <line class="flow" x1="770" y1="548" x2="818" y2="548" marker-end="url(#arrow)"/>
+
+  <!-- Claude, the only external host -->
+  <rect class="ext" x="820" y="736" width="270" height="104" rx="6"/>
+  <text class="bt" x="838" y="770">Claude vision</text>
+  <text class="rs" x="838" y="796">api.anthropic.com</text>
+  <text class="rs" x="838" y="820">the app's only external host</text>
+  <line class="flow" x1="1040" y1="692" x2="1040" y2="734" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+  <text class="lbl" x="1048" y="719">steps 2 to 4</text>
+
+  <!-- ============ Column 5: storage ============ -->
+  <rect class="box" x="1140" y="300" width="230" height="390" rx="6"/>
+  <text class="bt" x="1158" y="334">Forge storage</text>
+  <line class="rule" x1="1158" y1="348" x2="1352" y2="348"/>
+  <text class="rt" x="1158" y="386">Issue property</text>
+  <text class="rs" x="1158" y="408">ghostline: verdict state,</text>
+  <text class="rs" x="1158" y="430">JQL ghostlineStatus</text>
+  <text class="rt" x="1158" y="486">Forge KVS, app only</text>
+  <text class="rs" x="1158" y="508">gate seal, photo</text>
+  <text class="rs" x="1158" y="530">fingerprints, settings</text>
+  <text class="rt" x="1158" y="586">Forge SQL</text>
+  <text class="rs" x="1158" y="608">audit runs and items,</text>
+  <text class="rs" x="1158" y="630">reviewer decisions</text>
+
+  <!-- Column 4 to column 5 -->
+  <text class="lbl" x="1096" y="470">write</text>
+  <line class="flow" x1="1090" y1="480" x2="1138" y2="480" marker-end="url(#arrow)"/>
+
+  <!-- ============ Column 6: results ============ -->
+  <rect class="box" x="1420" y="180" width="220" height="250" rx="6"/>
+  <text class="bt" x="1438" y="214">Verdict and evidence</text>
+  <line class="rule" x1="1438" y1="228" x2="1622" y2="228"/>
+  <text class="rt" x="1438" y="264">Evidence comment</text>
+  <text class="rs" x="1438" y="286">side-by-side photo, labels</text>
+  <text class="rs" x="1438" y="308">(live checks only)</text>
+  <text class="rt" x="1438" y="352">Verdict</text>
+  <text class="rs" x="1438" y="374">panel, lozenge, gadget,</text>
+  <text class="rs" x="1438" y="396">Rovo Search</text>
+
+  <rect class="box" x="1420" y="540" width="220" height="130" rx="6"/>
+  <text class="bt" x="1438" y="574">Audit report</text>
+  <line class="rule" x1="1438" y1="588" x2="1622" y2="588"/>
+  <text class="rs" x="1438" y="616">still-broken rate,</text>
+  <text class="rs" x="1438" y="638">recurrences, review queue</text>
+
+  <rect class="box" x="1420" y="850" width="220" height="120" rx="6"/>
+  <text class="bt" x="1438" y="884">Done gate decision</text>
+  <line class="rule" x1="1438" y1="898" x2="1622" y2="898"/>
+  <text class="rt" x="1438" y="930">Allow, or block</text>
+  <text class="rs" x="1438" y="952">and say why</text>
+
+  <!-- Pipeline straight to Jira: the evidence comment (above storage) -->
+  <polyline class="flow" points="1090,258 1418,258" marker-end="url(#arrow)"/>
+  <text class="lbl" x="1158" y="248">post to the work item</text>
+  <!-- Storage to results -->
+  <line class="read" x1="1370" y1="386" x2="1418" y2="386" marker-end="url(#arrow)"/>
+  <line class="read" x1="1370" y1="608" x2="1418" y2="608" marker-end="url(#arrow)"/>
+
+  <!-- Done gate: reads the property and its seal, then decides -->
+  <line class="flow" x1="550" y1="924" x2="1418" y2="924" marker-end="url(#arrow)"/>
+  <polyline class="read" points="1255,690 1255,916"/>
+  <circle class="dot" cx="1255" cy="924" r="6"/>
+  <text class="lbl" x="600" y="912">reads the issue property and its app-only seal in KVS</text>
+
+  <!-- Footer -->
+  <text class="lbl" x="40" y="1020">Forge app for Jira on Node.js 24. Resolvers and actions only read, upload and enqueue; audits reuse the verify pipeline without posting to old work items.</text>
+</svg>
