@@ -358,7 +358,7 @@ export default function App() {
         setBanner({
           tone: 'info',
           title: 'No new check was started',
-          text: 'A check of this photo was just finishing. Select Verify fix again in a moment to check it again.',
+          text: 'A check of this photo was just finishing. Select Verify fix again in a moment.',
         });
       }
     });
@@ -444,11 +444,17 @@ export default function App() {
       : rawStatus;
   // The header's time is the reviewer's when a reviewer decided the shown status, and says so.
   const review = currentReview(data?.state);
+  // A pass whose verified after photo was removed (getState's afterMissing, the Done gate's rule) is not shown as
+  // Verified: the header reads as the issue-context view and the verdict stamp do. A closed item keeps its verdict.
+  const afterRemoved =
+    Boolean(data?.afterMissing) && screen === 'verdict' && !(closedLocally || data?.issueStatusCategory === 'done');
   const headerStatus = wait
     ? STATUS.VERIFYING
     : screen === 'needs-baseline' || screen === 'baselining'
       ? baselineHeaderStatus({ screen, job: data?.job, refused: baselineRefused, busy: busy.baseline, timedOut: baselineTimedOut })
-      : status;
+      : afterRemoved
+        ? 'after_removed'
+        : status;
 
   let body;
   if (loadError && !data) {

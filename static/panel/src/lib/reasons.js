@@ -42,7 +42,7 @@ export function splitReasons(reasons, status, flags = []) {
   // Lead: the model's own observation. A different-place fail leads with what the model saw instead.
   const differentPlace = status === 'fail' && /different place/i.test(rest[0] || '');
   const observed = status === 'uncertain' ? null : differentPlace ? notes['Same place'] : notes.Fixed;
-  const lead = observed || clean(rest[0]) || null;
+  const leadText = observed || clean(rest[0]) || null;
   // Why: leave out the lines that only restate a punch-list answer (they carry the certainty), the lead and
   // the photo-check sentences the photo-checks row already shows.
   const details = (Array.isArray(flags) ? flags : [])
@@ -50,8 +50,10 @@ export function splitReasons(reasons, status, flags = []) {
     .filter(Boolean);
   const isFlagLine = (r) => details.some((d) => r === d || r.endsWith(`(${d})`));
   const why = [
-    ...rest.filter((r) => !CERT_RE.test(r) && !RESTATE_RE.test(r) && clean(r) !== lead && !isFlagLine(r)),
-    ...Object.values(notes).filter((v) => v && v !== lead),
+    ...rest.filter((r) => !CERT_RE.test(r) && !RESTATE_RE.test(r) && clean(r) !== leadText && !isFlagLine(r)),
+    ...Object.values(notes).filter((v) => v && v !== leadText),
   ];
+  // The lead is shown as a sentence: the combiner's lines (src/pipeline/verdict.js) carry no full stop.
+  const lead = leadText && !/[.!?\u2026]$/.test(leadText) ? `${leadText}.` : leadText;
   return { lead, why };
 }

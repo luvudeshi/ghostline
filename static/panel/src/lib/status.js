@@ -38,6 +38,8 @@ export const STATUS_META = {
   uncertain: { tone: 'warning', label: 'Needs review', title: 'Needs review' },
   override_pass: { tone: 'success', label: 'Approved', title: 'Fix approved' },
   override_fail: { tone: 'danger', label: 'Rejected', title: 'Fix rejected' },
+  // UI-only pseudo-status: a pass whose verified after photo was removed (getState's afterMissing), so Done is blocked.
+  after_removed: { tone: 'danger', label: 'After photo removed', title: 'After photo removed' },
 };
 
 export function statusMeta(status) {
