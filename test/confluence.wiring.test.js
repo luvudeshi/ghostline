@@ -27,7 +27,7 @@ describe('Confluence publish wiring through src/index.js', () => {
     // No BROWSE_PROJECTS: the real assertProjectAccess refuses before anything touches Confluence.
     m.requestJira.mockResolvedValue(res({ permissions: { BROWSE_PROJECTS: { havePermission: false } } }));
     const denied = await call(auditResolver, 'publishReport', { projectKey: 'FAC', spaceKey: 'OPS' });
-    expect(denied).toEqual({ error: expect.stringMatching(/Project FAC was not found or you do not have access/) });
+    expect(denied).toEqual({ error: expect.stringMatching(/Project FAC wasn't found, or you don't have access to it\./) });
     expect(m.requestConfluence).not.toHaveBeenCalled();
 
     // Invalid project key: the real validator's message, still as {error}.

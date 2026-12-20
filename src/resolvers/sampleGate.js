@@ -404,7 +404,7 @@ const notEnforcedReason = (key) =>
 export async function handleSampleGateStatus(req) {
   const key = normalizeProjectKey(req?.payload?.projectKey);
   if (!(await userHasPermissions({ projectKey: key }, ['BROWSE_PROJECTS']))) {
-    throw new UserError(`Project ${key} was not found or you do not have access to it.`);
+    throw new UserError(`Project ${key} wasn't found, or you don't have access to it.`);
   }
   const g = await readGate(key);
   // A fresh answer: drop the panel's cached one too (src/pipeline/gateStatus.js), so Check again
@@ -424,7 +424,7 @@ export async function handleSampleGateStatus(req) {
 export async function handleSampleEnableGate(req) {
   const key = normalizeProjectKey(req?.payload?.projectKey);
   if (!(await userHasPermissions({ projectKey: key }, ['BROWSE_PROJECTS']))) {
-    throw new UserError(`Project ${key} was not found or you do not have access to it.`);
+    throw new UserError(`Project ${key} wasn't found, or you don't have access to it.`);
   }
   let g = await readGate(key);
   if (g.on === null) return manual(key, g, `Ghostline could not read the workflow of ${key} (${g.error}).`);

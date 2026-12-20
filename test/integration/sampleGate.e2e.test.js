@@ -161,7 +161,9 @@ describe('Done gate on the sample project', () => {
     world.jira.useWorkflows();
     const key = await createProject();
     world.jira.deny(REVIEWER, 'BROWSE_PROJECTS', key);
-    expect((await audit('sampleEnableGate', { projectKey: key }, REVIEWER)).error).toMatch(/not found or you do not have access/);
+    expect((await audit('sampleEnableGate', { projectKey: key }, REVIEWER)).error).toBe(`Project ${key} wasn't found, or you don't have access to it.`);
+    // #361: the gate status refuses in the same words.
+    expect((await audit('sampleGateStatus', { projectKey: key }, REVIEWER)).error).toBe(`Project ${key} wasn't found, or you don't have access to it.`);
     world.jira.deny(TECH, 'ADMINISTER_PROJECTS', key);
     expect((await call('sampleEnableGate', { projectKey: key }, TECH)).manual.reason).toMatch(/needs a Jira administrator/);
     const pa = 'u-project-admin';

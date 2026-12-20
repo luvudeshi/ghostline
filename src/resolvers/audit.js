@@ -71,7 +71,7 @@ export async function mapLimit(items, limit, fn) {
 export async function assertProjectAccess(projectKey) {
   const key = assertProjectKey(projectKey);
   if (!(await userHasPermissions({ projectKey: key }, ['BROWSE_PROJECTS']))) {
-    throw new UserError(`Project ${key} was not found or you do not have access to it.`);
+    throw new UserError(`Project ${key} wasn't found, or you don't have access to it.`);
   }
   return key;
 }

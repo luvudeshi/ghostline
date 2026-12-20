@@ -433,7 +433,7 @@ export async function handleSampleStatus(req) {
   const project = await getProject(key).catch(() => null);
   if (!project) return { projectKey: key, exists: false, project: null, issues: [] };
   if (!(await userHasPermissions({ projectKey: key }, ['BROWSE_PROJECTS']))) {
-    throw new UserError(`Project ${key} was not found or you do not have access to it.`);
+    throw new UserError(`Project ${key} wasn't found, or you don't have access to it.`);
   }
   // indexOnly: what the search index (and so the audit) sees right now, without the KVS top-up.
   const indexOnly = req?.payload?.indexOnly === true;

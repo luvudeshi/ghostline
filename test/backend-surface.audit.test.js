@@ -525,7 +525,7 @@ describe('audit resolver', () => {
 
   it('startAudit checks project access', async () => {
     m.requestJira.mockResolvedValue(jsonRes({ permissions: { BROWSE_PROJECTS: { havePermission: false } } }));
-    expect((await call('startAudit', { projectKey: 'FAC' })).error).toMatch(/do not have access/);
+    expect((await call('startAudit', { projectKey: 'FAC' })).error).toBe("Project FAC wasn't found, or you don't have access to it.");
     expect(m.sql.createAuditRun).not.toHaveBeenCalled();
   });
 
