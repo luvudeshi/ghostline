@@ -2053,3 +2053,166 @@ select:focus-visible {
     }
   }
 }
+
+/* =====================================================================================================
+ * Blueprint polish: states, links and small layout fixes on top of the bold pass above.
+ * ===================================================================================================== */
+
+/* links on sheets: a blueprint blue that keeps contrast in both themes (light: deep blue, dark: pale cyan) */
+.trend,
+.off,
+.worst {
+  --gl-link: color-mix(in srgb, var(--bp-cyan) 40%, var(--gl-text));
+}
+.worst__all:hover,
+.off__row:hover .off__name {
+  color: var(--bp-cyan);
+}
+.off__row:focus-visible {
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--bp-cyan) 70%, transparent),
+    0 8px 20px color-mix(in srgb, var(--bp-cyan) 22%, transparent);
+}
+
+/* the people bars: a track that still reads on the dark sheet */
+html[data-color-mode='dark'] .off__bar {
+  background: rgba(143, 211, 234, 0.12);
+}
+@media (prefers-color-scheme: dark) {
+  html:not([data-color-mode]) .off__bar {
+    background: rgba(143, 211, 234, 0.12);
+  }
+}
+
+/* by month: wider columns so the chart fills its sheet at dashboard widths */
+@container gadget (min-width: 868px) {
+  .months {
+    --col-h: 96px;
+    grid-template-columns: repeat(var(--n), minmax(0, 112px));
+    gap: 8px;
+  }
+  .month__col {
+    width: 36px;
+  }
+}
+
+/* drafted labels use the display face, as on the loaded pair */
+.state--setup .pair__label,
+.config__preview .pair__label {
+  font: var(--gl-weight-semibold) var(--gl-size-16) / 20px var(--gl-family-display);
+  letter-spacing: 0.02em;
+}
+
+/* a narrow draft: the "? points" chip hangs centred under the dimension line (as the loaded pair does) instead of
+ * running into the value column; the ruler steps down to make room */
+@container draft (max-width: 419px) {
+  .state--setup .pair--draft .dim__label,
+  .config__preview .pair--draft .dim__label {
+    top: calc(var(--y) + 6px);
+    left: calc((var(--v) + var(--r)) * 50%);
+    transform: translateX(-50%);
+  }
+  .state--setup .pair--draft:has(> .dim) .ruler,
+  .config__preview .pair--draft:has(> .dim) .ruler {
+    margin-top: calc(var(--gl-dim-offset) + 30px + var(--gl-space-2));
+  }
+}
+
+/* setup: the Configure hint is an instruction, not a button: a tinted callout with the gadget-menu glyph */
+.state--setup .state__hint {
+  position: relative;
+  display: block;
+  padding: 7px 12px 7px 40px;
+  text-wrap: pretty;
+  border-radius: 8px;
+  background: rgba(79, 208, 245, 0.12);
+  box-shadow: inset 0 0 0 1px rgba(79, 208, 245, 0.45);
+  color: #ffffff;
+  font: var(--gl-weight-medium) var(--gl-size-14) / 20px var(--gl-family-body);
+}
+.state--setup .state__hint::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 8px;
+  margin-top: -11px;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: no-repeat 50% 50% / 14px 14px
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='%23071c2c'%3E%3Ccircle cx='3' cy='8' r='1.6'/%3E%3Ccircle cx='8' cy='8' r='1.6'/%3E%3Ccircle cx='13' cy='8' r='1.6'/%3E%3C/svg%3E"),
+    var(--bp-lit-cyan);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--bp-lit-cyan) 50%, transparent);
+}
+
+/* error on the field: the note is a carmine-edged callout, the retry a lit cyan button */
+.fr__lead.state--error .note {
+  padding: var(--gl-space-3);
+  border-radius: 10px;
+  background: rgba(255, 107, 134, 0.12);
+  box-shadow: inset 0 0 0 1px rgba(255, 107, 134, 0.5);
+}
+.fr__lead.state--error .note__glyph {
+  color: var(--bp-lit-fail);
+}
+.fr__lead .btn {
+  background: var(--bp-lit-cyan);
+  color: #071c2c;
+  font-weight: var(--gl-weight-semibold);
+  box-shadow: 0 0 14px color-mix(in srgb, var(--bp-lit-cyan) 45%, transparent);
+}
+.fr__lead .btn:hover:not(:disabled) {
+  background: #7fdef8;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--bp-lit-cyan) 35%, transparent), 0 0 20px color-mix(in srgb, var(--bp-lit-cyan) 60%, transparent);
+}
+.fr__lead .btn:focus-visible {
+  outline-color: #ffffff;
+}
+.fr__lead .btn:disabled {
+  background: rgba(79, 208, 245, 0.35);
+  color: #071c2c;
+  box-shadow: none;
+}
+
+/* an audit in progress: a live cyan dot before the claim */
+.claim--running .claim__lead::before {
+  content: '';
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin: 0 10px 0 2px;
+  border-radius: 50%;
+  vertical-align: 3px;
+  background: var(--bp-lit-cyan);
+  box-shadow: 0 0 0 3px rgba(79, 208, 245, 0.25), 0 0 10px var(--bp-lit-cyan);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .claim--running .claim__lead::before {
+    animation: bp-live 1.6s ease-in-out infinite;
+  }
+  /* the not-checked bar gets a slow scan while the audit runs */
+  .fr__lead:has(.claim--running) .bar--unchecked {
+    background: linear-gradient(90deg, transparent, rgba(79, 208, 245, 0.35), transparent) no-repeat 0 0 / 35% 100%;
+    animation: bp-scan 2.2s linear infinite;
+  }
+  @keyframes bp-live {
+    0%,
+    100% {
+      opacity: 1;
+      transform: scale(1);
+    }
+    50% {
+      opacity: 0.55;
+      transform: scale(0.85);
+    }
+  }
+  @keyframes bp-scan {
+    from {
+      background-position: -60% 0;
+    }
+    to {
+      background-position: 160% 0;
+    }
+  }
+}

@@ -63,7 +63,7 @@ export function FixRateView({ data, refreshing, onRefresh }) {
               </button>
             </p>
           ) : (
-            <p className="claim">
+            <p className={auditBusy ? 'claim claim--running' : 'claim'}>
               {auditBusy ? (
                 <>
                   <span className="claim__lead">An audit of {projectKey} is running.</span> Results appear here as work items are
