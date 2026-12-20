@@ -1270,6 +1270,18 @@ describe('answers that follow the work item as it is now (#hunt7)', () => {
     expect((await rovoActions({ issueKey: 'FAC-12' }, { moduleKey: 'get-fix-evidence' })).gateOpen).toBe(false);
     expect((await rovoActions({ issueKey: 'FAC-12' }, { moduleKey: 'explain-verdict' })).gateOpen).toBe(false);
 
+    // verify-fix answering from the stored result says the same as get-fix-evidence.
+    m.settings.getSettings.mockResolvedValue(settingsWith({ allProjects: false, projects: ['OPS'] }));
+    const judged = verdictState('2026-12-02T10:05:00.000Z');
+    judged.verdict.model = 'claude-opus-5-5';
+    m.jira.getState.mockResolvedValue(judged);
+    m.jira.getIssue.mockResolvedValue(photoIssue());
+    const verified = await rovoActions({ issueKey: 'FAC-12' }, { moduleKey: 'verify-fix' });
+    expect(verified).toMatchObject({ status: 'fail', pending: false, gateOpen: true });
+    expect((await rovoActions({ issueKey: 'FAC-12' }, { moduleKey: 'get-fix-evidence' })).gateOpen).toBe(true);
+    m.settings.getSettings.mockImplementation((...args) => m.settings.real(...args));
+    m.jira.getState.mockResolvedValue(passState());
+
     // The work item can't be read: the answer never claims Done is allowed, and still answers.
     m.jira.getIssue.mockRejectedValue(new Error('Jira 503'));
     const res = await rovoActions({ issueKey: 'FAC-12' }, { moduleKey: 'get-fix-evidence' });

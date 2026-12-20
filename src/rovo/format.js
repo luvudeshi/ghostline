@@ -422,7 +422,7 @@ export function auditHeadline(projectKey, run, summary, ranked = []) {
     if (run?.state === 'done') {
       const skipped = summary?.counts?.skipped ?? 0;
       return skipped
-        ? `The audit finished but judged nothing: all ${skipped} work items with photos were skipped (the reasons are on each row).`
+        ? `The audit finished but judged nothing: ${skipped === 1 ? 'the one work item with photos was' : `all ${skipped} work items with photos were`} skipped (the reasons are on each row).`
         : `The audit finished: none of the ${run.total ?? 0} Done work items${run.days ? ` in the last ${run.days} days` : ''} had a before and an after photo to judge.`;
     }
     return run && run.state !== 'done'

@@ -244,7 +244,7 @@ async function verifyFix(payload, inv) {
     // The stored result is the answer only when it is Ghostline's own; otherwise say why there is none.
     if (problem) return { ...compactState(issueKey, current, problem), pending: false };
     return {
-      ...compactState(issueKey, current),
+      ...(await withDoneGate(compactState(issueKey, current), issueKey, current)),
       pending: false,
       message: OVERRIDE_STATUSES.has(current?.status)
         ? 'A reviewer already decided on this after photo; their decision stands. A new after photo is needed to verify the fix again.'
@@ -261,7 +261,7 @@ async function verifyFix(payload, inv) {
     await assertMayVerify(issueKey, { state: current, after, newestAfterId: after.id });
   } catch (err) {
     const why = String(err?.message ?? err);
-    return { ...compactState(issueKey, current, problem), pending: false, message: problem ? `${recordMessage(issueKey, problem)} ${why}` : why };
+    return { ...(await withDoneGate(compactState(issueKey, current, problem), issueKey, current)), pending: false, message: problem ? `${recordMessage(issueKey, problem)} ${why}` : why };
   }
   const since = Date.now();
   const alreadyRunning = current?.status === STATUS.VERIFYING && jobInFlight(job) && job.kind === 'verify';
@@ -279,7 +279,7 @@ async function verifyFix(payload, inv) {
       message: VERIFYING_MESSAGE,
     };
   }
-  return { ...compactState(issueKey, state), pending: false };
+  return { ...(await withDoneGate(compactState(issueKey, state), issueKey, state)), pending: false };
 }
 
 /**
@@ -390,6 +390,16 @@ async function doneGateOpen(issueKey, state, settings) {
     console.warn(`[ghostline] could not work out the Done gate for ${issueKey}:`, err?.message ?? err);
     return false;
   }
+}
+
+/**
+ * `result` (compactState of `state`, a record the seal backs) with `gateOpen` worked out by the Done
+ * gate's rules (doneGateOpen), so every action reports the same `gateOpen` for the same work item. A
+ * result without `gateOpen`, or one whose record failed the seal, is returned as it is.
+ */
+async function withDoneGate(result, issueKey, state) {
+  if (!result || !('gateOpen' in result) || result.recordChanged || result.recordUnchecked) return result;
+  return { ...result, gateOpen: await doneGateOpen(issueKey, state, await getSettings().catch(() => null)) };
 }
 
 /** Fields marking an answer that came from the audit, not from a live check on the work item. */
@@ -757,7 +767,7 @@ async function decideReview(payload, inv, context) {
   if (OVERRIDE_STATUSES.has(current)) {
     const decided = current === STATUS.OVERRIDDEN_PASS ? 'approve' : 'reject';
     if (decided === decision) {
-      return { ...compactState(issueKey, state), decision, alreadyDecided: true, closed, message: `A reviewer already ${decided === 'approve' ? 'approved' : 'rejected'} this fix; nothing changed.` };
+      return { ...(await withDoneGate(compactState(issueKey, state), issueKey, state)), decision, alreadyDecided: true, closed, message: `A reviewer already ${decided === 'approve' ? 'approved' : 'rejected'} this fix; nothing changed.` };
     }
     throw new ActionError(
       `A reviewer already ${decided === 'approve' ? 'approved' : 'rejected'} the fix on ${issueKey}. An agent can't overturn a reviewer's decision; a Jira admin can change it in Ghostline Audit.`,
@@ -776,7 +786,7 @@ async function decideReview(payload, inv, context) {
   const written = await getState(issueKey).catch(() => null);
   const after = written && !(await recordProblem(issueKey, written)) ? written : { ...state, status };
   return {
-    ...compactState(issueKey, after),
+    ...(await withDoneGate(compactState(issueKey, after), issueKey, after)),
     decision,
     alreadyDecided: false,
     ...before,
