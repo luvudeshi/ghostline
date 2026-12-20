@@ -275,7 +275,12 @@ export function VerdictCard({ state, photos, gate = null, onCloseVerified, closi
           <div className="gl-hero-next">
             {/* Only promise a block Jira will enforce (lib/gateNote.js): blocked, checked but never blocked,
                 not blocking yet, or allowed on an unsure check, in the settings page's words. */}
-            <GateNote gate={gate} outcome={isPass && !afterGone ? 'pass' : isUncertain ? 'uncertain' : 'fail'} alreadyDone={alreadyDone} />
+            <GateNote
+              gate={gate}
+              outcome={isPass && !afterGone ? 'pass' : isUncertain ? 'uncertain' : 'fail'}
+              alreadyDone={alreadyDone}
+              reviewed={status === STATUS.OVERRIDDEN_PASS}
+            />
             {afterGone ? (
               <div className="gl-note gl-note-fail" role="status">
                 <span className="gl-note-icon">
