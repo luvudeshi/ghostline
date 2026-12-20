@@ -248,7 +248,7 @@ describe('worst still-broken items', () => {
   });
 
   it('says what is wrong in one short line', () => {
-    expect(worstReason({ flags: [{ code: 'after_identical_to_before', hard: true }] })).toBe('Same photo as the before photo');
+    expect(worstReason({ flags: [{ code: 'after_identical_to_before', hard: true }] })).toBe('Same photo');
     expect(
       worstReason({ issueKey: 'FAC-2', flags: [{ code: 'after_reused_from_other_issue', hard: true, detail: 'Matches the after photo of FAC-7.' }] }),
     ).toBe('Photo reused from FAC-7');

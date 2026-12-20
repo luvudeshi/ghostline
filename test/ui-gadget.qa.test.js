@@ -120,3 +120,27 @@ describe('gadget config', () => {
     expect(form).toMatch(/cur \|\| valid\.find\(\(p\) => p\.key === SAMPLE_KEY\)\?\.key \|\| valid\.find\(\(p\) => p\.key === 'FAC'\)\?\.key \|\| valid\[0\]\?\.key/);
   });
 });
+
+describe('gadget: the top bar is named for what it measures', () => {
+  const draft = read('static/gadget/src/components/DraftPair.jsx');
+
+  it('calls the top bar "Marked Done", never "Reported fixed" (the audit page uses a different "reported" formula)', () => {
+    for (const src of [view, draft]) {
+      expect(src).not.toMatch(/Reported fixed/);
+      expect(src).toMatch(/<span className="pair__label">Marked Done<\/span>/);
+    }
+    expect(view).toMatch(/aria-label="Marked Done compared with verified fixed"/);
+    expect(view).toMatch(/aria-label=\{`Marked Done \$\{pct\(reported\.rate\)\}, \$\{reported\.done\} of \$\{reported\.active\} work items`\}/);
+  });
+
+  it('says how both rates are worked out in one muted line under the pair', () => {
+    const lead = view.slice(view.indexOf('<PairedBars '), view.indexOf('{hasEvidence ? ('));
+    expect(lead).toMatch(/<FormulaNote reported=\{reported\} days=\{days\} \/>/);
+    const note = view.slice(view.indexOf('function FormulaNote'));
+    expect(note).toMatch(/className="impact fr__formula"/);
+    const text = note.slice(note.indexOf('>', note.indexOf('<p ')) + 1, note.indexOf('</p>')).replace(/\s+/g, ' ').trim();
+    expect(text).toBe(
+      "Marked Done: {done} of {active} work {plural(active, 'item', 'items')} opened or resolved in the last {days} days. Verified fixed: that rate times the share of checked Done items that passed.",
+    );
+  });
+});

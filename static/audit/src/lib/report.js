@@ -21,7 +21,7 @@ export const VERDICT_META = {
 /** Human copy for each forensic flag code from contracts FLAGS. */
 export const FLAG_COPY = {
   [FLAGS.AFTER_IDENTICAL_TO_BEFORE.code]: {
-    label: 'After = before',
+    label: 'Same photo',
     explain: 'The "after" photo is the same image as the "before" photo.',
   },
   [FLAGS.AFTER_REUSED_FROM_OTHER_ISSUE.code]: {
@@ -33,23 +33,23 @@ export const FLAG_COPY = {
     explain: 'The "after" photo closely resembles a photo on another work item (same asset re-shot, or a recycled photo).',
   },
   [FLAGS.AFTER_CAPTURED_BEFORE_TICKET.code]: {
-    label: 'Taken before ticket',
+    label: 'Taken before the report',
     explain: 'Camera metadata says the "after" photo was taken before the ticket was opened.',
   },
   [FLAGS.AFTER_CAPTURED_BEFORE_BEFORE.code]: {
-    label: 'Taken before "before"',
+    label: 'Taken before the before photo',
     explain: 'The "after" photo was captured earlier than the "before" photo.',
   },
   [FLAGS.GPS_MISMATCH.code]: {
-    label: 'GPS mismatch',
+    label: 'Taken somewhere else',
     explain: `The photos were taken more than ${THRESHOLDS.GPS_MAX_METERS} m apart.`,
   },
   [FLAGS.NO_EXIF.code]: {
-    label: 'No EXIF',
+    label: 'No capture time',
     explain: 'The "after" photo has no camera metadata (time or place), so it cannot be dated.',
   },
   [FLAGS.LOW_ALIGNMENT.code]: {
-    label: 'Low alignment',
+    label: 'Different angle',
     explain: 'The "after" photo was framed very differently from the "before" photo.',
   },
 };

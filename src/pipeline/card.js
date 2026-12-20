@@ -74,14 +74,14 @@ const CONSEQUENCE_DONE_NOTE = {
 };
 
 export const FLAG_TEXT = {
-  after_identical_to_before: 'Same image as the before photo',
-  after_reused_from_other_issue: 'Already used on another work item',
-  after_captured_before_ticket: 'Taken before the problem was reported',
+  after_identical_to_before: 'Same photo',
+  after_reused_from_other_issue: 'Reused photo',
+  after_captured_before_ticket: 'Taken before the report',
   after_captured_before_before: 'Taken before the before photo',
-  gps_mismatch: 'Taken in a different place',
-  no_exif: 'No camera time or location',
-  low_alignment: 'Not lined up with the before photo',
-  after_similar_to_other_issue: 'Looks like a photo on another work item',
+  gps_mismatch: 'Taken somewhere else',
+  no_exif: 'No capture time',
+  low_alignment: 'Different angle',
+  after_similar_to_other_issue: 'Similar photo',
 };
 
 /**
@@ -93,7 +93,7 @@ export const PHOTO_STOP = {
   after_reused_from_other_issue: { glyph: 'stack', tag: 'Reused photo' },
   after_identical_to_before: { glyph: 'stack', tag: 'Same as the before photo' },
   after_captured_before_ticket: { glyph: 'clock', tag: 'Taken before the report' },
-  after_captured_before_before: { glyph: 'clock', tag: 'Taken before the report' },
+  after_captured_before_before: { glyph: 'clock', tag: 'Taken before the before photo' },
 };
 const PHOTO_STOP_REASON = 'Photo check failed.';
 const PHOTO_STOP_FOOTER = 'Photo checks only. No visual comparison was needed.';
