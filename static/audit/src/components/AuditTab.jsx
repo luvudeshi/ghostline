@@ -421,7 +421,7 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview, filter 
 
       <section className="headline" aria-labelledby="audit-headline">
         {showProgress && (
-          <div className="headline__progress" aria-live="polite">
+          <div className="headline__progress">
             <p className="headline__progress-text">
               <VerdictGlyph verdict={active ? 'pending' : 'pass'} />
               {!active
