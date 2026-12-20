@@ -212,7 +212,7 @@ export function SetupSection({ setup, setupError, checking, onReload, data, conn
       }
     >
       {setupError && (
-        <p className="field__error">
+        <p className="field__error field__error--block">
           <Glyph tone="fail" />
           <span>Setup status didn’t load. {setupError.message}</span>
         </p>
@@ -711,7 +711,7 @@ export function ThresholdsSection({ draft, setDraft, data, projects, savedPassMi
         {calQ.trim() && !matchingKeys.length && <p className="field__hint">No gated project matches “{calQ}”.</p>}
         {passMin !== saved && cals && cals.length > 0 && <p className="field__hint">These bars use the saved minimum of {saved}%. Save to recalculate.</p>}
         {calError && (
-          <p className="field__error">
+          <p className="field__error field__error--block">
             <Glyph tone="fail" />
             <span>Calibration didn’t load. {calError.message}</span>
           </p>
@@ -1032,7 +1032,7 @@ export function UsageSection({ usage, usageError, loading = false, onReload, mod
     >
       {usageError ? (
         <>
-          <p className="field__error">
+          <p className="field__error field__error--block">
             <Glyph tone="fail" />
             <span>Usage didn’t load. {usageError.message}</span>
           </p>
