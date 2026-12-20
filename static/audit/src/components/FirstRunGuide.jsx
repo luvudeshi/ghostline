@@ -34,7 +34,10 @@ function storage() {
     return null;
   }
 }
+// The block result for this visit, kept here too: with storage blocked, a reload of the guide still finds it.
+const memBlocked = new Map();
 function writeBlocked(projectKey, value) {
+  memBlocked.set(projectKey, value);
   try {
     window.localStorage.setItem(blockedKey(projectKey), JSON.stringify(value));
   } catch {
@@ -101,7 +104,7 @@ export function useFirstRun({ projectKey, projects, reloadToken, forced = false 
   const [blocked, setBlocked] = useState(null);
   const sampleKey = info.sampleKey || null;
   useEffect(() => {
-    setBlocked(sampleKey ? readBlocked(storage(), sampleKey) : null);
+    setBlocked(sampleKey ? readBlocked(storage(), sampleKey) || memBlocked.get(sampleKey) || null : null);
     if (!sampleKey) {
       setGateStatus(null);
       return undefined;
@@ -245,9 +248,11 @@ function Suggestions({ items, compact = false, showScenario = true }) {
  * Getting started on a site with nothing to audit: load the sample data, run the audit, verify a fix live.
  * Replaces the empty dashboard ('landing'), sits above it in full ('open') or as one line ('strip').
  */
-export function FirstRunGuide({ mode, info, derived, suggestions, gate = null, projectName, sampleName, onOpenSample, onAuditStarted, onHide, onShowAll, toast }) {
+export function FirstRunGuide({ mode, info, derived, suggestions, gate = null, projectName, sampleName, onOpenSample, onAuditStarted, onShowSampleAudit, onHide, onShowAll, toast }) {
   const [auditState, setAuditState] = useState('idle'); // idle | waiting | starting
   const sampleKey = info.sampleKey;
+  // The audit below is the sample's only when the sample project is the one shown.
+  const sampleShown = Boolean(sampleKey) && info.projectKey === sampleKey;
   const step = Object.fromEntries(derived.steps.map((s) => [s.id, s]));
 
   const runAudit = async () => {
@@ -355,12 +360,19 @@ export function FirstRunGuide({ mode, info, derived, suggestions, gate = null, p
               <h3 className="guide-step__title">Run the audit</h3>
               <p className="guide-step__text">
                 {step.audit.done
-                  ? `The audit of ${sampleKey} is below: the closed work items whose after photo still shows the problem, or came from another work item.`
+                  ? sampleShown
+                    ? `The audit of ${sampleKey} is below: the closed work items whose after photo still shows the problem, or came from another work item.`
+                    : `Open the audit of ${sampleKey} to see the closed work items whose after photo still shows the problem, or came from another work item.`
                   : 'Ghostline checks every work item closed as Done and shows the ones whose after photo still shows the problem, or was reused from another work item. It takes about a minute.'}
               </p>
             </div>
             <div className="guide-step__side">
               <span className="guide-step__state">{STEP_WORD[step.audit.state]}</span>
+              {step.audit.done && !sampleShown && (
+                <button type="button" className="btn btn--subtle btn--sm" onClick={() => onShowSampleAudit?.(sampleKey)}>
+                  Open the audit of {sampleKey}
+                </button>
+              )}
               {!step.audit.done && (
                 <button type="button" className={`btn ${step.audit.state === 'next' ? 'btn--primary' : ''}`} onClick={runAudit} disabled={!step.sample.done || busy} aria-busy={busy ? true : undefined}>
                   {busy && <Spinner label="Starting audit" decorative />}

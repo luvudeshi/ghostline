@@ -314,6 +314,10 @@ export default function App() {
                 selectTab('audit');
                 setAuditNonce((n) => n + 1);
               }}
+              onShowSampleAudit={(key) => {
+                chooseProject(key);
+                selectTab('audit');
+              }}
               onHide={hideGuide}
               onShowAll={() => setGuideForced(true)}
             />
