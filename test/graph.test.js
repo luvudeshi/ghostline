@@ -172,6 +172,16 @@ describe('buildEvidenceText', () => {
     expect(t).toContain('Rita Contractor');
     expect(t).toContain('Replaced gasket');
   });
+  it('#448 an earlier work item stored as restricted is counted in "Came back", never named', () => {
+    const cameBack = (recurrenceOf) => buildEvidenceText(issue, mkState({ recurrenceOf })).split('\n').find((l) => l.startsWith('Came back'));
+    expect(cameBack([{ issueKey: 'FAC-3', distance: 10 }, { issueKey: 'FAC-5', distance: 4, restricted: true }])).toBe(
+      'Came back: this problem was closed as Done before in FAC-3, another work item (same asset, matched by photo similarity).',
+    );
+    expect(cameBack([{ issueKey: 'FAC-5', distance: 4, restricted: true }, { issueKey: 'FAC-6', distance: 4, restricted: true }])).toBe(
+      'Came back: this problem was closed as Done before in 2 other work items (same asset, matched by photo similarity).',
+    );
+    expect(buildEvidenceText(issue, mkState({ recurrenceOf: [{ issueKey: 'FAC-5', distance: 4, restricted: true }] }))).not.toContain('FAC-5');
+  });
   it('never claims Done is blocked outright: the gate may be off for the project or workflow', () => {
     for (const status of ['fail', 'uncertain', 'override_fail']) {
       const t = buildEvidenceText(issue, mkState({ status }));

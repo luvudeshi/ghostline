@@ -459,6 +459,14 @@ describe('applyVerdictEffects', () => {
     expect(sideBySide).toHaveBeenCalledWith(expect.objectContaining({ recurrenceOf: [] }));
   });
 
+  it('#448 an earlier work item stored as restricted is counted on the card, never named', async () => {
+    await applyVerdictEffects('FAC-1', { ...mkState(), recurrenceOf: [{ issueKey: 'FAC-0', distance: 6 }, { issueKey: 'FAC-5', distance: 3, restricted: true }] });
+    expect(sideBySide).toHaveBeenCalledWith(expect.objectContaining({ recurrenceOf: ['FAC-0', 'another work item'] }));
+    vi.clearAllMocks();
+    await applyVerdictEffects('FAC-1', { ...mkState(), recurrenceOf: [{ issueKey: 'FAC-5', distance: 3, restricted: true }, { issueKey: 'FAC-6', distance: 3, restricted: true }] });
+    expect(sideBySide).toHaveBeenCalledWith(expect.objectContaining({ recurrenceOf: ['2 other work items'] }));
+  });
+
   it('the evidence card uses the original photos when they decode', async () => {
     await uploadEvidence('FAC-1', mkState());
     expect(normalize).toHaveBeenCalledTimes(2);

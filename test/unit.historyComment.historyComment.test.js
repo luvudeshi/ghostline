@@ -54,6 +54,55 @@ describe('historyComment edge cases', () => {
     expect(texts(doc).slice(2, -1)).toEqual(['FAC-2']);
   });
 
+  describe('#448 earlier work items that are not named', () => {
+    const base = 'https://acme.atlassian.net';
+    const RELATES = 'Linked as Relates, so the history stays together.';
+
+    it('the only earlier work item is restricted: no link, no key, one line that says why', () => {
+      const doc = historyComment({ keys: ['FAC-2'], base, unnamed: ['FAC-2'] });
+      expect(texts(doc)).toEqual([
+        'This problem came back.',
+        'The before photo matches the after photo of a work item that was closed as fixed.',
+        'That work item is restricted, so it is not named here.',
+        RELATES,
+      ]);
+      expect(JSON.stringify(doc)).not.toContain('FAC-2');
+      expect(JSON.stringify(doc)).not.toContain('inlineCard');
+    });
+
+    it('some are restricted: the others keep their links, and the count is said after them', () => {
+      const one = historyComment({ keys: ['FAC-1', 'FAC-2', 'FAC-3'], base, unnamed: new Set(['fac-2']) });
+      expect(texts(one)).toEqual([
+        'This problem came back.',
+        expect.stringMatching(/^The before photo matches the after photos? of work items/),
+        `${base}/browse/FAC-1`,
+        `${base}/browse/FAC-3`,
+        'One of them is restricted, so it is not named here.',
+        RELATES,
+      ]);
+      const two = historyComment({ keys: ['FAC-1', 'FAC-2', 'FAC-3'], base, unnamed: ['FAC-2', 'FAC-3'] });
+      expect(texts(two).slice(2)).toEqual([`${base}/browse/FAC-1`, '2 of them are restricted, so they are not named here.', RELATES]);
+      expect(JSON.stringify(two)).not.toMatch(/FAC-[23]/);
+    });
+
+    it('all of several are restricted', () => {
+      const doc = historyComment({ keys: ['FAC-2', 'FAC-3'], base: null, unnamed: ['FAC-2', 'FAC-3'] });
+      expect(texts(doc).slice(2)).toEqual(['Those work items are restricted, so they are not named here.', RELATES]);
+      expect(JSON.stringify(doc)).not.toMatch(/FAC-[23]/);
+    });
+
+    it('the recycled-photo warning leaves them unnamed the same way, and a key that is not in `keys` changes nothing', () => {
+      const doc = historyComment({ kind: 'recycled', keys: ['FAC-1', 'FAC-2'], base, unnamed: ['FAC-2', 'FAC-99'] });
+      expect(texts(doc)).toEqual([
+        'This before photo was used before.',
+        expect.stringMatching(/^It is the same picture as the after photos of work items/),
+        `${base}/browse/FAC-1`,
+        'One of them is restricted, so it is not named here.',
+      ]);
+      expect(texts(historyComment({ keys: ['FAC-1'], base, unnamed: ['FAC-99'] }))).toEqual(texts(historyComment({ keys: ['FAC-1'], base })));
+    });
+  });
+
   it('treats null keys as an empty list', () => {
     expect(paras(historyComment({ keys: null }))).toHaveLength(3);
   });

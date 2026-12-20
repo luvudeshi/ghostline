@@ -15,6 +15,7 @@ import { STATUS, THRESHOLDS } from '../contracts.js';
 import { getIssue, getState, setState, linkIssues } from '../pipeline/jira.js';
 import { addTeamComment } from '../pipeline/teamComment.js';
 import { historyComment, siteBaseUrl } from '../pipeline/historyComment.js';
+import { markRestricted, nameable } from '../security/restricted.js';
 import { listImageAttachments, classifyPhotos } from '../pipeline/attachments.js';
 import { downloadAttachmentDecodable } from '../pipeline/photoSource.js';
 import { normalize } from '../pipeline/image.js';
@@ -120,9 +121,10 @@ function linkedKeys(issue) {
   return out;
 }
 
-async function announce(issue, issueKey, keys, linked = true) {
-  // For the team: an internal note on a service project (pipeline/teamComment.js).
-  await addTeamComment(issueKey, historyComment({ kind: 'came-back', keys, base: await siteBaseUrl(issue), linked }), { issue });
+async function announce(issue, issueKey, keys, linked = true, unnamed = []) {
+  // For the team: an internal note on a service project (pipeline/teamComment.js). `unnamed` are the
+  // keys that are linked but not named: behind a security level this work item doesn't share (#448).
+  await addTeamComment(issueKey, historyComment({ kind: 'came-back', keys, base: await siteBaseUrl(issue), linked, unnamed }), { issue });
 }
 
 /** A model same-place check is only started with at least this long left before the deadline. */
@@ -215,13 +217,17 @@ export async function sweepRecurrences({ projectKey, deadline = Infinity, announ
           result.remaining = todo.slice(i);
         }
         if (confirmed.length) {
+          // #448: matches behind a security level this work item doesn't share are stored with
+          // `restricted: true`. Looked up before the re-read below, so that read stays right before the write.
+          const marked = await markRestricted(issueKey, confirmed.map(({ issueKey: k, distance }) => ({ issueKey: k, distance })));
           // Re-read right before the write: a live baseline/verify may have changed recurrenceOf
           // since the read above (several model calls ago). Pairs already there are not re-added.
           const latest = normalizeRecurrences((await getState(issueKey))?.recurrenceOf);
           const present = new Set(latest.map(keyOf));
           const added = confirmed.filter((c) => !present.has(c.issueKey));
           if (added.length) {
-            await setState(issueKey, { recurrenceOf: [...latest, ...added.map(({ issueKey: k, distance }) => ({ issueKey: k, distance }))] });
+            const stored = marked.filter((m) => !present.has(m.issueKey));
+            await setState(issueKey, { recurrenceOf: [...latest, ...stored] });
             const linked = linkedKeys(issue);
             let allLinked = true;
             for (const c of added) {
@@ -241,6 +247,7 @@ export async function sweepRecurrences({ projectKey, deadline = Infinity, announ
                 issueKey,
                 added.map((c) => c.issueKey),
                 allLinked,
+                nameable(stored).unnamed,
               ).catch((e) => console.warn(`[ghostline] could not announce recurrence on ${issueKey}: ${errMsg(e)}`));
             }
           }
