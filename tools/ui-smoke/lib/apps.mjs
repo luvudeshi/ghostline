@@ -513,7 +513,7 @@ export const INTERACTIONS = [
       t.step('every project: 5 calibration rows');
       await page.locator('label.seg__opt', { hasText: 'Selected projects' }).click();
       for (let n = await page.locator('.scope__row input:checked').count(); n > 0; n--) await page.locator('.scope__row input:checked').first().uncheck();
-      await page.getByText('Choose at least one project for the Done gate to see its calibration.').waitFor({ timeout: 5000 });
+      await page.getByText('Select at least one project for the Done gate to see its calibration.').waitFor({ timeout: 5000 });
       if (await rows.count()) throw new Error('calibration rows still shown with no project chosen');
       t.step('no project: hint, no stale rows');
       await page.locator('.savebar').getByRole('button', { name: 'Save changes' }).click();

@@ -5,7 +5,7 @@ const plural = (n, one, many) => (n === 1 ? one : many);
 
 /**
  * By month, in the same encoding as the paired bars, stood upright: solid viridian up to the month's verified
- * rate, then Needs review (stipple) and Still broken (hatch) up to the reported rate, in the v2 good-to-bad order.
+ * rate, then Needs review (stipple) and Not fixed (hatch) up to the reported rate, in the v2 good-to-bad order.
  * Months with nothing checked are an empty outline.
  * Hover a month, or focus it (arrow keys move between months), to read its counts above the columns.
  */
@@ -38,7 +38,7 @@ export function Trend({ trend, reportedRate }) {
           <>
             {t.verified} of {t.judged} checked work items verified.{' '}
             <span className="trend__detail">
-              {t.broken} still broken, {t.review} {plural(t.review, 'needs', 'need')} review
+              {t.broken} not fixed, {t.review} {plural(t.review, 'needs', 'need')} review
               {t.unverified > 0 ? `, ${t.unverified} of ${t.done} Done not checked` : ''}
             </span>
           </>
@@ -57,7 +57,7 @@ export function Trend({ trend, reportedRate }) {
       <div className="months" style={{ '--n': n, '--r': r }} onMouseLeave={() => setActive(null)}>
         {trend.map((m, i) => {
           const v = m.verifiedRate != null ? Math.min(1, Math.max(0, m.verifiedRate)) : null;
-          // v2 order, bottom to top: Verified, Needs review, Still broken, together reaching the reported rate.
+          // v2 order, bottom to top: Verified, Needs review, Not fixed, together reaching the reported rate.
           const rest = Math.max(0, r - (v ?? 0));
           const bad = (m.review || 0) + (m.broken || 0);
           const mr = bad > 0 ? (rest * (m.review || 0)) / bad : 0;
@@ -73,7 +73,7 @@ export function Trend({ trend, reportedRate }) {
               onMouseEnter={() => setActive(i)}
               onKeyDown={(e) => onKey(e, i)}
               tabIndex={i === shown ? 0 : -1}
-              aria-label={`${m.label}: ${v != null ? `${pct(v)} verified fixed, ${m.verified} of ${m.judged} checked, ${m.broken || 0} still broken, ${m.review || 0} ${plural(m.review || 0, 'needs', 'need')} review` : !m.done ? 'no work items closed as Done' : 'nothing checked'}`}
+              aria-label={`${m.label}: ${v != null ? `${pct(v)} verified fixed, ${m.verified} of ${m.judged} checked, ${m.broken || 0} not fixed, ${m.review || 0} ${plural(m.review || 0, 'needs', 'need')} review` : !m.done ? 'no work items closed as Done' : 'nothing checked'}`}
             >
               <span className="month__col" aria-hidden="true">
                 {v != null ? (

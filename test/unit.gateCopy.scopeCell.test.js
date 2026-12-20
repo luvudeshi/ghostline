@@ -17,13 +17,13 @@ describe('scopeCell', () => {
   it('no projects chosen names that in the value', () => {
     expect(scopeCell({ allProjects: false, projects: [] }, true, listKeys)).toEqual({
       value: 'No projects chosen',
-      sub: 'Choose at least one project',
+      sub: 'Select at least one project',
       tone: null,
     });
   });
 
   it('no projects chosen wins over a missing rule', () => {
-    expect(scopeCell({ allProjects: false, projects: [] }, false, listKeys).sub).toBe('Choose at least one project');
+    expect(scopeCell({ allProjects: false, projects: [] }, false, listKeys).sub).toBe('Select at least one project');
   });
 
   it('uses the given listKeys for the chosen projects', () => {

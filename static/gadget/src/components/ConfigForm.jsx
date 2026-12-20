@@ -25,7 +25,7 @@ export function ConfigForm({ initial }) {
         // The sample project first (judges load it from Get started), then the team's dev project, then the first.
         setProjectKey((cur) => cur || valid.find((p) => p.key === SAMPLE_KEY)?.key || valid.find((p) => p.key === 'FAC')?.key || valid[0]?.key || '');
       })
-      .catch((e) => setLoadError(e?.message || "Couldn't load your projects. Close this and choose Configure again."));
+      .catch((e) => setLoadError(e?.message || "Couldn't load your projects. Close this and select Configure again."));
   }, []);
 
   const submit = async (e) => {

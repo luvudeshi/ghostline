@@ -60,7 +60,7 @@ describe('admin api call', () => {
 
   it('a failed invoke with no message gives the plain retry line', async () => {
     invoke.mockRejectedValue({});
-    await expect(api.resetCalibration('FAC')).rejects.toThrow('Could not reach Ghostline. Try again in a moment.');
+    await expect(api.resetCalibration('FAC')).rejects.toThrow('Couldn’t reach Ghostline. Try again in a moment.');
     expect(invoke).toHaveBeenCalledWith('resetCalibration', { projectKey: 'FAC' });
   });
 });

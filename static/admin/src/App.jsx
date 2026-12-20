@@ -69,7 +69,7 @@ export function validateDraft(d, limits) {
   if (!errors.dhashIdentical && !errors.dhashReused && Number(d.thresholds.dhashIdentical) > Number(d.thresholds.dhashReused)) {
     errors.dhashIdentical = 'Must not be larger than the reused-photo distance.';
   }
-  if (!d.enforcement.allProjects && !d.enforcement.projects.length) errors.projects = 'Choose at least one project, or enforce all projects.';
+  if (!d.enforcement.allProjects && !d.enforcement.projects.length) errors.projects = 'Select at least one project, or enforce all projects.';
   if (!/^[^\s,]{1,255}$/.test(String(d.enforcement.exemptLabel || '').trim())) errors.exemptLabel = 'Use 1–255 characters without spaces or commas.';
   return errors;
 }
@@ -356,7 +356,7 @@ function Settings() {
           <p className="hero__brand" aria-hidden="true">
             <GhostMark size={22} />
             <span>Ghostline</span>
-            <span className="hero__screen">Jira admin</span>
+            <span className="hero__screen">Settings</span>
           </p>
           <h1 className="masthead__title">Ghostline settings</h1>
           <p className="masthead__lede">

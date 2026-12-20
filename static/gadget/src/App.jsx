@@ -4,6 +4,7 @@ import { api, DEFAULT_DAYS } from './api.js';
 import { FixRateError, FixRateView } from './components/FixRateView.jsx';
 import { ConfigForm } from './components/ConfigForm.jsx';
 import { DraftPair } from './components/DraftPair.jsx';
+import { Brand } from './components/GhostMark.jsx';
 
 /**
  * Jira dashboard gadget. Jira renders the same resource in two entry points:
@@ -109,10 +110,10 @@ function ViewMode({ projectKey, days }) {
   if (!projectKey) {
     return (
       <div className="state state--setup">
-        <h2>Choose a project to measure</h2>
+        <h2>Select a project to measure</h2>
         <DraftPair dimension />
         <p>Pick a project and this measures how many work items closed as Done really show the fix.</p>
-        <p className="state__hint">Open the gadget menu and choose Configure.</p>
+        <p className="state__hint">Open the gadget menu and select Configure.</p>
       </div>
     );
   }
@@ -125,6 +126,7 @@ function Skeleton() {
   return (
     <div className="fr" aria-busy="true">
       <header className="fr__head">
+        <Brand />
         <span className="fr__scope fr__scope--loading" role="status">
           Loading the fix rate
         </span>
