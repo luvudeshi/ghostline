@@ -363,10 +363,10 @@ describe('confluence/publish', () => {
 
   it('names the hidden title collision and the edit restriction instead of generic errors', async () => {
     site({ post: () => res({}, 400) });
-    await expect(publish.publishReport({ projectKey: 'FAC', spaceKey: 'OPS' })).rejects.toThrow(/already exists there but you cannot see or edit it/);
+    await expect(publish.publishReport({ projectKey: 'FAC', spaceKey: 'OPS' })).rejects.toThrow(/already exists there but you can't see or edit it/);
     site({ pages: [{ id: '555', spaceId: '22', title: buildReportTitle('FAC', new Date()), version: { number: 1 } }], put: () => res({}, 403) });
     const err = await publish.publishReport({ projectKey: 'FAC', spaceKey: 'OPS' }).catch((e) => e);
-    expect(err.message).toMatch(/cannot edit the existing report page/);
+    expect(err.message).toMatch(/can't edit the existing report page/);
     expect(err.message).not.toMatch(/connected to Confluence/);
   });
 
@@ -388,7 +388,7 @@ describe('confluence/publish', () => {
     site();
     await expect(publish.publishReport({ projectKey: 'FAC', spaceKey: 'RO' })).rejects.toThrow(/permission to create pages/);
     await expect(publish.publishReport({ projectKey: 'FAC', spaceKey: 'bad key!' })).rejects.toThrow(/valid Confluence space key/);
-    await expect(publish.publishReport({ projectKey: 'FAC', spaceKey: 'OPS', parentId: 'abc' })).rejects.toThrow(/numeric/);
+    await expect(publish.publishReport({ projectKey: 'FAC', spaceKey: 'OPS', parentId: 'abc' })).rejects.toThrow(/isn't a Confluence page ID/);
     m.audit.buildAuditReport.mockResolvedValueOnce({ run: null, items: [], summary: {} });
     await expect(publish.publishReport({ projectKey: 'FAC', spaceKey: 'OPS' })).rejects.toThrow(/No audit has been run/);
     expect(m.requestConfluence.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
@@ -399,10 +399,10 @@ describe('confluence/publish', () => {
     m.requestConfluence.mockResolvedValue(res({ message: 'secret detail' }, 401));
     await expect(publish.listSpaces()).rejects.toThrow(/connected to Confluence/);
     m.requestConfluence.mockRejectedValue(new Error('permission-scope-required'));
-    await expect(publish.listSpaces()).rejects.toThrow(/could not reach Confluence/);
-    expect(publish.explainStatus(403, 'x')).toMatch(/do not have permission/);
+    await expect(publish.listSpaces()).rejects.toThrow(/couldn't reach Confluence/);
+    expect(publish.explainStatus(403, 'x')).toMatch(/don't have permission/);
     expect(publish.explainStatus(400, 'x')).toMatch(/HTTP 400/);
-    expect(publish.explainStatus(404, 'x')).toMatch(/not found/);
+    expect(publish.explainStatus(404, 'x')).toMatch(/wasn't found, or you don't have access/);
     expect(publish.explainStatus(500, 'x')).toMatch(/HTTP 500/);
   });
 
@@ -440,7 +440,7 @@ describe('confluence/publish', () => {
       expect(list.spaces.at(-1).mine).toBe(true);
 
       const missing = await defs.publishReport({ payload: { projectKey: 'FAC' } });
-      expect(missing.error).toMatch(/Choose the Confluence space/);
+      expect(missing.error).toMatch(/Select the Confluence space/);
 
       m.requestConfluence.mockResolvedValue(res({}, 403));
       const err = await defs.publishReport({ payload: { projectKey: 'FAC', spaceKey: 'OPS', timeZone: 'Europe/Berlin' } });

@@ -93,7 +93,7 @@ describe('getCrops resolver', { timeout: scaled(30000) }, () => {
     expect(await handleGetCrops(req({ afterAttachmentId: '999' }))).toEqual({ crops: null });
     m.getState.mockResolvedValue(null);
     expect(await handleGetCrops(req({}))).toEqual({ crops: null });
-    await expect(handleGetCrops(req({ afterAttachmentId: '../x' }))).rejects.toThrow(/Invalid/);
+    await expect(handleGetCrops(req({ afterAttachmentId: '../x' }))).rejects.toThrow(/couldn't tell which after photo/);
   });
 
   it('remaining defect only on a settled fail: a reviewer approval or an uncertain verdict gets no red box', async () => {

@@ -195,7 +195,7 @@ describe('sampleCreateProject', () => {
       .mockResolvedValueOnce(res(400, { errors: { projectKey: 'Project key GHST is already in use.' } }))
       .mockResolvedValueOnce(res(404, {}));
     const r = await create({ payload: { projectKey: 'GHST', name: 'Demo' }, context: ctx });
-    expect(r.error).toMatch(/Could not create project GHST \(Project key GHST is already in use\.\)/);
+    expect(r.error).toMatch(/Jira didn't create project GHST \(Project key GHST is already in use\.\)/);
     const bodies = m.user.mock.calls.filter((c) => c[1]?.method === 'POST').map((c) => JSON.parse(c[1].body));
     expect(bodies.map((b) => b.name)).toEqual(['Demo', 'Demo (GHST)']);
   });
@@ -234,11 +234,11 @@ describe('sampleCreateProject', () => {
       .mockResolvedValue(res(400, { errorMessages: ['Bad template'] }));
     m.app.mockResolvedValue(res(400, { errorMessages: ['Bad template'] }));
     const r = await create({ payload: { projectKey: 'GHST' }, context: ctx });
-    expect(r.error).toMatch(/Could not create project GHST.*Pick an existing project/);
+    expect(r.error).toMatch(/Jira didn't create project GHST.*Pick an existing project/);
   });
 
   it('needs the caller account id', async () => {
-    expect((await create({ payload: {}, context: {} })).error).toMatch(/identify you/);
+    expect((await create({ payload: {}, context: {} })).error).toBe("Ghostline couldn't tell who you are in Jira. Reload the page and try again.");
   });
 });
 
@@ -354,7 +354,7 @@ describe('sampleCreateIssue', () => {
   });
 
   it('checks CREATE_ISSUES permission and meta', async () => {
-    expect((await createIssue({ payload: { ...payload, meta: {} }, context: ctx })).error).toMatch(/summary/);
+    expect((await createIssue({ payload: { ...payload, meta: {} }, context: ctx })).error).toMatch(/has no title/);
     m.perm.mockResolvedValueOnce(false);
     expect((await createIssue({ payload, context: ctx })).error).toMatch(/can't create/);
   });
@@ -417,7 +417,7 @@ describe('sampleAttach / sampleComment / sampleClose', () => {
     m.jira.getIssue.mockResolvedValue(sampleIssue());
     const big = Buffer.alloc(600 * 1024, 1).toString('base64');
     expect((await sd.SAMPLE_RESOLVERS.sampleAttach({ payload: { issueKey: 'GHST-1', filename: 'a.jpg', base64: big, mimeType: 'image/jpeg' } })).error).toMatch(/too large/);
-    expect((await sd.SAMPLE_RESOLVERS.sampleAttach({ payload: { issueKey: 'GHST-1', filename: 'a.exe', base64: small } })).error).toMatch(/filename/);
+    expect((await sd.SAMPLE_RESOLVERS.sampleAttach({ payload: { issueKey: 'GHST-1', filename: 'a.exe', base64: small } })).error).toBe('Sample photos must be JPEG, PNG or WebP files.');
   });
 
   it('comments as the user once', async () => {
@@ -437,7 +437,7 @@ describe('sampleAttach / sampleComment / sampleClose', () => {
     expect(await sd.SAMPLE_RESOLVERS.sampleComment({ payload: { issueKey: 'GHST-1', text: 'Replaced the tile.' }, context: ctx })).toMatchObject({ commentId: 'c10', added: true });
     m.user.mockResolvedValueOnce(res(403, { errorMessages: ['No permission'] }));
     const r = await sd.SAMPLE_RESOLVERS.sampleComment({ payload: { issueKey: 'GHST-1', text: 'Replaced the tile.' }, context: ctx });
-    expect(r.error).toMatch(/as you.*Add comments/);
+    expect(r.error).toMatch(/^Ghostline couldn't post the resolution comment on GHST-1 as you \(.*No permission.*\)\. Grant Ghostline access when Jira asks, and check you have the Add comments permission\.$/);
     expect(m.app).not.toHaveBeenCalled();
   });
 
@@ -470,7 +470,7 @@ describe('sampleAttach / sampleComment / sampleClose', () => {
     m.app.mockResolvedValueOnce(doneTransitions()).mockResolvedValueOnce(res(400, { errorMessages: ['Resolution is required'] }));
     m.user.mockResolvedValueOnce(res(200, { transitions: [] }));
     const r = await sd.SAMPLE_RESOLVERS.sampleClose({ payload: { issueKey: 'GHST-1' } });
-    expect(r.error).toMatch(/Could not move GHST-1 to Done: Resolution is required/);
+    expect(r.error).toMatch(/Ghostline couldn't move GHST-1 to Done: Resolution is required/);
     expect(m.indexClosed).not.toHaveBeenCalled();
     expect(m.jira.addLabels).not.toHaveBeenCalled();
     expect(m.jira.removeLabels).toHaveBeenCalledWith('GHST-1', ['ghostline-exempt']);
@@ -780,7 +780,7 @@ describe('a sample load that stopped half way', () => {
   it('a create Jira refused leaves no pending mark, so the next run creates at once instead of waiting', async () => {
     m.user.mockResolvedValueOnce(types()).mockResolvedValueOnce(res(500, { errorMessages: ['Internal server error'] }));
     const first = await createIssue({ payload, context: ctx });
-    expect(first.error).toMatch(/Could not create the sample work item: Internal server error/);
+    expect(first.error).toMatch(/Jira didn't create the sample work item \(Internal server error/);
     expect(m.kv.has('sample:GHST:history-02')).toBe(false);
 
     m.user.mockResolvedValueOnce(types()).mockResolvedValueOnce(res(201, { key: 'GHST-12', id: '1012' }));

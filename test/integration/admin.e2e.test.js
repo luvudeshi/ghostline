@@ -286,7 +286,7 @@ describe('Admin settings e2e', () => {
     conn = await admin('testConnection', {});
     expect(conn.ok).toBe(false);
     expect(conn.checks.find((c) => c.model === 'claude-haiku-5-5')).toMatchObject({ ok: false, status: 404, roles: ['audit'] });
-    expect(conn.message).toBe('Some models are not reachable; see details.');
+    expect(conn.message).toBe("Some models couldn't be reached. The rows below say which.");
     world.claude.rejectedKeys.add(FAKE_KEY);
     conn = await admin('testConnection', {});
     expect(conn.ok).toBe(false);

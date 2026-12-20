@@ -65,13 +65,13 @@ export function normalizeProjectKey(value) {
 
 export function normalizeIssueKey(value) {
   const key = String(value ?? '').trim().toUpperCase();
-  if (!ISSUE_KEY_RE.test(key)) throw new UserError('Invalid work item key.');
+  if (!ISSUE_KEY_RE.test(key)) throw new UserError("That isn't a work item key.");
   return key;
 }
 
 export function normalizeCaseId(value) {
   const id = String(value ?? '').trim().toLowerCase();
-  if (!CASE_ID_RE.test(id)) throw new UserError('Invalid sample case id.');
+  if (!CASE_ID_RE.test(id)) throw new UserError("That isn't one of Ghostline's samples.");
   return id;
 }
 
@@ -216,7 +216,7 @@ export async function readJson(res) {
 async function getProject(key) {
   const res = await api.asUser().requestJira(route`/rest/api/3/project/${key}`, { headers: { Accept: 'application/json' } });
   if (res.status === 404) return null;
-  if (!res.ok) throw new Error(`Could not read project ${key}: ${await errorText(res)}`);
+  if (!res.ok) throw new Error(`Ghostline couldn't read project ${key} (${await errorText(res)}).`);
   const p = await readJson(res);
   return { id: p?.id ?? null, key: p?.key ?? key, name: p?.name ?? key, style: p?.style ?? null };
 }
@@ -234,7 +234,7 @@ async function issueTypesFor(projectKey) {
   const { res } = await asUserThenApp(route`/rest/api/3/issue/createmeta/${projectKey}/issuetypes?maxResults=${'50'}`, {
     headers: { Accept: 'application/json' },
   });
-  if (!res.ok) throw new Error(`Could not read work types for ${projectKey}: ${await errorText(res)}`);
+  if (!res.ok) throw new Error(`Ghostline couldn't read the work types of ${projectKey} (${await errorText(res)}).`);
   const body = (await readJson(res)) ?? {};
   return body.issueTypes ?? body.values ?? [];
 }
@@ -341,7 +341,7 @@ async function encodeMultipart(filename, buffer, mimeType) {
   form.append('file', new Blob([new Uint8Array(buffer)], { type: mimeType }), filename);
   const encoded = new Response(form);
   const contentType = encoded.headers.get('content-type');
-  if (!contentType) throw new Error('Unable to build multipart body');
+  if (!contentType) throw new Error("Ghostline couldn't prepare the photo for upload. Try again.");
   return { contentType, body: await encoded.arrayBuffer() };
 }
 
@@ -352,10 +352,10 @@ async function uploadAsUser(issueKey, filename, buffer, mimeType) {
     headers: { 'X-Atlassian-Token': 'no-check', 'Content-Type': contentType, Accept: 'application/json' },
     body,
   });
-  if (!res.ok) throw new Error(`Upload to ${issueKey} failed: ${await errorText(res)}`);
+  if (!res.ok) throw new Error(`Jira didn't accept the photo on ${issueKey} (${await errorText(res)}).`);
   const json = await res.json();
   const created = Array.isArray(json) ? json[0] : json;
-  if (!created?.id) throw new Error(`Jira accepted the upload to ${issueKey} but returned no attachment id`);
+  if (!created?.id) throw new Error(`Jira accepted the photo on ${issueKey} but didn't say where it is. Check the work item's attachments before trying again.`);
   return toMeta(created);
 }
 
@@ -368,7 +368,7 @@ export async function handleSampleCreateProject(req) {
   const key = normalizeProjectKey(req?.payload?.projectKey || DEFAULT_SAMPLE_PROJECT.key);
   const name = String(req?.payload?.name || DEFAULT_SAMPLE_PROJECT.name).trim().slice(0, 80) || DEFAULT_SAMPLE_PROJECT.name;
   const leadAccountId = req?.context?.accountId;
-  if (!leadAccountId) throw new UserError('Could not identify you in Jira. Reload the page and try again.');
+  if (!leadAccountId) throw new UserError("Ghostline couldn't tell who you are in Jira. Reload the page and try again.");
 
   const started = Date.now();
   const existing = await getProject(key).catch(() => null);
@@ -409,7 +409,7 @@ export async function handleSampleCreateProject(req) {
       // "Key in use" can be our own earlier POST that timed out after Jira created the project.
       const late = await getProject(key).catch(() => null);
       if (late) return { project: late, created: true };
-      throw new UserError(`Could not create project ${key} (${msg}). ${PICK_EXISTING_HINT}`);
+      throw new UserError(`Jira didn't create project ${key} (${msg}). ${PICK_EXISTING_HINT}`);
     }
     if (action === 'rename' && attempt === 0) {
       // Another project already uses the name: retry once with the key appended.
@@ -425,7 +425,7 @@ export async function handleSampleCreateProject(req) {
   // It may have been created by a timed-out attempt.
   const late = await getProject(key).catch(() => null);
   if (late) return { project: late, created: true };
-  throw new UserError(`Could not create project ${key}: ${errors.join(' | ') || 'timed out'}. ${PICK_EXISTING_HINT}`);
+  throw new UserError(`Jira didn't create project ${key}: ${errors.join('; ') || 'timed out'}. ${PICK_EXISTING_HINT}`);
 }
 
 /** {projectKey, indexOnly?} -> {projectKey, exists, project, issues:[summarizeSampleIssue], liveVerdict?:{issueKey, verdict, at}|null} (liveVerdict unless indexOnly) */
@@ -467,7 +467,7 @@ export async function handleSampleCreateIssue(req) {
   const projectKey = normalizeProjectKey(p.projectKey);
   const caseId = normalizeCaseId(p.caseId);
   const kind = p.kind === 'history' ? 'history' : 'live';
-  if (!p.meta || typeof p.meta !== 'object' || !p.meta.summary) throw new UserError('Sample case meta.summary is required.');
+  if (!p.meta || typeof p.meta !== 'object' || !p.meta.summary) throw new UserError("That sample has no title, so it can't be created. Load sample data again.");
   if (!(await userHasPermissions({ projectKey }, ['BROWSE_PROJECTS', 'CREATE_ISSUES']))) {
     throw new UserError(`You can't create work items in ${projectKey}. ${PICK_EXISTING_HINT}`);
   }
@@ -502,10 +502,10 @@ export async function handleSampleCreateIssue(req) {
         `${projectKey} doesn't let you set Labels when creating a ${type.name} (${msg}). Add the Labels field to the project's create and edit screens, or ${PICK_EXISTING_HINT.charAt(0).toLowerCase()}${PICK_EXISTING_HINT.slice(1)}`,
       );
     }
-    throw new Error(`Could not create the sample work item: ${msg}`);
+    throw new Error(`Jira didn't create the sample work item (${msg}).`);
   }
   const created = (await readJson(res)) ?? {};
-  if (!created.key) throw new Error('Jira created the work item but returned no key.');
+  if (!created.key) throw new Error("Jira created the work item but didn't say which one. Look in the project before trying again.");
   await writeMapping(projectKey, caseId, { issueKey: created.key, id: created.id ?? null });
   return { issueKey: created.key, created: true, issueType: type.name };
 }
@@ -515,7 +515,7 @@ export async function handleSampleAttach(req) {
   const p = req?.payload ?? {};
   const issue = await loadSampleIssue(p.issueKey, 'CREATE_ATTACHMENTS');
   const filename = String(p.filename || '').replace(/[\\/:*?"<>|\r\n]+/g, '_').slice(0, 120);
-  if (!/\.(jpe?g|png|webp)$/i.test(filename)) throw new UserError('filename must end in .jpg, .png or .webp.');
+  if (!/\.(jpe?g|png|webp)$/i.test(filename)) throw new UserError('Sample photos must be JPEG, PNG or WebP files.');
   const existing = (issue.fields?.attachment ?? []).find((a) => String(a.filename).toLowerCase() === filename.toLowerCase());
   if (existing) return { attachment: toMeta(existing), uploaded: false };
   const buffer = decodeUpload(p.base64, p.mimeType || 'image/jpeg');
@@ -536,7 +536,7 @@ export async function handleSampleComment(req) {
   const p = req?.payload ?? {};
   const issue = await loadSampleIssue(p.issueKey, 'ADD_COMMENTS');
   const text = String(p.text ?? '').trim().slice(0, MAX_TEXT);
-  if (!text) throw new UserError('Comment text is required.');
+  if (!text) throw new UserError("The comment has no text, so it wasn't posted.");
   const me = req?.context?.accountId ?? null;
   const needle = JSON.stringify(text).slice(1, -1);
   const already = (issue.fields?.comment?.comments ?? []).find(
@@ -547,25 +547,26 @@ export async function handleSampleComment(req) {
   );
   if (already) return { commentId: already.id ?? null, added: false };
   const body = JSON.stringify({ body: adfText([text]) });
-  const hint = `Could not post the resolution comment on ${issue.key} as you. Grant Ghostline access when Jira asks, and check you have the Add comments permission.`;
+  const hint = (why = '') =>
+    `Ghostline couldn't post the resolution comment on ${issue.key} as you${why ? ` (${why})` : ''}. Grant Ghostline access when Jira asks, and check you have the Add comments permission.`;
   let res;
   try {
     res = await api.asUser().requestJira(route`/rest/api/3/issue/${issue.key}/comment`, { method: 'POST', headers: JSON_HEADERS, body });
   } catch (err) {
-    if (isAuthError(err)) throw new UserError(hint);
+    if (isAuthError(err)) throw new UserError(hint());
     throw err;
   }
   if (!res.ok) {
     const msg = await errorText(res);
-    if ([401, 403].includes(res.status)) throw new UserError(`${hint} (${msg})`);
-    throw new Error(`Could not post the resolution comment on ${issue.key}: ${msg}`);
+    if ([401, 403].includes(res.status)) throw new UserError(hint(msg));
+    throw new Error(`Jira didn't post the resolution comment on ${issue.key} (${msg}).`);
   }
   const json = (await readJson(res)) ?? {};
   return { commentId: json.id ?? null, added: true, as: 'user' };
 }
 
 export const NO_RESOLUTION_WARNING =
-  "Closed, but Jira did not set a resolution, so the audit (which only counts resolved tickets) won't see it. Use the Ghostline demo project, or add a resolution to this workflow's Done transition.";
+  "Closed, but Jira did not set a resolution, so the audit (which only counts resolved work items) won't see it. Use the Ghostline sample project, or add a resolution to this workflow's Done transition.";
 
 /** Time sampleClose spends hashing the closed sample's photos (resolver budget 25 s). */
 const SAMPLE_INDEX_MS = 8 * 1000;
@@ -575,10 +576,10 @@ async function doneTransition(who, issueKey) {
   const res = await who.requestJira(route`/rest/api/3/issue/${issueKey}/transitions?expand=${'transitions.fields'}`, {
     headers: { Accept: 'application/json' },
   });
-  if (!res.ok) return { error: `Could not load transitions: ${await errorText(res)}` };
+  if (!res.ok) return { error: `Jira didn't list its transitions (${await errorText(res)})` };
   const { transitions = [] } = (await readJson(res)) ?? {};
   const done = transitions.find((t) => t?.to?.statusCategory?.key === 'done');
-  return done ? { transition: done } : { error: 'No transition to a Done status is available from the current status' };
+  return done ? { transition: done } : { error: 'its workflow has no transition to Done from this status' };
 }
 
 /** Resolution to send with the transition when its screen has the field (prefers "Done"). */
@@ -652,7 +653,7 @@ export async function handleSampleClose(req) {
     // Never leave the escape hatch on: the audit and gate should treat it as an ordinary ticket.
     await removeLabels(key, [EXEMPT_LABEL]).catch((err) => console.warn(`[ghostline] could not remove ${EXEMPT_LABEL} from ${key}:`, err?.message));
   }
-  if (!result?.ok) throw new UserError(`Could not move ${key} to Done: ${result?.error || 'unknown error'}`);
+  if (!result?.ok) throw new UserError(`Ghostline couldn't move ${key} to Done: ${result?.error || 'Jira gave no reason'}.`);
   // The app closed it, so the issue-updated trigger never sees it (ignoreSelf): hash its photos into
   // the photo index here so a live sample's BEFORE photo is recognised as a recurrence of it.
   await indexClosedIssueWithin(SAMPLE_INDEX_MS, { issueKey: key });

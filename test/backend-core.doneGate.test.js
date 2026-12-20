@@ -160,8 +160,9 @@ describe('doneGate handler', () => {
     const r = await doneGate({ issue: { key: 'FAC-1' } });
     expect(r.result).toBe(false);
     expect(r.errorMessage).toBe(
-      `Ghostline: Done is blocked because Ghostline couldn't check the after photo right now (boom). Try again in a moment. In an emergency, a Jira admin can add the label "${EXEMPT_LABEL}" to skip the check.`,
+      `Ghostline: Done is blocked because Ghostline couldn't check the after photo right now. Try again in a moment. In an emergency, a Jira admin can add the label "${EXEMPT_LABEL}" to skip the check.`,
     );
+    expect(r.errorMessage).not.toContain('boom'); // the raw error goes to the log, never into Jira's dialog
   });
 
   it('fails closed when the issue cannot be read', async () => {

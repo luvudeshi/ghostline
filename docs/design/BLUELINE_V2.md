@@ -1,5 +1,7 @@
 # Blueline v2: elevation plan
 
+**Superseded in part:** the Blueprint (v3) look now replaces this doc's colour rules where they differ. See [DESIGN_SYSTEM.md section 13](DESIGN_SYSTEM.md#13-blueprint-v3).
+
 Owner: design director (#16). Status: v2 plan, Dec 17 2026. Builds on [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md) (v1, still in force where this doc is silent). Process rules: [FRONTEND_DESIGN_GUIDELINES.md](FRONTEND_DESIGN_GUIDELINES.md). New tokens are already in [static/shared/ghostline-tokens.css](../../static/shared/ghostline-tokens.css) under "Blueline v2 additions" and synced to all four apps.
 
 The request: make Ghostline more visually striking, make the graphics pop, and make the four apps look like one professional product inside Jira. This doc is the brief for the agents who implement it. Read sections 0 to 3, then your surface in section 4, then the checklist in section 5.

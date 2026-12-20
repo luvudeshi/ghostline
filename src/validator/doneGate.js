@@ -318,7 +318,7 @@ async function checkGate(ref) {
     return {
       result: false,
       errorMessage: clip(
-        `Ghostline: Done is blocked because Ghostline couldn't check the after photo right now (${e?.message || 'internal error'}). Try again in a moment. In an emergency, a Jira admin can add the label "${EXEMPT_LABEL}" to skip the check.`,
+        `Ghostline: Done is blocked because Ghostline couldn't check the after photo right now. Try again in a moment. In an emergency, a Jira admin can add the label "${EXEMPT_LABEL}" to skip the check.`,
       ),
     };
   }

@@ -348,7 +348,7 @@ export function boxInThumb(box, region) {
 
 /** Downloads the after photo (photoSource rules), crops around the marked box and downsizes to THUMB_EDGE. */
 export async function renderThumb({ attachmentId, box, analysedSize, mark }) {
-  if (!(await userCanSeeAttachment(attachmentId))) throw new UserError('Attachment not found or you do not have access to it.');
+  if (!(await userCanSeeAttachment(attachmentId))) throw new UserError("The photo wasn't found, or you don't have access to it.");
   // Decode at the analysed size so the stored boxes line up (same rule as the audit overlays).
   const edge = analysedSize ? Math.max(analysedSize.width, analysedSize.height) : THRESHOLDS.MAX_IMAGE_EDGE;
   const src = await downloadAttachmentDecodable(attachmentId, { decode: (buf) => normalize(buf, { maxEdge: edge }) });
@@ -539,7 +539,7 @@ export async function handleGetWorstThumb(req) {
   const { projectKey, issueKey } = req.payload ?? {};
   const key = await assertProjectAccess(projectKey);
   const ik = String(issueKey ?? '').toUpperCase();
-  if (!ik.startsWith(`${key}-`) || !/^\d+$/.test(ik.slice(key.length + 1))) throw new UserError('Invalid work item key.');
+  if (!ik.startsWith(`${key}-`) || !/^\d+$/.test(ik.slice(key.length + 1))) throw new UserError("That isn't a work item key.");
   if (!(await userHasPermissions({ issueKey: ik }, ['BROWSE_PROJECTS']))) {
     throw new UserError("Work item wasn't found, or you don't have access to it.");
   }

@@ -774,7 +774,7 @@ export function decisionRule(state) {
   if (state?.status === STATUS.OVERRIDDEN_PASS || state?.status === STATUS.OVERRIDDEN_FAIL) {
     return `A reviewer ${state.status === STATUS.OVERRIDDEN_PASS ? 'approved' : 'rejected'} the fix; a reviewer's decision outranks the visual check (it had said ${v.verdict ? statusWord(v.verdict) : 'nothing yet'}).`;
   }
-  if (flags.some((f) => f.hard)) return 'A photo check failed, so the result is Not fixed without running the visual check (rule 1).';
+  if (flags.some((f) => f.hard)) return 'A photo check failed, so the result is Not fixed without running the visual check.';
   if (visualCheckUnavailable(v)) return 'The visual check was unavailable, so only the photo checks ran and the result defaults to Needs review.';
   if (v.verdict === 'fail' && v.samePlace === 'no') return 'The visual check found that the after photo shows a different place, so the result is Not fixed.';
   if (v.verdict === 'fail' && v.defectResolved === 'no') return 'The visual check found the reported problem still visible in the close-ups, so the result is Not fixed.';

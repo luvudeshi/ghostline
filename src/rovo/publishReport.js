@@ -33,7 +33,7 @@ async function askForSpace(projectKey) {
       ? `Nothing was published. Ask the user which Confluence space key to publish into, then call publish-audit-report again with spaceKey. (${listError})`
       : choices.length
         ? 'Nothing was published yet. Ask the user which of these Confluence spaces to publish the report into (everyone who can view ' +
-          'that space will see the ticket summaries and assignee names), then call publish-audit-report again with that spaceKey.'
+          'that space will see the work item summaries and assignee names), then call publish-audit-report again with that spaceKey.'
         : 'Nothing was published: the user cannot create pages in any Confluence space Ghostline can see. Ask them for a space key, or for "Add page" permission from a space admin.',
   };
 }
