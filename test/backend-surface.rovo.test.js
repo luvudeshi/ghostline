@@ -45,7 +45,12 @@ vi.mock('../src/pipeline/jira.js', () => m.jira);
 vi.mock('../src/store/kvs.js', () => m.kvs);
 vi.mock('../src/store/sql.js', () => m.sql);
 vi.mock('../src/jobs/enqueue.js', () => m.enqueue);
-vi.mock('../src/jobs/verify.js', () => ({ runVerify: vi.fn(), pickResolutionComment: vi.fn(() => null) }));
+vi.mock('../src/jobs/verify.js', async (importOriginal) => ({
+  runVerify: vi.fn(),
+  pickResolutionComment: vi.fn(() => null),
+  // The real rule: verify-fix treats a check an outage left unfinished as never judged.
+  verdictUnfinished: (await importOriginal()).verdictUnfinished,
+}));
 vi.mock('../src/pipeline/recurrence.js', () => m.recurrence);
 vi.mock('../src/pipeline/image.js', () => ({ normalize: vi.fn(), toDataUrl: vi.fn() }));
 vi.mock('../src/pipeline/gateStatus.js', () => m.gate);
@@ -205,6 +210,21 @@ describe('verify-fix', () => {
     expect(res.message).toBe('This after photo was already checked; this is the stored result. Ask again with force=true to verify the fix again.');
     expect(m.enqueue.enqueueVerify).not.toHaveBeenCalled();
     expect(m.jira.setState).not.toHaveBeenCalled();
+  });
+
+  it('verifies again a photo whose check an outage left unfinished, though the verdict names a model', async () => {
+    vi.useFakeTimers({ now: new Date('2026-12-17T12:00:00.000Z') });
+    m.jira.getIssue.mockResolvedValue(photoIssue());
+    const unfinished = verdictState('2026-12-02T10:05:00.000Z');
+    unfinished.verdict = { ...unfinished.verdict, model: 'claude-opus-5-5', analysis: { unanswered: { defectResolved: 'model-unavailable' } } };
+    let polls = 0;
+    m.jira.getState.mockImplementation(async () => (++polls <= 1 ? unfinished : verdictState(new Date().toISOString())));
+    const promise = rovoActions({ issueKey: 'FAC-12' }, { moduleKey: 'verify-fix' });
+    await vi.advanceTimersByTimeAsync(3000);
+    const res = await promise;
+    expect(res.message).toBeUndefined();
+    expect(m.enqueue.enqueueVerify).toHaveBeenCalledWith('FAC-12', { mode: 'live', afterAttachmentId: '2' });
+    expect(res).toMatchObject({ issueKey: 'FAC-12', pending: false });
   });
 
   it('never re-runs over a reviewer decision on the same photo, even with force', async () => {

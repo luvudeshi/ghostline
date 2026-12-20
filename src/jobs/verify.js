@@ -160,12 +160,31 @@ function classifyAfter(issue, preferredAfterId) {
 /** Wall-clock budget of one verification (the verify consumer is killed by Forge at 600s). */
 export const VERIFY_BUDGET_MS = 480 * 1000;
 
-/** A stored verdict produced by a model (not an error / no-key placeholder) for this AFTER photo. */
-export function reusableVerdict(state, afterId) {
+/**
+ * True when the check behind a verdict never finished: a question was left unanswered because the model
+ * could not be reached (no key, outage, budget) or the visual check errored part-way. Such a verdict can
+ * still carry a model name (an earlier call of the same run answered), but it is not a model's final
+ * answer: it is never reused, and re-verifying the same AFTER photo is not a re-judge.
+ */
+export const verdictUnfinished = (v) =>
+  Object.values(v?.analysis?.unanswered ?? {}).some((u) => u === 'model-unavailable' || u === 'check-failed');
+
+/** A stored verdict stamped with a model (not the job's error / no-key placeholder) for this AFTER photo. */
+function modelVerdictFor(state, afterId) {
   const v = state?.verdict;
   if (!v?.verdict || !v.model || v.model === 'none') return null;
   if (state.status === STATUS.VERIFYING) return null;
   if (afterId == null || String(v.after?.attachmentId ?? '') !== String(afterId)) return null;
+  return v;
+}
+
+/**
+ * A stored verdict produced by a model (not an error / no-key placeholder) for this AFTER photo, whose
+ * check finished: a verdict left unfinished by an outage is judged again, never reused.
+ */
+export function reusableVerdict(state, afterId) {
+  const v = modelVerdictFor(state, afterId);
+  if (!v || verdictUnfinished(v)) return null;
   return v;
 }
 
@@ -314,8 +333,11 @@ async function verifyStages({ issueKey, afterAttachmentId, mode = 'live', auditR
     }
 
     // 2b. Nothing new to judge.
+    // A reviewer's decision stands even over a check an outage left unfinished (that is often why it
+    // reached a reviewer); only a finished model verdict is reused by an audit.
+    const reviewed = modelVerdictFor({ ...state, status: prior }, after.id);
     const stored = reusableVerdict({ ...state, status: prior }, after.id);
-    if (live && stored && OVERRIDE_STATUSES.has(prior)) {
+    if (live && reviewed && OVERRIDE_STATUSES.has(prior)) {
       // A reviewer already decided on exactly this photo: their decision stands.
       if (state.status !== prior) state = await setState(issueKey, { status: prior, priorStatus: null });
       await job('done');

@@ -530,6 +530,36 @@ describe('runVerify', () => {
     expect(setJob).not.toHaveBeenCalled();
   });
 
+  it('audit mode judges again a stored verdict an outage left unfinished (never reuses it)', async () => {
+    getIssue.mockResolvedValue(mkIssue());
+    const unfinished = {
+      ...passVerdict,
+      verdict: 'uncertain',
+      after: { attachmentId: '200' },
+      analysis: { unanswered: { defectResolved: 'model-unavailable', claimSupported: 'model-unavailable' } },
+    };
+    db.state.set('FAC-1', { status: 'uncertain', baseline: baselineResult, verdict: unfinished });
+    const r = await runVerify({ issueKey: 'FAC-1', mode: 'audit', auditRunId: 'run1' });
+    expect(r.reused).toBeUndefined();
+    expect(verifyFix).toHaveBeenCalledTimes(1);
+    expect(setState).not.toHaveBeenCalled();
+  });
+
+  it('live re-verify keeps a reviewer override even over a check an outage left unfinished', async () => {
+    getIssue.mockResolvedValue(mkIssue());
+    const reviewed = {
+      ...passVerdict,
+      verdict: 'uncertain',
+      after: { attachmentId: '200' },
+      analysis: { unanswered: { defectResolved: 'check-failed' } },
+    };
+    db.state.set('FAC-1', { status: 'verifying', priorStatus: 'override_pass', baseline: baselineResult, verdict: reviewed });
+    const r = await runVerify({ issueKey: 'FAC-1', afterAttachmentId: '200' });
+    expect(r.skipped).toBe('reviewer-decided');
+    expect(verifyFix).not.toHaveBeenCalled();
+    expect(db.state.get('FAC-1').status).toBe('override_pass');
+  });
+
   it('audit mode on a never-verified item returns the audit verdict without persisting it', async () => {
     getIssue.mockResolvedValue(mkIssue());
     db.state.set('FAC-1', { status: 'baselined', baseline: baselineResult });

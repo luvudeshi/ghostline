@@ -149,6 +149,34 @@ describe('panel resolver', () => {
     expect(m.gate.gateOn).toHaveBeenLastCalledWith('FAC', { issueTypeId: null });
   });
 
+  it('getState still answers when the job record cannot be read (KVS trouble only loses progress)', async () => {
+    m.jira.getIssue.mockResolvedValue(issueWith([att('1', 'leak.jpg', '2026-12-01T10:01:00Z')]));
+    m.jira.getState.mockResolvedValue({ status: 'baselined' });
+    m.kvs.getJob.mockRejectedValue(new Error('KVS down'));
+    const res = await call('getState');
+    expect(res.error).toBeUndefined();
+    expect(res.state.status).toBe('baselined');
+    expect(res.job).toBeNull();
+  });
+
+  it('getState says when the verified after photo of a pass was removed (afterMissing)', async () => {
+    const pass = { status: 'pass', verdict: { verdict: 'pass', model: 'claude-x', after: { attachmentId: '2' } } };
+    m.jira.getState.mockResolvedValue(pass);
+    m.jira.getIssue.mockResolvedValue(
+      issueWith([att('1', 'leak.jpg', '2026-12-01T10:01:00Z'), att('2', 'ghostline-after-1.jpg', '2026-12-03T10:00:00Z', 'tech')]),
+    );
+    expect((await call('getState')).afterMissing).toBe(false);
+
+    m.jira.getIssue.mockResolvedValue(issueWith([att('1', 'leak.jpg', '2026-12-01T10:01:00Z')]));
+    expect((await call('getState')).afterMissing).toBe(true);
+
+    // Not a pass, or a reviewer approval with no recorded photo: nothing to close, nothing missing.
+    m.jira.getState.mockResolvedValue({ ...pass, status: 'fail' });
+    expect((await call('getState')).afterMissing).toBe(false);
+    m.jira.getState.mockResolvedValue({ status: 'override_pass', verdict: null });
+    expect((await call('getState')).afterMissing).toBe(false);
+  });
+
   it('getState without issue context returns an error object, never throws', async () => {
     const res = await panelResolver({ call: { functionKey: 'getState' }, context: {} });
     expect(res.error).toMatch(/not attached/);
@@ -188,6 +216,13 @@ describe('panel resolver', () => {
     expect(m.enqueue.enqueueBaseline).toHaveBeenCalledTimes(1);
   });
 
+  it('requestBaseline still queues when the job record cannot be read', async () => {
+    m.jira.getIssue.mockResolvedValue(issueWith([att('1', 'leak.jpg', '2026-12-01T10:01:00Z')]));
+    m.kvs.getJob.mockRejectedValue(new Error('KVS down'));
+    expect(await call('requestBaseline')).toEqual({ queued: true });
+    expect(m.enqueue.enqueueBaseline).toHaveBeenCalledWith('FAC-7');
+  });
+
   it('requestBaseline without photos returns an error', async () => {
     m.jira.getIssue.mockResolvedValue(issueWith([]));
     expect((await call('requestBaseline')).error).toBe('Attach a before photo of the problem first.');
@@ -214,6 +249,27 @@ describe('panel resolver', () => {
       alignmentScore: 0.83,
       captureSource: 'camera',
     });
+  });
+
+  it('uploadAfterPhoto attaches but does not start the check for someone who cannot edit the work item', async () => {
+    m.att.uploadAttachment.mockResolvedValue({ id: '99', filename: 'ghostline-after-1.jpg' });
+    m.requestJira.mockImplementation(async (r) => {
+      if (r.value.startsWith('/rest/api/3/mypermissions')) {
+        const perms = new URLSearchParams(r.value.split('?')[1]).get('permissions').split(',');
+        return permsRes(perms.filter((p) => p !== 'EDIT_ISSUES'));
+      }
+      return jsonRes({}, 404);
+    });
+    const b64 = Buffer.from('fake-jpeg-bytes').toString('base64');
+    const res = await call('uploadAfterPhoto', { base64: b64, mimeType: 'image/jpeg', source: 'camera' });
+    expect(res).toEqual({
+      attachmentId: '99',
+      queued: false,
+      queueError: 'Photo attached. Someone who can edit this work item needs to run the check.',
+    });
+    expect(m.att.uploadAttachment).toHaveBeenCalledTimes(1);
+    expect(m.enqueue.enqueueVerify).not.toHaveBeenCalled();
+    expect(m.jira.setState).not.toHaveBeenCalled();
   });
 
   it('uploadAfterPhoto rejects non-images, oversized and malformed payloads', async () => {
@@ -248,7 +304,59 @@ describe('panel resolver', () => {
     m.jira.getIssue.mockResolvedValue(
       issueWith([att('1', 'leak.jpg', '2026-12-01T10:01:00Z'), att('2', 'fixed.jpg', '2026-12-04T10:00:00Z', 'tech')]),
     );
-    expect((await call('requestVerify', { afterAttachmentId: '777' })).error).toMatch(/not an image on this work item/);
+    // Attached, but not an image: refused, never swapped for another photo.
+    const pdf = { ...att('3', 'invoice.pdf', '2026-12-04T11:00:00Z', 'tech'), mimeType: 'application/pdf' };
+    m.jira.getIssue.mockResolvedValue(
+      issueWith([att('1', 'leak.jpg', '2026-12-01T10:01:00Z'), att('2', 'fixed.jpg', '2026-12-04T10:00:00Z', 'tech'), pdf]),
+    );
+    expect((await call('requestVerify', { afterAttachmentId: '3' })).error).toMatch(/not an image on this work item/);
+    expect(m.enqueue.enqueueVerify).not.toHaveBeenCalled();
+  });
+
+  it('requestVerify refuses an after photo that is no longer attached instead of checking another one', async () => {
+    m.jira.getIssue.mockResolvedValue(
+      issueWith([att('1', 'leak.jpg', '2026-12-01T10:01:00Z'), att('2', 'fixed.jpg', '2026-12-04T10:00:00Z', 'tech')]),
+    );
+    expect((await call('requestVerify', { afterAttachmentId: '777' })).error).toBe(
+      'The after photo Ghostline checked is no longer attached. Capture a new after photo.',
+    );
+    expect(m.enqueue.enqueueVerify).not.toHaveBeenCalled();
+    expect(m.jira.setState).not.toHaveBeenCalled();
+  });
+
+  it('requestVerify still queues when the job record cannot be read', async () => {
+    m.jira.getIssue.mockResolvedValue(
+      issueWith([att('1', 'leak.jpg', '2026-12-01T10:01:00Z'), att('2', 'fixed.jpg', '2026-12-04T10:00:00Z', 'tech')]),
+    );
+    m.kvs.getJob.mockRejectedValue(new Error('KVS down'));
+    expect(await call('requestVerify', {})).toEqual({ queued: true });
+    expect(m.enqueue.enqueueVerify).toHaveBeenCalledWith('FAC-7', { mode: 'live', afterAttachmentId: '2' });
+  });
+
+  it('requestVerify lets anyone who can edit re-check a photo whose check an outage left unfinished', async () => {
+    m.jira.getIssue.mockResolvedValue(
+      issueWith([att('1', 'leak.jpg', '2026-12-01T10:01:00Z'), att('2', 'fixed.jpg', '2026-12-04T10:00:00Z', 'tech')]),
+    );
+    // samePlace was answered (so the verdict names a model), then the model became unreachable.
+    m.jira.getState.mockResolvedValue({
+      status: 'uncertain',
+      verdict: {
+        verdict: 'uncertain',
+        model: 'claude-x',
+        after: { attachmentId: '2' },
+        analysis: { unanswered: { defectResolved: 'model-unavailable', claimSupported: 'model-unavailable' } },
+      },
+    });
+    // No reviewer rights: only BROWSE_PROJECTS / EDIT_ISSUES (and attachment access) are granted.
+    m.requestJira.mockImplementation(async (r) => {
+      if (r.value.startsWith('/rest/api/3/mypermissions')) {
+        const perms = new URLSearchParams(r.value.split('?')[1]).get('permissions').split(',');
+        return permsRes(perms.filter((p) => ['BROWSE_PROJECTS', 'EDIT_ISSUES'].includes(p)));
+      }
+      return jsonRes({}, 404);
+    });
+    expect(await call('requestVerify', {})).toEqual({ queued: true });
+    expect(m.enqueue.enqueueVerify).toHaveBeenCalledWith('FAC-7', { mode: 'live', afterAttachmentId: '2' });
   });
 
   it('requestVerify restores the previous status when the queue push fails', async () => {
@@ -435,6 +543,9 @@ describe('panel resolver', () => {
   });
 
   it('closeAsVerified only transitions verified issues', async () => {
+    m.jira.getIssue.mockResolvedValue(
+      issueWith([att('1', 'leak.jpg', '2026-12-01T10:01:00Z'), att('2', 'fixed.jpg', '2026-12-04T10:00:00Z', 'tech')]),
+    );
     m.jira.getState.mockResolvedValue({ status: 'uncertain' });
     expect(await call('closeAsVerified')).toMatchObject({ ok: false });
     expect(m.jira.transitionToDone).not.toHaveBeenCalled();
@@ -443,8 +554,28 @@ describe('panel resolver', () => {
     m.jira.transitionToDone.mockResolvedValue({ ok: true });
     expect(await call('closeAsVerified')).toEqual({ ok: true });
 
-    m.jira.getState.mockResolvedValue({ status: 'pass' });
+    m.jira.getState.mockResolvedValue({ status: 'pass', verdict: { verdict: 'pass', after: { attachmentId: '2' } } });
     m.jira.transitionToDone.mockResolvedValue({ ok: false, error: 'no done transition' });
     expect(await call('closeAsVerified')).toEqual({ ok: false, error: 'no done transition' });
+  });
+
+  it('closeAsVerified refuses when the verified after photo was removed, as the Done gate does', async () => {
+    m.jira.getIssue.mockResolvedValue(issueWith([att('1', 'leak.jpg', '2026-12-01T10:01:00Z')]));
+    m.jira.transitionToDone.mockResolvedValue({ ok: true });
+    for (const status of ['pass', 'override_pass']) {
+      m.jira.getState.mockResolvedValue({ status, verdict: { verdict: 'pass', after: { attachmentId: '2' } } });
+      const res = await call('closeAsVerified');
+      expect(res.ok).toBe(false);
+      expect(res.error).toMatch(/verified after photo was removed/);
+    }
+    expect(m.jira.getIssue).toHaveBeenCalledWith('FAC-7', ['attachment']);
+    expect(m.jira.transitionToDone).not.toHaveBeenCalled();
+
+    // Still attached: it closes.
+    m.jira.getIssue.mockResolvedValue(
+      issueWith([att('1', 'leak.jpg', '2026-12-01T10:01:00Z'), att('2', 'fixed.jpg', '2026-12-04T10:00:00Z', 'tech')]),
+    );
+    expect(await call('closeAsVerified')).toEqual({ ok: true });
+    expect(m.jira.transitionToDone).toHaveBeenCalledTimes(1);
   });
 });

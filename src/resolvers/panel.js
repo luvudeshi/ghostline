@@ -21,6 +21,8 @@ import { settledStatus, OVERRIDE_STATUSES } from '../jobs/status.js';
 import { canReview } from '../security/access.js';
 import { gateOn } from '../pipeline/gateStatus.js';
 import { getSettings, isEnforcedFor } from '../settings.js';
+import { verdictUnfinished } from '../jobs/verify.js';
+import { decideGate } from '../validator/doneGate.js';
 
 /** Max decoded size of an after photo sent from the browser (invoke payload limit is 500 KB). */
 export const MAX_UPLOAD_BYTES = 500 * 1024;
@@ -144,6 +146,20 @@ export function jobInFlight(job, now = Date.now()) {
   return Number.isFinite(at) && now - at < JOB_IN_FLIGHT_MS;
 }
 
+/** Ids of every attachment on the work item (any file type), as strings. */
+export function attachmentIdsOf(issue) {
+  return (issue?.fields?.attachment ?? []).map((a) => String(a?.id ?? '')).filter(Boolean);
+}
+
+/**
+ * True when the work item holds a passing verdict whose verified AFTER photo is no longer attached: the
+ * Done gate (src/validator/doneGate.js decideGate) then blocks Done, so "Close as verified" can't work.
+ */
+export function verifiedAfterMissing(state, issue) {
+  if (!state || !GATE_ALLOWED_STATUSES.includes(state.status)) return false;
+  return !decideGate({ state, attachmentIds: attachmentIdsOf(issue) }).result;
+}
+
 /** Strips an optional data-URL prefix and validates base64 content. Returns a Buffer. */
 export function decodeUpload(base64, mimeType) {
   if (typeof mimeType !== 'string' || !/^image\/[a-z0-9.+-]+$/i.test(mimeType)) {
@@ -212,6 +228,7 @@ export function modelJudged(state, afterId) {
     afterId != null &&
     Boolean(v?.model) &&
     v.model !== 'none' &&
+    !verdictUnfinished(v) &&
     String(v?.after?.attachmentId ?? '') === String(afterId)
   );
 }
@@ -255,7 +272,8 @@ export async function handleGetState(req) {
   const gateWarm = gateOn(keyPrefix);
   // The same admin settings the Done gate validator reads (memoised; defaults when unreadable).
   const settingsRead = getSettings().catch(() => null);
-  const [state, issue, job] = await Promise.all([readState(issueKey), getIssue(issueKey, STATE_FIELDS), getJob(issueKey)]);
+  // The job record only refines the panel (progress, in-flight dedupe): KVS trouble must not hide the work item.
+  const [state, issue, job] = await Promise.all([readState(issueKey), getIssue(issueKey, STATE_FIELDS), getJob(issueKey).catch(() => null)]);
   if (!issue) throw new UserError(`Work item ${issueKey} was not found.`);
   const photos = photosForIssue(issue, state?.verdict?.after?.attachmentId);
   const projectKey = String(issue.fields?.project?.key || keyPrefix).toUpperCase();
@@ -265,6 +283,8 @@ export async function handleGetState(req) {
     issueKey,
     state: state ?? { status: STATUS.NONE, confidence: null, baseline: null, verdict: null, review: null, recurrenceOf: [] },
     photos,
+    // A pass whose verified after photo was removed: Done stays blocked until a new after photo is checked.
+    afterMissing: verifiedAfterMissing(state, issue),
     job: job ?? null,
     hasApiKey: Boolean(process.env.ANTHROPIC_API_KEY),
     issueStatusCategory: issue.fields?.status?.statusCategory?.key ?? null,
@@ -427,7 +447,7 @@ export async function handleGetCrops(req) {
 
 export async function handleRequestBaseline(req) {
   const issueKey = issueKeyFromContext(req);
-  const [issue, job] = await Promise.all([getIssue(issueKey, PHOTO_FIELDS), getJob(issueKey)]);
+  const [issue, job] = await Promise.all([getIssue(issueKey, PHOTO_FIELDS), getJob(issueKey).catch(() => null)]);
   if (!issue) throw new UserError(`Work item ${issueKey} was not found.`);
   const { before } = photosForIssue(issue);
   if (!before) throw new UserError('Attach a before photo of the problem first.');
@@ -439,11 +459,21 @@ export async function handleRequestBaseline(req) {
   return { queued: true };
 }
 
-/** Queues verify for a freshly attached after photo. A queue failure is reported, never thrown. */
+/** What the panel says when the photo was attached by someone who may not start the check. */
+export const NEEDS_EDITOR_TO_VERIFY = 'Photo attached. Someone who can edit this work item needs to run the check.';
+
+/**
+ * Queues verify for a freshly attached after photo. A queue failure is reported, never thrown.
+ * Attaching needs only Create attachments, but starting a check changes the work item (status, labels,
+ * comment) like every other way to verify, so it needs Edit work items.
+ */
 async function queueAfterPhotoVerify(issueKey, attachmentId, { alignmentScore, captureSource }) {
   // The capture record lets a later re-run (or an audit) still apply the LOW_ALIGNMENT check.
   const capture = { attachmentId, alignmentScore, source: captureSource, at: new Date().toISOString() };
   try {
+    if (!(await userHasPermissions({ issueKey }, ['EDIT_ISSUES']))) {
+      return { attachmentId, queued: false, queueError: NEEDS_EDITOR_TO_VERIFY };
+    }
     await queueVerify(
       issueKey,
       {
@@ -576,8 +606,12 @@ export async function handleRequestVerify(req) {
   if (afterAttachmentId != null && !ATTACHMENT_ID_RE.test(String(afterAttachmentId))) {
     throw new UserError('Invalid afterAttachmentId.');
   }
-  const [issue, job] = await Promise.all([getIssue(issueKey, PHOTO_FIELDS), getJob(issueKey)]);
+  const [issue, job] = await Promise.all([getIssue(issueKey, PHOTO_FIELDS), getJob(issueKey).catch(() => null)]);
   if (!issue) throw new UserError(`Work item ${issueKey} was not found.`);
+  // A removed photo is never silently swapped for another one (photosForIssue would fall back to the newest).
+  if (afterAttachmentId != null && !attachmentIdsOf(issue).includes(String(afterAttachmentId))) {
+    throw new UserError('The after photo Ghostline checked is no longer attached. Capture a new after photo.');
+  }
   const { before, after } = photosForIssue(issue, afterAttachmentId ? String(afterAttachmentId) : undefined);
   if (!before) throw new UserError('This work item has no before photo yet. Attach a photo of the problem first.');
   if (!after) throw new UserError('There is no after photo yet. Select Capture after photo first.');
@@ -603,6 +637,12 @@ export async function handleCloseAsVerified(req) {
   if (!(await userHasPermissions({ issueKey }, ['TRANSITION_ISSUES']))) {
     return { ok: false, error: 'You do not have permission to transition this work item.' };
   }
+  // The verified after photo must still be attached, as the Done gate requires: never close on a pass
+  // whose evidence was removed.
+  const issue = await getIssue(issueKey, ['attachment']);
+  if (!issue) return { ok: false, error: `Work item ${issueKey} was not found.` };
+  const decision = decideGate({ state, attachmentIds: attachmentIdsOf(issue) });
+  if (!decision.result) return { ok: false, error: decision.errorMessage };
   const result = await transitionToDone(issueKey);
   return result?.ok ? { ok: true } : { ok: false, error: result?.error || 'No transition to a Done status is available.' };
 }
