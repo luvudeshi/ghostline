@@ -15,7 +15,8 @@ export function closestFirst(recurrenceOf) {
     if (!issueKey || seen.has(issueKey)) continue;
     seen.add(issueKey);
     const distance = typeof r === 'object' && Number.isFinite(Number(r?.distance)) && r?.distance != null ? Number(r.distance) : null;
-    items.push({ issueKey, distance });
+    // getState's stand-in for a work item the user can't see (#448) keeps its flag: it is named in words only.
+    items.push(typeof r === 'object' && r?.hidden === true ? { issueKey, distance, hidden: true } : { issueKey, distance });
   }
   // Stable: entries without a distance keep their order, after the measured ones.
   return items

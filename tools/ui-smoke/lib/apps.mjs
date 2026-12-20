@@ -548,6 +548,9 @@ export const INTERACTIONS = [
       // No day count: the first report may be on the work item this user can't see.
       if (!/^Came back\. Visit 3 to this spot\. /.test(note)) throw new Error(`the headline gives a day count with a hidden visit: ${note}`);
       t.step('sentence: "FAC-3 and another work item", visit 3, no day count');
+      // The hidden entry is words only: no link that opens nothing.
+      if (await page.locator('.gl-note-recur').getByRole('button', { name: 'another work item' }).count()) throw new Error('"another work item" is a link');
+      t.step('"another work item" is plain text, not a link');
       // The strip leads with the closest match the user can see.
       await block.locator('.gl-cameback-strip').getByRole('button', { name: 'FAC-3' }).waitFor({ timeout: 8000 });
       const all = (await block.innerText()).replace(/\s+/g, ' ');
