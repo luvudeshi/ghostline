@@ -401,12 +401,29 @@ async function listReviewQueue(payload) {
 /** Earlier visits the find-recurrences answer lists: the latest ones, which say what was tried last. */
 export const HISTORY_MAX_VISITS = 5;
 
+const KNOWN_STATUSES = new Set(Object.values(STATUS));
+
+/**
+ * How Ghostline judged an earlier visit, or null. The status comes from that work item's `ghostline`
+ * issue property, which anyone with Edit work items can write, so it is passed on only when it is one
+ * of Ghostline's own statuses and the app-only seal (src/security/stateSeal.js) holds the same status
+ * for that work item. Anything else (a long string, a hand-written "pass") is dropped, and the visit
+ * reads as never verified. One KVS read per listed visit; no Jira read.
+ */
+async function trustedVerdictStatus(visit) {
+  const status = visit?.verdictStatus;
+  if (typeof status !== 'string' || !KNOWN_STATUSES.has(status)) return null;
+  const seal = await readStateSeal(visit.issueKey).catch(() => null);
+  return seal?.status === status ? status : null;
+}
+
 /**
  * The repair history of the spot behind a work item that repeats earlier ones (#283), or null when it
  * repeats nothing or the history can't be read (the answer then stays the list of matches).
  *   { visitNumber, spanDays, visits: [{ issueKey, summary, reportedAt, resolvedAt, assignee, verdictStatus,
  *     heldDays, claim }], hiddenCount, truncated, rootCause: { issueKey, summary, statusName, done } |
  *     { hidden: true } | null }
+ * `verdictStatus` is one of Ghostline's statuses that the app itself recorded, or null (trustedVerdictStatus).
  * It is what the issue panel shows, from the same function (loadHistory, src/resolvers/panelHistory.js),
  * so the same rules hold: every earlier work item is read as the user, one they can't browse is counted
  * in `hiddenCount` and never named, and `claim` is the technician's words already cleaned and quoted.
@@ -415,9 +432,9 @@ export const HISTORY_MAX_VISITS = 5;
  * work item's links to the earlier work items (`earlierKeys`): none of those is a root-cause item, so
  * none is read again for its labels. Read-only.
  */
-async function repairHistory(issueKey, earlierKeys = []) {
+async function repairHistory(issueKey, earlierKeys = [], state = undefined) {
   try {
-    const h = await loadHistory(issueKey, ['created', 'issuelinks']);
+    const h = await loadHistory(issueKey, ['created', 'issuelinks'], { state });
     if (!h?.current || (!h.visits.length && !h.hiddenCount)) return null;
     const earlier = new Set(earlierKeys.map((k) => String(k).toUpperCase()));
     const otherLinks = (h.current.fields?.issuelinks ?? []).filter((l) => !earlier.has(String(l?.outwardIssue?.key ?? l?.inwardIssue?.key ?? '').toUpperCase()));
@@ -425,17 +442,19 @@ async function repairHistory(issueKey, earlierKeys = []) {
       console.warn(`[ghostline] find-recurrences ${issueKey}: root-cause lookup failed:`, err?.message ?? err);
       return null;
     });
+    const shown = h.visits.slice(-HISTORY_MAX_VISITS);
+    const statuses = await Promise.all(shown.map(trustedVerdictStatus));
     return {
       // Every earlier visit, shown or hidden, plus this one: the number the panel shows.
       visitNumber: h.visits.length + h.hiddenCount + 1,
       spanDays: spanDays(h.visits, h.current.fields?.created ?? null),
-      visits: h.visits.slice(-HISTORY_MAX_VISITS).map((v) => ({
+      visits: shown.map((v, i) => ({
         issueKey: v.issueKey,
         summary: v.summary ?? '',
         reportedAt: v.reportedAt ?? null,
         resolvedAt: v.resolvedAt ?? null,
         assignee: v.assignee ?? null,
-        verdictStatus: v.verdictStatus ?? null,
+        verdictStatus: statuses[i],
         heldDays: v.heldDays ?? null,
         claim: v.claim ?? null,
       })),
@@ -457,7 +476,7 @@ async function findRecurrences(payload, inv) {
   const beforeHash = state?.baseline?.before?.dhash;
   const known = (state?.recurrenceOf ?? []).map((r) => ({ issueKey: r.issueKey ?? r, distance: r.distance ?? null, confirmed: true }));
   // Only a work item Ghostline has tied to earlier ones has a history; nothing more is read otherwise.
-  const history = known.length ? await repairHistory(issueKey, known.map((k) => k.issueKey)) : null;
+  const history = known.length ? await repairHistory(issueKey, known.map((k) => k.issueKey), state) : null;
   // Only reveal earlier work items the caller can see.
   const visibleOnly = async (list) => {
     const out = [];
