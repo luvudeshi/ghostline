@@ -60,6 +60,18 @@ export const VERDICT_STYLE = {
 const IDLE_STYLE = { text: '#5e6c75', bg: '#f1f4f6' };
 const ANSWER_KIND = { yes: 'pass', no: 'fail', uncertain: 'uncertain' };
 const ANSWER_WORD = { yes: 'Yes', no: 'No', uncertain: 'Unsure' };
+/**
+ * A question that was never put to the model (`verdict.analysis.unanswered[key]`, src/pipeline/analyze.js
+ * UNANSWERED) in short words, from the panel's NOT_ASKED_TEXT (static/panel/src/lib/status.js). Its
+ * answer field holds the 'uncertain' placeholder, which must not read as the model's "Unsure".
+ */
+export const NOT_ASKED_WORD = {
+  'photo-check-failed': 'Not needed',
+  'different-place': 'Not needed',
+  'no-comment': 'No comment',
+  'model-unavailable': 'Not checked',
+  'check-failed': 'Not checked',
+};
 const OUTCOMES = ['pass', 'fail', 'uncertain'];
 const CONSEQUENCE = {
   pass: 'Proof of fix accepted. Done is unlocked.',
@@ -957,32 +969,34 @@ export async function renderEvidenceCard({
   const P1 = L.columns.checks;
   const top = L.infoTop;
   const a = answers ?? {};
+  const notAsked = a.unanswered ?? verdict?.analysis?.unanswered ?? {};
   const qs = [
-    ['samePlace', 'Same place?', a.samePlace ?? verdict?.samePlace],
-    ['fixed', 'Fixed?', a.defectResolved ?? a.fixed ?? verdict?.defectResolved],
-    ['claim', 'Matches the comment?', a.claimSupported ?? a.matchesClaim ?? verdict?.claimSupported],
-  ].map(([id, q, raw]) => ({ id, q, ans: normalizeAnswer(raw) }));
-  // The answer that set the verdict gets the larger glyph (v2 panel brief, punch list).
+    ['samePlace', 'Same place?', a.samePlace ?? verdict?.samePlace, 'samePlace'],
+    ['fixed', 'Fixed?', a.defectResolved ?? a.fixed ?? verdict?.defectResolved, 'defectResolved'],
+    ['claim', 'Matches the comment?', a.claimSupported ?? a.matchesClaim ?? verdict?.claimSupported, 'claimSupported'],
+  ].map(([id, q, raw, key]) => ({ id, q, ans: normalizeAnswer(raw), notAsked: notAsked?.[key] || null }));
+  // The answer that set the verdict gets the larger glyph (v2 panel brief, punch list). A question
+  // that was never asked never set it.
   const deciding = hard
     ? 'photos'
     : kind === 'pass'
       ? 'fixed'
-      : (qs.find((r) => r.ans === (kind === 'fail' ? 'no' : 'uncertain'))?.id ?? null);
+      : (qs.find((r) => !r.notAsked && r.ans === (kind === 'fail' ? 'no' : 'uncertain'))?.id ?? null);
   T.draw('Checks', P1.x, top - 4, 'heading', C.graphite);
   const ROW = 46;
   let ry = top + 48;
   const rowRule = (yy) => card.drawRect({ x: P1.x, y: yy, w: P1.w, h: 1, fill: C.rule });
-  const answerRow = (id, q, k, word, wordColor) => {
+  const answerRow = (id, q, k, word, wordColor, wordStyle = 'strong') => {
     const st = VERDICT_STYLE[k] ?? IDLE_STYLE;
     const big = deciding === id;
     // A photo check that stopped the run is the decisive row at full weight (v2 4a, punch list).
     const stopRow = big && stop && id === 'photos';
     const gs = stopRow ? 34 : big ? 30 : 24;
     glyph(card, T, k, P1.x + 15, ry + 16, gs, { stroke: st.text, fill: st.bg, strokeWidth: big ? 2.75 : 2.25 });
-    const ww = T.width(word, 'strong');
+    const ww = T.width(word, wordStyle);
     const qStyle = stopRow ? 'strong' : 'body';
     T.draw(T.fit(q, P1.w - 42 - ww - 14, qStyle), P1.x + 42, ry + 2, qStyle, C.graphite);
-    T.draw(word, P1.x + P1.w - ww, ry + 2, 'strong', wordColor ?? st.text);
+    T.draw(word, P1.x + P1.w - ww, ry + 2, wordStyle, wordColor ?? st.text);
   };
   // Photo checks (forensics).
   if (stop) {
@@ -1031,8 +1045,9 @@ export async function renderEvidenceCard({
   }
   for (const r of stop ? [] : qs) {
     rowRule(ry - 7);
-    const k = r.ans ? ANSWER_KIND[r.ans] : 'idle';
-    answerRow(r.id, r.q, k, r.ans ? ANSWER_WORD[r.ans] : 'No answer');
+    // Muted and in body weight, like the "Visual check: not needed" row: it is not an answer.
+    if (r.notAsked) answerRow(r.id, r.q, 'idle', NOT_ASKED_WORD[r.notAsked] || 'Not checked', C.textSubtle, 'body');
+    else answerRow(r.id, r.q, r.ans ? ANSWER_KIND[r.ans] : 'idle', r.ans ? ANSWER_WORD[r.ans] : 'No answer');
     ry += ROW;
   }
 

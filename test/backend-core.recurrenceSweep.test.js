@@ -29,7 +29,11 @@ vi.mock('../src/pipeline/photoSource.js', () => ({ downloadAttachmentDecodable: 
 vi.mock('../src/pipeline/image.js', () => ({ normalize: vi.fn(async (b) => b), toBase64: (b) => Buffer.from(b).toString('base64') }));
 vi.mock('../src/pipeline/hash.js', async (orig) => ({ ...(await orig()), dhash: m.dhash }));
 vi.mock('../src/pipeline/claude.js', () => m.claude);
-vi.mock('../src/settings.js', () => ({ recurrenceMaxDistance: vi.fn(async () => 18) }));
+vi.mock('../src/settings.js', () => ({
+  recurrenceMaxDistance: vi.fn(async () => 18),
+  // No admin model choice: the Forge variable or default (src/settings.js modelForMode).
+  modelForMode: vi.fn(async (mode, fallback) => (typeof fallback === 'function' ? fallback(mode) : fallback)),
+}));
 
 const { indexClosedIssue, indexClosedIssueWithin, closedAfterStatus, sweepRecurrences } = await import('../src/jobs/recurrenceSweep.js');
 
