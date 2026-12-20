@@ -25,12 +25,13 @@ export function visitNumber(history) {
 /**
  * The headline: "Visit 3 to this spot, 47 days after the first report." The days run from the first report to this
  * one (not from when the last repair was closed, which the came-back connector counts), and are
- * left out when unknown or under a day; a chain too long to walk says "or more".
+ * left out when unknown or under a day; a chain too long to walk says "or more", and its days run from the
+ * earliest report found (there may be earlier ones).
  */
 export function headline(history) {
   const n = visitNumber(history);
   const span = Number(history?.spanDays);
-  const within = Number.isFinite(span) && span >= 1 && history?.spanDays != null ? `, ${span} ${span === 1 ? 'day' : 'days'} after the first report` : '';
+  const within = Number.isFinite(span) && span >= 1 && history?.spanDays != null ? `, ${span} ${span === 1 ? 'day' : 'days'} after the ${history?.truncated ? 'earliest report found' : 'first report'}` : '';
   return `Visit ${n}${history?.truncated ? ' or more' : ''} to this spot${within}.`;
 }
 

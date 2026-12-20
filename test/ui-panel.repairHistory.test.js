@@ -61,7 +61,7 @@ describe('ui-panel repairHistory headline', () => {
   });
 
   it('says "or more" for a chain too long to walk', () => {
-    expect(headline(history({ truncated: true }))).toBe('Visit 3 or more to this spot, 46 days after the first report.');
+    expect(headline(history({ truncated: true }))).toBe('Visit 3 or more to this spot, 46 days after the earliest report found.');
   });
 });
 

@@ -126,10 +126,12 @@ export function VerdictCard({ state, photos, gate = null, onCloseVerified, closi
   // The reported box scaled onto the after photo stands in only where the after photo is (or may be)
   // the same place and the verdict doesn't claim anything is still visible: never on a fail (a red
   // "Still visible" at a spot the model never located), a hard photo-check fail or a different place.
+  // A reviewer-approved model fail is still a fail for the mark: its tag reads "Still visible".
+  const modelFail = isFail || markKindForAfter === 'fail';
   const fallbackBox =
-    !isFail && !hardFlags.length && verdict?.samePlace !== 'no' ? scaleBox(baseline?.defectBox, beforeSpace, afterSpace) : null;
+    !modelFail && !hardFlags.length && verdict?.samePlace !== 'no' ? scaleBox(baseline?.defectBox, beforeSpace, afterSpace) : null;
   const afterBox =
-    (isFail && verdict?.remainingDefectBox) ||
+    (modelFail && verdict?.remainingDefectBox) ||
     verdict?.afterRegionBox ||
     verdict?.remainingDefectBox ||
     fallbackBox;

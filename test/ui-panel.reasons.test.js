@@ -107,6 +107,8 @@ describe('splitReasons (panel stamp and Why)', () => {
     // A line that already ends a sentence keeps its own punctuation.
     expect(splitReasons(['Too dark to tell.'], 'uncertain').lead).toBe('Too dark to tell.');
     expect(splitReasons(['Is the clamp new?'], 'uncertain').lead).toBe('Is the clamp new?');
+    expect(splitReasons(['The tag reads \u201cOK.\u201d'], 'uncertain').lead).toBe('The tag reads \u201cOK.\u201d');
+    expect(splitReasons(['The clamp is new (see the tag.)'], 'uncertain').lead).toBe('The clamp is new (see the tag.)');
     expect(splitReasons([], 'pass')).toEqual({ lead: null, why: [] });
     expect(splitReasons(undefined)).toEqual({ lead: null, why: [] });
   });

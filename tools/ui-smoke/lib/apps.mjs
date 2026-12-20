@@ -512,7 +512,7 @@ export const INTERACTIONS = [
       const history = page.getByRole('region', { name: 'Repair history of this spot' });
       await history.getByText('Repairs held 37 and 6 days.').waitFor({ timeout: 8000 });
       // The visit count leads the "Came back" note, the first thing in it.
-      await page.locator('.gl-note-recur strong').getByText('Came back. Visit 3 to this spot in 46 days.').waitFor({ timeout: 2000 });
+      await page.locator('.gl-note-recur strong').getByText('Came back. Visit 3 to this spot, 46 days after the first report.').waitFor({ timeout: 2000 });
       const rows = await history.getByRole('listitem').allInnerTexts();
       if (rows.length !== 3) throw new Error(`the ledger has ${rows.length} rows, expected 3 (two earlier visits and this work item)`);
       if (!/FAC-3/.test(rows[0]) || !/Held 37 days/.test(rows[0])) throw new Error(`first row is not the oldest visit: ${rows[0]}`);

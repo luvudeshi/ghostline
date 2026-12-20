@@ -54,6 +54,7 @@ export function splitReasons(reasons, status, flags = []) {
     ...Object.values(notes).filter((v) => v && v !== leadText),
   ];
   // The lead is shown as a sentence: the combiner's lines (src/pipeline/verdict.js) carry no full stop.
-  const lead = leadText && !/[.!?\u2026]$/.test(leadText) ? `${leadText}.` : leadText;
+  // A closing quote or bracket after the stop still ends the sentence.
+  const lead = leadText && !/[.!?\u2026]["'\u201d\u2019)]*$/.test(leadText) ? `${leadText}.` : leadText;
   return { lead, why };
 }

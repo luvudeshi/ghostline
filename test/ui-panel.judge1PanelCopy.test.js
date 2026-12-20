@@ -53,6 +53,12 @@ describe('J4: the after photo tag follows the model, not the reviewer', () => {
     expect(card).toContain('label: TAG_TEXT[markKindForAfter]');
     expect(card).toContain('mark={{ kind: markKindForAfter }}');
   });
+
+  it('a reviewer-approved model fail gets no red tag on the reported box the model never located', () => {
+    expect(card).toContain("const modelFail = isFail || markKindForAfter === 'fail';");
+    expect(card).toMatch(/const fallbackBox =\s*!modelFail && /);
+    expect(card).toMatch(/const afterBox =\s*\(modelFail && verdict\?\.remainingDefectBox\) \|\|/);
+  });
 });
 
 describe('J1/J6: the came-back headline names where its days start', () => {
