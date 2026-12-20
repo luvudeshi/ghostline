@@ -15,9 +15,12 @@
 //     Jira's Link issues permission applies on every work item it is linked to.
 //   - Idempotent. The root-cause item is found through this work item's links and its
 //     `ghostline-root-cause` label, so a second click (or a second person) gets the existing item back.
+//     A later repeat of the spot finds it through the earlier visits' links too (FAC-12 repeats FAC-7,
+//     whose root-cause item is already linked), so the spot never gets a second one.
 //     KVS holds a lock for the length of the create, and the links are read again once the lock is held
 //     (another tab may have created the item between the first look and the lock). KVS also keeps the
-//     new item's key, only when Jira refused to link it to this work item, so a second click finds it.
+//     new item's key when Jira refused to link it to this work item or to label it, so a second click
+//     finds it.
 //     The lock expires on its own (KVS TTL, CREATE_LOCK_MS) and is never deleted for being old; see
 //     takeCreateLock / releaseCreateLock for how a run that crashed is taken over safely.
 //   - The item also gets `ghostline-exempt`: it has no photo, so the Done gate must not ask an
@@ -35,7 +38,7 @@ import { siteBaseUrl } from '../pipeline/historyComment.js';
 import { cleanUserText } from '../rovo/untrusted.js';
 import { EXEMPT_LABEL, errorText, pickIssueType, readJson } from './sampleData.js';
 import { definePanelResolver, issueKeyFromContext, recurrenceKeys, userHasPermissions, UserError } from './panel.js';
-import { loadHistory } from './panelHistory.js';
+import { loadHistory, MAX_VISITS } from './panelHistory.js';
 
 export const ROOT_CAUSE_LABEL = 'ghostline-root-cause';
 /** Linked work items looked at to find the root-cause item. */
@@ -172,6 +175,18 @@ export function mayCopyFrom(issue, projectKey) {
   return Boolean(f && projectKey && f.project?.key === projectKey && !f.security);
 }
 
+/**
+ * The visits as they go into the description, with "Repair held" taken off a visit whose next visit (or,
+ * for the latest, the work item reported now) is restricted: the date it was closed plus the days it held
+ * would give away when the restricted work item was reported.
+ */
+export function guardHeldDays(visits = [], currentRestricted = false) {
+  return visits.map((v, i) => {
+    const nextRestricted = i + 1 < visits.length ? Boolean(visits[i + 1]?.restricted) : Boolean(currentRestricted);
+    return nextRestricted && v.heldDays != null ? { ...v, heldDays: null } : v;
+  });
+}
+
 /** What to tell the user when Jira refuses the create. Never the raw response, never a stack. */
 export function createRefusal(status, message, projectKey) {
   const where = projectKey || 'this project';
@@ -186,23 +201,46 @@ export function createRefusal(status, message, projectKey) {
 
 const keptKey = (issueKey) => `rootcause:${String(issueKey).toUpperCase()}`;
 
+/** The labelled root-cause items among these keys, oldest first. */
+async function labelledRoots(keys) {
+  const linked = await Promise.all(keys.map((k) => getIssue(k, ROOT_FIELDS).catch(() => null)));
+  return linked
+    .filter((i) => i?.key && (i.fields?.labels ?? []).includes(ROOT_CAUSE_LABEL))
+    .sort((a, b) => (time(a.fields?.created) ?? 0) - (time(b.fields?.created) ?? 0));
+}
+
+/** The items whose keys were kept for these work items (created there, but not linked or not labelled). */
+async function keptRoots(issueKeys) {
+  const kept = await Promise.all(issueKeys.map((k) => kvs.get(keptKey(k)).catch(() => null)));
+  const keys = [...new Set(kept.map((v) => v?.issueKey).filter(Boolean).map(String))];
+  // Gone from Jira means gone.
+  const items = await Promise.all(keys.map((k) => getIssue(k, ROOT_FIELDS).catch(() => null)));
+  return items.filter((i) => i?.key);
+}
+
 /**
  * The root-cause item linked to this work item: `{ issueKey, summary, statusName, done }`, `{ hidden: true }`
  * when one exists that this user can't browse, or null. Read from the links (not from search, which can
- * miss a work item created seconds ago), then from the key kept when a link was refused. `current` is
- * the work item with its `issuelinks`. Read-only; also used by the Rovo find-recurrences action.
+ * miss a work item created seconds ago), then from the key kept when a link or the labels were refused.
+ * `current` is the work item with its `issuelinks`. Read-only; also used by the Rovo find-recurrences action.
+ * `earlierKeys`: earlier visits to the same spot that this user can read. When nothing is linked to this
+ * work item, the root-cause item linked to one of them (or kept for one of them) is the spot's root cause.
  */
-export async function findRootCause(issueKey, current) {
-  const keys = linkedKeys(current).slice(0, MAX_LINKS);
-  const linked = await Promise.all(keys.map((k) => getIssue(k, ROOT_FIELDS).catch(() => null)));
-  const roots = linked
-    .filter((i) => i?.key && (i.fields?.labels ?? []).includes(ROOT_CAUSE_LABEL))
-    .sort((a, b) => (time(a.fields?.created) ?? 0) - (time(b.fields?.created) ?? 0));
+export async function findRootCause(issueKey, current, earlierKeys = []) {
+  const self = String(issueKey).toUpperCase();
+  const own = linkedKeys(current).slice(0, MAX_LINKS);
+  let roots = await labelledRoots(own);
+  // Created here but Jira would not link it (or label it): the key was kept.
+  if (!roots.length) roots = await keptRoots([self]);
   if (!roots.length) {
-    // Created here but Jira would not link it: the key was kept. Gone from Jira means gone.
-    const kept = await kvs.get(keptKey(issueKey)).catch(() => null);
-    const item = kept?.issueKey ? await getIssue(kept.issueKey, ROOT_FIELDS).catch(() => null) : null;
-    if (item?.key) roots.push(item);
+    const earlier = [...new Set((earlierKeys ?? []).map((k) => String(k).toUpperCase()).filter((k) => k && k !== self))].slice(0, MAX_VISITS);
+    if (earlier.length) {
+      const issues = await Promise.all(earlier.map((k) => getIssue(k, LINK_FIELDS).catch(() => null)));
+      const skip = new Set([self, ...own, ...earlier]);
+      const keys = [...new Set(issues.flatMap((i) => linkedKeys(i)))].filter((k) => !skip.has(k)).slice(0, MAX_LINKS);
+      roots = await labelledRoots(keys);
+      if (!roots.length) roots = await keptRoots(earlier);
+    }
   }
   if (!roots.length) return null;
   for (const r of roots) {
@@ -227,9 +265,13 @@ export async function findRootCause(issueKey, current) {
 export async function handleGetRootCause(req) {
   const issueKey = issueKeyFromContext(req);
   const state = await readState(issueKey);
-  if (!recurrenceKeys(state).length) return { rootCause: null, canCreate: false };
+  const repeats = recurrenceKeys(state);
+  if (!repeats.length) return { rootCause: null, canCreate: false };
   const current = await getIssue(issueKey, LINK_FIELDS);
-  const rootCause = current ? await findRootCause(issueKey, current) : null;
+  // Only earlier work items this user can read are looked through for the spot's root-cause item.
+  const candidates = [...new Set(repeats)].slice(0, MAX_VISITS);
+  const readable = current ? (await Promise.all(candidates.map(async (k) => ((await getIssueAsUser(k).catch(() => null)) ? k : null)))).filter(Boolean) : [];
+  const rootCause = current ? await findRootCause(issueKey, current, readable) : null;
   const projectKey = current?.fields?.project?.key ?? null;
   const canCreate = Boolean(!rootCause && projectKey) && (await userHasPermissions({ projectKey }, ['CREATE_ISSUES']).catch(() => false));
   return { rootCause, canCreate };
@@ -337,7 +379,9 @@ export async function handleOpenRootCause(req) {
   if (req?.payload?.confirmed !== true) throw new UserError('Confirm before a root-cause work item is created.');
   const h = await loadHistory(issueKey, CURRENT_FIELDS);
   if (!h.current || !h.visits.length) throw new UserError('No earlier repair of this spot is recorded on this work item.');
-  const existing = await findRootCause(issueKey, h.current);
+  // The visits loadHistory returns are the ones this user can read.
+  const visitKeys = h.visits.map((v) => v.issueKey);
+  const existing = await findRootCause(issueKey, h.current, visitKeys);
   if (existing) return existing.hidden ? { hidden: true, created: false } : { issueKey: existing.issueKey, created: false };
   const projectKey = h.current.fields?.project?.key;
   if (!projectKey || !(await userHasPermissions({ projectKey }, ['CREATE_ISSUES']))) {
@@ -350,7 +394,7 @@ export async function handleOpenRootCause(req) {
     // look above and released the lock before this call took it.
     const fresh = await getIssue(issueKey, LINK_FIELDS).catch(() => null);
     if (!fresh) throw new UserError('Jira did not answer when checking for an existing root-cause work item. Try again in a moment.');
-    const again = await findRootCause(issueKey, fresh);
+    const again = await findRootCause(issueKey, fresh, visitKeys);
     if (again) return again.hidden ? { hidden: true, created: false } : { issueKey: again.issueKey, created: false };
     const type = pickRootCauseType(await workTypes(projectKey), h.current.fields?.issuetype?.id ?? null);
     if (!type) throw new UserError(`${projectKey} has no standard work type to open a root-cause work item with.`);
@@ -359,9 +403,11 @@ export async function handleOpenRootCause(req) {
     const restricted = Boolean(h.current.fields?.security);
     const current = { issueKey, reportedAt: h.current.fields?.created ?? null, restricted };
     const labels = [ROOT_CAUSE_LABEL, EXEMPT_LABEL];
-    const visits = await Promise.all(
+    const checked = await Promise.all(
       h.visits.map(async (v) => (mayCopyFrom(await getIssue(v.issueKey, VISIT_GUARD_FIELDS).catch(() => null), projectKey) ? v : { ...v, restricted: true })),
     );
+    // How long a repair held, next to the date it was closed, would date a restricted next visit.
+    const visits = guardHeldDays(checked, restricted);
     const fields = {
       project: { key: projectKey },
       issuetype: { id: type.id },
@@ -387,6 +433,8 @@ export async function handleOpenRootCause(req) {
       } catch (e) {
         warnings.push('labels');
         console.warn(`[ghostline] root cause ${created.key}: labels not set: ${errMsg(e)}`);
+        // Without its label the links do not find it: keep the key, so a reload or a second click does.
+        await kvs.set(keptKey(issueKey), { issueKey: created.key, at: new Date().toISOString() }).catch(() => {});
       }
     }
     // This work item first: its link is what a second click (or another tab) finds.

@@ -8,7 +8,10 @@
  *  - someone who can't create work items is not offered it and is refused;
  *  - a visit the creator can see but the project can't is linked, never named or quoted, and neither is
  *    the work item itself when it has an issue security level;
- *  - a refusal from Jira (a required field, a missing link type) comes back as a plain sentence.
+ *  - a refusal from Jira (a required field, a missing link type) comes back as a plain sentence;
+ *  - a later repeat of the spot finds the root-cause item linked to an earlier visit, and offers no second one;
+ *  - a root-cause item Jira would not label is still found again (its key is kept);
+ *  - no "Repair held" is written that would date a restricted visit.
  */
 import { describe, it, expect, vi } from 'vitest';
 
@@ -144,7 +147,10 @@ describe('#157 the root-cause work item', () => {
     expect(linksOf(opened.issueKey).sort()).toEqual([a.key, b.key, c.key, d.key].sort());
     const rows = tableOf(opened.issueKey);
     expect(rows).toHaveLength(5); // header, three visits, the work item reported now
-    expect(texts(rows[2])).toEqual(['2', expect.any(String), '18 days', '"Fitted a clamp over the joint."']);
+    // The repair before the restricted visit: its close date plus "held 18 days" would date the
+    // restricted one, so how long it held is left out.
+    expect(texts(rows[2])).toEqual(['2', expect.any(String), '–', '"Fitted a clamp over the joint."']);
+    expect(texts(rows[1])).toEqual(['1', expect.any(String), '10 days', '"Tightened the joint."']);
     // The third visit has an issue security level. The new work item is open to the whole project, so
     // its text carries neither that visit's key nor anything it says: the key is on the link, which
     // Jira shows only to those allowed to see the work item.
@@ -441,6 +447,56 @@ describe('#157 the root-cause work item', () => {
     // No link to find it by: the key was kept, so a second click and the panel both find the same item.
     expect(await panel('openRootCause', YES, d.key)).toEqual({ issueKey: opened.issueKey, created: false });
     expect((await panel('getRootCause', {}, d.key)).rootCause).toMatchObject({ issueKey: opened.issueKey });
+    expect(world.jira.issues.size).toBe(3);
+    await drain();
+  }, 60000);
+
+  it('a later repeat of the spot finds the root-cause item linked to an earlier visit, and makes no second one', async () => {
+    const a = closedVisit('LTR', { summary: 'Gutter overflowing at bay 4', reported: 40, closed: 38, comment: 'Cleared the downpipe.' });
+    const b = closedVisit('LTR', { summary: 'Gutter overflowing again', reported: 20, closed: 18, comment: 'Fitted a leaf guard.', recurrenceOf: [{ issueKey: a.key, distance: 6 }] });
+    await drain();
+    // Opened from the second visit: linked to a and b.
+    const first = await panel('openRootCause', YES, b.key);
+    expect(first).toMatchObject({ created: true, linked: 2 });
+
+    // The spot comes back a third time. Nothing is linked to the new work item yet.
+    const c = cameBack('LTR', 'Gutter overflowing at bay 4 again', [b]);
+    await drain();
+    expect(linksOf(c.key)).toEqual([]);
+    expect(await panel('getRootCause', {}, c.key)).toMatchObject({ rootCause: { issueKey: first.issueKey, done: false }, canCreate: false });
+    expect(await panel('getRootCause', {}, c.key, REVIEWER)).toMatchObject({ rootCause: { issueKey: first.issueKey }, canCreate: false });
+    expect(await panel('openRootCause', YES, c.key)).toEqual({ issueKey: first.issueKey, created: false });
+    expect(rootCauses().map((i) => i.key)).toEqual([first.issueKey]);
+    await drain();
+  }, 60000);
+
+  it('Jira will not label it: the key is kept, so a reload and a second click find the same work item', async () => {
+    world.jira.addProject('NOLA', 'No labels at all', { labelsOnCreateScreen: false });
+    const a = closedVisit('NOLA', { summary: 'Car park barrier stuck up', reported: 20, closed: 19, comment: 'Reset the barrier controller.' });
+    const d = cameBack('NOLA', 'Car park barrier stuck again', [a]);
+    await drain();
+
+    // Labels are not on the create screen, and the app's label edit is refused too.
+    const realHandle = world.jira.handle.bind(world.jira);
+    const refuse = vi.spyOn(world.jira, 'handle').mockImplementation(async (req) => {
+      const method = String(req.init?.method || 'GET').toUpperCase();
+      if (method === 'PUT' && /^\/rest\/api\/3\/issue\/[^/?]+(\?|$)/.test(req.path) && String(req.init?.body ?? '').includes(ROOT_CAUSE_LABEL)) {
+        return new Response(JSON.stringify({ errorMessages: ['Labels are switched off.'], errors: {} }), { status: 500, headers: { 'content-type': 'application/json' } });
+      }
+      return realHandle(req);
+    });
+    let opened;
+    try {
+      opened = await panel('openRootCause', YES, d.key);
+    } finally {
+      refuse.mockRestore();
+    }
+    expect(opened).toMatchObject({ created: true, linked: 2, warnings: ['labels'] });
+    expect(world.jira.issue(opened.issueKey).fields.labels).toEqual([]);
+    // Linked, but without its label the links do not find it: the key was kept instead.
+    expect(await world.kvs.get(`rootcause:${d.key}`)).toMatchObject({ issueKey: opened.issueKey });
+    expect((await panel('getRootCause', {}, d.key)).rootCause).toMatchObject({ issueKey: opened.issueKey });
+    expect(await panel('openRootCause', YES, d.key)).toEqual({ issueKey: opened.issueKey, created: false });
     expect(world.jira.issues.size).toBe(3);
     await drain();
   }, 60000);
