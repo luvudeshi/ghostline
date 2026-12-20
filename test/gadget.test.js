@@ -209,6 +209,8 @@ describe('getFixRate resolver', () => {
   it('returns {error} without project access or a valid key', async () => {
     m.requestJira.mockResolvedValue(jsonRes({ permissions: { BROWSE_PROJECTS: { havePermission: false } } }));
     expect((await call('getFixRate', { projectKey: 'FAC' })).error).toBe("Project FAC wasn't found, or you don't have access to it.");
+    // #361: both gadget calls go through the audit's shared project check.
+    expect((await call('getWorstThumb', { projectKey: 'FAC', issueKey: 'FAC-1' })).error).toBe("Project FAC wasn't found, or you don't have access to it.");
     expect((await call('getFixRate', {})).error).toMatch(/project key/);
   });
 

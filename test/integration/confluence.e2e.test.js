@@ -160,7 +160,7 @@ describe('Confluence Fix Quality Report e2e', () => {
     expect(none.error).toMatch(/No audit has been run for NEW yet/);
     world.jira.deny(REVIEWER, 'BROWSE_PROJECTS', 'AUD');
     const denied = await audit('publishReport', { projectKey: 'AUD', spaceKey: 'OPS' });
-    expect(denied.error).toMatch(/not found or you do not have access/);
+    expect(denied.error).toMatch(/wasn't found, or you don't have access to it\./);
     const parent = await audit('publishReport', { projectKey: 'NEW', spaceKey: 'OPS', parentId: '12; DROP' });
     expect(parent.error).toMatch(/parentId must be a numeric/);
     expect(world.confluence.pages.size).toBe(0);

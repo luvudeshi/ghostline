@@ -166,8 +166,8 @@ describe('rovo action dispatch', () => {
 
   it('refuses projects the user cannot browse', async () => {
     m.requestJira.mockResolvedValue(jsonRes({ permissions: { BROWSE_PROJECTS: { havePermission: false } } }));
-    expect((await rovoActions({ projectKey: 'SEC' }, { moduleKey: 'run-fix-audit' })).error).toMatch(/do not have access/);
-    expect((await rovoActions({ projectKey: 'SEC' }, { moduleKey: 'get-audit-report' })).error).toMatch(/do not have access/);
+    expect((await rovoActions({ projectKey: 'SEC' }, { moduleKey: 'run-fix-audit' })).error).toBe("Project SEC wasn't found, or you don't have access to it.");
+    expect((await rovoActions({ projectKey: 'SEC' }, { moduleKey: 'get-audit-report' })).error).toBe("Project SEC wasn't found, or you don't have access to it.");
     expect(m.sql.createAuditRun).not.toHaveBeenCalled();
   });
 

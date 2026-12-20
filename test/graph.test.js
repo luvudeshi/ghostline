@@ -447,7 +447,7 @@ describe('backfillEvidence', () => {
     expect((await handlePublishEvidenceToGraph({ payload: {} })).error).toMatch(/project key/);
     // An admin who cannot browse the project.
     const adminOnly = vi.fn(async (_scope, perms) => perms.includes('ADMINISTER'));
-    expect((await handlePublishEvidenceToGraph({ payload: { projectKey: 'FAC' } }, adminOnly)).error).toMatch(/do not have access/);
+    expect((await handlePublishEvidenceToGraph({ payload: { projectKey: 'FAC' } }, adminOnly)).error).toBe("Project FAC wasn't found, or you don't have access to it.");
     expect(adminOnly).toHaveBeenCalledWith({}, ['ADMINISTER']);
     expect(adminOnly).toHaveBeenCalledWith({ projectKey: 'FAC' }, ['BROWSE_PROJECTS']);
   });

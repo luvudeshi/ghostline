@@ -514,6 +514,12 @@ describe('sampleStatus', () => {
     expect((await sd.SAMPLE_RESOLVERS.sampleStatus({ payload: { projectKey: 'GHST' } })).liveVerdict).toBe(null);
   });
 
+  it('#361 refuses a project the user can read but not browse, in the shared words', async () => {
+    m.user.mockResolvedValueOnce(res(200, { id: '1', key: 'GHST', name: 'Demo' }));
+    m.perm.mockResolvedValueOnce(false);
+    expect((await sd.SAMPLE_RESOLVERS.sampleStatus({ payload: { projectKey: 'GHST' } })).error).toBe("Project GHST wasn't found, or you don't have access to it.");
+  });
+
   it('reports a missing project without throwing', async () => {
     m.user.mockResolvedValueOnce(res(404, {}));
     expect(await sd.SAMPLE_RESOLVERS.sampleStatus({ payload: { projectKey: 'GHST' } })).toEqual({ projectKey: 'GHST', exists: false, project: null, issues: [] });

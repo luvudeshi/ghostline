@@ -289,7 +289,7 @@ export async function handlePublishEvidenceToGraph(req, hasPermission) {
   ]);
   if (!admin) return { error: PUBLISH_ADMIN_ONLY, code: 'forbidden' };
   if (!browse) {
-    return { error: `Project ${key} was not found or you do not have access to it.` };
+    return { error: `Project ${key} wasn't found, or you don't have access to it.` };
   }
   // Resolvers have 25s; the whole backfill (search + setObjects) stays inside this budget and reports
   // `truncated` when more verdicts remain (the button can be pressed again).
