@@ -4,6 +4,8 @@
  * assets, loaded only when someone presses "Use the sample after photo". The resolution comment comes from
  * the same manifest, so the panel posts exactly what the installer would.
  */
+import { stampCaptureTime } from '../../../audit/src/lib/samplePlan.js';
+
 const AFTER_URLS = import.meta.glob('../../../audit/public/sample/live-*/after.{jpg,jpeg,png,webp}', { query: '?url', import: 'default' });
 
 /** Under the 500 KB invoke cap with room for base64 (same budget as the installer). */
@@ -42,7 +44,11 @@ async function resolutionComment(caseId) {
   }
 }
 
-/** { base64, mimeType, comment, previewUrl } for the case's sample after photo. Throws a readable error. */
+/**
+ * { base64, mimeType, comment, previewUrl } for the case's sample after photo. Throws a readable error.
+ * The bundled photo's clock is unset, so it is dated now (like the installer's photos and a camera snap);
+ * otherwise the photo checks would flag the sample for having no capture time.
+ */
 export async function loadSampleAfter(caseId) {
   const load = hasSampleAfter(caseId) ? urlLoaderFor(caseId) : null;
   if (!load) throw new Error('This version of Ghostline has no sample after photo for this work item.');
@@ -52,5 +58,5 @@ export async function loadSampleAfter(caseId) {
   const blob = await res.blob();
   if (blob.size > MAX_SEND_BYTES) throw new Error('The sample after photo is too large to send.');
   const [bytes, comment] = await Promise.all([blob.arrayBuffer(), resolutionComment(caseId)]);
-  return { base64: toBase64(new Uint8Array(bytes)), mimeType: mimeOf(url.split('?')[0]), comment, previewUrl: url };
+  return { base64: toBase64(stampCaptureTime(new Uint8Array(bytes), Date.now())), mimeType: mimeOf(url.split('?')[0]), comment, previewUrl: url };
 }

@@ -6,6 +6,7 @@ import { TERMINAL_STATUSES, statusMeta, timeAgo } from '../lib/status.js';
 const NEXT = {
   none: 'Attach a photo of the problem to this work item to start.',
   analysing: 'Finding the reported problem in the before photo.',
+  unread: 'Read the before photo again to continue.',
   baselined: 'Capture an after photo once the repair is done.',
   verifying: 'Comparing the after photo with the before photo.',
 };

@@ -6,6 +6,7 @@ import {
   POLL_TIMEOUT_MS,
   STATUS,
   alreadyQueuedStep,
+  baselineHeaderStatus,
   currentReview,
   isStalledVerifying,
   jobInFlight,
@@ -102,6 +103,9 @@ export default function App() {
   const [busy, setBusy] = useState({});
   const [hideKeyNotice, setHideKeyNotice] = useState(false);
   const [baselineTimedOut, setBaselineTimedOut] = useState(false);
+  // The last request to read the before photo was refused (no Edit permission, resolver error). Kept apart
+  // from the banner, which the user can dismiss and which other errors (a failed refresh) also set.
+  const [baselineRefused, setBaselineRefused] = useState(false);
   const [closedLocally, setClosedLocally] = useState(false);
   const [evidenceWait, setEvidenceWait] = useState(null); // { key: verdict.createdAt, until }
 
@@ -219,7 +223,10 @@ export default function App() {
     api
       .requestBaseline()
       .then(() => load({ silent: true }))
-      .catch((err) => setBanner({ tone: 'danger', title: 'Ghostline couldn’t read the before photo', text: err?.message }));
+      .catch((err) => {
+        setBaselineRefused(true);
+        setBanner({ tone: 'danger', title: 'Ghostline couldn’t read the before photo', text: err?.message });
+      });
   }, [screen, data, load, panelEffects]);
 
   // Poll while something is running in the background.
@@ -322,7 +329,13 @@ export default function App() {
   const onAnalyse = () =>
     withBusy('baseline', async () => {
       setBaselineTimedOut(false);
-      await api.requestBaseline();
+      setBaselineRefused(false);
+      try {
+        await api.requestBaseline();
+      } catch (err) {
+        setBaselineRefused(true);
+        throw err;
+      }
       await load({ silent: true });
     });
 
@@ -434,7 +447,7 @@ export default function App() {
   const headerStatus = wait
     ? STATUS.VERIFYING
     : screen === 'needs-baseline' || screen === 'baselining'
-      ? 'analysing'
+      ? baselineHeaderStatus({ screen, job: data?.job, refused: baselineRefused, busy: busy.baseline, timedOut: baselineTimedOut })
       : status;
 
   let body;
