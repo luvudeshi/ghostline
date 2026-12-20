@@ -276,6 +276,56 @@ describe('#283 find-recurrences answers with the repair history', () => {
     expect(JSON.stringify(odd)).not.toContain('certified');
   }, scaled(60000));
 
+  it('a visit closed before any live check takes the latest audit\'s verdict; the seal decides which applies, never the record (#331)', async () => {
+    const sql = await import('../../src/store/sql.js');
+    const a = closedVisit('AUD', { summary: 'Roof hatch leaking', reported: 40, closed: 38, comment: 'Resealed the hatch.', status: 'baselined' });
+    const b = closedVisit('AUD', { summary: 'Roof hatch leaking again', reported: 25, closed: 24, comment: 'Replaced the gasket.', status: 'baselined' });
+    const c = closedVisit('AUD', { summary: 'Roof hatch leaking a third time', reported: 12, closed: 11, comment: 'Re-bedded the frame.', status: 'fail' });
+    const d = cameBack('AUD', 'Roof hatch leaking a fourth time', [c, b, a]);
+    await drain();
+    const visits = async () => (await rovo('find-recurrences', { issueKey: d.key }, TECH)).history.visits.map((v) => [v.issueKey, v.verdictStatus, v.verdictSource ?? null]);
+
+    // No audit yet: the two visits without a live check are "never verified", as before.
+    expect(await visits()).toEqual([[a.key, 'baselined', null], [b.key, 'baselined', null], [c.key, 'fail', null]]);
+
+    // The audit judges all three after they were closed. Its rows live in Forge SQL, which only the app writes.
+    await sql.ensureSchema();
+    const run = await sql.createAuditRun({ projectKey: 'AUD', days: 30 });
+    await sql.addAuditItem({ runId: run.id, issueKey: a.key, summary: 'Roof hatch leaking', verdict: 'pass', confidence: 93 });
+    await sql.addAuditItem({ runId: run.id, issueKey: b.key, summary: 'Roof hatch leaking again', verdict: 'fail', confidence: 91 });
+    await sql.addAuditItem({ runId: run.id, issueKey: c.key, summary: 'Roof hatch leaking a third time', verdict: 'pass', confidence: 93 });
+    await sql.updateAuditRun(run.id, { state: 'done' });
+
+    const from = world.jira.requests.length;
+    const rec = await rovo('find-recurrences', { issueKey: d.key }, TECH);
+    expect(writesSince(from)).toEqual([]);
+    // a and b: the audit's answer, marked as such. c has a live Not fixed: the audit's row never replaces it.
+    expect(rec.history.visits.map((v) => [v.issueKey, v.verdictStatus, v.verdictSource ?? null])).toEqual([[a.key, 'pass', 'audit'], [b.key, 'fail', 'audit'], [c.key, 'fail', null]]);
+    expect(lines(rec).slice(1, 4).map((l) => l.split(',')[0])).toEqual([`${a.key} (Verified in the audit)`, `${b.key} (Not fixed in the audit)`, `${c.key} (Not fixed)`]);
+    // get-fix-evidence says the same about the same work item.
+    expect(await rovo('get-fix-evidence', { issueKey: a.key }, TECH)).toMatchObject({ status: 'pass', source: 'audit' });
+
+    // Someone with Edit work items rewrites c's record to hide the live Not fixed. The seal still holds
+    // it, so the status is withheld, and the audit's "pass" does not stand in for it.
+    world.jira.issue(c.key).properties.ghostline.status = 'baselined';
+    expect(await visits()).toEqual([[a.key, 'pass', 'audit'], [b.key, 'fail', 'audit'], [c.key, null, null]]);
+    // Writing "pass" over a's record changes nothing either way: the seal says there was no live check.
+    world.jira.issue(a.key).properties.ghostline.status = 'pass';
+    expect(await visits()).toEqual([[a.key, 'pass', 'audit'], [b.key, 'fail', 'audit'], [c.key, null, null]]);
+    world.jira.issue(a.key).properties.ghostline.status = 'baselined';
+
+    // A check that is running on b now is its answer ("never verified" until it ends), never the older audit row.
+    world.jira.issue(b.key).properties.ghostline.status = 'verifying';
+    seal(b.key, 'verifying');
+    expect(await visits()).toEqual([[a.key, 'pass', 'audit'], [b.key, 'verifying', null], [c.key, null, null]]);
+
+    // The audit only answers for a work item that is still closed: once a is reopened it is "never verified" again.
+    world.jira.issue(a.key).fields.status = { name: 'In Progress', statusCategory: { key: 'indeterminate' } };
+    const reopened = await rovo('find-recurrences', { issueKey: d.key }, TECH);
+    expect(reopened.error).toBeUndefined();
+    expect(reopened.history.visits.find((v) => v.issueKey === a.key) ?? { verdictSource: undefined }).not.toHaveProperty('verdictSource', 'audit');
+  }, scaled(60000));
+
   it('bounded: five visits at most, five lines, and no Jira read per earlier work item beyond the history walk', async () => {
     const earlier = [];
     for (let i = 0; i < 7; i++) {

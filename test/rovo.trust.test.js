@@ -5,7 +5,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 const m = vi.hoisted(() => ({ readStateSeal: vi.fn() }));
 vi.mock('../src/security/stateSeal.js', async () => ({ ...(await vi.importActual('../src/security/stateSeal.js')), readStateSeal: m.readStateSeal }));
 
-const { RECORD, KNOWN_STATUSES, recordProblem, recordMarks, recordMessage, trustedVerdictStatus, sealedStub, storedState, storedFlags, storedRecurrences } = await import('../src/rovo/trust.js');
+const { RECORD, KNOWN_STATUSES, recordProblem, recordMarks, recordMessage, trustedVerdictStatus, sealedStatus, sealedStub, storedState, storedFlags, storedRecurrences } = await import('../src/rovo/trust.js');
 const { verdictLine, nextStep, issueSummary, notListedLine, reviewQueueSummary, recordWithheld } = await import('../src/rovo/format.js');
 const { sanitizeResult, cleanStateText, FIELD_MAX } = await import('../src/rovo/untrusted.js');
 const { compactState } = await import('../src/rovo/actions.js');
@@ -75,6 +75,23 @@ describe('recordProblem: the seal decides whether a stored record is reported', 
     m.readStateSeal.mockRejectedValue(new Error('KVS unavailable'));
     expect(await trustedVerdictStatus({ issueKey: 'FAC-3', verdictStatus: 'pass' })).toBeNull();
     expect([...KNOWN_STATUSES].sort()).toEqual(Object.values(STATUS).sort());
+  });
+
+  it('sealedStatus (#331): what the app last recorded, whatever the record shows; null when there is no seal, it cannot be read, or it holds no status of ours', async () => {
+    m.readStateSeal.mockResolvedValue({ status: 'fail', afterId: '9' });
+    expect(await sealedStatus('FAC-3')).toBe('fail');
+    // A caller that already holds the sealed status passes it on: no second read.
+    m.readStateSeal.mockClear();
+    expect(await trustedVerdictStatus({ issueKey: 'FAC-3', verdictStatus: 'fail' }, 'fail')).toBe('fail');
+    expect(await trustedVerdictStatus({ issueKey: 'FAC-3', verdictStatus: 'pass' }, 'fail')).toBeNull();
+    expect(await trustedVerdictStatus({ issueKey: 'FAC-3', verdictStatus: 'pass' }, null)).toBeNull();
+    expect(m.readStateSeal).not.toHaveBeenCalled();
+    for (const seal of [null, undefined, {}, { status: 'certified' }, { status: LONG }, { status: 7 }]) {
+      m.readStateSeal.mockResolvedValue(seal);
+      expect(await sealedStatus('FAC-3'), JSON.stringify(seal)).toBeNull();
+    }
+    m.readStateSeal.mockRejectedValue(new Error('KVS unavailable'));
+    expect(await sealedStatus('FAC-3')).toBeNull();
   });
 });
 

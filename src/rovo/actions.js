@@ -20,7 +20,7 @@ import { loadHistory, spanDays } from '../resolvers/panelHistory.js';
 import { findRootCause } from '../resolvers/panelRootCause.js';
 import { publishAuditReport } from './publishReport.js';
 import { sanitizeResult, cleanAuditData, cleanStateText, cleanUserText } from './untrusted.js';
-import { RECORD, recordProblem, recordMarks, recordMessage, sealedStub, storedState, storedFlags, storedPercent, storedReasons, trustedVerdictStatus } from './trust.js';
+import { RECORD, recordProblem, recordMarks, recordMessage, sealedStatus, sealedStub, storedState, storedFlags, storedPercent, storedReasons, trustedVerdictStatus } from './trust.js';
 import {
   resolveSiteBase,
   linksFor,
@@ -487,21 +487,43 @@ async function listReviewQueue(payload) {
 /** Earlier visits the find-recurrences answer lists: the latest ones, which say what was tried last. */
 export const HISTORY_MAX_VISITS = 5;
 
+/** Statuses that carry a live result: a verdict, a reviewer's decision, or a check that is running. */
+const LIVE_RESULT = new Set([STATUS.PASS, STATUS.FAIL, STATUS.UNCERTAIN, STATUS.OVERRIDDEN_PASS, STATUS.OVERRIDDEN_FAIL, STATUS.VERIFYING]);
+
+/**
+ * How an earlier visit of a repair history was judged: `{ status, source? }`.
+ * The live status when Ghostline's seal backs it. A work item closed before Ghostline checked it live
+ * has no live result, and the audit judged it after the close: its answer is then the latest audit's
+ * (`source: 'audit'`), the rule get-fix-evidence follows (liveOrAudited), so the two actions agree on
+ * the same work item. The seal decides which case applies, never the user-writable record: when the
+ * seal holds a live result that the record no longer shows, the status is null and no older audit row
+ * stands in for it. One KVS read, plus auditedState's reads when there is no live result. Never throws.
+ */
+async function visitVerdict(visit) {
+  const sealed = await sealedStatus(visit?.issueKey);
+  const live = await trustedVerdictStatus(visit, sealed);
+  if (LIVE_RESULT.has(sealed)) return { status: live };
+  const audit = await auditedState(visit.issueKey);
+  return audit ? { status: audit.status, source: 'audit' } : { status: live };
+}
+
 /**
  * The repair history of the spot behind a work item that repeats earlier ones (#283), or null when it
  * repeats nothing or the history can't be read (the answer then stays the list of matches).
  *   { visitNumber, spanDays, visits: [{ issueKey, summary, reportedAt, resolvedAt, assignee, verdictStatus,
  *     heldDays, claim }], hiddenCount, truncated, rootCause: { issueKey, summary, statusName, done } |
  *     { hidden: true } | null }
- * `verdictStatus` is one of Ghostline's statuses that the app itself recorded, or null (trustedVerdictStatus,
- * src/rovo/trust.js: a status from another work item's user-writable record counts only when the seal agrees).
- * It is what the issue panel shows, from the same function (loadHistory, src/resolvers/panelHistory.js),
+ * `verdictStatus` is one of Ghostline's statuses that the app itself recorded, or null (visitVerdict below:
+ * a status from another work item's user-writable record counts only when the seal agrees). A visit with
+ * `verdictSource: 'audit'` had no live check: its status is what the latest audit found after it was closed.
+ * The visits are what the issue panel shows, from the same function (loadHistory, src/resolvers/panelHistory.js),
  * so the same rules hold: every earlier work item is read as the user, one they can't browse is counted
  * in `hiddenCount` and never named, and `claim` is the technician's words already cleaned and quoted.
- * No Jira read is added per recurrence beyond loadHistory, which is the only walk (bounded by its own
- * caps). The root-cause lookup is the panel's (findRootCause), once per call, and it is not given this
- * work item's links to the earlier work items (`earlierKeys`): none of those is a root-cause item, so
- * none is read again for its labels. Read-only.
+ * The only Jira reads beyond loadHistory's walk (bounded by its own caps) are one per listed visit that
+ * has no live result (auditedState checks it is still Done with the photo the audit judged), at most
+ * HISTORY_MAX_VISITS. The root-cause lookup is the panel's (findRootCause), once per call, and it is not
+ * given this work item's links to the earlier work items (`earlierKeys`): none of those is a root-cause
+ * item, so none is read again for its labels. Read-only.
  */
 async function repairHistory(issueKey, earlierKeys = [], state = undefined) {
   try {
@@ -514,7 +536,7 @@ async function repairHistory(issueKey, earlierKeys = [], state = undefined) {
       return null;
     });
     const shown = h.visits.slice(-HISTORY_MAX_VISITS);
-    const statuses = await Promise.all(shown.map(trustedVerdictStatus));
+    const verdicts = await Promise.all(shown.map(visitVerdict));
     return {
       // Every earlier visit, shown or hidden, plus this one: the number the panel shows.
       visitNumber: h.visits.length + h.hiddenCount + 1,
@@ -525,7 +547,8 @@ async function repairHistory(issueKey, earlierKeys = [], state = undefined) {
         reportedAt: v.reportedAt ?? null,
         resolvedAt: v.resolvedAt ?? null,
         assignee: v.assignee ?? null,
-        verdictStatus: statuses[i],
+        verdictStatus: verdicts[i].status,
+        ...(verdicts[i].source ? { verdictSource: verdicts[i].source } : {}),
         heldDays: v.heldDays ?? null,
         claim: v.claim ?? null,
       })),
@@ -582,7 +605,10 @@ async function findRecurrences(payload, inv) {
     ...(history ? { history } : {}),
     message: visible.length
       ? `Found ${visible.length} earlier Done work item(s) whose after photo resembles this work item's before photo: the problem may have come back.`
-      : 'No earlier Done work items with a similar photo were found.',
+      : Number(history?.hiddenCount) > 0
+        ? // The history counts them (never names them): "none were found" would contradict the summary.
+          "Earlier Done work items are on record for this spot, on work items you can't see, so none is listed."
+        : 'No earlier Done work items with a similar photo were found.',
   };
 }
 
