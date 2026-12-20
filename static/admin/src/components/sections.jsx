@@ -147,7 +147,10 @@ export function SetupSection({ setup, setupError, checking, onReload, data, conn
                 Under <strong>Rules</strong>, in <strong>Validate details</strong>, select <strong>Add validate details rule</strong>.
               </li>
               <li>
-                Choose <strong>Ghostline proof-of-fix</strong>, select <strong>Select</strong>, then select <strong>Add</strong>. Finally, select <strong>Update workflow</strong>.
+                Choose <strong>Ghostline proof-of-fix</strong>, select <strong>Select</strong>, then select <strong>Add</strong>.
+              </li>
+              <li>
+                Select <strong>Update workflow</strong> so the change is published.
               </li>
             </ol>
           </>
