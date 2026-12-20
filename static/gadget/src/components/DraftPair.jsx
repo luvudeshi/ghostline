@@ -10,7 +10,7 @@ export function DraftPair({ dimension = false }) {
     <div className="draft" aria-hidden="true">
       <div className="pair pair--draft" style={{ '--r': 0.92, '--v': 0.74 }}>
         <div className="pair__row pair__row--reported">
-          <span className="pair__label">Reported fixed</span>
+          <span className="pair__label">Marked Done</span>
           <span className="pair__track">
             <span className="bar bar--reported" />
           </span>

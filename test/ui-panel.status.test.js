@@ -114,7 +114,7 @@ describe('ui-panel stalled jobs', () => {
 
 describe('ui-panel formatting', () => {
   it('flagText is friendly and tolerant', () => {
-    expect(flagText({ code: 'no_exif', hard: false }).label).toBe('No camera metadata');
+    expect(flagText({ code: 'no_exif', hard: false }).label).toBe('No capture time');
     expect(flagText({ code: 'after_reused_from_other_issue', hard: true, detail: 'FAC-3' })).toMatchObject({
       hard: true,
       detail: 'FAC-3',
