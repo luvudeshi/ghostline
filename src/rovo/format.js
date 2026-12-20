@@ -93,7 +93,7 @@ export function linksFor(base, keys, max = MAX_LINKS) {
 // ---------------------------------------------------------------------------------------------
 
 export const FLAG_TEXT = {
-  after_identical_to_before: 'the after photo is the same picture as the before photo (nothing new was photographed)',
+  after_identical_to_before: "the after photo matches the before photo's fingerprint, so it can't show a change",
   after_reused_from_other_issue: 'the after photo matches a photo already attached to another work item',
   after_similar_to_other_issue: 'the after photo closely resembles a photo on another work item',
   after_captured_before_ticket: 'the after photo was taken before this work item was reported',
@@ -203,6 +203,8 @@ export function nextStep(c) {
       if (c.samePlace === 'no') return 'Next: capture the after photo again at the same spot, lined up with the ghost in the Ghostline panel.';
       return 'Next: reopen or reassign the work item, then capture a new after photo once it is really fixed.';
     case STATUS.UNCERTAIN:
+      // An audit-only result (no live check on the work item) is not in the review queue: there is nothing to decide there.
+      if (c?.source === 'audit') return "Next: the photos can't settle it; a person would need to look at both photos (explain-verdict says what to check).";
       if (flags.some(isSimilarFlag))
         return 'Next: a reviewer should open the work item named in the reused-photo check, compare its photo with this after photo, then decide in Ghostline Audit > Review queue.';
       if (c.samePlace && c.samePlace !== 'yes')
@@ -391,6 +393,17 @@ export function recurrenceView(summary, items = [], max = 5) {
 
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
+/**
+ * What each audit count means, for the agent (issue #59). An audit's uncertain rows are results the
+ * photos can't settle, not the live review queue: only list-review-queue says what is waiting for review.
+ */
+export const AUDIT_COUNTS_MEANING = Object.freeze({
+  pass: 'the photos show the fix',
+  fail: 'the photos still show the problem',
+  uncertain: "the photos can't settle it; a person would need to look. These are audit results, not the review queue: only list-review-queue says what is waiting for review now.",
+  skipped: 'could not be checked (the reasons are on each row)',
+});
+
 /** One-line headline. Keeps the "<rate>% of <n> audited Done work items still show the problem" lead. */
 export function auditHeadline(projectKey, run, summary, ranked = []) {
   if (!summary?.judged) {
@@ -401,7 +414,7 @@ export function auditHeadline(projectKey, run, summary, ranked = []) {
   }
   const counts = summary.counts ?? {};
   let line = `${pct1(summary.stillBrokenRate)}% of ${summary.judged} audited Done work items still show the problem`;
-  if (counts.uncertain) line += ` (up to ${pct1(summary.stillBrokenUpperBound)}% including ${counts.uncertain} needing review)`;
+  if (counts.uncertain) line += ` (up to ${pct1(summary.stillBrokenUpperBound)}% counting ${counts.uncertain} the photos can't settle)`;
   const worst = worstContractor(ranked);
   if (worst) line += `; worst real fix rate: ${cleanUserText(worst.name, 80)} ${worst.realFixRatePercent}% (${worst.verifiedFixed} of ${worst.audited})`;
   line += '.';
@@ -439,7 +452,9 @@ export function auditSummaryText({ projectKey, run, summary, ranked, worst, clus
   lines.push(
     worst.length
       ? `Next: reopen ${worst[0].issueKey}${worst.length > 1 ? ' and the other still-broken items' : ''}, then raise the pattern with the worst contractor.`
-      : 'Next: no still-broken items; clear the review queue to firm up the number.',
+      : summary.counts?.uncertain
+        ? `Next: no still-broken items; the photos can't settle ${summary.counts.uncertain}, so a person would need to look at ${summary.counts.uncertain === 1 ? 'it' : 'them'} to firm up the number.`
+        : 'Next: no still-broken items to reopen.',
   );
   return lines.slice(0, 5).join('\n');
 }
@@ -750,7 +765,7 @@ export function reviewerChecklist(state) {
       const other = String(f.detail ?? '').match(/\b[A-Z][A-Z0-9_]+-\d+\b/)?.[0];
       out.push(`Open ${other ?? 'the other work item named in the photo check'} and compare its photo with this after photo: is it the same asset photographed again for another work item, or the same photo used twice?`);
     }
-    else if (f.code === 'after_identical_to_before') out.push('Confirm the after photo is just the before photo again: nothing new was photographed.');
+    else if (f.code === 'after_identical_to_before') out.push("Compare the two photos: the after photo matches the before photo's fingerprint, so it can't show a change.");
     else if (f.code === 'after_captured_before_ticket' || f.code === 'after_captured_before_before') out.push("Check the after photo's capture time against the work item and the before photo; ask the technician where the photo came from.");
     else if (f.code === 'gps_mismatch') out.push('Check whether the distance between the two photos is plausible (indoor location drift) or a different site.');
     else if (f.code === 'no_exif') out.push('Ask the technician for the original camera photo (messaging apps and screenshots remove the capture time and location).');
