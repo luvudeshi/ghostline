@@ -111,6 +111,19 @@ describe('downloadAttachmentDecodable', () => {
     ).rejects.toThrow(/HEIC photos cannot be decoded/);
   });
 
+  it("a HEIC or WebP photo with no Jira preview is an 'Unreadable photo' error that names the photo", async () => {
+    for (const [id, filename, mimeType, bytes, detail] of [
+      ['16', 'IMG_0002.HEIC', 'image/heic', FAKE_HEIC, /HEIC photos cannot be decoded/],
+      ['17', 'PXL_0001.webp', 'image/webp', FAKE_WEBP, /WebP photos cannot be decoded/],
+    ]) {
+      jira({ content: () => ok(bytes), thumbnail: () => notFound() });
+      const err = await downloadAttachmentDecodable({ id, filename, mimeType }, { decode: (b) => normalize(b) }).catch((e) => e);
+      expect(err.code).toBe('UNREADABLE_PHOTO');
+      expect(err.message.startsWith(`Unreadable photo: ${filename} could not be read, and Jira has no preview of it (`)).toBe(true);
+      expect(err.message).toMatch(detail);
+    }
+  });
+
   it('never downloads a >15 MB original whole: thumbnail for pixels, a Range read for EXIF', async () => {
     const thumb = await jpeg(100, 75);
     const head = Buffer.concat([JPEG.subarray(0, 20), Buffer.alloc(100)]);

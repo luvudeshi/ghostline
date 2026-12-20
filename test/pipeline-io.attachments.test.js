@@ -153,6 +153,30 @@ describe('classifyPhotos', () => {
     expect(ids(classifyPhotos({ ...base, attachments }))).toEqual({ before: 'IMG_1.jpg', after: 'IMG_2.jpg' });
     expect(ids(classifyPhotos({ ...base, attachments: attachments.map(toMeta) }))).toEqual({ before: 'IMG_1.jpg', after: 'IMG_2.jpg' });
   });
+
+  it('a screenshot pasted into the description before the photo is attached is not the before', () => {
+    // Jira names a pasted image image-YYYYMMDD-HHMMSS.png; the real photo follows 20 s later.
+    const attachments = [att('image-20261220-101500.png', 0, REPORTER, 'image/png'), att('IMG_4512.jpg', 20 / 60, REPORTER)];
+    expect(ids(classifyPhotos({ ...base, attachments }))).toEqual({ before: 'IMG_4512.jpg', after: null });
+    // ...and the technician's later photo is still the after.
+    attachments.push(att('IMG_9001.jpg', 60 * 24, TECH));
+    expect(ids(classifyPhotos({ ...base, attachments }))).toEqual({ before: 'IMG_4512.jpg', after: 'IMG_9001.jpg' });
+    // Numbered and JPEG pastes too.
+    const more = [att('image-20261220-101500-1.jpg', 0, REPORTER, 'image/jpeg'), att('crack.jpg', 1, REPORTER)];
+    expect(ids(classifyPhotos({ ...base, attachments: more }))).toEqual({ before: 'crack.jpg', after: null });
+  });
+
+  it('a pasted image is still the before when it is the only candidate', () => {
+    const attachments = [att('image-20261220-101500.png', 0, REPORTER, 'image/png')];
+    expect(ids(classifyPhotos({ ...base, attachments }))).toEqual({ before: 'image-20261220-101500.png', after: null });
+    attachments.push(att('ghostline-after-1700.jpg', 60, TECH));
+    expect(ids(classifyPhotos({ ...base, attachments }))).toEqual({ before: 'image-20261220-101500.png', after: 'ghostline-after-1700.jpg' });
+  });
+
+  it('names that only look like pastes are ordinary photos', () => {
+    const attachments = [att('my-image-20261220-101500.png', 0, REPORTER, 'image/png'), att('IMG_1.jpg', 1, REPORTER)];
+    expect(ids(classifyPhotos({ ...base, attachments }))).toEqual({ before: 'my-image-20261220-101500.png', after: null });
+  });
 });
 
 describe('downloadAttachment', () => {

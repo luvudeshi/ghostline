@@ -108,7 +108,12 @@ export function imageToCanvas(img) {
   const { width, height } = sourceSize(img);
   const { width: w, height: h } = fitWithin(width, height, MAX_UPLOAD_EDGE);
   const canvas = makeCanvas(w, h);
-  canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+  const c = canvas.getContext('2d');
+  // JPEG has no alpha: without this, transparent PNG areas encode as black. White matches the
+  // server's flattenOnWhite for before photos.
+  c.fillStyle = '#fff';
+  c.fillRect(0, 0, canvas.width, canvas.height);
+  c.drawImage(img, 0, 0, w, h);
   return canvas;
 }
 

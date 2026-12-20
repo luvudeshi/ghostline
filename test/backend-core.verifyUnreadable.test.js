@@ -117,6 +117,29 @@ describe('verify job: unreadable photos finish the job', () => {
     expect(applyVerdictEffects).not.toHaveBeenCalled();
   });
 
+  it('a HEIC BEFORE photo Jira has no preview for names the photo instead of asking for a reviewer', async () => {
+    const heic = Buffer.concat([Buffer.from([0, 0, 0, 0x18]), Buffer.from('ftypheic\0\0\0\0mif1heic', 'latin1'), Buffer.alloc(64, 7)]);
+    const attachment = [{ ...issue.fields.attachment[0], filename: 'IMG_0002.HEIC', mimeType: 'image/heic' }, issue.fields.attachment[1]];
+    getIssue.mockResolvedValue({ ...issue, fields: { ...issue.fields, attachment } });
+    db.state.set('FAC-1', { status: 'verifying', priorStatus: 'none' });
+    db.files.set('100', heic);
+    db.files.set('200', JPEG);
+    const r = await runVerify({ issueKey: 'FAC-1' });
+    expectSettledUnreadable(r, 'IMG_0002\\.HEIC could not be read, and Jira has no preview of it');
+    expect(db.state.get('FAC-1').verdict.reasons[0]).not.toMatch(/reviewer/);
+  });
+
+  it('a WebP AFTER photo Jira has no preview for names the photo', async () => {
+    const webp = Buffer.concat([Buffer.from('RIFF\0\0\0\0WEBPVP8 ', 'latin1'), Buffer.alloc(64, 1)]);
+    const attachment = [issue.fields.attachment[0], { ...issue.fields.attachment[1], filename: 'PXL_0001.webp', mimeType: 'image/webp' }];
+    getIssue.mockResolvedValue({ ...issue, fields: { ...issue.fields, attachment } });
+    db.state.set('FAC-1', { status: 'verifying', priorStatus: 'baselined', baseline });
+    db.files.set('100', JPEG);
+    db.files.set('200', webp);
+    const r = await runVerify({ issueKey: 'FAC-1' });
+    expectSettledUnreadable(r, 'PXL_0001\\.webp could not be read, and Jira has no preview of it');
+  });
+
   it('other failures keep the generic reason', async () => {
     db.state.set('FAC-1', { status: 'verifying', priorStatus: 'baselined', baseline });
     db.files.set('100', JPEG);

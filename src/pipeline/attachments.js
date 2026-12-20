@@ -223,13 +223,17 @@ const BEFORE_WORD = wordIn('before');
 const hasAfterHint = (a) => AFTER_WORD.test(lower(a.filename));
 const hasBeforeHint = (a) => BEFORE_WORD.test(lower(a.filename)) && !hasAfterHint(a);
 const isGhostlineAfter = (a) => lower(a.filename).startsWith(AFTER_PREFIX);
+// Jira's name for an image pasted into an editor: image-20261220-101500.png (optionally -1, -2, ...).
+const PASTED_IMAGE = /^image-\d{8}-\d{6}(-\d+)?\.(png|jpe?g)$/i;
+const isPastedImage = (a) => PASTED_IMAGE.test(String(a.filename ?? ''));
 
 /**
  * Picks the BEFORE (defect) and AFTER (proof-of-fix) photos of an issue.
  * Rules (docs/INTERNAL_API.md):
  *  - ghostline-evidence-* files are never candidates;
  *  - filename hints ("before"/"after") win over timing heuristics;
- *  - before: earliest by the reporter, else earliest within 15 min of creation, else earliest;
+ *  - before: images pasted into the description (image-YYYYMMDD-HHMMSS.png) only when nothing else is left;
+ *    then earliest by the reporter, else earliest within 15 min of creation, else earliest;
  *  - after: preferredAfterId, else latest ghostline-after-*, else latest image created after
  *    `before` that is not `before` (extra angles the before-author shot within 15 min of the
  *    before photo are treated as more "before" shots, not as the fix).
@@ -249,8 +253,12 @@ export function classifyPhotos({ attachments = [], reporterAccountId = null, iss
   if (!explicitAfter) explicitAfter = latest(images.filter(isGhostlineAfter));
   if (!explicitAfter) explicitAfter = latest(images.filter(hasAfterHint));
 
-  // 2. Before: never an after-hinted image or the explicit after.
-  const beforePool = images.filter((a) => !hasAfterHint(a) && (!explicitAfter || a.id !== explicitAfter.id));
+  // 2. Before: never an after-hinted image or the explicit after. Images pasted into the description
+  //    (Jira names them image-YYYYMMDD-HHMMSS.png) are usually screenshots, so a camera photo wins;
+  //    a pasted image is still used when it is the only candidate.
+  const allBefore = images.filter((a) => !hasAfterHint(a) && (!explicitAfter || a.id !== explicitAfter.id));
+  const camera = allBefore.filter((a) => !isPastedImage(a));
+  const beforePool = camera.length ? camera : allBefore;
   const created = Date.parse(issueCreated ?? '');
   let before =
     earliest(beforePool.filter(hasBeforeHint)) ??
