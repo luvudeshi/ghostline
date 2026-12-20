@@ -389,6 +389,11 @@ body {
   cursor: pointer;
 }
 
+/* Keeps a link and the punctuation after it on one line (a line never starts with the comma). */
+.gl-nowrap {
+  white-space: nowrap;
+}
+
 .gl-actions {
   display: flex;
   flex-wrap: wrap;
