@@ -15,7 +15,7 @@ import { decideGate, EXEMPT_LABEL } from '../validator/doneGate.js';
 import { normalizeDays } from '../jobs/audit.js';
 import { photosForIssue, queueVerify, jobInFlight, reviewerDecided, assertMayVerify, userHasPermissions } from '../resolvers/panel.js';
 import { redactInvisibleKeys, canReview } from '../security/access.js';
-import { OVERRIDE_STATUSES, settledStatus } from '../jobs/status.js';
+import { OVERRIDE_STATUSES, settledStatus, verdictNeverJudged } from '../jobs/status.js';
 import { applyReview, assertProjectAccess, buildAuditReport, fetchReviewQueue, normalizeItem, startAuditAuthorized } from '../resolvers/audit.js';
 import { loadHistory, spanDays } from '../resolvers/panelHistory.js';
 import { findRootCause } from '../resolvers/panelRootCause.js';
@@ -770,12 +770,12 @@ async function decideReview(payload, inv, context) {
       return { ...(await withDoneGate(compactState(issueKey, state), issueKey, state)), decision, alreadyDecided: true, closed, message: `A reviewer already ${decided === 'approve' ? 'approved' : 'rejected'} this fix; nothing changed.` };
     }
     throw new ActionError(
-      `A reviewer already ${decided === 'approve' ? 'approved' : 'rejected'} the fix on ${issueKey}. An agent can't overturn a reviewer's decision; a Jira admin can change it in Ghostline Audit.`,
+      `A reviewer already ${decided === 'approve' ? 'approved' : 'rejected'} the fix on ${issueKey}. An agent can't overturn a reviewer's decision. Capture a new after photo to verify the fix again.`,
     );
   }
   if (current !== STATUS.UNCERTAIN) {
     throw new ActionError(
-      `${issueKey} is not waiting for review (its result is ${current === STATUS.PASS ? 'Verified' : current === STATUS.FAIL ? 'Not fixed' : 'not settled yet'}). Only Needs review items can be decided here; a reviewer can overturn other results in Ghostline Audit.`,
+      `${issueKey} is not waiting for review (its result is ${current === STATUS.PASS ? 'Verified' : current === STATUS.FAIL ? 'Not fixed' : 'not settled yet'}). Only Needs review items can be decided. Capture a new after photo to verify the fix again.`,
     );
   }
   // The seal covers the status and the after photo, not the confidence: a number from 0 to 100, or nothing.
@@ -792,6 +792,8 @@ async function decideReview(payload, inv, context) {
     ...before,
     closed,
     doneBlocked,
+    // applyReview records no calibration row for a verdict the AI never judged: the summary must not claim one.
+    calibrated: !verdictNeverJudged(state.verdict),
     message: reviewOutcome(decision, closed, { doneBlocked }),
   };
 }
@@ -824,11 +826,11 @@ async function decorate(key, result, payload, inv) {
       }
       case 'decide-review': {
         const base = await resolveSiteBase(payload, inv.issue);
-        const { priorStatus, priorConfidence, closed, doneBlocked, ...rest } = result;
+        const { priorStatus, priorConfidence, closed, doneBlocked, calibrated, ...rest } = result;
         return {
           ...rest,
           title,
-          summary: decideReviewSummary(rest, { title, decision: result.decision, alreadyDecided: result.alreadyDecided, priorStatus, priorConfidence, closed: Boolean(closed), doneBlocked }),
+          summary: decideReviewSummary(rest, { title, decision: result.decision, alreadyDecided: result.alreadyDecided, priorStatus, priorConfidence, closed: Boolean(closed), doneBlocked, calibrated: calibrated !== false }),
           links: linksFor(base, referencedKeys(result)),
         };
       }

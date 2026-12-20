@@ -18,7 +18,7 @@ import { calibration, recentReviews } from '../store/sql.js';
 import { releaseVerifyLock } from '../store/verifyLock.js';
 import { runBaseline, buildPhotoRef, mergePhotoRef, payloadOf, baselineNeedsAnalysis } from './baseline.js';
 import { applyVerdictEffects, statusForVerdict } from './effects.js';
-import { settledStatus, OVERRIDE_STATUSES } from './status.js';
+import { settledStatus, OVERRIDE_STATUSES, verdictUnfinished } from './status.js';
 import { withDeadline } from '../pipeline/claude.js';
 import { getSettings, modelForMode, forensicThresholds, incrementUsage, withUsageScope } from '../settings.js';
 import { effectiveCalibration } from '../settingsCalibration.js';
@@ -161,14 +161,8 @@ function classifyAfter(issue, preferredAfterId) {
 /** Wall-clock budget of one verification (the verify consumer is killed by Forge at 600s). */
 export const VERIFY_BUDGET_MS = 480 * 1000;
 
-/**
- * True when the check behind a verdict never finished: a question was left unanswered because the model
- * could not be reached (no key, outage, budget) or the visual check errored part-way. Such a verdict can
- * still carry a model name (an earlier call of the same run answered), but it is not a model's final
- * answer: it is never reused, and re-verifying the same AFTER photo is not a re-judge.
- */
-export const verdictUnfinished = (v) =>
-  Object.values(v?.analysis?.unanswered ?? {}).some((u) => u === 'model-unavailable' || u === 'check-failed');
+// The rule lives with the other pure status helpers (jobs/status.js); exported here for its callers.
+export { verdictUnfinished };
 
 /** A stored verdict stamped with a model (not the job's error / no-key placeholder) for this AFTER photo. */
 function modelVerdictFor(state, afterId) {

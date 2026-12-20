@@ -55,7 +55,7 @@ On a new install the only data is the sample project that **Ghostline Audit → 
 
 **"Approve GHST-10, I checked it on site."** (On untouched sample data GHST-10 is one of the two work items the audit leaves for a reviewer; take the key from `list-review-queue`.)
 1. If the user has not seen why it needs review, `explain-verdict {issueKey: "GHST-10"}` first.
-2. `decide-review {issueKey: "GHST-10", decision: "approve", note: "Checked on site"}`. Report the `summary`. On `{error}` (no permission, their own fix, not waiting for review), say so and point to Jira → Apps → **Ghostline Audit**. To say how many are still waiting after a decision, call `list-review-queue` again; never work it out.
+2. `decide-review {issueKey: "GHST-10", decision: "approve", note: "Checked on site"}`. Report the `summary`. On `{error}` (no permission, their own fix, not waiting for review), say so and pass on the next step the error gives. To say how many are still waiting after a decision, call `list-review-queue` again; never work it out.
 
 **"Is FAC-12 really fixed?"**
 1. `get-fix-evidence {issueKey: "FAC-12"}`. If `status` is `none`, `baselined` or missing a verdict, call `verify-fix`.

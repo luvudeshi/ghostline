@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { verdictUnfinished, reusableVerdict } from '../src/jobs/verify.js';
+import { verdictNeverJudged } from '../src/jobs/status.js';
 
 const verdict = (unanswered, over = {}) => ({
   verdict: 'uncertain',
@@ -48,5 +49,21 @@ describe('reusableVerdict', () => {
     expect(reusableVerdict(state(verdict({}, { model: 'none' })), '11')).toBeNull();
     expect(reusableVerdict(state(verdict({})), '12')).toBeNull();
     expect(reusableVerdict(state(verdict({}), 'verifying'), '11')).toBeNull();
+  });
+});
+
+describe('verdictNeverJudged (a review of it never moves calibration)', () => {
+  it('is true for a Needs review verdict no model answered', () => {
+    expect(verdictNeverJudged(verdict({ samePlace: 'model-unavailable', defectResolved: 'model-unavailable' }, { model: null }))).toBe(true);
+    expect(verdictNeverJudged(verdict({ defectResolved: 'check-failed' }))).toBe(true);
+    expect(verdictNeverJudged(verdict(undefined, { model: 'none' }))).toBe(true);
+    expect(verdictNeverJudged(verdict(undefined, { model: null }))).toBe(true);
+  });
+
+  it('is false for a model that was unsure, and for a Verified or Not fixed verdict', () => {
+    expect(verdictNeverJudged(verdict({}))).toBe(false);
+    expect(verdictNeverJudged(verdict({ claimSupported: 'no-comment' }))).toBe(false);
+    expect(verdictNeverJudged(verdict(undefined, { verdict: 'pass', model: null }))).toBe(false);
+    expect(verdictNeverJudged(null)).toBe(false);
   });
 });

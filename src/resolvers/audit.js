@@ -17,7 +17,7 @@ import {
   recountAuditRun,
 } from '../store/sql.js';
 import { updateIssuePhotoStatus, getJob, listRecurrenceLinks } from '../store/kvs.js';
-import { isStaleVerifying, settledStatus, OVERRIDE_STATUSES } from '../jobs/status.js';
+import { isStaleVerifying, settledStatus, OVERRIDE_STATUSES, verdictNeverJudged } from '../jobs/status.js';
 import { createAccessCache, userPermissions, isJiraAdmin, canBrowseIssue, canReview, visibleIssueKeys, redactInvisibleKeys, REVIEWER_PERMISSION } from '../security/access.js';
 import { publishEvidence } from '../graph/publish.js';
 import { certaintyText } from '../pipeline/verdict.js';
@@ -514,8 +514,11 @@ export async function applyReview({ issueKey, decision, note, reviewerAccountId,
   const model = state.verdict;
   // A live-check work item (tools/live-check) is a deployment test: its review never calibrates the model.
   const livecheck = isLivecheckIssue(issue);
+  // Nor does a decision on a Needs review verdict the AI never judged (budget paused, outage, no before
+  // photo, unreadable photo): the model was not unsure, it never looked.
+  const neverJudged = verdictNeverJudged(model);
   await ensureSchema();
-  if (!livecheck) {
+  if (!livecheck && !neverJudged) {
     await recordReview({
       issueKey,
       projectKey,

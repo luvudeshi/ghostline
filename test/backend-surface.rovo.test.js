@@ -725,7 +725,7 @@ describe('decide-review (separation of duties enforced server-side)', () => {
     status: 'uncertain',
     confidence: 55,
     baseline: { defectLabel: 'water leak', before: { attachmentId: '1' } },
-    verdict: { verdict: 'uncertain', confidence: 55, samePlace: 'yes', defectResolved: 'uncertain', claimSupported: 'yes', reasons: ['angle changed'], flags: [], after: { attachmentId: '2' }, createdAt: 'x' },
+    verdict: { verdict: 'uncertain', confidence: 55, samePlace: 'yes', defectResolved: 'uncertain', claimSupported: 'yes', reasons: ['angle changed'], flags: [], after: { attachmentId: '2' }, model: 'claude-opus-5-5', createdAt: 'x' },
     updatedAt: 'x',
   });
   const sealOf = (st) => ({ status: st.status, afterId: String(st.verdict.after.attachmentId) });
@@ -751,6 +751,22 @@ describe('decide-review (separation of duties enforced server-side)', () => {
     expect(lines[1]).toBe('Reviewer note: "Checked on site".');
     expect(lines.length).toBeLessThanOrEqual(5);
     expect(res.untrustedFields).toEqual(expect.arrayContaining(['title', 'review.note', 'reasons[]', 'defect.label']));
+  });
+
+  it('says the decision counts toward calibration only when the AI judged the photos', async () => {
+    const beforeLine = (res) => res.summary.split('\n').find((l) => l.startsWith('Before the review'));
+    const judged = await rovoActions({ issueKey: 'FAC-12', decision: 'approve' }, ctx());
+    expect(beforeLine(judged)).toMatch(/counts toward the project's calibration\.$/);
+    expect(judged.calibrated).toBeUndefined();
+    m.sql.recordReview.mockClear();
+    current = uncertain();
+    current.confidence = 0;
+    current.verdict = { ...current.verdict, confidence: 0, model: null, analysis: { unanswered: { samePlace: 'model-unavailable', defectResolved: 'model-unavailable' } } };
+    const never = await rovoActions({ issueKey: 'FAC-12', decision: 'approve' }, ctx());
+    expect(never.error).toBeUndefined();
+    expect(m.sql.recordReview).not.toHaveBeenCalled();
+    expect(beforeLine(never)).toMatch(/does not change the project's calibration, because the AI never judged these photos\.$/);
+    expect(never.summary).not.toMatch(/counts toward/);
   });
 
   it('says how sure Ghostline was before the review only when the stored confidence is a number from 0 to 100 (#330)', async () => {
@@ -916,7 +932,8 @@ describe('decide-review (separation of duties enforced server-side)', () => {
     const same = await rovoActions({ issueKey: 'FAC-12', decision: 'approve' }, ctx());
     expect(same).toMatchObject({ status: 'override_pass', alreadyDecided: true });
     const flip = await rovoActions({ issueKey: 'FAC-12', decision: 'reject' }, ctx());
-    expect(flip.error).toMatch(/An agent can't overturn a reviewer's decision/);
+    // It points to the one way that exists: no Ghostline Audit control changes a decided result.
+    expect(flip.error).toBe("A reviewer already approved the fix on FAC-12. An agent can't overturn a reviewer's decision. Capture a new after photo to verify the fix again.");
     expect(m.jira.setState).not.toHaveBeenCalled();
   });
 });
