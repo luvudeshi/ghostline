@@ -118,12 +118,19 @@ export function recurrenceKeys(item) {
     .filter((k) => typeof k === 'string' && k.length > 0);
 }
 
-/** Other issue keys referenced by the item's reused-photo flag details. */
+/**
+ * Other issue keys whose photo the item's after photo is the same as (its reused-photo flag). The flag's `sources`
+ * list names the near-identical matches. Older flags have no list: only the "already attached to KEY." sentence
+ * counts then, since the "It also looks like photos on ..." keys after it can be merely similar photos.
+ */
 export function reusedFromKeys(item) {
   const keys = new Set();
   for (const f of parseList(item?.flags)) {
     if (!f || typeof f === 'string' || f.code !== FLAGS.AFTER_REUSED_FROM_OTHER_ISSUE.code) continue;
-    for (const m of String(f.detail ?? '').match(ISSUE_KEY_IN_TEXT_RE) ?? []) {
+    const found = Array.isArray(f.sources)
+      ? f.sources.filter((k) => typeof k === 'string')
+      : (String(f.detail ?? '').split('. ')[0].match(ISSUE_KEY_IN_TEXT_RE) ?? []);
+    for (const m of found) {
       if (m !== item.issueKey) keys.add(m);
     }
   }
@@ -390,6 +397,10 @@ export function buildItemEvidence({ verdict, baseline = null } = {}) {
     defectLabel: typeof baseline?.defectLabel === 'string' ? baseline.defectLabel.slice(0, 120) : null,
     // What the technician wrote when closing it (null: no resolution comment), quoted next to the photos.
     claim: evidenceClaim(verdict.resolutionComment),
+    // Why "Matches the comment?" was never put to the model (analysis.unanswered), so the page does not show its
+    // 'uncertain' placeholder as the model's "Unsure". null: it was asked, or the verdict predates the field.
+    unanswered:
+      a.unanswered && typeof a.unanswered === 'object' ? { claimSupported: typeof a.unanswered.claimSupported === 'string' ? a.unanswered.claimSupported : null } : null,
     before: {
       attachmentId: before?.attachmentId ? String(before.attachmentId) : null,
       analysedSize: evidenceSize(before?.analysedSize),

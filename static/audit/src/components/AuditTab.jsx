@@ -393,7 +393,8 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview, filter 
   let sentence;
   if (audited > 0 && active) sentence = `So far, ${counts.fail} of ${audited} checked work items still show the problem.`;
   else if (audited > 0 && counts.fail > 0) sentence = `${counts.fail} of ${audited} work items closed as Done still show the problem.`;
-  else if (audited > 0 && counts.uncertain === 0) sentence = `All ${audited} checked work items show the fix.`;
+  else if (audited > 0 && counts.uncertain === 0)
+    sentence = audited === 1 ? 'The checked work item shows the fix.' : `All ${audited} checked work items show the fix.`;
   else if (audited > 0) sentence = `No checked work item still shows the problem.`;
   else if (active) sentence = `Checking work items closed as Done in ${periodWords(run.days)}.`;
   else if (Number(run.eligible) > 0 && counts.skipped > 0)

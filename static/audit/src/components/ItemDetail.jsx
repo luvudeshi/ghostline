@@ -3,9 +3,10 @@ import { ImagePair } from './ImagePair.jsx';
 import { ConfidenceMeter, IssueKey, VerdictStamp } from './ui.jsx';
 import { openIssue } from '../lib/api.js';
 import { CloseIcon, LoopIcon, OpenIcon, VerdictGlyph } from './Icons.jsx';
-import { agoWords, flagSentence, flagWords } from './copy.js';
+import { agoWords, claimNotAskedReason, flagSentence, flagWords } from './copy.js';
 import { detailRegions } from '../lib/regions.js';
 import { fullDateTimeWords } from '../lib/dates.js';
+import { NOT_ASKED_TEXT } from '../../../panel/src/lib/status.js';
 
 /** The "Matches the comment?" answer as a glyph and a word (the same words as the review queue). */
 const CLAIM_ANSWERS = {
@@ -17,11 +18,13 @@ const CLAIM_ANSWERS = {
 /**
  * The first punch row: what the technician wrote when closing the work item, quoted, with the answer to "Matches the
  * comment?" in the glyph column. The contrast between the claim and the photo below it is the audit's point. Rows
- * written before claims were stored leave the row out (no empty quote marks).
+ * written before claims were stored leave the row out (no empty quote marks). A question that was never asked says
+ * why ("Not needed: a photo check failed") with no glyph, as the issue panel does.
  */
 function ClaimRow({ item }) {
   if (!item.claimRecorded) return null;
-  const answer = item.claim ? CLAIM_ANSWERS[item.evidence?.answers?.claimSupported] : null;
+  const notAsked = item.claim ? claimNotAskedReason(item) : null;
+  const answer = item.claim && !notAsked ? CLAIM_ANSWERS[item.evidence?.answers?.claimSupported] : null;
   return (
     <div className="punch__row punch__row--claim">
       <dt>
@@ -37,6 +40,11 @@ function ClaimRow({ item }) {
             {answer && (
               <p className="claim__answer">
                 Matches the comment? <span className={`answer answer--${answer.tone}`}>{answer.word}</span>
+              </p>
+            )}
+            {notAsked && (
+              <p className="claim__answer">
+                Matches the comment? <span className="muted">{NOT_ASKED_TEXT[notAsked] || 'Not checked'}</span>
               </p>
             )}
           </>

@@ -89,6 +89,7 @@ describe('buildItemEvidence (pure)', () => {
       confidences: { samePlace: 93, defectResolved: 91, claimSupported: 0 },
       defectLabel: 'cracked floor tile',
       claim: null,
+      unanswered: null,
       before: { attachmentId: '101', analysedSize: { width: 1568, height: 1045 }, defectBox: { x1: 100, y1: 120, x2: 400, y2: 380 } },
       after: {
         attachmentId: '202',
@@ -101,6 +102,15 @@ describe('buildItemEvidence (pure)', () => {
       model: 'claude-sonnet-5-5',
       verdictAt: '2026-12-10T10:00:00.000Z',
     });
+  });
+
+  it('stores why "Matches the comment?" was never asked, so the page does not read the placeholder as Unsure', () => {
+    const stopped = { ...VERDICT, analysis: { ...VERDICT.analysis, unanswered: { defectResolved: 'photo-check-failed', claimSupported: 'photo-check-failed' } } };
+    expect(buildItemEvidence({ verdict: stopped }).unanswered).toEqual({ claimSupported: 'photo-check-failed' });
+    const asked = { ...VERDICT, analysis: { ...VERDICT.analysis, unanswered: {} } };
+    expect(buildItemEvidence({ verdict: asked }).unanswered).toEqual({ claimSupported: null });
+    // Verdicts written before analysis.unanswered existed.
+    expect(buildItemEvidence({ verdict: VERDICT }).unanswered).toBe(null);
   });
 
   it('tolerates missing analysis / baseline and invalid boxes', () => {

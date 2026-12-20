@@ -107,13 +107,15 @@ export function runForensics({
       // for different tickets (re-shot from the same viewpoint, which the ghost overlay encourages) can
       // land a few bits apart on the coarse 64-bit hash: that is a warning for the model and the
       // reviewer, never an automatic FAIL.
-      if (best.distance <= Math.min(T.DHASH_IDENTICAL, T.DHASH_REUSED)) {
-        flags.push(
-          flag(
-            FLAGS.AFTER_REUSED_FROM_OTHER_ISSUE,
-            `The after photo is already attached to ${best.issueKey}.${also}`,
-          ),
-        );
+      const identical = Math.min(T.DHASH_IDENTICAL, T.DHASH_REUSED);
+      if (best.distance <= identical) {
+        // `sources`: the work items whose photo is near-identical, i.e. the same photo. The "also looks like" keys in
+        // the detail can be merely similar, so the audit's "Same photo on ..." groups go by this list, not the text.
+        const sources = [...new Set(matches.filter((m) => m.distance <= identical).map((m) => m.issueKey))];
+        flags.push({
+          ...flag(FLAGS.AFTER_REUSED_FROM_OTHER_ISSUE, `The after photo is already attached to ${best.issueKey}.${also}`),
+          sources,
+        });
       } else {
         flags.push(
           flag(

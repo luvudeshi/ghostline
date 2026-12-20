@@ -63,6 +63,19 @@ describe('runForensics', () => {
     expect(flags[0].hard).toBe(true);
     expect(flags[0].detail).toBe('The after photo is already attached to FAC-3. It also looks like photos on FAC-9.');
     expect(flags[0].detail).not.toMatch(/FAC-7/);
+    // Only the near-identical match is the same photo: FAC-9 (8 bits away) is only similar.
+    expect(flags[0].sources).toEqual(['FAC-3']);
+  });
+
+  it('lists every near-identical match as a source of the reused photo, and no merely similar one', () => {
+    const otherPhotos = [
+      { issueKey: 'FAC-2', attachmentId: '200', dhash: FAR_HASH },
+      { issueKey: 'FAC-9', attachmentId: '900', dhash: flip(FAR_HASH, 6) },
+      { issueKey: 'FAC-14', attachmentId: '1400', dhash: flip(FAR_HASH, 3) },
+    ];
+    const flags = runForensics({ before, after: goodAfter, issueCreated, otherPhotos });
+    expect(flags[0].detail).toBe('The after photo is already attached to FAC-2. It also looks like photos on FAC-14, FAC-9.');
+    expect(flags[0].sources).toEqual(['FAC-2', 'FAC-14']);
   });
 
   it('a recurrence source tolerates a similar photo but a near-identical copy is still reuse (ghost fix)', () => {

@@ -38,6 +38,7 @@ export function normalizeEvidence(ev) {
   const after = ev.after || {};
   return {
     answers: ev.answers || {},
+    unanswered: ev.unanswered && typeof ev.unanswered === 'object' ? ev.unanswered : null,
     defectLabel: typeof ev.defectLabel === 'string' && ev.defectLabel.trim() ? ev.defectLabel.trim() : null,
     before: { size: validSize(before.analysedSize), defectBox: validBox(before.defectBox) },
     after: {
