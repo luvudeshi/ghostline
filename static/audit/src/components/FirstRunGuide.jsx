@@ -183,7 +183,7 @@ export function useFirstRun({ projectKey, projects, reloadToken, forced = false 
   return { info, derived, suggestions, mode, hide, unhide, gate };
 }
 
-const STEP_WORD = { done: 'Done', next: 'Next', ready: 'Ready', waiting: 'Not yet' };
+const STEP_WORD = { done: 'Done', next: 'Next step', ready: 'To do', waiting: 'To do' };
 
 /** Done: the pass check. Not done yet: a plain hollow circle, since the next move is the user's (the dotted ring means running). */
 function StepGlyph({ state }) {

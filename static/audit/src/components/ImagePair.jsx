@@ -47,7 +47,7 @@ function PhotoState({ img, missing, label }) {
       </span>
     );
   }
-  return <span className="photo-state photo-state--missing">{img.error ? `The ${label} could not be loaded.` : missing}</span>;
+  return <span className="photo-state photo-state--missing">{img.error ? `The ${label} didn't load.` : missing}</span>;
 }
 
 /** The shared compare control order (Blueline v2 3.5): After photo, Side by side, Wipe, Ghost. The audit has no

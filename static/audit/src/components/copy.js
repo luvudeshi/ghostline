@@ -4,10 +4,10 @@
  */
 import { THRESHOLDS } from '../../../../src/contracts.js';
 
-/** Verdict words. In the audit, a Done work item that still shows the problem is "Still broken". */
+/** Verdict words, the same in every Ghostline app: a Done work item that still shows the problem is "Not fixed". */
 export const VERDICT_WORD = {
   pass: 'Verified',
-  fail: 'Still broken',
+  fail: 'Not fixed',
   uncertain: 'Needs review',
   skipped: 'Not checked',
 };

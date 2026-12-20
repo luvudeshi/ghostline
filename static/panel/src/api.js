@@ -30,7 +30,7 @@ export async function call(name, payload) {
   try {
     res = await invoke(name, payload ?? {});
   } catch (err) {
-    throw new ApiError(friendly(err?.message || 'Could not reach Ghostline. Try again in a moment.'), { name, cause: err });
+    throw new ApiError(friendly(err?.message || 'Couldn’t reach Ghostline. Try again in a moment.'), { name, cause: err });
   }
   if (res && typeof res === 'object' && 'body' in res && Object.keys(res).every((k) => k === 'body' || k === 'metadata')) {
     res = res.body;
@@ -76,7 +76,7 @@ export const api = {
   useSampleAfterPhoto: ({ base64, mimeType, comment }) => call('sampleUseAfterPhoto', { base64, mimeType, comment }),
   closeAsVerified: async () => {
     const res = await call('closeAsVerified');
-    if (!res?.ok) throw new ApiError(res?.error || 'Could not close the work item.', { name: 'closeAsVerified' });
+    if (!res?.ok) throw new ApiError(res?.error || 'Couldn’t close the work item.', { name: 'closeAsVerified' });
     return res;
   },
 };

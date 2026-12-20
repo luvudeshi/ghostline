@@ -117,7 +117,7 @@ function canvasToBytes(canvas, quality) {
     canvas.toBlob(
       async (blob) => {
         if (!blob) {
-          reject(new Error('The browser could not encode the photo.'));
+          reject(new Error('The browser couldn’t encode the photo.'));
           return;
         }
         resolve(new Uint8Array(await blob.arrayBuffer()));
@@ -252,7 +252,7 @@ export function cameraErrorMessage(err) {
   if (name === 'Unsupported' || name === 'NotSupportedError' || name === 'TypeError') {
     return 'This browser doesn’t allow the live camera here. Take the photo with your phone’s camera, or upload one.';
   }
-  return 'The camera could not be started. Take the photo with your phone’s camera, or upload one.';
+  return 'The camera couldn’t be started. Take the photo with your phone’s camera, or upload one.';
 }
 
 export function cameraSupported() {

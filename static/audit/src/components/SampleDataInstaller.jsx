@@ -27,7 +27,7 @@ import { SampleReset } from './SampleReset.jsx';
 import './sample.css';
 
 const DEFAULT_KEY = 'GHST';
-const DEFAULT_NAME = 'Ghostline Demo — Facilities';
+const DEFAULT_NAME = 'Ghostline Sample — Facilities';
 const AUDIT_DAYS = 30;
 
 async function call(name, payload = {}) {
@@ -35,7 +35,7 @@ async function call(name, payload = {}) {
   try {
     res = await invoke(name, payload);
   } catch (e) {
-    throw new Error(e?.message || 'Could not reach Ghostline. Try again in a moment.');
+    throw new Error(e?.message || "Couldn't reach Ghostline. Try again in a moment.");
   }
   if (res && typeof res === 'object' && typeof res.error === 'string' && res.error) throw new Error(res.error);
   return res;
@@ -374,7 +374,7 @@ export function SampleDataInstaller({ projects = [], currentProjectKey, onClose,
             <label className={`sample-target ${target === 'new' ? 'is-on' : ''}`}>
               <input type="radio" name="sample-target" checked={target === 'new'} onChange={() => setTarget('new')} />
               <span className="sample-target__body">
-                <strong>Create a demo project</strong>
+                <strong>Create a sample project</strong>
                 <span className="muted small">Recommended. Keeps sample work items out of your real projects. Needs Jira admin rights.</span>
                 {target === 'new' && (
                   <span className="sample-target__fields">
@@ -460,7 +460,7 @@ export function SampleDataInstaller({ projects = [], currentProjectKey, onClose,
                     ? `Loading sample data into ${projectKey}…`
                     : projectNote || 'Preparing…'
                   : fatal
-                    ? 'Sample data could not be loaded'
+                    ? "Sample data didn't load"
                     : failed.length
                       ? `Finished with ${failed.length} problem${failed.length === 1 ? '' : 's'}`
                       : `Sample data ready in ${projectKey}`}

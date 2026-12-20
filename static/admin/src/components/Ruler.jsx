@@ -153,7 +153,10 @@ export function ThresholdControl({ id, value, limits, onChange, savedValue, desc
               <span className="examples__certainty" data-gl-numeric>
                 {certaintyWord(f.certainty)}, {f.certainty}%
               </span>
-              <span className="examples__outcome">{ok ? 'Verified' : 'Needs review'}</span>
+              <span className="examples__outcome">
+                <Glyph tone={ok ? 'pass' : 'review'} />
+                {ok ? 'Verified' : 'Needs review'}
+              </span>
             </li>
             </React.Fragment>
           );

@@ -89,12 +89,20 @@ export function LoadingBlock({ label = 'Loading' }) {
   );
 }
 
-export function ErrorBanner({ error, onRetry }) {
+/** "<what> didn't load. <reason>." (the error pattern every Ghostline app shares), then one secondary Try again. */
+export function errorText(error, what) {
+  const raw = String(error?.message || error || '').trim();
+  const reason = raw && !/[.!?…]$/.test(raw) ? `${raw}.` : raw;
+  if (!what) return reason;
+  return reason ? `${what} didn't load. ${reason}` : `${what} didn't load.`;
+}
+
+export function ErrorBanner({ error, onRetry, what }) {
   if (!error) return null;
   return (
     <div className="banner banner--error" role="alert">
       <VerdictGlyph verdict="fail" />
-      <span className="banner__text">{String(error.message || error)}</span>
+      <span className="banner__text">{errorText(error, what)}</span>
       {onRetry && (
         <button type="button" className="btn btn--sm" onClick={onRetry}>
           Try again
@@ -143,6 +151,7 @@ export function ConfidenceMeter({ value, showNumber = true }) {
   return (
     <span className="certainty" title={`Certainty of the visual check: ${value}%`}>
       {word}
+      {showNumber && ','}
       {showNumber && (
         <span className="certainty__num" data-gl-numeric>
           {' '}

@@ -2451,12 +2451,25 @@ body {
   display: none;
 }
 
-.gl-capture.is-landscape .gl-capture-side .gl-subtle {
-  font: var(--gl-font-caption);
+/* Landscape phone: the shutter comes straight after the meter, so a note or banner (a file with no capture
+ * time, an upload error) can never push it below the fold; those read under it, at body size. */
+.gl-capture.is-landscape .gl-capture-side > * {
+  order: 2;
 }
 
-/* Landscape phone: the ghost controls leave the photo (they would cover a fifth of the ghost frame) and sit
- * in the side column, as plain controls on the surface. */
+.gl-capture.is-landscape .gl-capture-side > .gl-rail-docked,
+.gl-capture.is-landscape .gl-capture-side > .gl-meter {
+  order: 0;
+}
+
+.gl-capture.is-landscape .gl-capture-side > .gl-shutter-bar,
+.gl-capture.is-landscape .gl-capture-side > .gl-upload-status {
+  order: 1;
+}
+
+/* Phones: the ghost controls leave the photo (they would cover the bottom fifth of the ghost frame, where a
+ * floor-level defect and its marks sit) and sit under the stage, or in the side column on a landscape phone,
+ * as plain controls on the surface. */
 .gl-rail.gl-rail-docked {
   position: static;
   padding: 0;
@@ -2622,11 +2635,15 @@ body {
   color: #FFFFFF;
 }
 
+/* The screen pill: the same sentence-case pill the audit, admin and gadget wordmarks carry. */
 .gl-band-screen {
-  padding-left: var(--gl-space-2);
-  border-left: 1px solid rgba(255, 255, 255, 0.35);
-  font: 500 18px / 24px var(--gl-family-display);
-  color: rgba(255, 255, 255, 0.86);
+  min-width: 0;
+  padding: 0 var(--gl-space-2);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--bp-cyan) 22%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bp-cyan) 55%, transparent);
+  font: 600 18px / 24px var(--gl-family-display);
+  color: #FFFFFF;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2937,6 +2954,7 @@ body {
   background: color-mix(in srgb, var(--bp-violet) 7%, var(--bp-sheet));
 }
 
+/* The chosen outcome is the shared verdict chip: a 999px pill, 12px glyph plus word, on the verdict fill. */
 .gl-stamp-outcomes li.is-chosen {
   padding: 1px var(--gl-space-2) 1px var(--gl-space-1);
   border-radius: 999px;
@@ -2944,9 +2962,19 @@ body {
   color: var(--bp-on-fill);
 }
 
+.gl-stamp-pass .gl-stamp-outcomes li.is-chosen {
+  background: var(--gl-pass-fill);
+  color: var(--gl-on-pass-fill);
+}
+
+.gl-stamp-fail .gl-stamp-outcomes li.is-chosen {
+  background: var(--gl-fail-fill);
+  color: var(--gl-on-fail-fill);
+}
+
 .gl-stamp-uncertain .gl-stamp-outcomes li.is-chosen {
-  background: var(--bp-review-fill);
-  color: var(--bp-review-text);
+  background: var(--gl-uncertain-fill);
+  color: var(--gl-on-uncertain-fill);
 }
 
 .gl-stamp-outcomes li.is-chosen .gl-glyph .gl-glyph-shape,
@@ -3315,8 +3343,11 @@ html[data-color-mode='dark'] .gl-btn-primary:not(:disabled) {
   .gl-notes > *:nth-child(n + 3) { animation-delay: 250ms; }
   .gl-stack > .gl-cameback { animation-delay: 250ms; }
 
-  .gl-btn:not(.gl-btn-link):hover:not(:disabled) {
-    transform: translateY(-2px);
+  /* Only with a real hover: a tap on a phone leaves :hover stuck, and the shutter would stay lifted. */
+  @media (hover: hover) {
+    .gl-btn:not(.gl-btn-link):hover:not(:disabled) {
+      transform: translateY(-2px);
+    }
   }
 
   .gl-btn:not(.gl-btn-link):active:not(:disabled) {
@@ -3483,4 +3514,36 @@ html[data-color-mode='dark'] .gl-btn-primary:not(:disabled) {
 .gl-capture:not(.is-phone) > .gl-capture-head .gl-btn-default:hover:not(:disabled) {
   background: rgba(255, 255, 255, 0.22);
   border-color: var(--bp-cyan);
+}
+
+/* ==================================================================== Touch screens
+ * A technician on a phone in a plant room, often in gloves. Every control on the capture path (the baseline's
+ * "Capture after photo", the verdict's compare switch and next steps, the header's refresh) is at least
+ * 44px tall on a touch-first device. `pointer: coarse` describes the device, so it holds inside Jira's
+ * iframe, whose own width and height follow the page and the content.
+ */
+@media (pointer: coarse) {
+  .gl-btn,
+  .gl-segmented:not(.gl-segmented-rail) .gl-seg {
+    min-height: var(--gl-target-touch);
+  }
+
+  .gl-icon-btn {
+    width: var(--gl-target-touch);
+    height: var(--gl-target-touch);
+  }
+}
+
+/* The baseline's one primary action spans a phone's width, under the thumb. */
+@container gl-app (max-width: 420px) {
+  .gl-actions > .gl-btn-primary.gl-btn-lg {
+    flex: 1 1 100%;
+  }
+}
+
+/* Words drawn on the camera stage are read at arm's length in poor light: body size on a phone. */
+.gl-capture.is-phone .gl-stage-wait,
+.gl-capture.is-phone .gl-drop-hint,
+.gl-capture.is-phone .gl-range-val {
+  font: var(--gl-font-body-strong);
 }

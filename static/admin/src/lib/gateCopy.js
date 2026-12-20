@@ -24,7 +24,7 @@ export function projectGate({ on, ruleOn, allProjects }) {
 export function scopeCell(enforcement, ruleOn, listKeys) {
   const e = enforcement;
   const value = e.allProjects ? 'Every project with the rule' : e.projects.length ? listKeys(e.projects) : 'No projects chosen';
-  if (!e.allProjects && !e.projects.length) return { value, sub: 'Choose at least one project', tone: null };
+  if (!e.allProjects && !e.projects.length) return { value, sub: 'Select at least one project', tone: null };
   if (ruleOn === false) return { value, sub: 'Not blocking yet. Add the rule to a workflow', tone: 'fail' };
   return { value, sub: 'Blocks Done until the fix is verified', tone: null };
 }

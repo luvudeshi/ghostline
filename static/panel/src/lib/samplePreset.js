@@ -45,6 +45,6 @@ export function presetBytes(preset) {
 export async function sendPreset(api, preset) {
   const { base64, mimeType, comment } = preset?.photo ?? {};
   const res = await api.useSampleAfterPhoto({ base64, mimeType, comment });
-  if (!res?.attachmentId) throw new Error('Jira did not return the sample after photo.');
+  if (!res?.attachmentId) throw new Error('Jira didn’t return the sample after photo.');
   return { attachmentId: String(res.attachmentId), commentWarning: res.commentWarning || null };
 }

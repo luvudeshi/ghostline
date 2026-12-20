@@ -1740,7 +1740,7 @@ label.scope__row:hover {
 }
 @container app (min-width: 600px) {
   .examples__row {
-    grid-template-columns: 16px minmax(0, 1fr) 128px 96px;
+    grid-template-columns: 16px minmax(0, 1fr) 128px 120px;
   }
   .examples__glyph,
   .examples__certainty,
@@ -2963,9 +2963,10 @@ label.scope__row:has(input:checked) {
   outline-offset: 2px;
 }
 .policy__verdict {
-  background: var(--bp-review-fill);
+  border-radius: 999px;
+  background: var(--gl-uncertain-fill);
   box-shadow: none;
-  color: var(--bp-on-review);
+  color: var(--gl-on-uncertain-fill);
 }
 .policy__verdict .glyph {
   color: currentColor;
@@ -3037,20 +3038,30 @@ label.scope__row:has(input:checked) {
   background: linear-gradient(90deg, var(--bp-cyan), var(--bp-pass));
   border-radius: 2px;
 }
+/* the shared verdict chip: a pill, 12px glyph plus word, on the verdict fill */
 .examples__outcome {
   justify-self: end;
-  padding: 0 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--gl-space-1);
+  padding: 0 8px 0 6px;
   border-radius: 999px;
   line-height: 22px;
   white-space: nowrap;
 }
+.examples__outcome .glyph {
+  width: 12px;
+  height: 12px;
+  color: currentColor;
+  --tint: transparent;
+}
 .examples__row.is-pass .examples__outcome {
-  background: var(--bp-pass-fill);
-  color: #ffffff;
+  background: var(--gl-pass-fill);
+  color: var(--gl-on-pass-fill);
 }
 .examples__row.is-review .examples__outcome {
-  background: var(--bp-review-fill);
-  color: var(--bp-on-review);
+  background: var(--gl-uncertain-fill);
+  color: var(--gl-on-uncertain-fill);
 }
 .calib__list {
   border-top: 0;
@@ -3286,7 +3297,8 @@ label.scope__row:has(input:checked) {
   background: color-mix(in srgb, var(--bp-fail) 7%, var(--bp-sheet));
   color: var(--gl-text);
 }
-* + .field__error--block {
+* + .field__error--block,
+* + .scope__error {
   margin-top: var(--gl-space-2);
 }
 .field__error--block .glyph,

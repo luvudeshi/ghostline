@@ -1362,15 +1362,32 @@ body {
   border-bottom: 0;
   border-radius: 12px;
 }
-.fr__head::before {
-  content: 'Ghostline real fix rate' / '';
+.fr__brand {
   flex: 1 0 100%;
-  padding-left: 24px;
-  background: no-repeat 0 50% / 18px 18px
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke-width='1.5'%3E%3Crect x='2' y='2' width='11' height='11' stroke='%234FD0F5'/%3E%3Crect x='7' y='7' width='11' height='11' stroke='%23ffffff'/%3E%3C/svg%3E");
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
   font: var(--gl-weight-semibold) var(--gl-size-14) / 20px var(--gl-family-display);
   letter-spacing: 0.02em;
-  color: var(--bp-on-ink-subtle);
+  color: #ffffff;
+}
+.fr__brand .ghost-mark__before {
+  stroke: var(--bp-lit-cyan);
+}
+.fr__brand .ghost-mark__after {
+  stroke: #ffffff;
+}
+/* the screen pill, as the admin and audit heroes draw theirs */
+.fr__screen {
+  margin-left: 4px;
+  padding: 0 8px;
+  border-radius: 999px;
+  font: var(--gl-weight-medium) 12px / 18px var(--gl-family-body, inherit);
+  letter-spacing: 0;
+  color: #e3f7fd;
+  background: rgba(34, 184, 230, 0.22);
+  box-shadow: inset 0 0 0 1px rgba(143, 211, 234, 0.5);
 }
 .fr__scope {
   font: var(--gl-weight-semibold) 24px / 28px var(--gl-family-display);
@@ -1668,20 +1685,17 @@ body {
 .off__row:active {
   background: var(--bp-sheet);
 }
+/* plain counts, as the audit's gap rows: "6 of 12 verified", then "3 not fixed" under it in the fail color */
 .off__count {
   align-self: center;
-  padding: 1px 8px;
-  border-radius: 999px;
+  text-align: right;
   font-weight: var(--gl-weight-semibold);
-  background: var(--bp-pass);
-  color: var(--bp-on-fill);
+  color: var(--gl-text);
 }
-.off__count--fail {
-  background: var(--bp-fail);
-}
-.off__count--review {
-  background: var(--bp-review);
-  color: var(--bp-on-review);
+.off__fail {
+  display: block;
+  font-weight: var(--gl-weight-regular);
+  color: var(--bp-fail);
 }
 .off__bar {
   height: 10px;
@@ -1799,24 +1813,16 @@ body {
 .fr__lead.state--error .note p {
   color: #ffffff;
 }
-.fr__lead .btn {
-  background: #ffffff;
-  color: var(--bp-ink);
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25);
-}
-.fr__lead .btn:hover:not(:disabled) {
-  background: #ffffff;
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--bp-lit-cyan) 55%, transparent), 0 6px 18px rgba(0, 0, 0, 0.3);
-}
 .state__ghost .bar,
 .state__ghost .ruler__ticks {
   opacity: 0.7;
 }
 
 /* ---------- buttons ---------- */
+/* secondary: the same neutral sheet button as the admin and audit pages (Try again looks alike in every app) */
 .btn {
   border-radius: 8px;
-  background: var(--bp-sheet);
+  background: color-mix(in srgb, var(--bp-ink-2) 9%, var(--bp-sheet));
   color: var(--gl-text);
   box-shadow: inset 0 0 0 1px var(--bp-sheet-edge);
   transition:
@@ -1826,12 +1832,13 @@ body {
     filter var(--gl-dur-quick) var(--gl-ease-out);
 }
 .btn:hover:not(:disabled) {
-  background: var(--bp-sheet);
-  box-shadow: inset 0 0 0 1px var(--bp-cyan), 0 6px 16px color-mix(in srgb, var(--bp-cyan) 22%, transparent);
+  background: color-mix(in srgb, var(--bp-cyan) 16%, var(--bp-sheet));
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--bp-cyan) 60%, var(--bp-sheet-edge)),
+    0 4px 12px color-mix(in srgb, var(--bp-cyan) 22%, transparent);
 }
 .btn:active:not(:disabled) {
-  transform: translateY(1px);
-  box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.18), inset 0 0 0 1px var(--bp-cyan);
+  background: color-mix(in srgb, var(--bp-cyan) 24%, var(--bp-sheet));
 }
 .btn--primary,
 .btn--primary:hover:not(:disabled),
@@ -2165,7 +2172,7 @@ html[data-color-mode='dark'] .off__bar {
   box-shadow: 0 0 10px color-mix(in srgb, var(--bp-lit-cyan) 50%, transparent);
 }
 
-/* error on the field: the note is a carmine-edged callout, the retry a lit cyan button */
+/* error on the field: the note is a carmine-edged callout, the retry the shared secondary button */
 .fr__lead.state--error .note {
   padding: var(--gl-space-3);
   border-radius: 10px;
@@ -2175,23 +2182,20 @@ html[data-color-mode='dark'] .off__bar {
 .fr__lead.state--error .note__glyph {
   color: var(--bp-lit-fail);
 }
+/* the field re-inks --gl-text white: the sheet button keeps its own ink */
 .fr__lead .btn {
-  background: var(--bp-lit-cyan);
-  color: #071c2c;
-  font-weight: var(--gl-weight-semibold);
-  box-shadow: 0 0 14px color-mix(in srgb, var(--bp-lit-cyan) 45%, transparent);
+  color: var(--bp-ink);
 }
-.fr__lead .btn:hover:not(:disabled) {
-  background: #7fdef8;
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--bp-lit-cyan) 35%, transparent), 0 0 20px color-mix(in srgb, var(--bp-lit-cyan) 60%, transparent);
+html[data-color-mode='dark'] .fr__lead .btn {
+  color: #ffffff;
+}
+@media (prefers-color-scheme: dark) {
+  html:not([data-color-mode]) .fr__lead .btn {
+    color: #ffffff;
+  }
 }
 .fr__lead .btn:focus-visible {
   outline-color: #ffffff;
-}
-.fr__lead .btn:disabled {
-  background: rgba(79, 208, 245, 0.35);
-  color: #071c2c;
-  box-shadow: none;
 }
 
 /* an audit in progress: a live cyan dot before the claim */

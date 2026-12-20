@@ -10,14 +10,11 @@ export const SIGN_HOLD_REDUCED_MS = 400;
 /** When the decided queue row starts to fold away (it takes --gl-dur-state, 220ms). */
 export const SIGN_COLLAPSE_AT_MS = 700;
 
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-const pad = (n) => String(n).padStart(2, '0');
+import { dateTimeWords } from './dates.js';
 
-/** "18 Dec 14:05", the same shape as the panel's countersignature. Local time. */
+/** "Dec 18, 2:05 PM" (en-US), the same shape as the panel's countersignature. Local time, the user's locale. */
 export function signWhen(at) {
-  const d = at instanceof Date ? at : new Date(at);
-  if (Number.isNaN(d.getTime())) return null;
-  return `${d.getDate()} ${MONTHS[d.getMonth()]} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  return dateTimeWords(at);
 }
 
 /**
@@ -64,7 +61,7 @@ export function decisionToast(item, decision, res = null) {
   const approved = decision === 'approve';
   const key = item?.issueKey ?? '';
   let then;
-  if (item?.open === false) then = `${key} now counts as ${approved ? 'verified' : 'still broken'}.`;
+  if (item?.open === false) then = `${key} now counts as ${approved ? 'verified' : 'not fixed'}.`;
   else if (approved) then = `${key} can now move to Done.`;
   else if (res?.doneBlocked === false) then = `${key} needs a new after photo to show the fix.`;
   else then = `${key} stays blocked.`;

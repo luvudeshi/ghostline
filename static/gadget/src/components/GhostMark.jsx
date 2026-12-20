@@ -12,3 +12,17 @@ export function GhostMark({ size = 20 }) {
     </svg>
   );
 }
+
+/**
+ * The brand line over the scope (one wordmark in every Ghostline app): GhostMark, "Ghostline", then the screen pill.
+ * Decorative here: the scope heading under it names the view.
+ */
+export function Brand() {
+  return (
+    <p className="fr__brand" aria-hidden="true">
+      <GhostMark size={18} />
+      <span>Ghostline</span>
+      <span className="fr__screen">Real fix rate</span>
+    </p>
+  );
+}

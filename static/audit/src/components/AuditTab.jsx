@@ -34,7 +34,7 @@ const RUN_STALL_MINUTES = RUN_STALL_MS / 60000;
 
 const FILTERS = [
   { id: 'all', label: 'All' },
-  { id: 'fail', label: 'Still broken', glyph: 'fail' },
+  { id: 'fail', label: 'Not fixed', glyph: 'fail' },
   { id: 'uncertain', label: 'Needs review', glyph: 'uncertain' },
   { id: 'pass', label: 'Verified', glyph: 'pass' },
   { id: 'flagged', label: 'Photo check problems' },
@@ -284,7 +284,7 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview, filter 
   if (!projectKey) {
     return (
       <EmptyState title="Pick a project to audit">
-        <p>Choose a Jira project above. Ghostline checks its work items closed as Done that have a before and an after photo.</p>
+        <p>Select a Jira project above. Ghostline checks its work items closed as Done that have a before and an after photo.</p>
       </EmptyState>
     );
   }
@@ -329,7 +329,7 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview, filter 
     return (
       <>
         {controls}
-        <ErrorBanner error={error} onRetry={() => load()} />
+        <ErrorBanner error={error} onRetry={() => load()} what="The audit" />
       </>
     );
   }
@@ -398,7 +398,7 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview, filter 
   return (
     <>
       {controls}
-      <ErrorBanner error={error} onRetry={() => load()} />
+      <ErrorBanner error={error} onRetry={() => load()} what="The audit" />
 
       {stalled && (
         <div className="banner banner--error" role="status">
@@ -447,7 +447,7 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview, filter 
                     {' '}
                     {counts.uncertain === 1 ? '1 more needs a reviewer.' : `${counts.uncertain} more need a reviewer.`}{' '}
                     <button type="button" className="link-btn" onClick={onOpenReview}>
-                      Open the review queue
+                      Open review queue
                     </button>
                   </>
                 )}
@@ -475,7 +475,7 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview, filter 
       </section>
 
       {(findings.length > 0 || active) && (
-        <section className="wall-section" aria-label="Still broken">
+        <section className="wall-section" aria-label="Not fixed">
           {findings.length > 0 && (
             <FindingWall items={findings} openKey={openWhere === 'wall' ? openKey : null} onOpen={openFromWall} draw={drawRef.current.draw && !active} />
           )}
@@ -636,7 +636,7 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview, filter 
   );
 }
 
-const VERDICT_A11Y = { pass: 'Verified', fail: 'Still broken', uncertain: 'Needs review', skipped: 'Not checked' };
+const VERDICT_A11Y = { pass: 'Verified', fail: 'Not fixed', uncertain: 'Needs review', skipped: 'Not checked' };
 /** Table thumbnails frame the photo itself at thumbnail scale: thin strokes, short arms, no tags. */
 const THUMB_INSET = { t: 0.16, r: 0.16, b: 0.16, l: 0.16 };
 const MAX_CHIPS = 2;
@@ -686,7 +686,7 @@ function RepeatVisits({ stillBroken, reserve = false }) {
 
 /**
  * Reported vs verified, as paired bars on a ruler (Blueline v2 2.4, 2.5). Reported is solid graphite: every checked
- * work item was closed as Done. Verified runs Verified, Needs review, Still broken, so the gap sits at the right
+ * work item was closed as Done. Verified runs Verified, Needs review, Not fixed, so the gap sits at the right
  * end, and a drafted dimension line under it measures the gap from the verified end to the reported end.
  * Values sit at the bar ends. The dimension drawing is aria-hidden; the figure's label carries the numbers.
  */
@@ -706,7 +706,7 @@ function emphasizeCount(sentence) {
 /** Presentational: the headline counts as colored tiles. The sentence and lede carry them for screen readers. */
 function StatTiles({ counts, audited }) {
   const tiles = [
-    { id: 'fail', n: counts.fail, label: 'Still broken' },
+    { id: 'fail', n: counts.fail, label: 'Not fixed' },
     { id: 'uncertain', n: counts.uncertain, label: 'Needs review' },
     { id: 'pass', n: counts.pass, label: 'Verified' },
     { id: 'checked', n: audited, label: 'Checked' },
@@ -734,10 +734,10 @@ function ReportedVsVerified({ counts, audited }) {
   // what it counts, so it never reads as a second, disagreeing 'N of M' under the headline's.
   const gapWords = audited >= 20 ? `${100 - Math.round(verifiedAt)} points not verified` : `${unverified} not verified`;
   return (
-    <figure className="pair-bars" aria-label={`Reported fixed ${share(audited, audited)}. Verified fixed ${share(counts.pass, audited)}. ${gapPoints} percentage points not verified.`}>
+    <figure className="pair-bars" aria-label={`Marked Done ${share(audited, audited)}. Verified fixed ${share(counts.pass, audited)}. ${gapPoints} percentage points not verified.`}>
       <div className="pair-bars__row">
         <span className="pair-bars__head">
-          <span className="pair-bars__label">Reported fixed</span>
+          <span className="pair-bars__label">Marked Done</span>
           <span className="pair-bars__value" data-gl-numeric style={{ '--at': '100%' }}>
             {audited >= 20 ? '100%' : `${audited} of ${audited}`}
           </span>

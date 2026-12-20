@@ -100,7 +100,7 @@ export const NOT_ASKED_TEXT = {
   'different-place': 'Not needed: a different place',
   'no-comment': 'No resolution comment to check',
   'model-unavailable': 'Not checked',
-  'check-failed': 'Not checked: the check did not finish',
+  'check-failed': 'Not checked: the check didn’t finish',
 };
 
 /** Hard forensic flags on a verdict (any one decides it before the visual check runs). */
@@ -265,9 +265,9 @@ export function timeAgo(iso, now = Date.now()) {
   const s = Math.max(0, Math.round((now - t) / 1000));
   if (s < 45) return 'just now';
   const m = Math.round(s / 60);
-  if (m < 60) return `${m} min ago`;
+  if (m < 60) return m === 1 ? '1 minute ago' : `${m} minutes ago`;
   const h = Math.round(m / 60);
-  if (h < 24) return `${h} h ago`;
+  if (h < 24) return h === 1 ? '1 hour ago' : `${h} hours ago`;
   const d = Math.round(h / 24);
-  return `${d} d ago`;
+  return d === 1 ? '1 day ago' : `${d} days ago`;
 }

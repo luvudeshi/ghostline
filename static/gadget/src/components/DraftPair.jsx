@@ -30,14 +30,14 @@ export function DraftPair({ dimension = false }) {
             <span className="dim__line" />
             <span className="dim__tick dim__tick--from" />
             <span className="dim__tick dim__tick--to" />
-            <span className="dim__label">? points</span>
+            <span className="dim__label">? points not verified</span>
           </div>
         )}
         <div className="ruler">
           <span className="ruler__ticks" />
           <span className="ruler__lbl" style={{ left: '0%' }}>0</span>
           <span className="ruler__lbl ruler__lbl--mid" style={{ left: '50%' }}>50</span>
-          <span className="ruler__lbl ruler__lbl--end" style={{ left: '100%' }}>100</span>
+          <span className="ruler__lbl ruler__lbl--end" style={{ left: '100%' }}>100%</span>
         </div>
       </div>
     </div>

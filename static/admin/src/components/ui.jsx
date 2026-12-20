@@ -147,11 +147,16 @@ export function fmtWhen(iso) {
   if (!Number.isFinite(t)) return null;
   const diff = Date.now() - t;
   if (diff < 60_000) return 'just now';
-  if (diff < 3_600_000) return `${Math.round(diff / 60_000)} min ago`;
-  if (diff < 86_400_000) return `${Math.round(diff / 3_600_000)} h ago`;
+  const ago = (n, unit) => `${n} ${unit}${n === 1 ? '' : 's'} ago`;
+  if (diff < 3_600_000) return ago(Math.max(1, Math.round(diff / 60_000)), 'minute');
+  if (diff < 86_400_000) return ago(Math.max(1, Math.round(diff / 3_600_000)), 'hour');
   const days = Math.round(diff / 86_400_000);
-  if (days < 14) return `${days} day${days === 1 ? '' : 's'} ago`;
-  return new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+  if (days < 14) return ago(days, 'day');
+  // A date-only label in the user's locale; the year only when it is not this year.
+  const d = new Date(t);
+  const opts = { month: 'short', day: 'numeric' };
+  if (d.getFullYear() !== new Date().getFullYear()) opts.year = 'numeric';
+  return d.toLocaleString(undefined, opts);
 }
 export function fmtMonth(month, opts = { month: 'long', year: 'numeric' }) {
   const [y, m] = String(month || '').split('-').map(Number);

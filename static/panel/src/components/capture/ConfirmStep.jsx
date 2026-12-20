@@ -68,7 +68,7 @@ export function ConfirmStep({
     ? 'Lined up with the before photo.'
     : poor
       ? `This photo is from a different angle.${move ? ` To line it up, ${move.charAt(0).toLowerCase()}${move.slice(1)}` : ''} Ghostline will still check it, but a mismatched angle is more likely to need review.`
-      : `Nearly lined up.${move ? ` To line it up, ${move.charAt(0).toLowerCase()}${move.slice(1)}` : ''} Ghostline will check it as it is${canRetake ? `, or you can ${shot.source === 'file' ? 'choose another photo' : 'retake it'}` : ''}.`;
+      : `Nearly lined up.${move ? ` To line it up, ${move.charAt(0).toLowerCase()}${move.slice(1)}` : ''} Ghostline will check it as it is${canRetake ? `, or you can ${shot.source === 'file' ? 'select another photo' : 'retake it'}` : ''}.`;
 
   return (
     <div className="gl-capture-grid gl-capture-body gl-confirm-grid">
@@ -81,7 +81,7 @@ export function ConfirmStep({
           defectBox={defectBox}
           defectSpace={defectSpace}
           score={score}
-          rail={viewport?.landscape ? null : controls}
+          rail={viewport?.phone ? null : controls}
           showTarget={false}
           maxHeight={viewport?.maxHeight}
         >
@@ -90,7 +90,7 @@ export function ConfirmStep({
         {caption ? <p className="gl-subtle gl-confirm-caption">{caption}</p> : null}
       </div>
       <div className="gl-capture-side">
-        {viewport?.landscape ? <div className="gl-rail gl-rail-docked">{controls}</div> : null}
+        {viewport?.phone ? <div className="gl-rail gl-rail-docked">{controls}</div> : null}
         <AlignmentMeter score={score} hint={hint} live={false} />
         {aspectDiffers ? (
           <p className="gl-subtle">The preview is cropped to the before photo&rsquo;s framing. The whole photo is uploaded.</p>
@@ -129,7 +129,7 @@ export function ConfirmStep({
               onClick={onRetake}
               disabled={busy}
             >
-              {retakeLabel || (shot.source === 'file' ? 'Choose another photo' : 'Retake')}
+              {retakeLabel || (shot.source === 'file' ? 'Select another photo' : 'Retake')}
             </Button>
           </div>
         </div>

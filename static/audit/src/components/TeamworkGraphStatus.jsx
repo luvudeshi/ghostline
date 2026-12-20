@@ -1,13 +1,14 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { invoke } from '@forge/bridge';
 import './TeamworkGraphStatus.css';
+import { agoWords } from './copy.js';
 
 async function call(name, payload) {
   let res;
   try {
     res = await invoke(name, payload);
   } catch (e) {
-    throw new Error(e?.message || 'Could not reach Ghostline. Try again in a moment.');
+    throw new Error(e?.message || "Couldn't reach Ghostline. Try again in a moment.");
   }
   if (res && typeof res === 'object' && typeof res.error === 'string' && res.error) throw new Error(res.error);
   return res;
@@ -28,13 +29,7 @@ export const WORKSPACE_READERS_NOTE =
 export const ADMIN_ONLY_NOTE = "Only a Jira admin can publish a project's existing verdicts.";
 
 function ago(iso) {
-  const t = Date.parse(iso || '');
-  if (!Number.isFinite(t)) return null;
-  const s = Math.max(0, Math.round((Date.now() - t) / 1000));
-  if (s < 60) return 'just now';
-  if (s < 3600) return `${Math.round(s / 60)} min ago`;
-  if (s < 86400) return `${Math.round(s / 3600)} h ago`;
-  return `${Math.round(s / 86400)} d ago`;
+  return agoWords(iso) || null;
 }
 
 /**

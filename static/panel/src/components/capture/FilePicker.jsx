@@ -28,11 +28,11 @@ export function FilePicker({ ghost, mode, opacity, defectBox, defectSpace, reaso
     if (!file) return;
     setError(null);
     if (!looksLikeImage(file)) {
-      setError('That file is not a photo. Choose a JPEG or PNG photo.');
+      setError('That file isn’t a photo. Select a JPEG or PNG photo.');
       return;
     }
     if (file.size > MAX_FILE_BYTES) {
-      setError('That photo is larger than 40 MB. Choose a smaller one.');
+      setError('That photo is larger than 40 MB. Select a smaller one.');
       return;
     }
     setBusy(true);
@@ -46,7 +46,7 @@ export function FilePicker({ ghost, mode, opacity, defectBox, defectSpace, reaso
       setError(
         err?.message?.includes('could not be read')
           ? 'This browser cannot open that photo format (HEIC is only supported in Safari). Try a JPEG.'
-          : err?.message || 'The photo could not be opened.',
+          : err?.message || 'The photo couldn’t be opened.',
       );
     } finally {
       URL.revokeObjectURL(url);
@@ -94,7 +94,7 @@ export function FilePicker({ ghost, mode, opacity, defectBox, defectSpace, reaso
           opacity={opacity}
           defectBox={defectBox}
           defectSpace={defectSpace}
-          rail={viewport?.landscape ? null : controls}
+          rail={viewport?.phone ? null : controls}
           showTarget={false}
           maxHeight={viewport?.maxHeight}
           overlay={
@@ -116,11 +116,11 @@ export function FilePicker({ ghost, mode, opacity, defectBox, defectSpace, reaso
         </GhostStage>
       </div>
       <div className="gl-capture-side">
-        {viewport?.landscape ? <div className="gl-rail gl-rail-docked">{controls}</div> : null}
+        {viewport?.phone ? <div className="gl-rail gl-rail-docked">{controls}</div> : null}
         <AlignmentMeter
           score={null}
           emptyText="No photo yet"
-          hint="Ghostline measures alignment once you choose a photo. Match the ghost: same spot, same angle."
+          hint="Ghostline measures alignment once you select a photo. Match the ghost: same spot, same angle."
           live={false}
         />
         <div className="gl-shutter-bar">

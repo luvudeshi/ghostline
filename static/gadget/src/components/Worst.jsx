@@ -3,9 +3,9 @@ import { api } from '../api.js';
 import { openAudit, openIssue } from '../nav.js';
 
 /**
- * Still broken: the worst Done work items as small after-photo crops with the problem marked (DESIGN_SYSTEM 10c,
- * "worst tiles", 360px and wider). Each tile opens its work item; "See all in the audit" opens the audit filtered
- * to still-broken items. The prints sit on a small lightbox plate (BLUELINE_V2 4c.6). The strip is static and the crops fill in as
+ * Not fixed: the worst Done work items as small after-photo crops with the problem marked (DESIGN_SYSTEM 10c,
+ * "worst tiles", 360px and wider). Each tile opens its work item; "Open audit" opens the audit filtered
+ * to Not fixed items. The prints sit on a small lightbox plate (BLUELINE_V2 4c.6). The strip is static and the crops fill in as
  * they arrive (one resolver call per tile, so the numbers never wait on photos).
  */
 export function Worst({ items, projectKey }) {
@@ -50,10 +50,10 @@ export function Worst({ items, projectKey }) {
     <section ref={ref} className="worst" aria-labelledby="worst-title">
       <div className="worst__head">
         <h3 id="worst-title" className="sub">
-          Still broken
+          Not fixed
         </h3>
         <button type="button" className="link worst__all" onClick={() => openAudit({ project: projectKey, status: 'broken' })}>
-          See all in the audit
+          Open audit
         </button>
       </div>
       <ol className="worst__list">

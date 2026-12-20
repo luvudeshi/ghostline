@@ -4,6 +4,8 @@
  */
 import { FLAGS, STATUS, THRESHOLDS } from '../../../../src/contracts.js';
 import { normalizeEvidence } from './regions.js';
+import { dateWords } from './dates.js';
+import { agoWords } from '../components/copy.js';
 
 export const WINDOWS = [30, 90, 180, 365];
 export const DEFAULT_WINDOW = 180;
@@ -12,7 +14,7 @@ export const ACTIVE_RUN_STATES = ['queued', 'running'];
 
 /** Display metadata per normalised verdict. `tone` maps to CSS classes. */
 export const VERDICT_META = {
-  fail: { label: 'Still broken', short: 'Broken', tone: 'danger', rank: 0 },
+  fail: { label: 'Not fixed', short: 'Not fixed', tone: 'danger', rank: 0 },
   uncertain: { label: 'Needs review', short: 'Review', tone: 'warning', rank: 1 },
   pass: { label: 'Verified fixed', short: 'Fixed', tone: 'success', rank: 2 },
   skipped: { label: 'Skipped', short: 'Skipped', tone: 'neutral', rank: 3 },
@@ -416,17 +418,11 @@ export function thresholdFor(agreementRate, total, uncertain = { reviewed: 0, ap
   return Math.max(55, Math.min(90, t));
 }
 
+/** "just now", "5 minutes ago", "2 hours ago", "3 days ago"; past 30 days, the date ("Nov 2"). */
 export function relativeTime(iso, now = Date.now()) {
   if (!iso) return '';
   const t = new Date(iso).getTime();
   if (Number.isNaN(t)) return '';
-  const s = Math.round((now - t) / 1000);
-  if (s < 45) return 'just now';
-  const m = Math.round(s / 60);
-  if (m < 60) return `${m} min ago`;
-  const h = Math.round(m / 60);
-  if (h < 24) return `${h} h ago`;
-  const d = Math.round(h / 24);
-  if (d < 30) return `${d} d ago`;
-  return new Date(t).toLocaleDateString();
+  if (Math.round((now - t) / 86400000) >= 30) return dateWords(t, new Date(now)) || '';
+  return agoWords(iso, now);
 }
