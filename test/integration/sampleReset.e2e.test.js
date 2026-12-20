@@ -47,7 +47,7 @@ async function call(name, payload, accountId = ADMIN) {
 
 /** The installer's steps for a few cases (sampleCreateProject -> create -> before [-> after, comment, close]). */
 async function install(ids) {
-  await call('sampleCreateProject', { projectKey: 'GHST', name: 'Ghostline Demo' });
+  await call('sampleCreateProject', { projectKey: 'GHST', name: 'Ghostline Sample' });
   const keys = {};
   for (const id of ids) {
     const c = CASE[id];

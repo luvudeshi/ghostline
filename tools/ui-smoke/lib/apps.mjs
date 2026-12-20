@@ -49,7 +49,7 @@ export const EXPECT_TEXT = {
 export const EXPECTED_CONSOLE = {
   'admin:broken': [/Mock failure/i],
   'admin:forbidden': [/administrators/i, /forbidden/i],
-  'gadget:error': [/not found or you do not have access/i],
+  'gadget:error': [/wasn't found, or you don't have access/i],
 };
 
 /** A tiny synthetic "after" photo (PNG) drawn in the page, so no binary fixture is committed. */
@@ -174,7 +174,7 @@ export const INTERACTIONS = [
       t.step('verification started through sampleUseAfterPhoto');
       // Once Ghostline has its own verdict, the tour names the scenario and says whether the verdict matches.
       const tour = page.getByRole('complementary', { name: 'Sample tour' });
-      await tour.getByText('Still broken.').waitFor({ timeout: 20000 });
+      await tour.getByText('Not fixed.').waitFor({ timeout: 20000 });
       await tour.getByText(/live verdict: Not fixed, which matches what this sample was built to test/).waitFor({ timeout: 2000 });
       t.step('the tour shows the live verdict next to the scenario');
       await t.shot('tour-verdict');

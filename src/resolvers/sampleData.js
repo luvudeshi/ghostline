@@ -21,7 +21,7 @@ import { handleSampleGateStatus, handleSampleEnableGate, handleSampleTryDone } f
 export const SAMPLE_LABEL = 'ghostline-sample';
 export const SAMPLE_CASE_LABEL_PREFIX = 'ghostline-sample-';
 export const EXEMPT_LABEL = 'ghostline-exempt';
-export const DEFAULT_SAMPLE_PROJECT = Object.freeze({ key: 'GHST', name: 'Ghostline Demo — Facilities' });
+export const DEFAULT_SAMPLE_PROJECT = Object.freeze({ key: 'GHST', name: 'Ghostline Sample — Facilities' });
 
 /** Tried in order. Company-managed first (the proof-of-fix validator is easiest to add there). */
 export const PROJECT_TEMPLATES = Object.freeze([

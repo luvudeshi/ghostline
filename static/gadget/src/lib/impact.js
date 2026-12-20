@@ -44,7 +44,7 @@ export function repeatVisitsCopy(estimate) {
   if (!estimate || !(estimate.visits > 0)) return null;
   const { visits, stillBroken, visitsPerMissedFix } = estimate;
   const lead = `An estimated ${visits} repeat ${plural(visits, 'visit', 'visits')}`;
-  const math = `${stillBroken} still broken × ${rateText(visitsPerMissedFix)} extra visits per missed fix (${IMPACT_SOURCE}).`;
+  const math = `${stillBroken} not fixed × ${rateText(visitsPerMissedFix)} extra visits per missed fix (${IMPACT_SOURCE}).`;
   return {
     lead,
     math,

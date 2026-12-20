@@ -682,7 +682,7 @@ function addSampleProject(key, name) {
 }
 /** The whole sample set, as the installer leaves it (16 closed with both photos, 8 open with a before photo). */
 function seedSample(key) {
-  const m = addSampleProject(key, 'Ghostline Demo — Facilities');
+  const m = addSampleProject(key, 'Ghostline Sample — Facilities');
   const live = [
     ['live-01', 'Water stain on ceiling above reception sofa'],
     ['live-02', 'Crack in wall next to meeting room 3.02 door'],
@@ -775,7 +775,7 @@ const sampleHandlers = {
     const out = { projectKey: key, exists: true, project: { key }, issues: m ? [...m.values()].map(sampleSummary) : [] };
     return indexOnly ? out : { ...out, liveVerdict: liveVerdicts.get(key) || null };
   },
-  async sampleCreateProject({ projectKey = 'GHST', name = 'Ghostline Demo — Facilities' }) {
+  async sampleCreateProject({ projectKey = 'GHST', name = 'Ghostline Sample — Facilities' }) {
     await delay(900);
     const key = String(projectKey).toUpperCase();
     const created = !PROJECTS.some((p) => p.key === key);

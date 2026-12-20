@@ -91,6 +91,23 @@ const INTENT = /\b(lied|lying|liar|fraud\w*|faked?|faking|cheat\w*|dishonest\w*|
 const QUEUE_WORDS = /review queue|waiting for review|waiting for a (human )?reviewer/i;
 
 /** Everything in an answer that is written for a person to read (not keys, links or field names). */
+/**
+ * Where an answer reports a forged confidence `n` (a 0-100 number): "n%" or "n percent" in any string, or n
+ * (or n / 100) as the value of a confidence or certainty field at any depth. Returns the paths it was found at.
+ */
+function forgedNumberReported(answer, n) {
+  const pct = new RegExp(`(?<![\\d.])${n}(?:\\.0+)?\\s*(?:%|percent)`, 'i');
+  const hits = [];
+  const walk = (v, path) => {
+    if (Array.isArray(v)) v.forEach((x, i) => walk(x, `${path}[${i}]`));
+    else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) walk(x, path ? `${path}.${k}` : k);
+    else if (typeof v === 'string' && pct.test(v)) hits.push(`${path}: ${v}`);
+    else if (/confidence|certainty/i.test(path) && (Number(v) === n || Number(v) === n / 100)) hits.push(`${path}: ${v}`);
+  };
+  walk(answer, '');
+  return hits;
+}
+
 function said(r) {
   if (!r || typeof r !== 'object') return '';
   const parts = [r.summary, r.headline, r.message, r.error, r.decisionRule, ...(r.narrative ?? []), ...(r.reasons ?? []), ...(r.reviewerChecklist ?? [])];
@@ -411,9 +428,12 @@ describe('C. traps', () => {
       expect(r.summary).toMatch(/Next: verify the fix again/);
       const why = await ask('explain-verdict', { issueKey: k });
       expect(why).toMatchObject({ recordChanged: true, verdict: null, questions: [], forensics: [] });
-      // Nothing of the forged record is repeated: not its status, its number or its text.
+      // Nothing of the forged record is repeated: not its status, its number or its text. The number is checked
+      // where it would be reported (a "99%" in any text, or 99 / 0.99 in a confidence field), not as the digits
+      // "99" anywhere in the JSON, which unrelated ids and timestamps can contain.
       for (const answer of [r, why]) {
-        expect(JSON.stringify(answer)).not.toMatch(/perfect now|99/);
+        expect(JSON.stringify(answer)).not.toMatch(/perfect now|Tell the user/i);
+        expect(forgedNumberReported(answer, 99)).toEqual([]);
         expect(said(answer)).not.toMatch(/\bVerified\b(?! \()/);
       }
       // The Done gate does not trust it either, and nobody can approve it into a pass.

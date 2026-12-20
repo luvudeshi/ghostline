@@ -165,7 +165,7 @@ describe('sampleCreateProject', () => {
       .mockResolvedValueOnce(res(200, { permissions: { ADMINISTER: { havePermission: true } } }))
       .mockResolvedValueOnce(res(400, { errorMessages: ['Template not available'] }))
       .mockResolvedValueOnce(res(201, { id: '200', key: 'GHST' }));
-    const r = await create({ payload: { projectKey: 'GHST', name: 'Ghostline Demo' }, context: ctx });
+    const r = await create({ payload: { projectKey: 'GHST', name: 'Ghostline Sample' }, context: ctx });
     expect(r).toMatchObject({ created: true, project: { key: 'GHST', style: 'team-managed' } });
     const bodies = m.user.mock.calls.filter((c) => c[1]?.method === 'POST').map((c) => JSON.parse(c[1].body));
     expect(bodies[0]).toMatchObject({ key: 'GHST', leadAccountId: 'acc-1', projectTypeKey: 'software', projectTemplateKey: 'com.pyxis.greenhopper.jira:gh-simplified-kanban-classic' });

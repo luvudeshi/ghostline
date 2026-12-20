@@ -83,7 +83,7 @@ describe('Estimated repeat visits e2e (audit run -> audit page headline and dash
     expect(run.rate.breakdown).toMatchObject({ verified: 3, broken: 3, review: 1 });
     expect(s.auditEstimate).toEqual({ stillBroken: 3, visitsPerMissedFix: 1.6, visits: 5 });
     expect(s.gadgetEstimate).toEqual(s.auditEstimate);
-    expect(s.auditLine.line).toBe('An estimated 5 repeat visits: 3 still broken × 1.6 extra visits per missed fix (Aberdeen benchmark).');
+    expect(s.auditLine.line).toBe('An estimated 5 repeat visits: 3 not fixed × 1.6 extra visits per missed fix (Aberdeen benchmark).');
     expect(s.gadgetLine).toEqual(s.auditLine);
   }, scaled(120000));
 

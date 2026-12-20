@@ -138,7 +138,7 @@ function emptyFixRate(projectKey, days) {
 const handlers = {
   async getFixRate({ projectKey, days }) {
     await sleep(scenario === 'slow' ? 2500 : 350);
-    if (scenario === 'error') return { error: `Project ${projectKey} was not found or you do not have access to it.` };
+    if (scenario === 'error') return { error: `Project ${projectKey} wasn't found, or you don't have access to it.` };
     if (scenario === 'auditing' || scenario === 'audit-error') {
       const at = new Date(Date.now() - 120000).toISOString();
       return { ...emptyFixRate(projectKey, days), auditRun: { id: `${projectKey}-run`, state: scenario === 'auditing' ? 'running' : 'error', startedAt: at, finishedAt: null } };
