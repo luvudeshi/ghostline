@@ -18,6 +18,8 @@ vi.mock('@forge/teamwork-graph', () => import('./fakes/forge.js').then((m) => m.
 const h = await import('./harness.js');
 const { world, audit, rovo, drain, photosFor, withNoUser, CONSUMERS, SAFE_SEEDS, REPORTER, TECH, DAY } = h;
 const { RUN_REUSE_MS } = await import('../../src/jobs/audit.js');
+// The Audit page's own rule for "this run has stalled, offer Run the audit again".
+const { isRunStalled, RUN_STALL_MS } = await import('../../static/audit/src/lib/report.js');
 
 h.installLifecycle();
 
@@ -98,6 +100,68 @@ describe('a long audit that is still making progress', () => {
     const fresh = await audit('startAudit', { projectKey: 'LND', days: 180 });
     expect(fresh.run?.id).toBeDefined();
     expect(fresh.run.id).not.toBe(run.id);
+    await drain();
+  }, scaled(90000));
+
+  // #356: the page used to call a run stalled 20 minutes after it STARTED and offer "Run the audit again",
+  // while startAudit kept answering with that run until its newest work item was 20 minutes old. Run audit
+  // then did nothing and blanked the partial results. Both sides now go by the same time.
+  it('L3. the Audit page offers "Run the audit again" exactly when startAudit would start a new run', async () => {
+    expect(RUN_STALL_MS).toBe(RUN_REUSE_MS);
+    await closedIssues('LNS', 3);
+    const { run } = await audit('startAudit', { projectKey: 'LNS', days: 180 });
+    await deliverOne(); // one work item recorded, then the queue consumer dies
+    world.queue.length = 0;
+    ageRun(run.id, RUN_REUSE_MS + 30 * MIN); // started 50 minutes ago
+
+    // The last work item was recorded 10 minutes ago. A page opened now has never seen the run move.
+    ageItems(run.id, 10 * MIN);
+    let report = await audit('getAuditReport', { projectKey: 'LNS' });
+    expect(report.run).toMatchObject({ id: run.id, state: 'running' });
+    expect(Date.now() - Date.parse(report.run.lastItemAt)).toBeLessThan(RUN_REUSE_MS);
+    expect(report.items).toHaveLength(1);
+    expect(isRunStalled(report.run, 0, Date.now())).toBe(false); // so "Run audit" stays off
+    // And the backend agrees: the same run comes back, with the time the page needs to keep saying so.
+    const same = await audit('startAudit', { projectKey: 'LNS', days: 30 });
+    expect(same.run).toMatchObject({ id: run.id, days: 180, lastItemAt: report.run.lastItemAt });
+    expect(isRunStalled(same.run, 0, Date.now())).toBe(false);
+    expect(auditEvents()).toBe(0); // nothing queued
+
+    // 15 minutes later nothing has been recorded for 25 minutes: the page offers Run again, and it works.
+    ageItems(run.id, 15 * MIN);
+    report = await audit('getAuditReport', { projectKey: 'LNS' });
+    expect(report.run.id).toBe(run.id);
+    expect(isRunStalled(report.run, 0, Date.now())).toBe(true);
+    const fresh = await audit('startAudit', { projectKey: 'LNS', days: 180 });
+    expect(fresh.run.id).not.toBe(run.id);
+    expect(fresh.run.lastItemAt).toBeUndefined();
+    await drain();
+  }, scaled(90000));
+
+  it('L4. a young run, a finished run and a long run with nothing recorded carry no lastItemAt', async () => {
+    await closedIssues('LNY', 2);
+    const { run } = await audit('startAudit', { projectKey: 'LNY', days: 180 });
+    await deliverOne();
+    // Young: active by its start time alone, so the last work item is not read.
+    let report = await audit('getAuditReport', { projectKey: 'LNY' });
+    expect(report.run).toMatchObject({ id: run.id, state: 'running' });
+    expect(report.run).not.toHaveProperty('lastItemAt');
+    await drain();
+    report = await audit('getAuditReport', { projectKey: 'LNY' });
+    expect(report.run.state).toBe('done');
+    expect(report.run).not.toHaveProperty('lastItemAt');
+
+    // A long run that never recorded a work item: stalled on the page, and startAudit replaces it.
+    await closedIssues('LNE', 2);
+    const empty = await audit('startAudit', { projectKey: 'LNE', days: 180 });
+    world.queue.length = 0;
+    ageRun(empty.run.id, RUN_REUSE_MS + 5 * MIN);
+    report = await audit('getAuditReport', { projectKey: 'LNE' });
+    expect(report.run).toMatchObject({ id: empty.run.id, state: 'running' });
+    expect(report.run).not.toHaveProperty('lastItemAt');
+    expect(isRunStalled(report.run, 0, Date.now())).toBe(true);
+    const fresh = await audit('startAudit', { projectKey: 'LNE', days: 180 });
+    expect(fresh.run.id).not.toBe(empty.run.id);
     await drain();
   }, scaled(90000));
 });

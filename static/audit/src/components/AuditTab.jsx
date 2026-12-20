@@ -13,6 +13,7 @@ import {
   isRunStalled,
   normalizeClusters,
   normalizeItem,
+  reportAfterStart,
   runProgress,
   sortItems,
 } from '../lib/report.js';
@@ -181,9 +182,12 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview, filter 
     try {
       const res = await api.startAudit(projectKey, days);
       const newRun = res?.run || res;
-      setReport({ run: newRun, items: [], summary: {} });
+      // The backend answers with the run that is still active instead of starting a second one. When that
+      // is the run on screen its results stay, and the toast says so (and names the period really running).
+      const same = Boolean(newRun?.id) && newRun.id === run?.id;
+      setReport((shown) => reportAfterStart(shown, newRun));
       setError(null);
-      toast?.('info', `Running audit of ${projectKey} for ${periodWords(days)}.`);
+      toast?.('info', same ? `The audit of ${projectKey} is still running, so a new one wasn't started.` : `Running audit of ${projectKey} for ${periodWords(newRun?.days ?? days)}.`);
     } catch (e) {
       toast?.('error', e.message);
     } finally {

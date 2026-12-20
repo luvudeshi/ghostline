@@ -553,6 +553,13 @@ export function activeRun(run, now = Date.now(), lastItemAt = null) {
   return (run.state === 'running' && (age < RUN_REUSE_MS || now - Date.parse(lastItemAt) < RUN_REUSE_MS)) || (run.state === 'queued' && age < QUEUED_REUSE_MS);
 }
 
+/**
+ * The run with `lastItemAt` (when it last recorded a work item; lastItemAtFor only reads it for a running
+ * run older than RUN_REUSE_MS). The Audit page calls a run stalled from it, by the same rule as activeRun,
+ * so it only offers "Run the audit again" once that would really start a new run.
+ */
+const withLastItemAt = (run, lastItemAt) => (run && lastItemAt ? { ...run, lastItemAt } : run);
+
 /** How long a finished run counts as fresh for Rovo/MCP run-fix-audit (no silent re-run on top of it). */
 export const RECENT_DONE_MS = 60 * 60 * 1000;
 
@@ -580,7 +587,8 @@ export async function startAuditAuthorized(projectKey, days, { reuseRecentDone =
   await ensureSchema();
   const windowDays = snapAuditDays(days);
   const latest = await getLatestAuditRun(key).catch(() => null);
-  if (activeRun(latest, Date.now(), await lastItemAtFor(latest))) return { projectKey: key, run: latest };
+  const lastItemAt = await lastItemAtFor(latest);
+  if (activeRun(latest, Date.now(), lastItemAt)) return { projectKey: key, run: withLastItemAt(latest, lastItemAt) };
   if (reuseRecentDone && recentDoneRun(latest, windowDays)) return { projectKey: key, run: latest, reused: true };
   return { projectKey: key, run: await startAudit({ projectKey: key, days: windowDays }) };
 }
@@ -593,7 +601,8 @@ export async function handleStartAudit(req) {
 
 export async function handleGetAuditReport(req) {
   const key = await assertProjectAccess(req.payload?.projectKey);
-  const report = await buildAuditReport(key);
+  const built = await buildAuditReport(key);
+  const report = { ...built, run: withLastItemAt(built.run, await lastItemAtFor(built.run)) };
   if (!report.run || !report.items.length) return report;
   const closed = await resolvedDates(key, report.run);
   return { ...report, items: report.items.map((it) => ({ ...it, resolvedAt: closed.get(it.issueKey) ?? null })) };

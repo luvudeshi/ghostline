@@ -145,6 +145,8 @@ export const FLAGS = {
  * @property {number} recurrences
  * @property {string} startedAt
  * @property {string|null} finishedAt
+ * @property {string} [lastItemAt]  when a long running run last recorded a work item (getAuditReport and
+ *   startAudit only): the Audit page tells a stalled run from it
  */
 
 /** Default models (overridable via Forge variables GHOSTLINE_MODEL_LIVE / GHOSTLINE_MODEL_AUDIT). */

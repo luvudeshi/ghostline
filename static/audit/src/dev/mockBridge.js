@@ -3,12 +3,18 @@
  * Simulates the audit resolver contract from docs/INTERNAL_API.md (listProjects, startAudit, getAuditReport,
  * listReviewQueue, submitReview, getCalibration, getImage) with a facilities-maintenance demo dataset over the
  * photographic sample photos (public/sample, the ones "Load sample data" installs):
- * http://localhost:5173/?scenario=done   (empty | running | done | review)
+ * http://localhost:5173/?scenario=done   (empty | running | done | review | stalled)
  *
  *   empty   no audit yet, empty review queue, no calibration decisions (Run audit still works)
  *   running an audit of FAC is in progress and finishes while you watch
  *   done    (default) a finished 180-day audit of FAC, 4 items waiting for review, 14 calibration decisions
  *   review  same data as done, opened on the Review queue tab
+ *   stalled an audit of FAC whose queue consumer died 40% through: started 50 minutes ago, last recorded a work
+ *           item 30 minutes ago, so the page says it stalled and "Run audit" starts a new run. &last=10 (minutes
+ *           since the last work item): inside the 20 minutes the resolver still counts as active (activeRun), so
+ *           the page shows it running and "Run audit" stays off; startAudit answers with the same run.
+ *           &last=10&clock=ahead: the browser's clock runs 25 minutes ahead of the server's, so the page calls
+ *           the run stalled while startAudit still answers with it: "Run audit" keeps the results and says so
  *   fresh          a brand-new Jira site (one empty project, no audits, no sample data): the getting-started guide;
  *                  "Load sample data" really runs the installer against the mock (creates GHST)
  *   fresh-loaded   the sample data is in GHST, no audit yet (guide on step 2)
@@ -33,7 +39,7 @@
 
 const MOCK_TAG = 'ghostline-audit-mock';
 const params = new URLSearchParams(window.location.search);
-const scenario = ['empty', 'running', 'done', 'review', 'fresh', 'fresh-loaded', 'fresh-audited'].includes(params.get('scenario'))
+const scenario = ['empty', 'running', 'done', 'review', 'stalled', 'fresh', 'fresh-loaded', 'fresh-audited'].includes(params.get('scenario'))
   ? params.get('scenario')
   : 'done';
 /** A brand-new site: only an empty project, until "Load sample data" adds GHST. */
@@ -546,6 +552,7 @@ function newRun(projectKey, days, { startMs = Date.now(), durationMs = 8000, que
 function progress(sim) {
   const elapsed = Date.now() - sim.startMs;
   const eligible = sim.items.length;
+  if (sim.stalledAt != null) return { state: 'running', processed: sim.stalledAt }; // its consumer died: it never finishes
   if (elapsed < sim.queuedMs) return { state: 'queued', processed: 0 };
   if (elapsed < sim.queuedMs + sim.durationMs) return { state: 'running', processed: Math.floor(((elapsed - sim.queuedMs) / sim.durationMs) * eligible) };
   return { state: 'done', processed: eligible };
@@ -573,6 +580,9 @@ function snapshot(sim) {
     recurrences: summary.recurrences.length,
     startedAt: new Date(sim.startMs).toISOString(),
     finishedAt: state === 'done' ? new Date(sim.startMs + sim.queuedMs + sim.durationMs).toISOString() : null,
+    // Like the resolver: a long running run says when it last recorded a work item (&clock=ahead: as a browser
+    // whose clock runs 25 minutes ahead reads it).
+    ...(sim.lastItemMs ? { lastItemAt: new Date(sim.lastItemMs - (params.get('clock') === 'ahead' ? 25 * 60000 : 0)).toISOString() } : {}),
     ...(state !== 'queued' && Number(params.get('truncated')) > eligible ? { truncatedFrom: Number(params.get('truncated')) } : {}),
   };
   return { run, items: done.map((i) => toWire(i, keys)), summary };
@@ -587,6 +597,11 @@ if (scenario === 'done' || scenario === 'review') {
 if (scenario === 'running') {
   // ~25% through a 20 s run so the progress state is visible for a while
   newRun('FAC', 180, { startMs: NOW - 6000, durationMs: 20000, queuedMs: 1000 });
+}
+if (scenario === 'stalled') {
+  const sim = newRun('FAC', 180, { startMs: NOW - 50 * 60000 });
+  sim.stalledAt = Math.floor(sim.items.length * 0.4);
+  sim.lastItemMs = NOW - (Number(params.get('last')) || 30) * 60000;
 }
 if (scenario !== 'empty' && !FRESH) {
   for (const k of REVIEW_QUEUE_KEYS) reviewQueue.set(k, datasets.get('FAC').find((i) => i.issueKey === k));
@@ -905,7 +920,10 @@ const handlers = {
   async startAudit({ projectKey, days = 180 }) {
     if (!projectKey) return { error: 'Pick a project first.' };
     const cur = runs.get(projectKey);
-    if (cur && ['queued', 'running'].includes(snapshot(cur).run.state)) return { error: `An audit of ${projectKey} is already running.` };
+    // Like the resolver (activeRun): a run that is still active is the answer, not a second run. A stalled
+    // run stops counting 20 minutes after its last work item.
+    const active = cur && ['queued', 'running'].includes(snapshot(cur).run.state) && (cur.stalledAt == null || Date.now() - cur.lastItemMs < 20 * 60000);
+    if (active) return { run: snapshot(cur).run };
     const sim = newRun(projectKey, Number(days) || 180);
     console.info(`[${MOCK_TAG}] startAudit`, projectKey, days);
     return { run: snapshot(sim).run };

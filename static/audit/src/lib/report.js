@@ -255,14 +255,29 @@ export function runProgress(run) {
 export const RUN_STALL_MS = 20 * 60 * 1000;
 
 /**
- * The run says queued/running but nothing has moved for RUN_STALL_MS (a consumer died). `lastChangeAt`
- * is when this page last saw `processed` change (ms); the run's start time is the floor.
+ * The run says queued/running but nothing has moved for RUN_STALL_MS (a consumer died). It last moved when
+ * it started, when it last recorded a work item (`run.lastItemAt`, which getAuditReport sends for a long
+ * run) or when this page last saw `processed` change (`lastChangeAt`, ms), whichever is latest. The first
+ * two are what the backend goes by before it starts a new run (src/resolvers/audit.js activeRun, the same
+ * 20 minutes), so "Run the audit again" is only offered once it would really start one.
  */
 export function isRunStalled(run, lastChangeAt = 0, now = Date.now()) {
   if (!run || !ACTIVE_RUN_STATES.includes(run.state)) return false;
-  const started = Date.parse(run.startedAt || '');
-  const since = Math.max(Number.isFinite(started) ? started : 0, Number(lastChangeAt) || 0);
+  const ms = (iso) => {
+    const t = Date.parse(iso || '');
+    return Number.isFinite(t) ? t : 0;
+  };
+  const since = Math.max(ms(run.startedAt), ms(run.lastItemAt), Number(lastChangeAt) || 0);
   return since > 0 && now - since > RUN_STALL_MS;
+}
+
+/**
+ * The report to show once "Run audit" has answered with `run`. The backend answers with the run that is
+ * still active instead of starting a second one: when that is the run already on screen, its results stay.
+ */
+export function reportAfterStart(report, run) {
+  if (run?.id && report?.run?.id === run.id) return { ...report, run };
+  return { run, items: [], summary: {} };
 }
 
 /** Queued/running and not stalled. Without `opts` only the state is checked. */
