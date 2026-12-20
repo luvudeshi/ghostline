@@ -411,8 +411,11 @@ try {
   }
   if (want('00')) {
     // Cover: the before photo and the not-fixed after photo, cut from the baseline and verdict frames.
-    const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 2 });
+    // Reduced motion, as in capture(): otherwise the "Still visible" tag fades in about 3 s after load, and a
+    // slower machine cuts the cover without it.
+    const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 2, reducedMotion: 'reduce' });
     await page.goto(`http://127.0.0.1:${PORTS.panel}/index.html?scenario=fail`, { waitUntil: 'load' });
+    await page.locator('.gl-compare-stage .gl-mark-tag').waitFor({ state: 'visible', timeout: 8000 });
     await page.waitForTimeout(2500);
     const after = path.join(RAW, '00-after.png');
     await page.screenshot({ path: after, clip: pad(await box(page, '.gl-compare-stage'), 0) });

@@ -131,7 +131,7 @@ describe('pure helpers', () => {
     expect(steps[3]).toBe('Select Update workflow so the change is published.');
     // The guide's path was checked by hand on a real site (docs/JUDGES.md, section 3, step 5).
     const guide = readFileSync(new URL('../docs/JUDGES.md', import.meta.url), 'utf8');
-    expect(guide).toContain('Under **Rules → Validate details**, select **Add validate details rule**, choose **Ghostline proof-of-fix**, then select **Select** and **Add**.');
+    expect(guide).toContain('Under **Rules → Validate details**, select **Add validate details rule**, choose **Ghostline proof-of-fix**, select **Select**, then select **Add**.');
     expect(guide).toContain('Select **Update workflow**');
     for (const text of [guide, ...steps]) expect(text).not.toMatch(/Add rule\b/);
     // The mock preview (dev:mock, UI smoke) carries its own copy of the steps.
