@@ -104,7 +104,7 @@ export function ContextView({ data }) {
       ) : null}
       {!review && certaintyWord(confidence) && answered && !hardFlagsOf(answered).length ? (
         <p className="gl-subtle" data-gl-numeric>
-          Certainty: {certaintyWord(confidence)} {Math.round(Number(confidence))}%
+          {certaintyWord(confidence)}, {Math.round(Number(confidence))}%
         </p>
       ) : null}
       {next ? <p className="gl-subtle">{next}</p> : null}

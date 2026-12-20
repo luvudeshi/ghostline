@@ -55,7 +55,7 @@ describe('sample after photo preset', () => {
     api.useSampleAfterPhoto.mockRejectedValue(new Error('Only the open work items from "Load sample data" have a sample after photo.'));
     await expect(sendPreset(api, samplePreset(photo))).rejects.toThrow(/Load sample data/);
     api.useSampleAfterPhoto.mockResolvedValue({ queued: true });
-    await expect(sendPreset(api, samplePreset(photo))).rejects.toThrow(/did not return the sample after photo/);
+    await expect(sendPreset(api, samplePreset(photo))).rejects.toThrow(/didn’t return the sample after photo/);
   });
 
   it('presetBytes is the decoded size of the photo', () => {

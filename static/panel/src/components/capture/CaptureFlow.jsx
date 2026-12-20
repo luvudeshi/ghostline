@@ -75,7 +75,7 @@ function useGhost(image) {
         }
         setGhost({ img, dataUrl: image.dataUrl, aspect, gray, edgesUrl });
       })
-      .catch((err) => alive && setError(err?.message || 'The before photo could not be prepared.'));
+      .catch((err) => alive && setError(err?.message || 'The before photo couldn’t be prepared.'));
     return () => {
       alive = false;
     };
@@ -166,7 +166,7 @@ export function CaptureFlow({ state, photos, onCancel, onUploaded, initialStep =
       if (presetGaveUpRef.current) return;
       presetGaveUpRef.current = true;
       if (presetFailedRef.current) presetFailedRef.current(preset, err);
-      else setPresetError(err?.message || 'The photo could not be prepared.');
+      else setPresetError(err?.message || 'The photo couldn’t be prepared.');
     },
     [preset],
   );
@@ -283,7 +283,7 @@ export function CaptureFlow({ state, photos, onCancel, onUploaded, initialStep =
       if (res?.pending) {
         throw new Error('Ghostline is still receiving this photo. Wait a moment, then try again; the same photo is sent.');
       }
-      if (!res?.attachmentId) throw new Error('Jira did not return the uploaded photo.');
+      if (!res?.attachmentId) throw new Error('Jira didn’t return the uploaded photo.');
       uploadedRef.current = true;
       let queueError = null;
       if (res.queued === false) {
@@ -295,7 +295,7 @@ export function CaptureFlow({ state, photos, onCancel, onUploaded, initialStep =
           try {
             await api.requestVerify(res.attachmentId);
           } catch (err) {
-            queueError = err?.message || res.queueError || 'The verification could not be started.';
+            queueError = err?.message || res.queueError || 'The verification couldn’t be started.';
           }
         }
       }
@@ -341,9 +341,9 @@ export function CaptureFlow({ state, photos, onCancel, onUploaded, initialStep =
     body = (
       <Banner
         tone="danger"
-        title="Ghostline couldn’t load the before photo"
+        title="The before photo didn’t load"
         action={
-          <Button appearance="link" onClick={retry}>
+          <Button appearance="default" onClick={retry}>
             Try again
           </Button>
         }

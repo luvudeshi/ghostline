@@ -113,7 +113,7 @@ function Offer({ history, onCreated }) {
       onCreated(await api.openRootCause());
     } catch (err) {
       // Jira's refusal in words (no permission, a required field): the offer stays, to try again.
-      setError(err?.message || 'Could not open the root-cause work item.');
+      setError(err?.message || 'Couldn’t open the root-cause work item.');
       setBusy(false);
       setAsking(false);
     }

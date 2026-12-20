@@ -16,7 +16,8 @@ describe('ui-panel formatWhen', () => {
     const out = formatWhen('2026-12-03T09:14:27Z');
     expect(typeof out).toBe('string');
     expect(out).toMatch(/\b3\b/);
-    expect(out).toMatch(/09[:.]14/);
+    // hour: 'numeric', so en-US drops the leading zero ('Dec 3, 9:14 AM'); en-GB keeps 24-hour '09:14'.
+    expect(out).toMatch(/\b0?9[:.]14\b/);
     expect(out).not.toMatch(/2026/);
     expect(out).not.toMatch(/27/);
   });

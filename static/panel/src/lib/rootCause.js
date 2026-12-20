@@ -51,8 +51,8 @@ export function confirmText(history) {
 
 /** What went half right when the work item was created, in words (the resolver's `warnings`). */
 export const WARNING_TEXT = {
-  links: 'Jira did not link it to every earlier work item. Add the missing links on the new work item.',
-  labels: 'Jira did not label it, so the Done gate will ask it for photos. Add the label ghostline-exempt to the new work item.',
+  links: 'Jira didn’t link it to every earlier work item. Add the missing links on the new work item.',
+  labels: 'Jira didn’t label it, so the Done gate will ask it for photos. Add the label ghostline-exempt to the new work item.',
 };
 
 /** The resolver's warnings this panel has words for, in a fixed order. */
