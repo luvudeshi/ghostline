@@ -7,6 +7,65 @@
  * non-photo blue on hover. The lights come on once per audit result. Everything else is quiet and Jira-native.
  */
 
+/* ---------- Bold "Blueprint" palette (shared by all four apps; same names and values everywhere) ---------- */
+:root {
+  --bp-ink: #0b2f4a;
+  --bp-ink-2: #12507a;
+  --bp-grid: rgba(143, 211, 234, 0.18);
+  --bp-cyan: #22b8e6;
+  --bp-ground: #e4eef5;
+  --bp-sheet: #ffffff;
+  --bp-sheet-edge: #c9dce8;
+  --bp-pass: #0a7a63;
+  --bp-fail: #c81e45;
+  --bp-review: #b7790a;
+  --bp-violet: #6b4fd8;
+  --bp-coral: #f2643d;
+  /* Audit helpers built from the palette */
+  --bp-on-fill: #ffffff;                       /* text on pass, fail, violet and ink fills */
+  --bp-review-fill: #f5c04f;                   /* ochre fill that carries dark text (9.8:1) */
+  --bp-on-review: #2b1d00;
+  --bp-on-coral: #2b1d00;
+  --bp-shadow: rgba(11, 47, 74, 0.16);
+  --bp-grid-lines:
+    linear-gradient(var(--bp-grid) 1px, transparent 1px) 0 0 / 24px 24px,
+    linear-gradient(90deg, var(--bp-grid) 1px, transparent 1px) 0 0 / 24px 24px;
+}
+
+html[data-color-mode='dark'] {
+  --bp-ink: #071c2c;
+  --bp-ink-2: #0e3a5b;
+  --bp-cyan: #4fd0f5;
+  --bp-ground: #0a1520;
+  --bp-sheet: #12202b;
+  --bp-sheet-edge: #1f3443;
+  --bp-pass: #3fd1ab;
+  --bp-fail: #ff6b86;
+  --bp-review: #f5c04f;
+  --bp-violet: #a08cff;
+  --bp-coral: #ff8a66;
+  --bp-on-fill: #071c2c;
+  --bp-shadow: rgba(0, 0, 0, 0.45);
+}
+
+@media (prefers-color-scheme: dark) {
+  html:not([data-color-mode]) {
+    --bp-ink: #071c2c;
+    --bp-ink-2: #0e3a5b;
+    --bp-cyan: #4fd0f5;
+    --bp-ground: #0a1520;
+    --bp-sheet: #12202b;
+    --bp-sheet-edge: #1f3443;
+    --bp-pass: #3fd1ab;
+    --bp-fail: #ff6b86;
+    --bp-review: #f5c04f;
+    --bp-violet: #a08cff;
+    --bp-coral: #ff8a66;
+    --bp-on-fill: #071c2c;
+    --bp-shadow: rgba(0, 0, 0, 0.45);
+  }
+}
+
 /* ---------- Aliases for components styled with the older names (sample installer, publish, Teamwork Graph) ---------- */
 :root {
   --c-surface: var(--gl-surface);
@@ -3242,4 +3301,965 @@ kbd {
 
 .compare__stage--wipe .compare__layer--after {
   clip-path: inset(0 0 0 var(--wipe));
+}
+
+/* =====================================================================================================
+ * Bold "Blueprint" layer. The page sits on a blueprint ground; the masthead, the headline and the other
+ * one-message areas are deep blueprint fields with a cyan measuring grid; sections are sheets with a 4px
+ * colored stripe that says what they hold. Palette: the --bp-* properties at the top of this file.
+ * Every animation is inside prefers-reduced-motion: no-preference and ends in its final state by ~700ms.
+ * ===================================================================================================== */
+html,
+body {
+  background: var(--bp-ground);
+}
+
+.app {
+  --gl-focus: var(--bp-cyan);
+  --gl-focus-ring: 2px solid var(--bp-cyan);
+  --gl-radius-photo: 8px;
+  --gl-photo-keyline: color-mix(in srgb, var(--bp-cyan) 55%, transparent);
+  --gl-photo-keyline-plate: color-mix(in srgb, var(--bp-cyan) 45%, transparent);
+  --gl-plate: var(--bp-ink);
+  --gl-plate-raised: var(--bp-ink-2);
+  --gl-plate-grid: var(--bp-grid-lines);
+  --gl-plate-edge: rgba(143, 211, 234, 0.22);
+  --gl-plate-text: #ffffff;
+  --gl-plate-text-subtle: #cfe3ef;
+  --gl-plate-focus: var(--bp-cyan);
+  --bp-ink-stripe: color-mix(in srgb, var(--bp-ink-2) 65%, var(--bp-cyan));
+  --bp-radius: 10px;
+}
+
+.app :focus-visible,
+.app .plate :focus-visible {
+  outline: 2px solid var(--bp-cyan);
+  outline-offset: 2px;
+}
+
+/* ---------- Blueprint fields: the masthead band and each screen's one key message ---------- */
+.app .hero,
+.app .headline,
+.app .intro,
+.app .guide__head,
+.app .calib__head,
+.app .toast {
+  --gl-text: #ffffff;
+  --gl-text-subtle: #cfe3ef;
+  --gl-text-subtlest: #b9d3e3;
+  --gl-text-disabled: #8fb0c4;
+  --gl-link: #8fe3ff;
+  --gl-border: rgba(207, 227, 239, 0.28);
+  --gl-border-bold: rgba(207, 227, 239, 0.62);
+  --gl-rule: rgba(207, 227, 239, 0.22);
+  --gl-hover: rgba(255, 255, 255, 0.1);
+  --gl-pressed: rgba(255, 255, 255, 0.18);
+  --gl-neutral-fill: rgba(255, 255, 255, 0.12);
+  --gl-neutral-fill-hover: rgba(255, 255, 255, 0.2);
+  --gl-surface: rgba(255, 255, 255, 0.1);
+  --gl-mat: rgba(255, 255, 255, 0.08);
+  --gl-ink-fill: #4fd0f5;
+  --gl-ink-fill-hover: #7adcf8;
+  --gl-ink-fill-pressed: #22b8e6;
+  --gl-on-ink: #071c2c;
+  --gl-pass: #3fd1ab;
+  --gl-fail: #ff6b86;
+  --gl-uncertain: #f5c04f;
+  --gl-pending: #8fe3ff;
+  --gl-idle: #b9d3e3;
+  --gl-pass-bg: rgba(63, 209, 171, 0.16);
+  --gl-fail-bg: rgba(255, 107, 134, 0.18);
+  --gl-uncertain-bg: rgba(245, 192, 79, 0.18);
+  --gl-pending-bg: rgba(143, 227, 255, 0.14);
+  --gl-viz-verified: #3fd1ab;
+  --gl-viz-broken: #ff6b86;
+  --gl-viz-review: #f5c04f;
+  --gl-viz-reported: #b9d3e3;
+  --gl-viz-grid: rgba(207, 227, 239, 0.4);
+  --gl-viz-label: #cfe3ef;
+  --gl-dim-line: #cfe3ef;
+  --gl-viz-broken-pattern: repeating-linear-gradient(135deg, #ff6b86 0 1.5px, transparent 1.5px 5px), rgba(255, 107, 134, 0.24);
+  --gl-viz-review-pattern: radial-gradient(circle, #f5c04f 1px, transparent 1.3px) 0 0 / 4px 4px, rgba(245, 192, 79, 0.22);
+  position: relative;
+  isolation: isolate;
+  color: var(--gl-text);
+  color-scheme: dark;
+  border-radius: 12px;
+  background:
+    radial-gradient(90% 120% at 100% 0%, color-mix(in srgb, var(--bp-cyan) 26%, transparent), transparent 62%),
+    var(--bp-grid-lines),
+    linear-gradient(135deg, var(--bp-ink), var(--bp-ink-2));
+  box-shadow:
+    inset 0 0 0 1px rgba(143, 211, 234, 0.16),
+    0 14px 34px -18px color-mix(in srgb, var(--bp-ink) 80%, transparent);
+}
+
+/* The masthead band runs to the page edges and carries the tabs. */
+.app .hero {
+  margin: calc(-1 * var(--gl-space-5)) calc(-1 * var(--gl-space-6)) 0;
+  padding: var(--gl-space-4) var(--gl-space-6) 0;
+  border-radius: 0 0 14px 14px;
+}
+
+@media (max-width: 600px) {
+  .app .hero {
+    margin: calc(-1 * var(--gl-space-4)) calc(-1 * var(--gl-space-4)) 0;
+    padding: var(--gl-space-3) var(--gl-space-4) 0;
+  }
+}
+
+.app .wordmark {
+  font: var(--gl-weight-semibold) 24px / 28px var(--gl-family-display);
+  color: #ffffff;
+}
+
+.app .hero .ghost-glyph__before {
+  stroke: var(--bp-cyan);
+}
+
+.app .wordmark__screen {
+  padding: 0 var(--gl-space-2);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--bp-cyan) 22%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bp-cyan) 55%, transparent);
+  font: var(--gl-weight-semibold) 18px / 24px var(--gl-family-display);
+  color: #ffffff;
+}
+
+.app .hero .select {
+  border-color: rgba(207, 227, 239, 0.5);
+  background-color: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+  transition: background-color var(--gl-dur-quick) var(--gl-ease-out), border-color var(--gl-dur-quick) var(--gl-ease-out);
+}
+
+.app .hero .select:hover {
+  border-color: var(--bp-cyan);
+  background-color: rgba(255, 255, 255, 0.16);
+}
+
+.app .hero .btn--subtle {
+  color: #ffffff;
+}
+
+.app .hero .btn--subtle:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.app .tabs {
+  gap: var(--gl-space-1);
+  margin-top: var(--gl-space-3);
+  border-bottom: 0;
+}
+
+.app .tab {
+  padding: 0 var(--gl-space-3);
+  border-radius: 8px 8px 0 0;
+  color: #cfe3ef;
+  transition: color var(--gl-dur-quick) var(--gl-ease-out), background-color var(--gl-dur-quick) var(--gl-ease-out);
+}
+
+.app .tab:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+}
+
+.app .tab[aria-selected='true'] {
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+}
+
+.app .tab[aria-selected='true']::after {
+  left: var(--gl-space-2);
+  right: var(--gl-space-2);
+  bottom: 0;
+  height: 3px;
+  border-radius: 3px 3px 0 0;
+  background: var(--bp-cyan);
+  box-shadow: 0 0 12px var(--bp-cyan);
+}
+
+.app .tab__count {
+  background: var(--bp-review-fill);
+  box-shadow: none;
+  color: var(--bp-on-review);
+}
+
+/* ---------- The audit headline: the sentence big and white, its count in cyan ---------- */
+.app .headline {
+  margin-top: var(--gl-space-5);
+  padding: var(--gl-space-6) var(--gl-space-6) var(--gl-space-6);
+}
+
+.app .headline__title {
+  font-size: clamp(30px, 3.2cqi + 18px, 52px);
+  font-weight: var(--gl-weight-semibold);
+  color: #ffffff;
+}
+
+.app .headline__num {
+  color: var(--bp-cyan);
+  text-shadow: 0 0 24px color-mix(in srgb, var(--bp-cyan) 55%, transparent);
+}
+
+.app .headline__progress-text {
+  color: #ffffff;
+}
+
+.app .ruler-progress__track {
+  overflow: hidden;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  box-shadow: none;
+}
+
+.app .ruler-progress__fill {
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--bp-cyan), #8fe3ff);
+  box-shadow: 0 0 12px color-mix(in srgb, var(--bp-cyan) 70%, transparent);
+}
+
+.app .pair-bars__track,
+.app .gap__bar {
+  position: relative;
+  overflow: hidden;
+  border-radius: 999px;
+}
+
+.app .pair-bars__track::after,
+.app .gap__bar::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.28), rgba(255, 255, 255, 0) 55%);
+  pointer-events: none;
+}
+
+.app .pair-bars__seg--reported {
+  background: linear-gradient(90deg, #8fb0c4, #cfe3ef);
+}
+
+.app .pair-bars__seg--verified,
+.app .gap__seg--verified {
+  background: linear-gradient(90deg, color-mix(in srgb, var(--gl-viz-verified) 80%, #000), var(--gl-viz-verified));
+}
+
+.app .stat-tiles {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--gl-space-2);
+  margin: var(--gl-space-5) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+@container app (max-width: 519px) {
+  .app .stat-tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.app .stat-tile {
+  --tile: var(--bp-violet);
+  --tile-on: var(--bp-on-fill);
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  padding: var(--gl-space-3) var(--gl-space-3) var(--gl-space-2);
+  border-radius: var(--bp-radius);
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.2), rgba(255, 255, 255, 0) 55%), var(--tile);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.16),
+    0 10px 22px -12px color-mix(in srgb, var(--tile) 90%, transparent);
+  color: var(--tile-on);
+}
+
+.app .stat-tile--fail {
+  --tile: var(--bp-fail);
+}
+
+.app .stat-tile--uncertain {
+  --tile: var(--bp-review-fill);
+  --tile-on: var(--bp-on-review);
+}
+
+.app .stat-tile--pass {
+  --tile: var(--bp-pass);
+}
+
+.app .stat-tile__n {
+  font: var(--gl-weight-semibold) 36px / 38px var(--gl-family-display);
+  letter-spacing: var(--gl-tracking-display);
+  font-variant-numeric: tabular-nums;
+}
+
+.app .stat-tile__label {
+  overflow: hidden;
+  font: var(--gl-weight-semibold) var(--gl-size-12) / var(--gl-leading-12) var(--gl-family-body);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@container app (min-width: 1024px) {
+  .app .headline__grid--pair {
+    grid-template-areas:
+      'title pair'
+      'lede tiles'
+      'impact tiles';
+  }
+  .app .headline__grid--pair > .headline__tiles {
+    grid-area: tiles;
+    align-self: start;
+    margin-top: var(--gl-space-4);
+  }
+}
+
+/* No audit yet, the guide's welcome, the calibration intro: the same blueprint field. */
+.app .intro,
+.app .guide__head,
+.app .calib__head {
+  padding: var(--gl-space-6);
+}
+
+.app .intro {
+  margin-top: var(--gl-space-5);
+}
+
+.app .intro .plate,
+.app .intro .wall--ghost {
+  background: rgba(3, 14, 22, 0.32);
+}
+
+@media (max-width: 600px) {
+  .app .headline,
+  .app .intro,
+  .app .guide__head,
+  .app .calib__head {
+    padding: var(--gl-space-5) var(--gl-space-4);
+  }
+}
+
+.app .guide--open {
+  border-bottom: 0;
+}
+
+/* ---------- The lightbox plate: a blueprint field too ---------- */
+.app .plate {
+  border-radius: 12px;
+  background:
+    radial-gradient(80% 100% at 0% 0%, color-mix(in srgb, var(--bp-cyan) 18%, transparent), transparent 60%),
+    var(--bp-grid-lines),
+    linear-gradient(135deg, var(--bp-ink), var(--bp-ink-2));
+  box-shadow:
+    inset 0 0 0 1px var(--gl-plate-edge),
+    0 14px 34px -18px color-mix(in srgb, var(--bp-ink) 80%, transparent);
+}
+
+.app .wall-wrap .tile__photo {
+  box-shadow: 0 8px 24px color-mix(in srgb, var(--bp-fail) 30%, transparent);
+}
+
+.app .tile:hover .tile__photo,
+.app .tile:focus-visible .tile__photo {
+  box-shadow:
+    0 0 0 2px var(--bp-cyan),
+    0 12px 28px -4px color-mix(in srgb, var(--bp-fail) 55%, transparent);
+}
+
+.app .thumb--pass {
+  box-shadow: 0 4px 12px -2px color-mix(in srgb, var(--bp-pass) 30%, transparent);
+}
+
+.app .thumb--fail {
+  box-shadow: 0 4px 12px -2px color-mix(in srgb, var(--bp-fail) 30%, transparent);
+}
+
+.app .thumb--uncertain {
+  box-shadow: 0 4px 12px -2px color-mix(in srgb, var(--bp-review) 35%, transparent);
+}
+
+/* ---------- Sheets: every section, with a 4px stripe in its color ---------- */
+.app .block,
+.app .runbar,
+.app .review__list,
+.app .review__detail,
+.app .guide-steps,
+.app .detail,
+.app .card,
+.app .twg,
+.app .empty {
+  --sec: var(--bp-ink-stripe);
+  border: 1px solid var(--bp-sheet-edge);
+  border-radius: var(--bp-radius);
+  background: var(--bp-sheet);
+  box-shadow:
+    inset 0 4px 0 var(--sec),
+    0 1px 2px var(--bp-shadow),
+    0 12px 28px -20px var(--bp-shadow);
+}
+
+.app .block {
+  padding: var(--gl-space-5) var(--gl-space-5) var(--gl-space-5);
+}
+
+.app .runbar {
+  padding: var(--gl-space-4) var(--gl-space-4) var(--gl-space-3);
+}
+
+.app .review__list {
+  padding: var(--gl-space-2);
+  border-top: 1px solid var(--bp-sheet-edge);
+}
+
+.app .review__detail,
+.app .detail,
+.app .empty {
+  padding: var(--gl-space-5);
+}
+
+.app .guide-steps {
+  padding: var(--gl-space-2) var(--gl-space-5) var(--gl-space-3);
+}
+
+.app .twg {
+  margin-top: var(--gl-space-6);
+  padding: var(--gl-space-4) var(--gl-space-5);
+  --sec: var(--bp-violet);
+}
+
+@media (max-width: 600px) {
+  .app .block,
+  .app .review__detail,
+  .app .detail,
+  .app .empty,
+  .app .twg {
+    padding: var(--gl-space-4) var(--gl-space-3);
+  }
+  .app .guide-steps {
+    padding: var(--gl-space-1) var(--gl-space-3) var(--gl-space-2);
+  }
+}
+
+.app .block--gap {
+  --sec: var(--bp-pass);
+}
+
+.app .block--came-back {
+  --sec: var(--bp-coral);
+}
+
+.app .block--reused,
+.app .detail,
+.app .empty,
+.app .card {
+  --sec: var(--bp-cyan);
+}
+
+.app .list-block,
+.app .calib .block {
+  --sec: var(--bp-violet);
+}
+
+.app .review__list,
+.app .review__detail {
+  --sec: var(--bp-review);
+}
+
+.app .insights {
+  gap: var(--gl-space-5);
+  margin-top: var(--gl-space-5);
+}
+
+.app .insights__side {
+  gap: var(--gl-space-5);
+}
+
+.app .list-block {
+  margin-top: var(--gl-space-5);
+}
+
+.app .wall-section {
+  margin-top: var(--gl-space-5);
+}
+
+.app .block__head h2 {
+  font: var(--gl-weight-semibold) 20px / 24px var(--gl-family-display);
+}
+
+.app .block__head h2 .gl-icon {
+  color: var(--sec);
+}
+
+.app .block__head h2:not(:has(> .gl-icon))::before {
+  content: '';
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--sec);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--sec) 24%, transparent);
+}
+
+/* ---------- Buttons ---------- */
+.app .btn {
+  transition:
+    background-color var(--gl-dur-quick) var(--gl-ease-out),
+    border-color var(--gl-dur-quick) var(--gl-ease-out),
+    box-shadow var(--gl-dur-quick) var(--gl-ease-out),
+    filter var(--gl-dur-quick) var(--gl-ease-out),
+    color var(--gl-dur-quick) var(--gl-ease-out);
+}
+
+.app .btn:not(.btn--primary):not(.btn--subtle):not(.btn--decide):not(.btn--link):not(:disabled) {
+  border-color: color-mix(in srgb, var(--bp-cyan) 40%, var(--bp-sheet-edge));
+  background: color-mix(in srgb, var(--bp-cyan) 12%, var(--bp-sheet));
+}
+
+.app .btn:not(.btn--primary):not(.btn--subtle):not(.btn--decide):not(.btn--link):hover:not(:disabled) {
+  border-color: var(--bp-cyan);
+  background: color-mix(in srgb, var(--bp-cyan) 22%, var(--bp-sheet));
+}
+
+.app .btn--subtle:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--bp-cyan) 16%, transparent);
+}
+
+.app .btn--primary:not(:disabled) {
+  border-color: color-mix(in srgb, var(--bp-cyan) 45%, transparent);
+  background: linear-gradient(135deg, var(--bp-ink), var(--bp-ink-2));
+  color: #ffffff;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    0 6px 16px -8px color-mix(in srgb, var(--bp-ink-2) 90%, transparent);
+}
+
+.app .btn--primary:hover:not(:disabled) {
+  filter: brightness(1.18) saturate(1.1);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.2),
+    0 8px 20px -8px color-mix(in srgb, var(--bp-cyan) 70%, transparent);
+}
+
+.app .btn--primary:active:not(:disabled) {
+  filter: brightness(0.94);
+  box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.35);
+}
+
+.app .btn--decide {
+  border-width: 2px;
+  background: var(--bp-sheet);
+}
+
+.app .btn--approve {
+  border-color: var(--bp-pass);
+}
+
+.app .btn--reject {
+  border-color: var(--bp-fail);
+}
+
+.app .btn--approve:hover:not(:disabled) {
+  background: var(--bp-pass);
+  color: var(--bp-on-fill);
+  box-shadow: 0 8px 20px -8px color-mix(in srgb, var(--bp-pass) 80%, transparent);
+}
+
+.app .btn--reject:hover:not(:disabled) {
+  background: var(--bp-fail);
+  color: var(--bp-on-fill);
+  box-shadow: 0 8px 20px -8px color-mix(in srgb, var(--bp-fail) 80%, transparent);
+}
+
+.app .btn--decide:hover:not(:disabled) .gl-icon {
+  color: currentColor;
+}
+
+.app .btn--decide:hover:not(:disabled) .glyph__shape {
+  fill: transparent;
+}
+
+/* Segmented control: the selected segment is a blueprint chip. */
+.app .segmented {
+  background: color-mix(in srgb, var(--bp-cyan) 12%, var(--bp-sheet));
+  box-shadow: inset 0 0 0 1px var(--bp-sheet-edge);
+}
+
+.app .segmented__btn {
+  border-radius: 4px;
+  transition: background-color var(--gl-dur-quick) var(--gl-ease-out), color var(--gl-dur-quick) var(--gl-ease-out), box-shadow var(--gl-dur-quick) var(--gl-ease-out);
+}
+
+.app .segmented__btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--bp-cyan) 18%, transparent);
+}
+
+.app .segmented__btn[aria-checked='true'],
+.app .segmented__btn[aria-pressed='true'] {
+  background: linear-gradient(135deg, var(--bp-ink), var(--bp-ink-2));
+  color: #ffffff;
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--bp-cyan) 60%, transparent),
+    0 4px 12px -6px color-mix(in srgb, var(--bp-cyan) 80%, transparent);
+}
+
+.app .compare .segmented {
+  background: rgba(255, 255, 255, 0.08);
+  box-shadow: none;
+}
+
+/* ---------- Lozenges, chips and filters: solid fills with clear text ---------- */
+.app .lozenge {
+  border-radius: 999px;
+  padding: 0 var(--gl-space-2) 0 var(--gl-space-1);
+  box-shadow: none;
+}
+
+.app .lozenge--pass {
+  background: var(--bp-pass);
+  color: var(--bp-on-fill);
+}
+
+.app .lozenge--fail {
+  background: var(--bp-fail);
+  color: var(--bp-on-fill);
+}
+
+.app .lozenge--uncertain {
+  background: var(--bp-review-fill);
+  color: var(--bp-on-review);
+}
+
+.app .lozenge--skipped {
+  background: color-mix(in srgb, var(--gl-text-subtle) 18%, var(--bp-sheet));
+  color: var(--gl-text);
+}
+
+.app .lozenge .gl-icon {
+  color: currentColor;
+}
+
+.app .lozenge .glyph__shape {
+  fill: transparent;
+}
+
+.app .check-tag {
+  border-color: color-mix(in srgb, var(--bp-cyan) 40%, var(--bp-sheet-edge));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--bp-cyan) 10%, var(--bp-sheet));
+}
+
+.app .check-tag--came-back {
+  border-color: color-mix(in srgb, var(--bp-coral) 55%, var(--bp-sheet-edge));
+  background: color-mix(in srgb, var(--bp-coral) 14%, var(--bp-sheet));
+}
+
+.app .filter {
+  --f: var(--bp-ink-2);
+  --f-on: #ffffff;
+  border-color: color-mix(in srgb, var(--f) 35%, var(--bp-sheet-edge));
+  border-radius: 999px;
+  background: var(--bp-sheet);
+  transition:
+    background-color var(--gl-dur-quick) var(--gl-ease-out),
+    border-color var(--gl-dur-quick) var(--gl-ease-out),
+    box-shadow var(--gl-dur-quick) var(--gl-ease-out),
+    color var(--gl-dur-quick) var(--gl-ease-out);
+}
+
+.app .filter--fail {
+  --f: var(--bp-fail);
+  --f-on: var(--bp-on-fill);
+}
+
+.app .filter--uncertain {
+  --f: var(--bp-review-fill);
+  --f-on: var(--bp-on-review);
+}
+
+.app .filter--pass {
+  --f: var(--bp-pass);
+  --f-on: var(--bp-on-fill);
+}
+
+.app .filter--flagged {
+  --f: var(--bp-violet);
+  --f-on: var(--bp-on-fill);
+}
+
+.app .filter--recurring {
+  --f: var(--bp-coral);
+  --f-on: var(--bp-on-coral);
+}
+
+.app .filter--skipped {
+  --f: var(--gl-text-subtle);
+  --f-on: var(--bp-sheet);
+}
+
+.app .filter:hover {
+  border-color: var(--f);
+  background: color-mix(in srgb, var(--f) 12%, var(--bp-sheet));
+  box-shadow: 0 6px 14px -8px color-mix(in srgb, var(--f) 80%, transparent);
+}
+
+.app .filter__n {
+  min-width: 20px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--f) 16%, var(--bp-sheet));
+  color: var(--gl-text);
+  text-align: center;
+}
+
+.app .filter[aria-pressed='true'] {
+  border-color: var(--f);
+  background: var(--f);
+  color: var(--f-on);
+  box-shadow: 0 6px 16px -8px color-mix(in srgb, var(--f) 90%, transparent);
+}
+
+.app .filter--all[aria-pressed='true'],
+.app .filter--reused[aria-pressed='true'],
+.app .filter--person[aria-pressed='true'] {
+  border-color: color-mix(in srgb, var(--bp-cyan) 55%, transparent);
+  background: linear-gradient(135deg, var(--bp-ink), var(--bp-ink-2));
+  color: #ffffff;
+}
+
+.app .filter[aria-pressed='true'] .filter__n,
+.app .filter[aria-pressed='true'] .filter__x {
+  background: rgba(255, 255, 255, 0.22);
+  color: inherit;
+}
+
+.app .filter[aria-pressed='true'] .gl-icon {
+  color: currentColor;
+}
+
+.app .filter[aria-pressed='true'] .glyph__shape {
+  fill: transparent;
+}
+
+/* ---------- Rows: a colored rule and wash on hover ---------- */
+.app .worklist__row {
+  --v: var(--bp-ink-stripe);
+  transition: background-color var(--gl-dur-quick) var(--gl-ease-out), box-shadow var(--gl-dur-quick) var(--gl-ease-out);
+}
+
+.app .worklist__row--pass {
+  --v: var(--bp-pass);
+}
+
+.app .worklist__row--fail {
+  --v: var(--bp-fail);
+}
+
+.app .worklist__row--uncertain {
+  --v: var(--bp-review);
+}
+
+.app .worklist__row:hover,
+.app .worklist__row.is-open {
+  background: color-mix(in srgb, var(--v) 9%, transparent);
+  box-shadow: inset 4px 0 0 var(--v);
+}
+
+.app .gap__row {
+  transition: background-color var(--gl-dur-quick) var(--gl-ease-out), box-shadow var(--gl-dur-quick) var(--gl-ease-out);
+}
+
+.app .gap__row:hover {
+  background: color-mix(in srgb, var(--bp-pass) 9%, transparent);
+  box-shadow: 0 6px 16px -10px color-mix(in srgb, var(--bp-pass) 80%, transparent);
+}
+
+.app .gap__row.is-selected {
+  background: color-mix(in srgb, var(--bp-cyan) 14%, transparent);
+  box-shadow: inset 4px 0 0 var(--bp-cyan);
+}
+
+.app .queue-row {
+  border-radius: 8px;
+  transition: background-color var(--gl-dur-quick) var(--gl-ease-out), box-shadow var(--gl-dur-quick) var(--gl-ease-out);
+}
+
+.app .queue-row:hover {
+  background: color-mix(in srgb, var(--bp-review) 10%, transparent);
+  box-shadow: 0 8px 18px -12px color-mix(in srgb, var(--bp-review) 90%, transparent);
+}
+
+.app .queue-row.is-on {
+  background: color-mix(in srgb, var(--bp-review) 18%, var(--bp-sheet));
+  box-shadow: inset 4px 0 0 var(--bp-review);
+}
+
+/* ---------- Banners and toasts ---------- */
+.app .banner {
+  border: 1px solid color-mix(in srgb, var(--bp-fail) 45%, var(--bp-sheet-edge));
+  border-left: 5px solid var(--bp-fail);
+  border-radius: var(--bp-radius);
+  background: color-mix(in srgb, var(--bp-fail) 10%, var(--bp-sheet));
+}
+
+.app .toast {
+  border-left: 4px solid var(--bp-cyan);
+}
+
+/* The dimension label breaks its line on the blueprint field. */
+.app .headline .dim__label {
+  border-radius: 999px;
+  background: var(--bp-ink-2);
+  color: #ffffff;
+}
+
+/* Calibration: the threshold and its curve are the AI's tuning, so they ink in violet. */
+.app .calib {
+  --gl-ink-fill: var(--bp-violet);
+  --gl-on-ink: var(--bp-on-fill);
+}
+
+.app .calib .strip__needle-label {
+  border-radius: 999px;
+  box-shadow: 0 6px 14px -6px color-mix(in srgb, var(--bp-violet) 80%, transparent);
+}
+
+.app .calib .curve__line {
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  filter: drop-shadow(0 2px 4px color-mix(in srgb, var(--bp-violet) 45%, transparent));
+}
+
+/* ---------- Motion: rise in, wipe in, lift. Nothing moves when reduced motion is asked for. ---------- */
+@keyframes bp-rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}
+
+@keyframes bp-wipe {
+  from {
+    clip-path: inset(0 100% 0 0);
+  }
+  to {
+    clip-path: inset(0 0 0 0);
+  }
+}
+
+@keyframes bp-grow {
+  from {
+    transform: scaleX(0);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .app .headline,
+  .app .intro,
+  .app .guide__head,
+  .app .calib__head,
+  .app .block,
+  .app .review__detail,
+  .app .empty {
+    animation: bp-rise 460ms var(--gl-ease-out) backwards;
+  }
+  .app .insights__side > .block:nth-child(1) {
+    animation-delay: 80ms;
+  }
+  .app .insights__side > .block:nth-child(2) {
+    animation-delay: 140ms;
+  }
+
+  .app .stat-tile {
+    animation: bp-rise 420ms var(--gl-ease-out) backwards;
+  }
+  .app .stat-tile:nth-child(2) {
+    animation-delay: 60ms;
+  }
+  .app .stat-tile:nth-child(3) {
+    animation-delay: 120ms;
+  }
+  .app .stat-tile:nth-child(4) {
+    animation-delay: 180ms;
+  }
+
+  .app .pair-bars__track,
+  .app .gap__bar {
+    animation: bp-wipe 650ms cubic-bezier(0.2, 0.7, 0.2, 1) backwards;
+  }
+  .app .pair-bars__row + .pair-bars__row .pair-bars__track {
+    animation-delay: 60ms;
+  }
+
+  .app .wall:not(.wall--ghost) > .wall__cell {
+    animation: bp-rise 400ms var(--gl-ease-out) backwards;
+  }
+  .app .wall > .wall__cell:nth-child(2) {
+    animation-delay: 35ms;
+  }
+  .app .wall > .wall__cell:nth-child(3) {
+    animation-delay: 70ms;
+  }
+  .app .wall > .wall__cell:nth-child(4) {
+    animation-delay: 105ms;
+  }
+  .app .wall > .wall__cell:nth-child(5) {
+    animation-delay: 140ms;
+  }
+  .app .wall > .wall__cell:nth-child(6) {
+    animation-delay: 175ms;
+  }
+  .app .wall > .wall__cell:nth-child(7) {
+    animation-delay: 210ms;
+  }
+  .app .wall > .wall__cell:nth-child(n + 8) {
+    animation-delay: 245ms;
+  }
+
+  .app .tab[aria-selected='true']::after {
+    animation: bp-grow 280ms var(--gl-ease-out);
+  }
+
+  .app .tile {
+    transition: transform 180ms var(--gl-ease-out);
+  }
+  .app .tile:hover {
+    transform: translateY(-3px);
+  }
+  .app .tile__photo {
+    transition: box-shadow 180ms var(--gl-ease-out), transform 220ms var(--gl-ease-out);
+  }
+  .app .tile:hover .tile__photo {
+    transform: scale(1.025);
+  }
+
+  .app .btn:hover:not(:disabled):not(.btn--link) {
+    transform: translateY(-1px);
+  }
+  .app .btn:active:not(:disabled):not(.btn--link) {
+    transform: translateY(1px);
+    transition-duration: 60ms;
+  }
+  .app .btn {
+    transition-property: background-color, border-color, box-shadow, filter, color, transform;
+  }
+
+  .app .filter:hover,
+  .app .queue-row:hover,
+  .app .gap__row:hover {
+    transform: translateY(-2px);
+  }
+  .app .filter,
+  .app .queue-row,
+  .app .gap__row {
+    transition-property: background-color, border-color, box-shadow, color, transform;
+  }
+
+  .app .thumb {
+    transition: transform 200ms var(--gl-ease-out), box-shadow 200ms var(--gl-ease-out);
+  }
+  .app .worklist__row:hover .thumb,
+  .app .queue-row:hover .thumb {
+    transform: scale(1.05);
+  }
 }
