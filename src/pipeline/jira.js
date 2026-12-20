@@ -292,13 +292,16 @@ export function doneResolution(transition) {
 /**
  * Moves the issue to the first transition whose target status is in the `done` category.
  * Never throws: workflow validators (including our own gate) surface as `{ ok:false, error }`.
+ * `asUser: true` lists and runs the transition as the calling user, so Jira applies that person's
+ * permissions (Resolve issues) and the workflow's conditions, not the app's.
  */
-export async function transitionToDone(issueKey) {
+export async function transitionToDone(issueKey, { asUser = false } = {}) {
   try {
+    const who = asUser ? api.asUser() : jira();
     // transitions.fields: a Done transition with a Resolution screen (company-managed, e.g. the GHST
     // sample project) needs the resolution sent, or Jira refuses it / leaves the work item unresolved
     // (the audit and the fix-rate gadget only count resolved work items).
-    const res = await jira().requestJira(route`/rest/api/3/issue/${issueKey}/transitions?expand=${'transitions.fields'}`, {
+    const res = await who.requestJira(route`/rest/api/3/issue/${issueKey}/transitions?expand=${'transitions.fields'}`, {
       headers: { Accept: 'application/json' },
     });
     if (!res.ok) return { ok: false, error: `Could not load transitions: ${await errorText(res)}` };
@@ -308,7 +311,7 @@ export async function transitionToDone(issueKey) {
       return { ok: false, error: 'No transition to a Done status is available from the current status' };
     }
     const resolution = doneResolution(done);
-    const post = await jira().requestJira(route`/rest/api/3/issue/${issueKey}/transitions`, {
+    const post = await who.requestJira(route`/rest/api/3/issue/${issueKey}/transitions`, {
       method: 'POST',
       headers: JSON_HEADERS,
       body: JSON.stringify({ transition: { id: done.id }, ...(resolution ? { fields: { resolution } } : {}) }),

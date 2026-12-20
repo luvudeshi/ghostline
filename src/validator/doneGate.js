@@ -22,7 +22,7 @@ import { readStateSeal, sealMatches } from '../security/stateSeal.js';
 import { capturerOf } from '../security/capturer.js';
 
 export const EXEMPT_LABEL = 'ghostline-exempt';
-const GATE_FIELDS = ['labels', 'attachment', 'assignee'];
+const GATE_FIELDS = ['labels', 'attachment', 'assignee', 'creator'];
 const MAX_MESSAGE = 300;
 const STALE_VERIFY_MESSAGE =
   "Ghostline: Done is blocked because the last verification didn't finish. Open the Ghostline panel and select Verify fix to try again.";
@@ -306,7 +306,9 @@ async function checkGate(ref) {
     const judged = new Set([issue.fields?.assignee?.accountId, afterPhoto?.author?.accountId, capturer].filter(Boolean));
     const history = await exemptLabelHistory(key, usedExempt).catch(() => null);
     for (const id of history?.assignees ?? []) judged.add(id);
-    const addedBy = history?.addedBy ?? null;
+    // A label set when the work item was created is in no history entry: the creator added it.
+    const creator = issue.fields?.creator?.accountId ?? null;
+    const addedBy = history ? (history.addedBy ?? creator) : null;
     if (addedBy && judged.has(addedBy)) {
       return applyGatePolicy({ result: false, errorMessage: selfExemptMessage(usedExempt) }, { settings, issueKey: key, labels: plainLabels, state });
     }

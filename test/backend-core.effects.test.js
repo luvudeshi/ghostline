@@ -295,8 +295,11 @@ describe('readGate', () => {
   });
 });
 
-/** The project field Jira returns on a work item: 'software', 'business' or 'service_desk'. */
-const inProject = (projectTypeKey) => ({ key: 'FAC-1', fields: { project: { key: 'FAC', ...(projectTypeKey ? { projectTypeKey } : {}) } } });
+/**
+ * The project field Jira returns on a work item: 'software', 'business' or 'service_desk', and the work
+ * item's own photos (the evidence card draws only these: the stored ids are user-writable).
+ */
+const inProject = (projectTypeKey) => ({ key: 'FAC-1', fields: { project: { key: 'FAC', ...(projectTypeKey ? { projectTypeKey } : {}) }, attachment: [{ id: '100' }, { id: '200' }] } });
 
 describe('applyVerdictEffects', () => {
   beforeEach(() => {
@@ -406,6 +409,20 @@ describe('applyVerdictEffects', () => {
     const { before, after } = sideBySide.mock.calls[0][0];
     expect(String(before)).toBe('img-100');
     expect(String(after)).toBe('img-200');
+  });
+
+  it('security: the evidence card never downloads a stored photo id that is not attached to this work item', async () => {
+    // Someone with Edit rewrote the stored record to point the BEFORE photo at another project's attachment.
+    const forged = { ...mkState(), baseline: { ...baseline, before: { ...baseline.before, attachmentId: '50000' } } };
+    await expect(uploadEvidence('FAC-1', forged)).rejects.toThrow(/not attached to this work item/);
+    await expect(uploadEvidence('FAC-1', mkState(), { attachmentIds: ['200'] })).rejects.toThrow(/not attached/);
+    expect(normalize).not.toHaveBeenCalled();
+    expect(uploadAttachment).not.toHaveBeenCalled();
+    // The effects still comment and label; only the card is left out.
+    const r = await applyVerdictEffects('FAC-1', forged);
+    expect(r.errors).toEqual([expect.stringMatching(/^evidence: /)]);
+    expect(sideBySide).not.toHaveBeenCalled();
+    expect(addComment).toHaveBeenCalledTimes(1);
   });
 
   it('the evidence card falls back to the thumbnail when an original cannot be decoded, as the analysis does', async () => {
@@ -579,7 +596,8 @@ describe('Jira Service Management requests', () => {
   it('when the project type cannot be read, the evidence stays internal and nothing public is sent', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     getIssue.mockRejectedValue(new Error('503'));
-    const r = await applyVerdictEffects('SUP-4', mkState());
+    // The verify job passes the photos it read with the work item, so the card needs no read of its own.
+    const r = await applyVerdictEffects('SUP-4', mkState(), { attachmentIds: ['100', '200'] });
     // Not an error for the run: the comment, the evidence and the labels all landed.
     expect(r.errors).toEqual([]);
     expect(addComment).toHaveBeenCalledTimes(1);

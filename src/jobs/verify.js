@@ -7,7 +7,7 @@
 // (VERIFY_BUDGET_MS) well inside the consumer timeout so the catch block always gets to run.
 import { STATUS, VERDICT, ANSWER, MODELS, THRESHOLDS } from '../contracts.js';
 import { getIssue, getState, setState } from '../pipeline/jira.js';
-import { listImageAttachments, classifyPhotos } from '../pipeline/attachments.js';
+import { listImageAttachments, classifyPhotos, toMeta } from '../pipeline/attachments.js';
 import { verifyFix } from '../pipeline/analyze.js';
 import { indexPhoto, listPhotoIndex, setJob, getJob, projectOf } from '../store/kvs.js';
 import { createStageTimer, queueWaitMs, jobSummaryLine } from './timing.js';
@@ -192,6 +192,15 @@ export function reusableVerdict(state, afterId) {
 export { baselineNeedsAnalysis };
 
 /**
+ * id -> the work item's own attachment with that id (as AttachmentMeta), or null. Ids in the stored
+ * record are only trusted through this: the app downloads them, and the record is user-writable.
+ */
+export function attachedPhotoOf(issue) {
+  const byId = new Map((Array.isArray(issue?.fields?.attachment) ? issue.fields.attachment : []).map((a) => [String(a?.id), a]));
+  return (id) => (id != null && byId.has(String(id)) ? toMeta(byId.get(String(id))) : null);
+}
+
+/**
  * Verify the AFTER photo of an issue.
  *
  * Live mode owns the issue property: it moves `verifying` to the verdict's status. A reviewer
@@ -301,12 +310,16 @@ async function verifyStages({ issueKey, afterAttachmentId, mode = 'live', auditR
 
     let state = await getState(issueKey);
     const prior = settledStatus(state);
+    // The stored record is user-writable (any editor can rewrite the issue property): a BEFORE photo is
+    // only used while it is still attached to this work item, and its details come from that attachment.
+    const attachedHere = attachedPhotoOf(issue);
 
-    // 1. Baseline (inline when the trigger/panel path never produced one, or when it was stored
-    //    while the vision model was unavailable). The AFTER photo is downloaded meanwhile.
+    // 1. Baseline (inline when the trigger/panel path never produced one, when it was stored while the
+    //    vision model was unavailable, or when its photo is not attached here). The AFTER photo is downloaded meanwhile.
     let afterPrefetch = null;
     let beforePhoto = null;
-    if (!state?.baseline?.before?.attachmentId || baselineNeedsAnalysis(state.baseline)) {
+    const storedBeforeId = state?.baseline?.before?.attachmentId;
+    if (!storedBeforeId || !attachedHere(storedBeforeId) || baselineNeedsAnalysis(state.baseline)) {
       const candidate = classifyAfter(issue, afterAttachmentId).after;
       if (candidate) {
         afterPrefetch = { id: String(candidate.id), promise: buildPhotoRef(candidate) };
@@ -321,7 +334,8 @@ async function verifyStages({ issueKey, afterAttachmentId, mode = 'live', auditR
       beforePhoto = b.beforePhoto || null;
       await job('running', null, { stage: 'forensics', partial: {} });
     }
-    const baseline = state?.baseline;
+    const beforeAttachment = attachedHere(state?.baseline?.before?.attachmentId);
+    const baseline = beforeAttachment ? state.baseline : null;
     if (!baseline?.before?.attachmentId) {
       const verdict = uncertainVerdict({ reason: 'This work item has no before photo, so there is nothing to compare the fix against.', resolutionComment });
       if (!live) return { ok: false, issueKey, mode, auditRunId, verdict, skipped: 'no-before-photo', error: 'This work item has no before photo' };
@@ -371,11 +385,11 @@ async function verifyStages({ issueKey, afterAttachmentId, mode = 'live', auditR
       ? { alignmentScore: null, captureSource: null }
       : captureInfoFor(after.id, { alignmentScore, captureSource }, state);
     const beforeMeta = {
-      id: baseline.before.attachmentId,
-      filename: baseline.before.filename,
-      mimeType: baseline.before.mimeType,
-      created: baseline.before.created,
-      authorAccountId: baseline.before.authorAccountId,
+      id: beforeAttachment.id,
+      filename: beforeAttachment.filename,
+      mimeType: beforeAttachment.mimeType,
+      created: beforeAttachment.created,
+      authorAccountId: beforeAttachment.authorAccountId,
     };
     // Everything independent runs at once: both photos, the project's photo index, calibration, settings.
     const reuseBefore = beforePhoto?.image && String(beforePhoto.ref?.attachmentId) === String(baseline.before.attachmentId);
@@ -392,9 +406,11 @@ async function verifyStages({ issueKey, afterAttachmentId, mode = 'live', auditR
       getSettings().catch(() => null),
     ]);
     afterRef = builtAfter.ref;
-    // The stored BEFORE ref keeps its fields; size and hash come from the pixels actually analysed.
+    // The stored BEFORE ref keeps its fields; size and hash come from the pixels actually analysed, and
+    // the file's name, type, date and author from the attachment itself (the stored record is user-writable).
+    const attachmentFacts = pickDefined({ filename: beforeMeta.filename, mimeType: beforeMeta.mimeType, created: beforeMeta.created, authorAccountId: beforeMeta.authorAccountId });
     const beforeRef = builtBefore?.image
-      ? { ...builtBefore.ref, ...pickDefined(baseline.before), analysedSize: builtBefore.ref.analysedSize, dhash: builtBefore.ref.dhash }
+      ? { ...builtBefore.ref, ...pickDefined(baseline.before), ...attachmentFacts, analysedSize: builtBefore.ref.analysedSize, dhash: builtBefore.ref.dhash }
       : baseline.before;
     // "What the AI saw": the compared crops are stored (small) while the model calls run.
     let cropsSaved = null;
@@ -482,6 +498,7 @@ async function verifyStages({ issueKey, afterAttachmentId, mode = 'live', auditR
       effects = await applyVerdictEffects(issueKey, state, {
         summary: issue?.fields?.summary ?? null,
         issueTypeId: issue?.fields?.issuetype?.id ?? null,
+        attachmentIds: (issue?.fields?.attachment ?? []).map((a) => String(a?.id)),
       });
       if (effects?.evidenceAttachmentId) {
         state = { ...state, verdict: { ...state.verdict, evidenceAttachmentId: effects.evidenceAttachmentId } };

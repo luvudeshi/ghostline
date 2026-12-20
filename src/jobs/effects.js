@@ -14,7 +14,7 @@
 // Every step is best-effort: one failing call (e.g. an image decode error) never prevents the
 // comment or labels from being written. The result lists what was done and what failed.
 import { VERDICT, ANSWER, STATUS } from '../contracts.js';
-import { addComment, addLabels, removeLabels, getState, setState } from '../pipeline/jira.js';
+import { addComment, addLabels, removeLabels, getIssue, getState, setState } from '../pipeline/jira.js';
 import { isServiceRequest, SERVICE_PROJECT_TYPE } from '../pipeline/teamComment.js';
 import { cleanUserText } from '../rovo/untrusted.js';
 import { getAttachmentMediaId, uploadAttachment } from '../pipeline/attachments.js';
@@ -282,11 +282,15 @@ export function evidenceBoxes(verdict, baseline) {
  * Render and upload the evidence card PNG. `ctx.summary` is the work item summary for the header.
  * @returns {Promise<{id:string, filename:string}>}
  */
-export async function uploadEvidence(issueKey, state, { summary = null, gate = null } = {}) {
+export async function uploadEvidence(issueKey, state, { summary = null, gate = null, attachmentIds = null } = {}) {
   const { verdict, baseline } = state;
   const beforeId = baseline?.before?.attachmentId;
   const afterId = verdict?.after?.attachmentId;
   if (!beforeId || !afterId) throw new Error('missing before/after attachment for evidence');
+  // The ids come from the user-writable record and are downloaded as the app: only this work item's own
+  // attachments are drawn (`attachmentIds`: the ids the caller just read from the work item).
+  const own = new Set((attachmentIds ?? (await getIssue(issueKey, ['attachment']))?.fields?.attachment?.map((a) => a?.id) ?? []).map(String));
+  if (!own.has(String(beforeId)) || !own.has(String(afterId))) throw new Error('the before or after photo is not attached to this work item');
   // HEIC/WebP, oversized or undecodable originals come back as Jira's rendered thumbnail, the same
   // way the analysis read them (decode check below); boxes are rescaled via analysedSize.
   const [before, after] = await Promise.all(
@@ -380,7 +384,7 @@ async function verdictSuperseded(issueKey, verdict) {
  * result then has `superseded: true`, and nothing of this verdict is written after that point.
  * Never throws. @returns {Promise<{actions:string[], errors:string[], evidenceAttachmentId:string|null, superseded?:boolean}>}
  */
-export async function applyVerdictEffects(issueKey, state, { summary = null, issueTypeId = null } = {}) {
+export async function applyVerdictEffects(issueKey, state, { summary = null, issueTypeId = null, attachmentIds = null } = {}) {
   const actions = [];
   const errors = [];
   let evidenceAttachmentId = null;
@@ -414,7 +418,7 @@ export async function applyVerdictEffects(issueKey, state, { summary = null, iss
   let evidenceFilename = null;
   let evidenceMediaId = null;
   if (plan.evidence) {
-    const ev = await step('evidence', () => uploadEvidence(issueKey, state, { summary, gate }));
+    const ev = await step('evidence', () => uploadEvidence(issueKey, state, { summary, gate, attachmentIds }));
     if (ev?.id) {
       // Store the id first so the panel's evidence image isn't delayed by the media-id lookup. The card
       // took seconds, and this writes the whole verdict back: only while the record still holds it,

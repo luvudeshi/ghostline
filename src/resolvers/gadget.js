@@ -24,6 +24,7 @@ import { downloadAttachmentDecodable } from '../pipeline/photoSource.js';
 import { normalize, crop, toDataUrl } from '../pipeline/image.js';
 import { assertProjectAccess, handleListProjects, normalizeItem } from './audit.js';
 import { safe, UserError, userHasPermissions, userCanSeeAttachment } from './panel.js';
+import { createAccessCache, visibleIssueKeys, redactInvisibleKeys } from '../security/access.js';
 
 export const WINDOW_OPTIONS = [30, 90, 180];
 export const DEFAULT_WINDOW_DAYS = 90;
@@ -489,10 +490,22 @@ export async function buildFixRate(projectKey, days) {
     liveStatusKeys(jql.status),
     latestAudit(projectKey),
   ]);
-  const doneCount = doneIssues.length >= SEARCH_CAP ? await countJql(jql.done) : doneIssues.length;
-  const agg = aggregateFixRate({ doneIssues, doneCount, activeCount, live, auditItems: audit.items, days: window });
-  const liveItems = await liveWorstItems({ doneIssues, live, auditItems: audit.items });
-  const worst = await visibleWorst(pickWorst({ doneIssues, live, auditItems: audit.items, liveItems, limit: WORST_LIMIT * 2 }));
+  // Searched and read as the app: only the Done work items the caller can see (issue security) are
+  // counted, named or quoted, as on the audit page (audit.js visibleAuditView). Every number below is
+  // per Done work item, so the live and audit rows of hidden ones are never looked up.
+  const cache = createAccessCache();
+  const visible = await visibleIssueKeys(doneIssues.map((i) => i.key), cache);
+  const shownDone = doneIssues.filter((i) => visible.has(String(i.key ?? '').toUpperCase()));
+  const hiddenDone = doneIssues.length - shownDone.length;
+  const shownAudit = audit.items.filter((i) => visible.has(String(i?.issueKey ?? '').toUpperCase()));
+  // The project-wide counts run as the app too: the Done count is only used when nothing read was hidden.
+  const doneCount = doneIssues.length >= SEARCH_CAP && !hiddenDone ? await countJql(jql.done) : shownDone.length;
+  const shownActive = Math.max(0, (Number(activeCount) || 0) - hiddenDone);
+  const agg = aggregateFixRate({ doneIssues: shownDone, doneCount, activeCount: shownActive, live, auditItems: shownAudit, days: window });
+  const liveItems = await liveWorstItems({ doneIssues: shownDone, live, auditItems: shownAudit });
+  const picked = await visibleWorst(pickWorst({ doneIssues: shownDone, live, auditItems: shownAudit, liveItems, limit: WORST_LIMIT * 2 }));
+  // A tile's words can name another work item ("Photo reused from SEC-12"): hidden ones are not named.
+  const worst = await redactInvisibleKeys(picked, { allow: picked.map((w) => w.issueKey), cache });
   const run = audit.run;
   const completed = audit.completed;
   return {

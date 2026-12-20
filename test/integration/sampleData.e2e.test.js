@@ -175,7 +175,8 @@ describe('Sample-data installer e2e (UI plan -> audit resolver -> Jira -> trigge
 
     // Re-run: the plan is empty and nothing in Jira changes.
     const snap = snapshot('GHST');
-    const writes = () => world.jira.requests.filter((r) => r.method !== 'GET' && !/\/search\//.test(r.path)).length;
+    // Searches and the visibility check (bulkfetch) are reads sent as POST.
+    const writes = () => world.jira.requests.filter((r) => r.method !== 'GET' && !/\/search\/|\/issue\/bulkfetch$/.test(r.path)).length;
     const requestsBefore = writes();
     const again = await runInstaller();
     expect(again.created).toBe(false);

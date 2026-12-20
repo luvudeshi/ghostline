@@ -9,6 +9,7 @@ import { ISSUE_PROPERTY_KEY } from '../contracts.js';
 import { buildEvidenceObject, resolveBaseUrl, sendObjects, isSecurityRestricted, PUBLISHABLE_STATUSES, ISSUE_FIELDS } from './publish.js';
 import { getConnection, getStats, recordStats } from './connection.js';
 import { excludeLivecheck } from '../pipeline/livecheck.js';
+import { recordProblem, moveLookups } from '../rovo/trust.js';
 
 const PROJECT_KEY_RE = /^[A-Za-z][A-Za-z0-9_]{0,49}$/;
 export const BACKFILL_MAX = 1000;
@@ -127,6 +128,7 @@ export async function backfillEvidence({ projectKey = null, max = BACKFILL_MAX, 
     const objects = [];
     const objectIssueIndex = []; // objects[i] was built from issues[objectIssueIndex[i]]
     let handled = issues.length; // issues this run got through (for resumeOffset)
+    const lookups = moveLookups();
     for (let i = 0; i < issues.length; i++) {
       const issue = issues[i];
       if (Date.now() > buildDeadline) {
@@ -141,6 +143,11 @@ export async function backfillEvidence({ projectKey = null, max = BACKFILL_MAX, 
       let state = issue.properties?.[ISSUE_PROPERTY_KEY] ?? null;
       // Some sites omit properties from search; fall back to reading the property directly.
       if (!state) state = await getState(issue.key).catch(() => null);
+      // The property is user-writable: publish only a record that matches Ghostline's own seal.
+      if (await recordProblem(issue.key, state, lookups)) {
+        result.skipped++;
+        continue;
+      }
       const baseUrl = await resolveBaseUrl(issue);
       const obj = buildEvidenceObject({ issue, state, baseUrl });
       if (obj) {

@@ -32,6 +32,7 @@ import {
   ISSUE_FIELDS,
   _resetBaseUrlCache,
 } from '../src/graph/publish.js';
+import { sealOf } from '../src/security/stateSeal.js';
 import {
   backfillJql,
   backfillEvidence,
@@ -346,6 +347,8 @@ describe('publishEvidence', () => {
 
 describe('backfillEvidence', () => {
   const searchResponse = (issues) => ({ ok: true, json: async () => ({ issues, isLast: true }) });
+  // Ghostline's own seal of what it wrote (src/security/stateSeal.js): only sealed records are published.
+  const seal = (...keys) => keys.forEach((k) => store.set(`seal:${k}`, { ...sealOf(mkState()), at: '2026-12-01T00:00:00.000Z' }));
 
   it('reports not-connected', async () => {
     const r = await backfillEvidence({ projectKey: 'FAC' });
@@ -355,6 +358,7 @@ describe('backfillEvidence', () => {
 
   it('publishes verdicts found by JQL, using the property from search', async () => {
     store.set(CONNECTION_KEY, { connectionId: 'conn-1' });
+    seal('FAC-12');
     requestJiraRaw.mockResolvedValue(
       searchResponse([
         { ...issue, properties: { ghostline: mkState() } },
@@ -373,6 +377,7 @@ describe('backfillEvidence', () => {
 
   it('reports truncated when the search stops with more pages left', async () => {
     store.set(CONNECTION_KEY, { connectionId: 'conn-1' });
+    seal('FAC-12');
     requestJiraRaw.mockImplementation(async (path) =>
       String(path).includes('serverInfo')
         ? { ok: true, json: async () => ({ baseUrl: 'https://acme.atlassian.net' }) }
@@ -388,6 +393,7 @@ describe('backfillEvidence', () => {
   it('a truncated run records resumeOffset and the next run continues after it', async () => {
     store.set(CONNECTION_KEY, { connectionId: 'conn-1' });
     const all = Array.from({ length: 5 }, (_, i) => ({ ...issue, id: `${i}`, key: `FAC-${i}`, properties: { ghostline: mkState() } }));
+    seal(...all.map((i) => i.key));
     requestJiraRaw.mockImplementation(async (path, init) => {
       if (String(path).includes('serverInfo')) return { ok: true, json: async () => ({ baseUrl: 'https://acme.atlassian.net' }) };
       const body = JSON.parse(init.body);
@@ -413,6 +419,23 @@ describe('backfillEvidence', () => {
     // complete -> the next run starts from the newest again; another scope never resumes
     expect((await backfillEvidence({ projectKey: 'FAC', max: 2 })).resumedFrom).toBe(0);
     expect((await backfillEvidence({ projectKey: 'HSE', max: 2 })).resumedFrom).toBe(0);
+  });
+
+  it('security: a record that does not match Ghostline\'s seal is never published (it is user-writable)', async () => {
+    store.set(CONNECTION_KEY, { connectionId: 'conn-1' });
+    // FAC-12: a hand-written "pass" that Ghostline never recorded. FAC-13: sealed as failed, rewritten to pass.
+    store.set('seal:FAC-13', { status: 'fail', afterId: '200', at: '2026-12-01T00:00:00.000Z' });
+    requestJiraRaw.mockImplementation(async (path) =>
+      String(path).includes('changelog')
+        ? { ok: true, json: async () => ({ values: [], total: 0 }) }
+        : searchResponse([
+            { ...issue, properties: { ghostline: mkState() } },
+            { ...issue, id: '10043', key: 'FAC-13', properties: { ghostline: mkState() } },
+          ]),
+    );
+    const r = await backfillEvidence({ projectKey: 'FAC' });
+    expect(r).toMatchObject({ total: 2, published: 0, skipped: 2 });
+    expect(graph.setObjects).not.toHaveBeenCalled();
   });
 
   it('searchWithState returns more=false on the last page', async () => {
