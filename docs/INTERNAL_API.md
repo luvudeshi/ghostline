@@ -217,6 +217,7 @@ Table `audit_item_evidence (run_id, issue_key, evidence TEXT, PRIMARY KEY(run_id
   confidences: { samePlace, defectResolved, claimSupported },      // 0..100 | null (null when the stored verdict has no analysis)
   defectLabel: string|null,
   claim: string|null,                                             // optional: the technician's resolution comment (verdict.resolutionComment), whitespace collapsed, ≤280 chars; null = none. Absent in rows written before it was stored and in the shrunk fallback past the 16 KB cap
+  unanswered: { claimSupported: string|null }|null,                // optional: why "Matches the comment?" was never asked (verdict.analysis.unanswered, e.g. 'photo-check-failed', 'different-place'); null = asked, or an older verdict
   before: { attachmentId, analysedSize:{width,height}|null, defectBox: BBox|null },
   after:  { attachmentId, analysedSize:{width,height}|null, afterRegionBox: BBox|null, remainingDefectBox: BBox|null },
   reasons: string[≤3], flags: [{code, hard, detail}] (≤8), model, verdictAt }

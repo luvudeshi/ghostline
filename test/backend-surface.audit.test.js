@@ -184,6 +184,17 @@ describe('audit report aggregation', () => {
     expect(s.flagCounts.no_exif).toBe(1);
   });
 
+  it('does not call a merely similar photo the same photo: clusters go by the flag sources, or the first sentence', () => {
+    const detail = 'The after photo is already attached to FAC-2. It also looks like photos on FAC-9.';
+    const reused = (extra = {}) => ({ code: 'after_reused_from_other_issue', hard: true, detail, ...extra });
+    // Older rows: no sources list, only the "already attached to" key counts.
+    expect(reusedClusters([item({ issueKey: 'FAC-14', verdict: 'fail', flags: [reused()] })])).toEqual([['FAC-2', 'FAC-14']]);
+    // Newer rows: every near-identical source counts, a similar photo does not.
+    expect(reusedClusters([item({ issueKey: 'FAC-14', verdict: 'fail', flags: [reused({ sources: ['FAC-2', 'FAC-5'] })] })])).toEqual([
+      ['FAC-2', 'FAC-5', 'FAC-14'],
+    ]);
+  });
+
   it('lists recurrences from string, array and object forms', () => {
     const s = summarizeAudit([
       item({ issueKey: 'FAC-1', recurrenceOf: 'FAC-0' }),

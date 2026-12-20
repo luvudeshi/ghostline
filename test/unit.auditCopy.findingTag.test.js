@@ -25,6 +25,15 @@ describe('findingTag (static/audit/src/components/copy.js)', () => {
     expect(findingTag({ flags: [{ code: 'after_identical_to_before', hard: true }], recurrenceOf: ['FAC-1'] })).toBe('Same photo');
   });
 
+  it('says Different place for a different-place fail instead of Still visible', () => {
+    expect(findingTag({ flags: [], evidence: { answers: { samePlace: 'no', defectResolved: 'uncertain' } } })).toBe('Different place');
+    expect(findingTag({ flags: [], recurrenceOf: ['FAC-1'], evidence: { answers: { samePlace: 'no', defectResolved: null } } })).toBe('Different place');
+    // A confident "not fixed" with an unsure "no" to Same place? is still visible.
+    expect(findingTag({ flags: [], evidence: { answers: { samePlace: 'no', defectResolved: 'no' } } })).toBe('Still visible');
+    // A hard flag still wins.
+    expect(findingTag({ flags: [{ code: 'after_reused_from_other_issue', hard: true }], evidence: { answers: { samePlace: 'no' } } })).toBe('Reused photo');
+  });
+
   it('says Still visible otherwise', () => {
     expect(findingTag({ flags: [] })).toBe('Still visible');
     expect(findingTag({ flags: [], recurrenceOf: [] })).toBe('Still visible');

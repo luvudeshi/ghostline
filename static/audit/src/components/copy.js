@@ -93,10 +93,27 @@ export function cleanDetail(detail) {
     .replace(/^[\s.,;:]+$/, '');
 }
 
+/**
+ * Why "Matches the comment?" was never put to the model, or null when it was asked. The unasked question keeps an
+ * 'uncertain' placeholder that must not read as the model's "Unsure" (the panel's notAskedReason). Rows written
+ * before the reason was stored fall back to the hard flags: one of them always stops the check first.
+ */
+export function claimNotAskedReason(item) {
+  const stored = item?.evidence?.unanswered;
+  if (stored && typeof stored === 'object') return stored.claimSupported || null;
+  const answer = item?.evidence?.answers?.claimSupported;
+  if (answer === 'yes' || answer === 'no') return null;
+  return (item?.flags || []).some((f) => f?.hard) ? 'photo-check-failed' : null;
+}
+
 /** One short tag (1 to 4 words) for a still-broken tile on the wall. */
 export function findingTag(item) {
   const hard = item.flags.find((f) => f.hard);
   if (hard) return flagWords(hard).label;
+  // A different-place fail (a confident "no" to Same place?) has no hard flag and no after box: the problem was not
+  // seen in the after photo, so "Still visible" would contradict the evidence. A confident "not fixed" still is.
+  const ans = item.evidence?.answers;
+  if (ans?.samePlace === 'no' && ans.defectResolved !== 'no') return 'Different place';
   if (item.recurrenceOf?.length) return 'Came back';
   return 'Still visible';
 }
