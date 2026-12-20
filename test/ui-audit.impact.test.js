@@ -41,6 +41,13 @@ describe.each([
     expect(estimateRepeatVisits({ stillBroken: 5, visitsPerMissedFix: 1.5 }).visits).toBe(8); // 7.5
     expect(estimateRepeatVisits({ stillBroken: 5, visitsPerMissedFix: 0 }).visitsPerMissedFix).toBe(1.6);
     expect(estimateRepeatVisits({ stillBroken: 5, visitsPerMissedFix: -2 }).visits).toBe(8);
+    for (const visitsPerMissedFix of [NaN, Infinity, -Infinity]) {
+      expect(estimateRepeatVisits({ stillBroken: 5, visitsPerMissedFix })).toEqual({
+        stillBroken: 5,
+        visitsPerMissedFix: 1.6,
+        visits: 8,
+      });
+    }
     // A count of work items is whole.
     expect(estimateRepeatVisits({ stillBroken: 2.9 })).toMatchObject({ stillBroken: 2, visits: 3 });
     expect(estimateRepeatVisits({ stillBroken: '13' }).visits).toBe(21);
