@@ -18,6 +18,8 @@
 //     KVS holds a lock for the length of the create, and the links are read again once the lock is held
 //     (another tab may have created the item between the first look and the lock). KVS also keeps the
 //     new item's key, only when Jira refused to link it to this work item, so a second click finds it.
+//     The lock expires on its own (KVS TTL, CREATE_LOCK_MS) and is never deleted for being old; see
+//     takeCreateLock / releaseCreateLock for how a run that crashed is taken over safely.
 //   - The item also gets `ghostline-exempt`: it has no photo, so the Done gate must not ask an
 //     investigation item for one.
 //   - Nothing is copied out of a restricted work item. The new item can be read by everyone who can
@@ -38,8 +40,10 @@ import { loadHistory } from './panelHistory.js';
 export const ROOT_CAUSE_LABEL = 'ghostline-root-cause';
 /** Linked work items looked at to find the root-cause item. */
 export const MAX_LINKS = 25;
-/** A create that has not finished after this long is treated as abandoned. */
+/** A create that has not finished after this long is treated as abandoned: its lock expires (KVS TTL). */
 export const CREATE_LOCK_MS = 60 * 1000;
+/** A run lets its lock expire, rather than delete it, when less than this is left on it (see releaseCreateLock). */
+export const LOCK_RELEASE_MARGIN_MS = 5 * 1000;
 
 const JSON_HEADERS = { Accept: 'application/json', 'Content-Type': 'application/json' };
 const LINK_FIELDS = ['project', 'issuelinks'];
@@ -236,18 +240,65 @@ export async function handleGetRootCause(req) {
 
 const lockKey = (issueKey) => `lock:rootcause:${issueKey.toUpperCase()}`;
 
-/** One create per work item at a time. The lock is removed when the create finishes (see `finally`). */
-async function takeLock(issueKey) {
+const LOCK_TTL = { value: CREATE_LOCK_MS / 1000, unit: 'SECONDS' };
+const newToken = () =>
+  typeof globalThis.crypto?.randomUUID === 'function' ? globalThis.crypto.randomUUID() : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+/** When a stored lock stops counting: its own `until`, else (a lock written before `until` existed) `at` + CREATE_LOCK_MS. */
+const lockUntil = (held) => time(held?.until) ?? (time(held?.at) ?? 0) + CREATE_LOCK_MS;
+const lockLive = (held) => Boolean(held) && Date.now() < lockUntil(held);
+
+/**
+ * One create per work item at a time. -> the lock taken (`{ token, at, until }`, hand it to
+ * releaseCreateLock), or null when another run holds it.
+ *
+ * The lock is written with FAIL_IF_EXISTS and a TTL, so a run that crashed or timed out leaves a lock
+ * that expires on its own; nothing ever deletes a lock for being old. KVS may keep (and return) an
+ * expired key for a while before it is purged, and FAIL_IF_EXISTS may still see it, so a lock that has
+ * expired is taken over with one atomic swap (OVERRIDE, returnValue PREVIOUS): the run whose swap
+ * replaced the expired (or vanished) lock wins. Of any number of runs racing for the same expired lock
+ * exactly one sees it as the previous value; every other one sees the winner's live lock and backs off.
+ * Residual: a run that loses that race has written its own (live) lock over the winner's, so the
+ * winner's release does not delete it and the lock simply expires, at most CREATE_LOCK_MS later. A
+ * second click in that time finds the item the winner created; only a winner that failed leaves the
+ * next click waiting, for under a minute.
+ */
+export async function takeCreateLock(issueKey) {
+  const key = lockKey(issueKey);
+  if (lockLive(await kvs.get(key).catch(() => null))) return null;
+  const fresh = () => {
+    const now = Date.now();
+    return { token: newToken(), at: new Date(now).toISOString(), until: new Date(now + CREATE_LOCK_MS).toISOString() };
+  };
+  let mine = fresh();
+  try {
+    await kvs.set(key, mine, { keyPolicy: 'FAIL_IF_EXISTS', ttl: LOCK_TTL });
+    return mine;
+  } catch {
+    // The key exists: just taken by another run, or expired and not purged yet. (Or KVS refused the write.)
+  }
+  if (lockLive(await kvs.get(key).catch(() => null))) return null;
+  mine = fresh();
+  let previous;
+  try {
+    previous = await kvs.set(key, mine, { keyPolicy: 'OVERRIDE', returnValue: 'PREVIOUS', ttl: LOCK_TTL });
+  } catch {
+    return null;
+  }
+  return lockLive(previous?.value) ? null : mine;
+}
+
+/**
+ * Lets go of a lock taken by takeCreateLock, only while it is still this run's: a run that outlived its
+ * lock may find another run's lock in its place, and must leave that one alone. A lock about to expire
+ * is left to expire (TTL) rather than deleted, so the delete can never land just after a takeover.
+ */
+export async function releaseCreateLock(issueKey, mine) {
+  if (!mine?.token) return;
   const key = lockKey(issueKey);
   const held = await kvs.get(key).catch(() => null);
-  if (held && Date.now() - (time(held.at) ?? 0) < CREATE_LOCK_MS) return false;
-  if (held) await kvs.delete(key).catch(() => {});
-  try {
-    await kvs.set(key, { at: new Date().toISOString() }, { keyPolicy: 'FAIL_IF_EXISTS' });
-    return true;
-  } catch {
-    return false;
-  }
+  if (held?.token !== mine.token) return;
+  if (Date.now() >= lockUntil(mine) - LOCK_RELEASE_MARGIN_MS) return;
+  await kvs.delete(key).catch(() => {});
 }
 
 async function workTypes(projectKey) {
@@ -291,7 +342,8 @@ export async function handleOpenRootCause(req) {
   if (!projectKey || !(await userHasPermissions({ projectKey }, ['CREATE_ISSUES']))) {
     throw new UserError(`You don't have permission to create work items in ${projectKey || 'this project'}.`);
   }
-  if (!(await takeLock(issueKey))) throw new UserError('A root-cause work item is already being opened for this spot. Try again in a moment.');
+  const lock = await takeCreateLock(issueKey);
+  if (!lock) throw new UserError('A root-cause work item is already being opened for this spot. Try again in a moment.');
   try {
     // Look again now that the lock is held: another tab may have created and linked the item after the
     // look above and released the lock before this call took it.
@@ -351,7 +403,7 @@ export async function handleOpenRootCause(req) {
     }
     return { issueKey: created.key, created: true, issueType: type.name, linked, ...(warnings.length ? { warnings } : {}) };
   } finally {
-    await kvs.delete(lockKey(issueKey)).catch(() => {});
+    await releaseCreateLock(issueKey, lock);
   }
 }
 

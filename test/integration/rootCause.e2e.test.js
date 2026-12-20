@@ -21,7 +21,7 @@ vi.mock('@forge/teamwork-graph', () => import('./fakes/forge.js').then((m) => m.
 const h = await import('./harness.js');
 const { world, panel, gate, drain, state, photosFor, baselinedIssue, uploadAfter, SAFE_SEEDS, REPORTER, TECH, REVIEWER, DAY } = h;
 const { scene } = await import('./fakes/images.js');
-const { ROOT_CAUSE_LABEL, GENERIC_SUMMARY } = await import('../../src/resolvers/panelRootCause.js');
+const { ROOT_CAUSE_LABEL, GENERIC_SUMMARY, CREATE_LOCK_MS, takeCreateLock } = await import('../../src/resolvers/panelRootCause.js');
 
 h.installLifecycle();
 
@@ -205,6 +205,131 @@ describe('#157 the root-cause work item', () => {
       release();
       spy.mockRestore();
     }
+    await drain();
+  }, 60000);
+
+  it('a lock left by a crashed run, then two clicks at once: exactly one work item, and the lock is never deleted for being old', async () => {
+    const a = closedVisit('STL', { summary: 'Boiler pressure dropping', reported: 20, closed: 19, comment: 'Re-pressurised the boiler.' });
+    const d = cameBack('STL', 'Boiler pressure dropping again', [a]);
+    await drain();
+
+    // A run that crashed two minutes ago left its lock. Its TTL has run out, but KVS has not purged it
+    // yet: it is still read back, and FAIL_IF_EXISTS still sees it.
+    const lock = `lock:rootcause:${d.key}`;
+    const ago = (ms) => new Date(Date.now() - ms).toISOString();
+    await world.kvs.set(lock, { token: 'crashed-run', at: ago(2 * 60 * 1000), until: ago(60 * 1000) });
+
+    // Both clicks read the stale lock before either one writes; the second then waits until the first
+    // has written the lock (the order that made two items before: A replaces the stale lock, then B,
+    // still holding its stale read, deletes A's fresh lock and writes its own).
+    const realGet = world.kvs.get.bind(world.kvs);
+    const realSet = world.kvs.set.bind(world.kvs);
+    let arrived = 0;
+    let bothRead;
+    let firstWrote;
+    const barrier = new Promise((r) => (bothRead = r));
+    const wrote = new Promise((r) => (firstWrote = r));
+    const sets = vi.spyOn(world.kvs, 'set').mockImplementation(async (key, value, options) => {
+      try {
+        return await realSet(key, value, options);
+      } finally {
+        if (key === lock) firstWrote();
+      }
+    });
+    // What each delete of the lock removed.
+    const realDelete = world.kvs.delete.bind(world.kvs);
+    const deleted = [];
+    const deletes = vi.spyOn(world.kvs, 'delete').mockImplementation(async (key) => {
+      if (key === lock) deleted.push((await realGet(key))?.token ?? null);
+      return realDelete(key);
+    });
+    const spy = vi.spyOn(world.kvs, 'get').mockImplementation(async (key) => {
+      if (key === lock && arrived < 2) {
+        const value = await realGet(key);
+        const n = ++arrived;
+        if (n === 2) bothRead();
+        await barrier;
+        if (n === 2) await Promise.race([wrote, new Promise((r) => setTimeout(r, 2000))]);
+        return value;
+      }
+      return realGet(key);
+    });
+    let results;
+    try {
+      results = await Promise.all([panel('openRootCause', YES, d.key), panel('openRootCause', YES, d.key)]);
+    } finally {
+      bothRead();
+      firstWrote();
+      spy.mockRestore();
+      sets.mockRestore();
+    }
+    expect(arrived).toBe(2);
+    expect(rootCauses()).toHaveLength(1);
+    const made = results.filter((r) => r.created === true);
+    expect(made).toHaveLength(1);
+    expect(made[0].issueKey).toBe(rootCauses()[0].key);
+    const other = results.find((r) => r !== made[0]);
+    if (other.error) expect(other.error).toBe('A root-cause work item is already being opened for this spot. Try again in a moment.');
+    else expect(other).toEqual({ issueKey: made[0].issueKey, created: false });
+    // The crashed run's lock was replaced by one swap, never deleted for being old, and any lock left
+    // behind carries a TTL so it expires on its own.
+    expect(deleted).not.toContain('crashed-run');
+    expect(deleted.length).toBeLessThanOrEqual(1);
+    deletes.mockRestore();
+    const left = await world.kvs.get(lock);
+    if (left) {
+      expect(left.token).not.toBe('crashed-run');
+      expect(world.kvs.ttls.get(lock)).toEqual({ value: CREATE_LOCK_MS / 1000, unit: 'SECONDS' });
+    }
+    // A third click gets the item back.
+    expect(await panel('openRootCause', YES, d.key)).toEqual({ issueKey: made[0].issueKey, created: false });
+    expect(rootCauses()).toHaveLength(1);
+    await drain();
+  }, 60000);
+
+  it('a run that outlives its lock does not delete the lock a newer run took over', async () => {
+    const a = closedVisit('SLW', { summary: 'Fire door not latching', reported: 20, closed: 19, comment: 'Adjusted the closer.' });
+    const d = cameBack('SLW', 'Fire door not latching again', [a]);
+    await drain();
+
+    // Hold the slow run just before it lets go of its lock (its second read of the lock).
+    const lock = `lock:rootcause:${d.key}`;
+    const realGet = world.kvs.get.bind(world.kvs);
+    let reads = 0;
+    let atRelease;
+    let resume;
+    const reached = new Promise((r) => (atRelease = r));
+    const held = new Promise((r) => (resume = r));
+    const spy = vi.spyOn(world.kvs, 'get').mockImplementation(async (key) => {
+      if (key === lock && ++reads === 2) {
+        atRelease();
+        await held;
+      }
+      return realGet(key);
+    });
+    const realNow = Date.now.bind(Date);
+    let clock;
+    try {
+      const slow = panel('openRootCause', YES, d.key);
+      await reached;
+      const slowLock = await realGet(lock);
+      expect(slowLock?.token).toBeTruthy();
+      expect(world.kvs.ttls.get(lock)).toEqual({ value: CREATE_LOCK_MS / 1000, unit: 'SECONDS' });
+      // Two minutes on, its lock has expired and a newer run takes over.
+      clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + 2 * 60 * 1000);
+      const newer = await takeCreateLock(d.key);
+      expect(newer?.token).toBeTruthy();
+      expect(newer.token).not.toBe(slowLock.token);
+      // The slow run finishes: its item is made, and the newer run's lock is still there.
+      resume();
+      expect(await slow).toMatchObject({ created: true });
+      expect((await realGet(lock))?.token).toBe(newer.token);
+    } finally {
+      resume();
+      clock?.mockRestore();
+      spy.mockRestore();
+    }
+    expect(rootCauses()).toHaveLength(1);
     await drain();
   }, 60000);
 
