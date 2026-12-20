@@ -144,10 +144,10 @@ export function SetupSection({ setup, setupError, checking, onReload, data, conn
             <ol className="steps">
               <li>Open the project’s workflow and select the transition to Done.</li>
               <li>
-                Select <strong>Rules</strong>, then <strong>Add rule</strong>, then <strong>Validate details</strong>.
+                Under <strong>Rules</strong>, in <strong>Validate details</strong>, select <strong>Add validate details rule</strong>.
               </li>
               <li>
-                Pick <strong>Ghostline proof-of-fix</strong>, then publish the workflow.
+                Choose <strong>Ghostline proof-of-fix</strong>, select <strong>Select</strong> and <strong>Add</strong>, then select <strong>Update workflow</strong>.
               </li>
             </ol>
           </>

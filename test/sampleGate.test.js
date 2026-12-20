@@ -1,6 +1,7 @@
 // Done gate on the sample project (src/resolvers/sampleGate.js): pure helpers, plus the handler paths
 // that are awkward to reach through FakeJira (stale versions, Jira validation errors, unreadable usages).
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { readFileSync } from 'node:fs';
 
 const m = vi.hoisted(() => ({
   app: vi.fn(),
@@ -122,6 +123,26 @@ describe('pure helpers', () => {
     expect(g.manualSteps('GHST')[0].startsWith(g.manualLinkText('GHST'))).toBe(true);
     expect(g.manualSteps('GHST', 'next-gen')[0].startsWith(g.manualLinkText('GHST', 'next-gen'))).toBe(true);
     expect(g.manualLinkText('GHST', 'next-gen')).toBe('Open the work types of GHST');
+  });
+
+  it("#386 the steps name Jira's rule path as the judge guide does, and the mock preview shows the same steps", () => {
+    const steps = g.manualSteps('GHST');
+    expect(steps[2]).toBe('Under Rules, in Validate details, select Add validate details rule, choose Ghostline proof-of-fix, then select Select and Add.');
+    expect(steps[3]).toBe('Select Update workflow so the change is published.');
+    // The guide's path was checked by hand on a real site (docs/JUDGES.md, section 3, step 5).
+    const guide = readFileSync(new URL('../docs/JUDGES.md', import.meta.url), 'utf8');
+    expect(guide).toContain('Under **Rules → Validate details**, select **Add validate details rule**, choose **Ghostline proof-of-fix**, then select **Select** and **Add**.');
+    expect(guide).toContain('Select **Update workflow**');
+    for (const text of [guide, ...steps]) expect(text).not.toMatch(/Add rule\b/);
+    // The mock preview (dev:mock, UI smoke) carries its own copy of the steps.
+    const mock = readFileSync(new URL('../static/audit/src/dev/mockBridge.js', import.meta.url), 'utf8');
+    for (const step of steps.slice(1)) expect(mock).toContain(`'${step}'`);
+    // The settings page's setup checklist names the same controls.
+    const admin = readFileSync(new URL('../static/admin/src/components/sections.jsx', import.meta.url), 'utf8');
+    for (const name of ['Rules', 'Validate details', 'Add validate details rule', 'Ghostline proof-of-fix', 'Select', 'Add', 'Update workflow']) {
+      expect(admin).toContain(`<strong>${name}</strong>`);
+    }
+    expect(admin).not.toMatch(/Add rule\b/);
   });
 });
 
