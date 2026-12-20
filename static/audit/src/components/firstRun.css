@@ -15,18 +15,26 @@
   margin-top: var(--gl-space-3);
 }
 
-.guide__grid {
+/* The welcome field carries the sample repair on its right; the steps run full width below it. */
+.guide__head {
   display: grid;
   gap: var(--gl-space-5);
-  margin-top: var(--gl-space-5);
-  align-items: start;
+  align-items: center;
+}
+
+.guide__intro {
+  min-width: 0;
 }
 
 @container app (min-width: 760px) {
-  .guide__grid {
-    grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+  .guide__head {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     gap: var(--gl-space-6);
   }
+}
+
+.guide__grid {
+  margin-top: var(--gl-space-5);
 }
 
 /* ---------- the sample repair: two prints on the lightbox plate (also used by the Get started page) ---------- */
@@ -341,4 +349,13 @@
   border-left: 2px solid var(--gl-border-bold);
   color: var(--gl-text);
   font: var(--gl-font-body);
+}
+
+/* Below the two-column width the hero field is the plate: no second frame, so the prints keep their full width. */
+@container app (max-width: 759px) {
+  .app .guide__head .guide-specimen {
+    padding: 0;
+    background: none;
+    box-shadow: none;
+  }
 }
