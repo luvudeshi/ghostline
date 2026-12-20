@@ -1,7 +1,7 @@
 // Panel verify state machine: one poll of the check the panel waits for (static/panel/src/App.jsx), and
 // whether an after photo already on a reopened work item may still be offered for "Verify attached photo".
 import { describe, it, expect } from 'vitest';
-import { POLL_TIMEOUT_MS, waitStep, verifiableAttachedAfter } from '../static/panel/src/lib/status.js';
+import { POLL_TIMEOUT_MS, alreadyQueuedStep, waitStep, verifiableAttachedAfter } from '../static/panel/src/lib/status.js';
 
 const T0 = Date.parse('2026-12-20T10:00:00.000Z');
 const settled = (afterId, createdAt, status = 'pass') => ({
@@ -31,6 +31,31 @@ describe('ui-panel waitStep', () => {
 
   it('a verdict that is already there wins over the timeout (a reload after "No result yet" ends the wait)', () => {
     expect(waitStep(settled('2', 't2'), wait, T0 + POLL_TIMEOUT_MS + 60000)).toBe('done');
+  });
+});
+
+describe('ui-panel alreadyQueuedStep ("Verify fix again" answered alreadyQueued)', () => {
+  const now = new Date().toISOString();
+  const running = { state: { status: 'verifying', updatedAt: now }, job: { kind: 'verify', state: 'running', at: now } };
+
+  it('waits for a check that is in flight, as one it saw running for this photo, and ends when it lands', () => {
+    expect(alreadyQueuedStep(running, 't1')).toBe('wait');
+    expect(alreadyQueuedStep({ state: { status: 'pass' }, job: { kind: 'verify', state: 'queued', at: now } }, 't1')).toBe('wait');
+    const wait = { since: T0, sawActive: true, prevVerdictAt: 't1', afterAttachmentId: '2' };
+    expect(waitStep(running, wait, T0 + 5000)).toBe('pending');
+    expect(waitStep(settled('2', 't2'), wait, T0 + 20000)).toBe('done');
+  });
+
+  it('does not wait blind when nothing is in flight and the verdict is unchanged (the 4 minute spin)', () => {
+    expect(alreadyQueuedStep(settled('2', 't1'), 't1')).toBe('idle');
+    // A verifying status nothing will move on (job already done after it) is not a check in flight.
+    const stalled = { state: { status: 'verifying', updatedAt: '2026-12-20T10:00:00.000Z' }, job: { kind: 'verify', state: 'done', at: '2026-12-20T10:00:05.000Z' } };
+    expect(alreadyQueuedStep(stalled, 't1')).toBe('idle');
+  });
+
+  it('a verdict that changed since the click is already on screen; a failed read still waits (and times out)', () => {
+    expect(alreadyQueuedStep(settled('2', 't2'), 't1')).toBe('done');
+    expect(alreadyQueuedStep(null, 't1')).toBe('wait');
   });
 });
 

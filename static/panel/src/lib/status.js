@@ -240,6 +240,26 @@ export function waitStep(next, waitFor, now = Date.now()) {
 }
 
 /**
+ * requestVerify answered alreadyQueued: another request holds the check of this photo. What should the
+ * panel do, given the getState read right after that answer?
+ *  - 'wait': a check is in flight (a queued/running job, or a verifying status that is not stalled), or
+ *    the read failed: wait
+ *    for it, as one the panel saw running (sawActive) for this photo (afterAttachmentId).
+ *  - 'done': no check is in flight and the verdict changed since the click: it is already on screen.
+ *  - 'idle': no check is in flight and the verdict is unchanged: nothing will come, so do not wait
+ *    (the panel would sit on the checking screen until POLL_TIMEOUT_MS); show a short note instead.
+ * @param {object|null} next   getState response read after the answer (null when that read failed)
+ * @param {string|null} prevVerdictAt  verdict.createdAt when the button was pressed
+ * @returns {'wait'|'done'|'idle'}
+ */
+export function alreadyQueuedStep(next, prevVerdictAt) {
+  if (!next) return 'wait';
+  if (jobInFlight(next.job) || (next.state?.status === STATUS.VERIFYING && !isStalledVerifying(next.state, next.job))) return 'wait';
+  const at = next.state?.verdict?.createdAt ?? null;
+  return at != null && at !== (prevVerdictAt ?? null) ? 'done' : 'idle';
+}
+
+/**
  * The attached after photo the baseline screen may offer to verify, or null. Never the before photo,
  * and never a photo taken before the work item was reopened: it can't prove the new round of work, and
  * the resolver refuses it (src/resolvers/panel.js assertMayVerify, same rule).

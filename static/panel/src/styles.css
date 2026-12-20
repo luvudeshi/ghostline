@@ -2739,6 +2739,8 @@ body {
 .gl-why,
 .gl-notes > .gl-note,
 .gl-notes > .gl-gate,
+.gl-hero-next > .gl-note,
+.gl-hero-next > .gl-gate,
 .gl-cameback,
 .gl-baseline-split > .gl-split-detail,
 .gl-empty-mat,
@@ -2763,6 +2765,8 @@ body {
 .gl-why,
 .gl-notes > .gl-note,
 .gl-notes > .gl-gate,
+.gl-hero-next > .gl-note,
+.gl-hero-next > .gl-gate,
 .gl-cameback,
 .gl-baseline-split > .gl-split-detail,
 .gl-sample-next,
@@ -2781,15 +2785,25 @@ body {
 .gl-why { --bp-stripe: var(--bp-violet); }
 .gl-baseline-split > .gl-split-detail { --bp-stripe: var(--bp-violet); }
 .gl-cameback { --bp-stripe: var(--bp-coral); }
+/* The notes list, and the gate note / after-gone warning under the stamp (.gl-hero-next): same cards. */
 .gl-notes > .gl-note-pass,
-.gl-notes > .gl-gate-open { --bp-stripe: var(--bp-pass); }
+.gl-notes > .gl-gate-open,
+.gl-hero-next > .gl-note-pass,
+.gl-hero-next > .gl-gate-open { --bp-stripe: var(--bp-pass); }
 .gl-notes > .gl-note-fail,
-.gl-notes > .gl-gate-blocked { --bp-stripe: var(--bp-fail); }
-.gl-notes > .gl-gate-held { --bp-stripe: var(--bp-review); }
-.gl-notes > .gl-gate { --bp-stripe: var(--bp-ink-2); }
-.gl-notes > .gl-gate.gl-gate-blocked { --bp-stripe: var(--bp-fail); }
-.gl-notes > .gl-gate.gl-gate-open { --bp-stripe: var(--bp-pass); }
-.gl-notes > .gl-gate.gl-gate-held { --bp-stripe: var(--bp-review); }
+.gl-notes > .gl-gate-blocked,
+.gl-hero-next > .gl-note-fail,
+.gl-hero-next > .gl-gate-blocked { --bp-stripe: var(--bp-fail); }
+.gl-notes > .gl-gate-held,
+.gl-hero-next > .gl-gate-held { --bp-stripe: var(--bp-review); }
+.gl-notes > .gl-gate,
+.gl-hero-next > .gl-gate { --bp-stripe: var(--bp-ink-2); }
+.gl-notes > .gl-gate.gl-gate-blocked,
+.gl-hero-next > .gl-gate.gl-gate-blocked { --bp-stripe: var(--bp-fail); }
+.gl-notes > .gl-gate.gl-gate-open,
+.gl-hero-next > .gl-gate.gl-gate-open { --bp-stripe: var(--bp-pass); }
+.gl-notes > .gl-gate.gl-gate-held,
+.gl-hero-next > .gl-gate.gl-gate-held { --bp-stripe: var(--bp-review); }
 .gl-tour,
 .gl-sample-next,
 .gl-sample-offer { --bp-stripe: var(--bp-violet); }
@@ -3142,8 +3156,10 @@ html[data-color-mode='dark'] .gl-btn-primary:not(:disabled) {
   outline-offset: 2px;
 }
 
-/* Dark grounds keep the cyan ring: the hero band and the rail over a photo (not the docked rail beside it). */
+/* Dark grounds keep the cyan ring: the hero band, the capture screen's header band and the rail over a
+   photo (not the docked rail beside it). */
 .gl-band,
+.gl-capture:not(.is-phone) > .gl-capture-head,
 .gl-rail:not(.gl-rail-docked) {
   --bp-focus: var(--bp-cyan);
 }
