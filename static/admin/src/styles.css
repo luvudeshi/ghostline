@@ -113,6 +113,10 @@ code {
   box-decoration-break: clone;
   -webkit-box-decoration-break: clone;
 }
+/* a label name to copy into JQL: one chip that never breaks at its hyphen */
+code.label-name {
+  white-space: nowrap;
+}
 strong {
   font-weight: var(--gl-weight-semibold);
 }
@@ -2396,6 +2400,8 @@ html[data-color-mode='dark'] .hero {
 .hero .title-block__value {
   font: var(--gl-weight-semibold) 26px / 1.1 var(--gl-family-display);
   color: #ffffff;
+  /* a model name breaks as "Claude / Opus 5.5" in a narrow tile, never leaving the version alone */
+  text-wrap: balance;
 }
 .hero .title-block__changed {
   top: 0;
@@ -2755,6 +2761,10 @@ html[data-color-mode='dark'] input[type='radio'] {
   background: var(--bp-sheet);
   border: 1px solid var(--bp-sheet-edge);
   box-shadow: inset 0 3px 0 var(--bp-cyan);
+}
+/* spaced from what follows it, as .scope__error is (Usage keeps its budget cards under the loading card) */
+.loading-block:not(:last-child) {
+  margin-bottom: var(--gl-space-3);
 }
 
 /* ---------- setup checklist: each step a colored card ---------- */

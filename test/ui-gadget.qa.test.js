@@ -221,3 +221,22 @@ describe('gadget: hunt 3', () => {
     expect(tag).toMatch(/<span className="tag">/);
   });
 });
+
+// Screenshot review (Dec 20), scenario lowrate: the narrow chip sat on the ruler because the +30px rule tied on
+// specificity with the +12px one above it and lost on order; the Marked Done extension line cut through "Verified fixed".
+describe('gadget: a narrow gap at a low rate', () => {
+  it('the narrow-chip ruler room comes after the general dimension rule it must override', () => {
+    const general = css.indexOf('\n.fr__lead .pair:has(> .dim) .ruler,');
+    const narrow = css.indexOf('\n.fr__lead .pair--checked:has(> .dim--narrow) .ruler {');
+    expect(general).toBeGreaterThan(0);
+    expect(narrow).toBeGreaterThan(general);
+    expect(ruleBody('.fr__lead .pair--checked:has(> .dim--narrow) .ruler')).toMatch(/margin-top: calc\(var\(--gl-dim-offset\) \+ 30px \+ var\(--gl-space-2\)\);/);
+  });
+
+  it('the "Verified fixed" label paints over the extension line, with an ink halo between its words', () => {
+    const body = ruleBody('.fr__lead .pair__row--verified > .pair__label');
+    expect(body).toMatch(/position: relative;/);
+    expect(body).toMatch(/z-index: 2;/);
+    expect(body).toMatch(/text-shadow:[^;]*var\(--bp-ink\)/);
+  });
+});
