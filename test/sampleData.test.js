@@ -757,3 +757,78 @@ describe('sample photo capture times (EXIF)', () => {
     expect(plan.stampCaptureTime(new Uint8Array([1, 2, 3]), at)).toEqual(new Uint8Array([1, 2, 3]));
   });
 });
+
+describe('a sample load that stopped half way', () => {
+  const createIssue = sd.SAMPLE_RESOLVERS.sampleCreateIssue;
+  const payload = { projectKey: 'GHST', caseId: 'history-02', kind: 'history', meta: { summary: 'Loose handrail' } };
+  const types = () => res(200, { values: [{ id: '6', name: 'Task' }] });
+
+  it('a create Jira refused leaves no pending mark, so the next run creates at once instead of waiting', async () => {
+    m.user.mockResolvedValueOnce(types()).mockResolvedValueOnce(res(500, { errorMessages: ['Internal server error'] }));
+    const first = await createIssue({ payload, context: ctx });
+    expect(first.error).toMatch(/Could not create the sample work item: Internal server error/);
+    expect(m.kv.has('sample:GHST:history-02')).toBe(false);
+
+    m.user.mockResolvedValueOnce(types()).mockResolvedValueOnce(res(201, { key: 'GHST-12', id: '1012' }));
+    expect(await createIssue({ payload, context: ctx })).toMatchObject({ issueKey: 'GHST-12', created: true });
+    expect(m.kv.get('sample:GHST:history-02')).toMatchObject({ issueKey: 'GHST-12', id: '1012' });
+  });
+
+  it('a create that threw (network) leaves no pending mark either', async () => {
+    m.user.mockResolvedValueOnce(types()).mockRejectedValueOnce(new Error('socket hang up'));
+    expect((await createIssue({ payload, context: ctx })).error).toMatch(/socket hang up/);
+    expect(m.kv.has('sample:GHST:history-02')).toBe(false);
+  });
+
+  it('a mapped work item deleted since is forgotten and created again, never answered with the dead key', async () => {
+    m.kv.set('sample:GHST:history-02', { issueKey: 'GHST-4', id: '1004', at: 1 });
+    m.jira.getIssue.mockResolvedValue(null);
+    m.user.mockResolvedValueOnce(types()).mockResolvedValueOnce(res(201, { key: 'GHST-13', id: '1013' }));
+    expect(await createIssue({ payload, context: ctx })).toMatchObject({ issueKey: 'GHST-13', created: true });
+    expect(m.kv.get('sample:GHST:history-02')).toMatchObject({ issueKey: 'GHST-13' });
+  });
+
+  it('a close that stopped after Done but before the exempt label came off finishes the job on the re-run', async () => {
+    m.kv.set('sample:GHST:history-01', { issueKey: 'GHST-1', id: '1', at: 1 });
+    m.jira.getIssue
+      .mockResolvedValueOnce(sampleIssue({ labels: ['ghostline-sample', 'ghostline-sample-history-01', 'ghostline-exempt'], status: { statusCategory: { key: 'done' } } }))
+      .mockResolvedValueOnce({ key: 'GHST-1', fields: { resolutiondate: '2026-12-01T10:00:00.000+0000' } });
+    expect(await sd.SAMPLE_RESOLVERS.sampleClose({ payload: { issueKey: 'GHST-1' } })).toEqual({ ok: true, alreadyDone: true });
+    expect(m.jira.removeLabels).toHaveBeenCalledWith('GHST-1', ['ghostline-exempt']);
+    expect(m.jira.addLabels).not.toHaveBeenCalled();
+    expect(m.app).not.toHaveBeenCalled();
+    expect(m.indexClosed).toHaveBeenCalledWith({ issueKey: 'GHST-1' }, expect.any(Number));
+  });
+
+  it('a close whose app transition is refused tries as the user, and still takes the exempt label off', async () => {
+    m.kv.set('sample:GHST:history-01', { issueKey: 'GHST-1', id: '1', at: 1 });
+    m.jira.getIssue.mockResolvedValueOnce(sampleIssue()).mockResolvedValueOnce({ key: 'GHST-1', fields: { resolutiondate: '2026-12-01T10:00:00.000+0000' } });
+    m.app.mockResolvedValueOnce(res(403, { errorMessages: ['Forbidden'] }));
+    m.user.mockResolvedValueOnce(res(200, { transitions: [{ id: '31', to: { statusCategory: { key: 'done' } } }] })).mockResolvedValueOnce(res(204));
+    expect(await sd.SAMPLE_RESOLVERS.sampleClose({ payload: { issueKey: 'GHST-1' } })).toEqual({ ok: true });
+    expect(m.jira.addLabels).toHaveBeenCalledWith('GHST-1', ['ghostline-exempt']);
+    expect(m.jira.removeLabels).toHaveBeenCalledWith('GHST-1', ['ghostline-exempt']);
+    expect(m.indexClosed).toHaveBeenCalled();
+  });
+
+  it('security: when the installer mapping can\'t be read, no sample step touches the work item', async () => {
+    m.jira.getIssue.mockResolvedValue({ ...sampleIssue(), fields: { ...sampleIssue().fields, project: { key: 'GHST' } } });
+    const get = vi.spyOn(m.kv, 'get').mockImplementation(() => {
+      throw new Error('KVS unavailable');
+    });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      for (const fn of ['sampleClose', 'sampleComment', 'sampleAttach']) {
+        const r = await sd.SAMPLE_RESOLVERS[fn]({ payload: { issueKey: 'GHST-1', text: 'x', filename: 'after-x.jpg', base64: 'eA==', mimeType: 'image/jpeg' }, context: ctx });
+        expect(r.error, fn).toMatch(/not a Ghostline sample/);
+      }
+    } finally {
+      get.mockRestore();
+      warn.mockRestore();
+    }
+    expect(m.jira.addLabels).not.toHaveBeenCalled();
+    expect(m.upload).not.toHaveBeenCalled();
+    expect(m.user).not.toHaveBeenCalled();
+    expect(m.app).not.toHaveBeenCalled();
+  });
+});

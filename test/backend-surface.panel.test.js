@@ -614,3 +614,87 @@ describe('panel resolver', () => {
     expect(m.jira.transitionToDone).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('requestVerify refusals', () => {
+  const twoPhotos = () => issueWith([att('1', 'leak.jpg', '2026-12-01T10:01:00Z'), att('2', 'fixed.jpg', '2026-12-04T10:00:00Z', 'tech')]);
+  const grantOnly = (allowed) =>
+    m.requestJira.mockImplementation(async (r) => {
+      if (r.value.startsWith('/rest/api/3/mypermissions')) {
+        const perms = new URLSearchParams(r.value.split('?')[1]).get('permissions').split(',');
+        return permsRes(perms.filter((p) => allowed.includes(p)));
+      }
+      return jsonRes({}, 404);
+    });
+
+  it('rejects a malformed afterAttachmentId before reading anything', async () => {
+    for (const bad of ['../2', '2 OR 1=1', 'abc', '']) {
+      expect((await call('requestVerify', { afterAttachmentId: bad })).error, bad).toBe('Invalid afterAttachmentId.');
+    }
+    expect(m.jira.getIssue).not.toHaveBeenCalled();
+    expect(m.jira.setState).not.toHaveBeenCalled();
+  });
+
+  it('someone who can browse but not edit the work item cannot start a check', async () => {
+    m.jira.getIssue.mockResolvedValue(twoPhotos());
+    grantOnly(['BROWSE_PROJECTS']);
+    expect((await call('requestVerify', {})).error).toBe('You do not have permission to verify this work item (Edit work items is required).');
+    expect(m.enqueue.enqueueVerify).not.toHaveBeenCalled();
+    expect(m.jira.setState).not.toHaveBeenCalled();
+  });
+
+  it('a verify job in flight is answered "already queued" without touching the state; a baseline job is not', async () => {
+    m.jira.getIssue.mockResolvedValue(twoPhotos());
+    m.kvs.getJob.mockResolvedValue({ kind: 'verify', state: 'running', at: new Date().toISOString() });
+    expect(await call('requestVerify', {})).toEqual({ queued: true, alreadyQueued: true });
+    expect(m.jira.getState).not.toHaveBeenCalled();
+    expect(m.jira.setState).not.toHaveBeenCalled();
+    expect(m.enqueue.enqueueVerify).not.toHaveBeenCalled();
+
+    m.kvs.getJob.mockResolvedValue({ kind: 'baseline', state: 'running', at: new Date().toISOString() });
+    expect(await call('requestVerify', {})).toEqual({ queued: true });
+    expect(m.enqueue.enqueueVerify).toHaveBeenCalledTimes(1);
+  });
+
+  it('security: re-judging a photo the model already judged, or an older photo, needs a reviewer', async () => {
+    const judged = { status: 'fail', verdict: { verdict: 'fail', model: 'claude-x', after: { attachmentId: '2' } } };
+    m.jira.getIssue.mockResolvedValue(twoPhotos());
+    m.jira.getState.mockResolvedValue(judged);
+    grantOnly(['BROWSE_PROJECTS', 'EDIT_ISSUES']);
+    expect((await call('requestVerify', {})).error).toMatch(/already checked this after photo/);
+    // An older AFTER photo than the newest one.
+    m.jira.getIssue.mockResolvedValue(issueWith([att('1', 'leak.jpg', '2026-12-01T10:01:00Z'), att('2', 'fixed.jpg', '2026-12-04T10:00:00Z', 'tech'), att('3', 'fixed2.jpg', '2026-12-05T10:00:00Z', 'tech')]));
+    m.jira.getState.mockResolvedValue({ status: 'baselined' });
+    expect((await call('requestVerify', { afterAttachmentId: '2' })).error).toMatch(/Only the newest after photo/);
+    expect(m.enqueue.enqueueVerify).not.toHaveBeenCalled();
+    expect(m.jira.setState).not.toHaveBeenCalled();
+
+    // A reviewer (project admin) may do both.
+    grantOnly(['BROWSE_PROJECTS', 'EDIT_ISSUES', 'ADMINISTER_PROJECTS']);
+    expect(await call('requestVerify', { afterAttachmentId: '2' })).toEqual({ queued: true });
+    m.jira.getIssue.mockResolvedValue(twoPhotos());
+    m.jira.getState.mockResolvedValue(judged);
+    expect(await call('requestVerify', {})).toEqual({ queued: true });
+  });
+
+  it('security: after a reopen, a photo taken before it cannot be verified by the technician', async () => {
+    m.jira.getState.mockResolvedValue({ status: 'baselined', reopenedAt: '2026-12-10T00:00:00.000Z' });
+    grantOnly(['BROWSE_PROJECTS', 'EDIT_ISSUES']);
+    m.jira.getIssue.mockResolvedValue(twoPhotos());
+    expect((await call('requestVerify', {})).error).toBe('This work item was reopened after Done. Capture a new after photo of the repair to verify it again.');
+    expect(m.enqueue.enqueueVerify).not.toHaveBeenCalled();
+    expect(m.jira.setState).not.toHaveBeenCalled();
+    m.jira.getIssue.mockResolvedValue(issueWith([att('1', 'leak.jpg', '2026-12-01T10:01:00Z'), att('2', 'fixed.jpg', '2026-12-11T10:00:00Z', 'tech')]));
+    expect(await call('requestVerify', {})).toEqual({ queued: true });
+  });
+
+  it('"Close as verified" without Transition work items, or on a work item that is gone, never transitions', async () => {
+    m.jira.getState.mockResolvedValue({ status: 'pass', verdict: { verdict: 'pass', after: { attachmentId: '2' } } });
+    m.jira.getIssue.mockResolvedValue(twoPhotos());
+    grantOnly(['BROWSE_PROJECTS', 'EDIT_ISSUES']);
+    expect(await call('closeAsVerified')).toEqual({ ok: false, error: 'You do not have permission to transition this work item.' });
+    grantOnly(['TRANSITION_ISSUES']);
+    m.jira.getIssue.mockResolvedValue(null);
+    expect(await call('closeAsVerified')).toEqual({ ok: false, error: 'Work item FAC-7 was not found.' });
+    expect(m.jira.transitionToDone).not.toHaveBeenCalled();
+  });
+});
