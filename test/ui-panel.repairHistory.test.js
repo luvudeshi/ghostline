@@ -49,8 +49,8 @@ describe('ui-panel repairHistory visits and counts', () => {
 
 describe('ui-panel repairHistory headline', () => {
   it('says which visit this is and over how many days', () => {
-    expect(headline(history())).toBe('Visit 3 to this spot in 46 days.');
-    expect(headline(history({ spanDays: 1 }))).toBe('Visit 3 to this spot in 1 day.');
+    expect(headline(history())).toBe('Visit 3 to this spot, 46 days after the first report.');
+    expect(headline(history({ spanDays: 1 }))).toBe('Visit 3 to this spot, 1 day after the first report.');
   });
 
   it('leaves the days out when unknown or under a day', () => {
@@ -61,7 +61,7 @@ describe('ui-panel repairHistory headline', () => {
   });
 
   it('says "or more" for a chain too long to walk', () => {
-    expect(headline(history({ truncated: true }))).toBe('Visit 3 or more to this spot in 46 days.');
+    expect(headline(history({ truncated: true }))).toBe('Visit 3 or more to this spot, 46 days after the earliest report found.');
   });
 });
 

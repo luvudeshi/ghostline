@@ -9,6 +9,7 @@ const NEXT = {
   unread: 'Read the before photo again to continue.',
   baselined: 'Capture an after photo once the repair is done.',
   verifying: 'Comparing the after photo with the before photo.',
+  after_removed: 'Capture a new after photo to close it as verified.',
 };
 
 /**

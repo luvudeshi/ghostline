@@ -17,6 +17,9 @@ function check(v, flags = []) {
   expect(lead).toBeTruthy();
   expect(lead).not.toMatch(CERTAINTY);
   expect(why).not.toContain(lead);
+  // The lead is a sentence (#judge1 J5); the line it came from is not repeated in Why without its full stop.
+  expect(lead).toMatch(/[.!?\u2026]$/);
+  expect(why).not.toContain(lead.replace(/\.$/, ''));
   for (const r of why) expect(r).not.toMatch(CERTAINTY);
   return { lead, why };
 }
@@ -79,7 +82,7 @@ describe('splitReasons (panel stamp and Why)', () => {
     );
     expect(v.verdict).toBe('uncertain');
     const { lead, why } = check(v, flags);
-    expect(lead).toBe("Ghostline can't tell if the reported problem is fixed");
+    expect(lead).toBe("Ghostline can't tell if the reported problem is fixed.");
     expect(lead).not.toMatch(/%/);
     expect(why).toContain('Too dark to see the wall below the joint.');
     expect(why.some((r) => r.includes('140 m'))).toBe(false);
@@ -93,14 +96,19 @@ describe('splitReasons (panel stamp and Why)', () => {
     const v = combine({ samePlace: 'yes', samePlaceConfidence: 80, defectResolved: 'yes', resolvedConfidence: 81, claimSupported: 'yes', claimConfidence: 90, threshold: 85 });
     expect(v.verdict).toBe('uncertain');
     const { lead } = check(v);
-    expect(lead).toBe('Ghostline is fairly sure, but this project needs 85% to verify a fix');
+    expect(lead).toBe('Ghostline is fairly sure, but this project needs 85% to verify a fix.');
   });
 
   it('older verdicts without notes still lead with a sentence, and nothing at all gives null', () => {
     expect(splitReasons(['The after photo shows the same place (sure, 93%)', 'The reported problem is gone (sure, 91%)'], 'pass')).toEqual({
-      lead: 'The after photo shows the same place',
+      lead: 'The after photo shows the same place.',
       why: [],
     });
+    // A line that already ends a sentence keeps its own punctuation.
+    expect(splitReasons(['Too dark to tell.'], 'uncertain').lead).toBe('Too dark to tell.');
+    expect(splitReasons(['Is the clamp new?'], 'uncertain').lead).toBe('Is the clamp new?');
+    expect(splitReasons(['The tag reads \u201cOK.\u201d'], 'uncertain').lead).toBe('The tag reads \u201cOK.\u201d');
+    expect(splitReasons(['The clamp is new (see the tag.)'], 'uncertain').lead).toBe('The clamp is new (see the tag.)');
     expect(splitReasons([], 'pass')).toEqual({ lead: null, why: [] });
     expect(splitReasons(undefined)).toEqual({ lead: null, why: [] });
   });
