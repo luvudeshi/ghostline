@@ -7,6 +7,9 @@
 //   canReview         the caller may act as a Ghostline reviewer (project admin or Jira admin)
 //   visibleIssueKeys  bulk: which of these keys the caller can see (asUser bulkfetch, mypermissions fallback)
 //
+// One lookup runs as the app: realProjects, which only tells a work item key from a look-alike (an
+// equipment tag such as AHU-2) before redactInvisibleKeys rewrites it. It shows nobody anything.
+//
 // Pass the same `cache` (createAccessCache()) to every call of one resolver invocation so a key is
 // checked once; never share a cache between invocations (it is per user).
 import api, { route } from '@forge/api';
@@ -135,10 +138,53 @@ const KEY_IN_TEXT_RE = /\b[A-Z][A-Z0-9_]+-\d+\b/g;
 const NOT_A_PROJECT = new Set(['UTF', 'ISO', 'SHA', 'MD', 'RFC', 'CVE', 'COVID', 'MP', 'HTTP', 'TLS', 'IPV', 'PM', 'AM', 'GPT', 'RGB', 'JPEG', 'H']);
 const isKeyLike = (k) => !NOT_A_PROJECT.has(k.split('-')[0]);
 
+const PROJECT_SEARCH_MAX = 50;
+
+/**
+ * Which of these project keys are real Jira projects, or null when that can't be told. Asked as the app,
+ * 50 keys a request: a facilities site is full of tags shaped like work item keys (AHU-2, CHW-PR-112),
+ * and a tag is no more visible to the caller than a hidden work item is. The app's answer only widens or
+ * narrows what counts as a key; what the caller may see is still the caller's own check.
+ */
+async function realProjects(prefixes, cache = null) {
+  const out = new Set();
+  const todo = [];
+  for (const p of new Set(prefixes)) {
+    const hit = cache?.get(`proj|${p}`);
+    if (hit === true) out.add(p);
+    else if (hit !== false) todo.push(p);
+  }
+  for (let i = 0; i < todo.length; i += PROJECT_SEARCH_MAX) {
+    const chunk = todo.slice(i, i + PROJECT_SEARCH_MAX);
+    const params = new URLSearchParams({ maxResults: String(PROJECT_SEARCH_MAX) });
+    for (const k of chunk) params.append('keys', k);
+    let body = null;
+    try {
+      const res = await api.asApp().requestJira(route`/rest/api/3/project/search?${params}`, { headers: { Accept: 'application/json' } });
+      if (!res?.ok) return null;
+      body = await res.json();
+    } catch {
+      return null;
+    }
+    // More projects than were asked for: the filter was not applied, so the page proves nothing.
+    if (!Array.isArray(body?.values) || body.values.length > chunk.length || Number(body.total) > chunk.length) return null;
+    const seen = new Set(body.values.map((p) => String(p?.key ?? '').toUpperCase()));
+    for (const k of chunk) {
+      const ok = seen.has(k);
+      cache?.set(`proj|${k}`, ok);
+      if (ok) out.add(k);
+    }
+  }
+  return out;
+}
+
 /**
  * Deep-copies `value`, replacing every work item key the caller cannot see (in any string) with
  * `placeholder`, and dropping array entries that are exactly such a key. `allow` keys are kept as-is
  * (e.g. the work item the caller already proved access to).
+ * A token the caller cannot see counts as a work item key only when its prefix is a real Jira project
+ * (realProjects): "AHU-2" on a site with no AHU project is an equipment tag and stays as written. When
+ * the projects can't be read, every such token is redacted (the safe side).
  */
 export async function redactInvisibleKeys(value, { allow = [], placeholder = 'another work item', cache = null } = {}) {
   const found = new Set();
@@ -153,7 +199,11 @@ export async function redactInvisibleKeys(value, { allow = [], placeholder = 'an
   const check = [...found].filter((k) => !allowed.has(k));
   if (!check.length) return value;
   const visible = await visibleIssueKeys(check, cache);
-  const hidden = new Set(check.filter((k) => !visible.has(k)));
+  const unseen = check.filter((k) => !visible.has(k));
+  if (!unseen.length) return value;
+  const prefixOf = (k) => k.slice(0, k.lastIndexOf('-'));
+  const projects = await realProjects(unseen.map(prefixOf), cache);
+  const hidden = new Set(projects ? unseen.filter((k) => projects.has(prefixOf(k))) : unseen);
   if (!hidden.size) return value;
   const fix = (v) => {
     if (typeof v === 'string') return v.replace(KEY_IN_TEXT_RE, (k) => (hidden.has(k) ? placeholder : k));

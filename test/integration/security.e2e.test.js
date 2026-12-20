@@ -152,6 +152,44 @@ describe('security: issue-level visibility (issue security levels)', () => {
     expect(JSON.stringify(ev)).not.toContain(secret.key);
     await drain();
   }, scaled(60000));
+
+  it('#450: an equipment tag shaped like a work item key stays as written; a hidden work item is still not named', async () => {
+    // The live sample case live-03 is titled like this, and every sample case carries such a tag.
+    const pub = world.jira.createIssue({ projectKey: 'SECT', summary: 'Leak on condensate pipe above AHU-2', reporter: h.REPORTER, status: 'inprogress' });
+    const secret = world.jira.createIssue({ projectKey: 'SECT', summary: 'Vault lock', reporter: h.REPORTER, status: 'inprogress' });
+    world.jira.restrictIssue(secret.key, [REVIEWER, ADMIN]);
+    const { setState } = await import('../../src/pipeline/jira.js');
+    await setState(pub.key, {
+      status: 'uncertain',
+      verdict: {
+        verdict: 'uncertain',
+        confidence: 60,
+        reasons: ['Same chilled water pipe, valve and asset tag CHW-PR-112.', `The after photo closely resembles a photo on ${secret.key}.`],
+        flags: [{ code: 'after_similar_to_other_issue', hard: false, detail: `Looks like the photo on ${secret.key}`, sources: [secret.key] }],
+        resolutionComment: 'Replaced the joint above AHU-2 and the RTU-12 drain.',
+      },
+    });
+    world.jira.reindex?.();
+    const [row] = await audit('listReviewQueue', { projectKey: 'SECT' }, TECH);
+    expect(row).toMatchObject({
+      issueKey: pub.key,
+      summary: 'Leak on condensate pipe above AHU-2',
+      reasons: ['Same chilled water pipe, valve and asset tag CHW-PR-112.', 'The after photo closely resembles a photo on another work item.'],
+      flags: [{ detail: 'Looks like the photo on another work item', sources: [] }],
+      resolutionComment: 'Replaced the joint above AHU-2 and the RTU-12 drain.',
+    });
+    expect(JSON.stringify(row)).not.toContain(secret.key);
+    // Rovo: the tags reach the answer, the hidden work item does not.
+    for (const action of ['get-fix-evidence', 'explain-verdict']) {
+      const res = await h.rovo(action, { issueKey: pub.key }, TECH);
+      expect(res.error, action).toBeUndefined();
+      const text = JSON.stringify(res);
+      expect(text, action).toContain('CHW-PR-112');
+      expect(text, action).toContain('AHU-2');
+      expect(text, action).not.toContain(secret.key);
+    }
+    await drain();
+  }, scaled(60000));
 });
 
 describe('security: who can (re-)run verification', () => {

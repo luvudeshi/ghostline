@@ -919,8 +919,11 @@ export class FakeJira {
     if (p === '/rest/api/3/project/search' && method === 'GET') {
       const startAt = Number(q.get('startAt') || 0);
       const maxResults = Number(q.get('maxResults') || 50);
+      // `keys=A&keys=B`: only those projects, as Jira filters (up to 50 keys).
+      const wanted = q.getAll('keys');
       const visible = [...this.projects.values()]
         .filter((pr) => principal === 'app' || this.hasPermission(actor, 'BROWSE_PROJECTS', pr.key))
+        .filter((pr) => !wanted.length || wanted.includes(pr.key))
         .sort((a, b) => (q.get('orderBy') === 'name' ? a.name.localeCompare(b.name) : a.key.localeCompare(b.key)));
       const values = visible.slice(startAt, startAt + maxResults).map((pr) => ({ ...pr, self: `${BASE}/rest/api/3/project/${pr.id}` }));
       return json(200, { startAt, maxResults, total: visible.length, isLast: startAt + values.length >= visible.length, values });
