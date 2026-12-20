@@ -11,7 +11,7 @@ vi.mock('../src/store/kvs.js', () => ({
 }));
 vi.mock('../src/security/stateSeal.js', async (importOriginal) => ({ ...(await importOriginal()), readStateSeal: vi.fn() }));
 
-import { decideGate, doneGate, lozengeFor, statusLozenge, issueRefOf, EXEMPT_LABEL } from '../src/validator/doneGate.js';
+import { decideGate, doneGate, lozengeFor, statusLozenge, issueRefOf, EXEMPT_LABEL, GATE_DEADLINE_MS } from '../src/validator/doneGate.js';
 import { getIssue, getState, requestJiraRaw } from '../src/pipeline/jira.js';
 import { getJob } from '../src/store/kvs.js';
 import { readStateSeal } from '../src/security/stateSeal.js';
@@ -187,6 +187,97 @@ describe('doneGate handler', () => {
     readStateSeal.mockResolvedValue({ status: STATUS.PASS, afterId: '200' });
     expect((await doneGate({ issue: { key: 'FAC-1' } })).result).toBe(true);
     expect(readStateSeal).toHaveBeenCalledWith('FAC-1');
+  });
+
+  it('a work item moved to another project keeps its verified pass (seal written under the old key)', async () => {
+    // Moving FAC-1 to OPS makes it OPS-7: the ghostline property moves with it, the app's seal stays under seal:FAC-1.
+    getIssue.mockResolvedValue({ key: 'OPS-7', fields: { labels: [], attachment: [{ id: '200' }] } });
+    getState.mockResolvedValue({ status: STATUS.PASS, verdict: verdict() });
+    getJob.mockResolvedValue(null);
+    readStateSeal.mockImplementation(async (k) => (k === 'FAC-1' ? { status: STATUS.PASS, afterId: '200' } : null));
+    requestJiraRaw.mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        startAt: 0,
+        total: 1,
+        values: [{ items: [{ field: 'project', fromString: 'Facilities', toString: 'Operations' }, { field: 'Key', fieldtype: 'jira', fromString: 'FAC-1', toString: 'OPS-7' }] }],
+      }),
+    });
+    expect(await doneGate({ issue: { key: 'OPS-7' } })).toEqual({ result: true });
+    expect(readStateSeal).toHaveBeenCalledWith('OPS-7');
+    expect(readStateSeal).toHaveBeenCalledWith('FAC-1');
+    expect(requestJiraRaw.mock.calls[0][0]).toBe('/rest/api/3/issue/OPS-7/changelog?startAt=0&maxResults=100');
+  });
+
+  it('security: an old key seal for a different state still blocks a moved work item', async () => {
+    getIssue.mockResolvedValue({ key: 'OPS-7', fields: { labels: [], attachment: [{ id: '200' }] } });
+    getState.mockResolvedValue({ status: STATUS.PASS, verdict: verdict() });
+    getJob.mockResolvedValue(null);
+    readStateSeal.mockImplementation(async (k) => (k === 'FAC-1' ? { status: STATUS.FAIL, afterId: '200' } : null));
+    requestJiraRaw.mockResolvedValue({ ok: true, json: async () => ({ startAt: 0, total: 1, values: [{ items: [{ field: 'Key', fromString: 'FAC-1', toString: 'OPS-7' }] }] }) });
+    const r = await doneGate({ issue: { key: 'OPS-7' } });
+    expect(r.result).toBe(false);
+    expect(r.errorMessage).toMatch(/couldn't confirm this work item's verification record/);
+  });
+
+  it('security: a custom field named "Key" in the history never lends another work item\'s seal', async () => {
+    // ATK-1 has no seal; OTHER-5 holds a reviewer-override seal with no after photo, which a forged
+    // property {status: overridden_pass} would match. A user-editable custom field called "Key"
+    // changed from "OTHER-5" must not be read as a move.
+    getIssue.mockResolvedValue({ key: 'ATK-1', fields: { labels: [], attachment: [] } });
+    getState.mockResolvedValue({ status: STATUS.OVERRIDDEN_PASS });
+    getJob.mockResolvedValue(null);
+    readStateSeal.mockImplementation(async (k) => (k === 'OTHER-5' ? { status: STATUS.OVERRIDDEN_PASS, afterId: null } : null));
+    requestJiraRaw.mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        total: 2,
+        values: [
+          { items: [{ field: 'Key', fieldtype: 'custom', fieldId: 'customfield_10050', fromString: 'OTHER-5', toString: 'x' }] },
+          { items: [{ field: 'key', fromString: 'OTHER-5', toString: 'y' }] },
+        ],
+      }),
+    });
+    const r = await doneGate({ issue: { key: 'ATK-1' } });
+    expect(r.result).toBe(false);
+    expect(r.errorMessage).toMatch(/couldn't confirm this work item's verification record/);
+    expect(readStateSeal).not.toHaveBeenCalledWith('OTHER-5');
+  });
+
+  it('a move recorded with fieldId issuekey is followed too', async () => {
+    getIssue.mockResolvedValue({ key: 'OPS-7', fields: { labels: [], attachment: [{ id: '200' }] } });
+    getState.mockResolvedValue({ status: STATUS.PASS, verdict: verdict() });
+    getJob.mockResolvedValue(null);
+    readStateSeal.mockImplementation(async (k) => (k === 'FAC-1' ? { status: STATUS.PASS, afterId: '200' } : null));
+    requestJiraRaw.mockResolvedValue({ ok: true, json: async () => ({ total: 1, values: [{ items: [{ field: 'Key', fieldId: 'issuekey', fromString: 'FAC-1', toString: 'OPS-7' }] }] }) });
+    expect(await doneGate({ issue: { key: 'OPS-7' } })).toEqual({ result: true });
+  });
+
+  it('reads the seals of at most the 5 most recent old keys', async () => {
+    getIssue.mockResolvedValue({ key: 'Z-1', fields: { labels: [], attachment: [{ id: '200' }] } });
+    getState.mockResolvedValue({ status: STATUS.PASS, verdict: verdict() });
+    getJob.mockResolvedValue(null);
+    readStateSeal.mockResolvedValue(null);
+    const values = Array.from({ length: 20 }, (_, n) => ({ items: [{ field: 'Key', fieldtype: 'jira', fromString: `P${n}-1`, toString: `P${n + 1}-1` }] }));
+    requestJiraRaw.mockResolvedValue({ ok: true, json: async () => ({ total: 20, values }) });
+    expect((await doneGate({ issue: { key: 'Z-1' } })).result).toBe(false);
+    expect(readStateSeal.mock.calls.map((c) => c[0])).toEqual(['Z-1', 'P19-1', 'P18-1', 'P17-1', 'P16-1', 'P15-1']);
+  });
+
+  it('blocks with a clear message when the check runs past its deadline (e.g. Jira rate limiting)', async () => {
+    vi.useFakeTimers();
+    try {
+      getIssue.mockReturnValue(new Promise(() => {}));
+      getState.mockResolvedValue({ status: STATUS.PASS, verdict: verdict() });
+      getJob.mockResolvedValue(null);
+      const pending = doneGate({ issue: { key: 'FAC-1' } });
+      await vi.advanceTimersByTimeAsync(GATE_DEADLINE_MS + 1);
+      const r = await pending;
+      expect(r.result).toBe(false);
+      expect(r.errorMessage).toMatch(/Jira is busy/);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('a job-record KVS failure does not block an otherwise valid PASS', async () => {

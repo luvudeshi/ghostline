@@ -64,6 +64,44 @@ describe('getIssue / getIssueAsUser', () => {
   });
 });
 
+describe('Jira rate limits (429)', () => {
+  const limited = (retryAfter = '0') => ({ ...res(429, { message: 'Rate limit exceeded' }), headers: { get: (h) => (String(h).toLowerCase() === 'retry-after' ? retryAfter : null) } });
+
+  it('waits and retries a read that Jira rate limited', async () => {
+    appRequest.mockResolvedValueOnce(limited()).mockResolvedValueOnce(res(200, { key: 'FAC-1', fields: {} }));
+    expect(await jira.getIssue('FAC-1')).toEqual({ key: 'FAC-1', fields: {} });
+    expect(appRequest).toHaveBeenCalledTimes(2);
+  });
+
+  it('retries a write with the same body', async () => {
+    appRequest.mockResolvedValueOnce(limited()).mockResolvedValueOnce(res(201, { id: '9' }));
+    expect(await jira.addComment('FAC-1', jira.adfText(['hi']))).toEqual({ id: '9' });
+    expect(appRequest).toHaveBeenCalledTimes(2);
+    expect(appRequest.mock.calls[1][1].body).toBe(appRequest.mock.calls[0][1].body);
+  });
+
+  it('gives up with a 429 JiraError after two retries', async () => {
+    appRequest.mockResolvedValue(limited());
+    await expect(jira.getIssue('FAC-1')).rejects.toMatchObject({ name: 'JiraError', status: 429 });
+    expect(appRequest).toHaveBeenCalledTimes(3);
+  });
+
+  it('requestJiraRaw (attachments, history, search) is retried too', async () => {
+    appRequest.mockResolvedValueOnce(limited()).mockResolvedValueOnce(res(200, 'bytes'));
+    const r = await jira.requestJiraRaw('/rest/api/3/attachment/content/1', {});
+    expect(r.status).toBe(200);
+    expect(appRequest).toHaveBeenCalledTimes(2);
+  });
+
+  it('retryAfterMs: honours Retry-After seconds (capped), else backs off', () => {
+    const h = (v) => ({ headers: { get: () => v } });
+    expect(jira.retryAfterMs(h('2'), 0)).toBe(2000);
+    expect(jira.retryAfterMs(h('600'), 0)).toBe(3000);
+    expect(jira.retryAfterMs(h(null), 0)).toBe(1000);
+    expect(jira.retryAfterMs(h('Wed, 21 Oct 2026 07:28:00 GMT'), 1)).toBe(2000);
+  });
+});
+
 describe('getState / setState', () => {
   it('reads the ghostline property value, null when absent', async () => {
     appRequest.mockResolvedValueOnce(res(200, { key: 'ghostline', value: { status: 'pass' } }));
