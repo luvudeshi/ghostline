@@ -1,13 +1,21 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-vi.mock('../src/pipeline/jira.js', () => ({ getIssue: vi.fn(), getState: vi.fn() }));
+vi.mock('../src/pipeline/jira.js', () => ({
+  getIssue: vi.fn(),
+  getState: vi.fn(),
+  setState: vi.fn(async () => ({})),
+  requestJiraRaw: vi.fn(),
+  route: (strings, ...vals) => strings.reduce((a, s, i) => a + s + (i < vals.length ? vals[i] : ''), ''),
+}));
+vi.mock('../src/graph/publish.js', () => ({ retractEvidence: vi.fn(async () => true) }));
 vi.mock('../src/store/kvs.js', () => ({ getJob: vi.fn() }));
 vi.mock('../src/jobs/enqueue.js', () => ({ enqueueBaseline: vi.fn(async () => ({ queued: true })), enqueueVerify: vi.fn(async () => ({ queued: true })) }));
 vi.mock('../src/jobs/recurrenceSweep.js', () => ({ indexClosedIssueWithin: vi.fn(async (ms, { issueKey }) => ({ issueKey, indexed: [] })) }));
 
 import { onIssueCreated, issueRefFromEvent, jobInFlight } from '../src/triggers/issueCreated.js';
 import { onIssueUpdated, statusChange } from '../src/triggers/issueUpdated.js';
-import { getIssue, getState } from '../src/pipeline/jira.js';
+import { getIssue, getState, setState, requestJiraRaw } from '../src/pipeline/jira.js';
+import { retractEvidence } from '../src/graph/publish.js';
 import { getJob } from '../src/store/kvs.js';
 import { enqueueBaseline, enqueueVerify } from '../src/jobs/enqueue.js';
 import { indexClosedIssueWithin } from '../src/jobs/recurrenceSweep.js';
@@ -134,6 +142,23 @@ describe('onIssueUpdated', () => {
     getIssue.mockResolvedValueOnce(issue([pair[0]], 'done'));
     expect((await onIssueUpdated(doneEvent)).reason).toBe('no-photo-pair');
     expect(enqueueVerify).not.toHaveBeenCalled();
+  });
+
+  it('a reopen out of Done resets the pass and removes the Teamwork Graph evidence by the numeric id', async () => {
+    const reopenEvent = {
+      issue: { id: '10001', key: 'FAC-1', fields: { status: { statusCategory: { key: 'new' } } } },
+      changelog: { items: [{ field: 'status', from: '10002', fromString: 'Done', to: '10000', toString: 'To Do' }] },
+    };
+    getState.mockResolvedValue({ status: 'pass', baseline: { before: { attachmentId: '1' } } });
+    requestJiraRaw.mockResolvedValue({ ok: true, json: async () => ({ statusCategory: { key: 'done' } }) });
+    expect(await onIssueUpdated(reopenEvent)).toEqual({ enqueued: false, reason: 'reopened', issueKey: 'FAC-1' });
+    expect(setState).toHaveBeenCalledWith('FAC-1', expect.objectContaining({ status: 'baselined', reopenedAt: expect.any(String) }));
+    expect(retractEvidence).toHaveBeenCalledWith({ id: '10001', key: 'FAC-1' });
+    // Not a reopen of a passed work item: nothing is removed.
+    retractEvidence.mockClear();
+    getState.mockResolvedValue({ status: 'fail' });
+    expect((await onIssueUpdated(reopenEvent)).reason).toBe('not-done');
+    expect(retractEvidence).not.toHaveBeenCalled();
   });
 
   it('statusChange finds the status item', () => {

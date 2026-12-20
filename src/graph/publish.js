@@ -378,15 +378,31 @@ async function publishOne(issueKey, state, opts = {}) {
 const projectOf = (issueKey) => (typeof issueKey === 'string' && issueKey.includes('-') ? issueKey.split('-')[0].toUpperCase() : null);
 
 /** Best-effort delete of a work item's evidence object (e.g. after an issue-security level was added). Never throws. */
-export async function removeEvidence(issue, connectionId) {
+export async function removeEvidence(issue, connectionId, timeoutMs = 5000) {
   try {
     if (typeof graph.deleteObjectsByExternalId !== 'function') return false;
     const res = await withTimeout(
       graph.deleteObjectsByExternalId({ objectType: EVIDENCE_OBJECT_TYPE, externalIds: [evidenceObjectId(issue)], connectionId }),
-      5000,
+      timeoutMs,
       'deleteObjectsByExternalId',
     );
     return Boolean(res?.success);
+  } catch (e) {
+    console.warn(`[ghostline] twg: could not remove evidence for ${issue?.key}: ${errMsg(e)}`);
+    return false;
+  }
+}
+
+/**
+ * Removes a work item's evidence object when its verdict is no longer current (reopened after Done, sample
+ * reset), so Rovo stops showing the old result. Does nothing without a connection. Never throws.
+ * @param {{id?:string|number, key?:string}} issue  the numeric id names the object (evidenceObjectId)
+ */
+export async function retractEvidence(issue, timeoutMs = 5000) {
+  try {
+    const connection = await getConnection();
+    if (!connection) return false;
+    return await removeEvidence(issue, connection.connectionId, timeoutMs);
   } catch (e) {
     console.warn(`[ghostline] twg: could not remove evidence for ${issue?.key}: ${errMsg(e)}`);
     return false;

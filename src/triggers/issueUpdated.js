@@ -12,6 +12,7 @@ import { enqueueVerify } from '../jobs/enqueue.js';
 import { takeVerifyLock, releaseVerifyLock } from '../store/verifyLock.js';
 import { jobInFlight } from './issueCreated.js';
 import { indexClosedIssueWithin } from '../jobs/recurrenceSweep.js';
+import { retractEvidence } from '../graph/publish.js';
 
 /** Most time the trigger spends hashing a closed work item's photos. */
 export const INDEX_ON_CLOSE_MS = 20 * 1000;
@@ -41,13 +42,15 @@ async function statusCategoryOf(statusId) {
  * verdict. A passing status is reset to `baselined` and `reopenedAt` is stamped, so the gate blocks
  * until a NEW after photo (taken after the reopen) is verified (see assertMayVerify in the panel).
  */
-export async function reopenIfNeeded(ref, change) {
+export async function reopenIfNeeded(ref, change, issueId = null) {
   const state = await getState(ref);
   if (!state || !GATE_ALLOWED_STATUSES.includes(state.status)) return { enqueued: false, reason: 'not-done' };
   if ((await statusCategoryOf(change?.from)) !== 'done') return { enqueued: false, reason: 'not-done' };
   const reopenedAt = new Date().toISOString();
   const status = state.baseline?.before?.attachmentId ? STATUS.BASELINED : STATUS.NONE;
   await setState(ref, { status, priorStatus: null, reopenedAt });
+  // The Teamwork Graph document still says the old result: take it down. Never throws.
+  await retractEvidence({ id: issueId ?? ref, key: ref });
   return { enqueued: false, reason: 'reopened', issueKey: ref };
 }
 
@@ -69,7 +72,7 @@ export async function onIssueUpdated(event) {
       if (!issue) return { enqueued: false, reason: 'issue-not-found' };
       category = issue.fields?.status?.statusCategory?.key;
     }
-    if (category !== 'done') return reopenIfNeeded(ref, change);
+    if (category !== 'done') return reopenIfNeeded(ref, change, issue?.id ?? event?.issue?.id ?? null);
     const issueKey = issue?.key || ref;
 
     const [state, job] = await Promise.all([getState(issueKey), getJob(issueKey).catch(() => null)]);

@@ -114,8 +114,15 @@ describe('Reset live samples e2e (audit resolver -> Jira + KVS)', () => {
     expect(list.items[0].removes).toEqual(expect.arrayContaining(['after-live-01.jpg']));
     expect(files(k).length).toBeGreaterThan(1); // the dry run changed nothing
 
+    // A Teamwork Graph connection exists and the Verified evidence document was published.
+    const objectId = `ghostline-evidence-${world.jira.issue(k).id}`;
+    world.graph.objects.set(objectId, { id: objectId });
+    await world.kvs.set('twg:connection', { connectionId: 'conn-1', name: 'Ghostline' });
+
     const r = await call('sampleResetLive', { issueKey: k });
     expect(r).toMatchObject({ issueKey: k, caseId: 'live-01', reset: true, reopenedTo: 'To Do' });
+    // The old evidence document is gone from the graph, so Rovo no longer shows the old result.
+    expect(world.graph.objects.has(objectId)).toBe(false);
     expect(r.removed).toEqual(expect.arrayContaining(['after-live-01.jpg']));
     expect(r.removed.some((f) => /^ghostline-evidence-.*\.png$/.test(f))).toBe(true);
 

@@ -25,6 +25,7 @@ import {
   baseUrlFromSelf,
   evidenceObjectId,
   publishEvidence,
+  retractEvidence,
   sendObjects,
   rejectedId,
   resolveBaseUrl,
@@ -342,6 +343,27 @@ describe('publishEvidence', () => {
     graph.setObjects.mockResolvedValue({ success: true, results: { accepted: [{}] } });
     expect((await publishEvidence('FAC-12', mkState())).ok).toBe(true);
     expect(graph.setObjects.mock.calls[0][0].objects[0].url).toBe('https://acme.atlassian.net/browse/FAC-12');
+  });
+});
+
+describe('retractEvidence (reopen, sample reset)', () => {
+  it('does nothing without a connection', async () => {
+    expect(await retractEvidence({ id: '10042', key: 'FAC-12' })).toBe(false);
+    expect(graph.deleteObjectsByExternalId).not.toHaveBeenCalled();
+  });
+
+  it('removes the object named by the numeric id', async () => {
+    store.set(CONNECTION_KEY, { connectionId: 'conn-1' });
+    expect(await retractEvidence({ id: '10042', key: 'FAC-12' })).toBe(true);
+    expect(graph.deleteObjectsByExternalId).toHaveBeenCalledWith({ objectType: 'atlassian:document', externalIds: ['ghostline-evidence-10042'], connectionId: 'conn-1' });
+  });
+
+  it('never throws: a failing or hanging delete returns false', async () => {
+    store.set(CONNECTION_KEY, { connectionId: 'conn-1' });
+    graph.deleteObjectsByExternalId.mockRejectedValueOnce(new Error('graph down'));
+    expect(await retractEvidence({ id: '10042', key: 'FAC-12' })).toBe(false);
+    graph.deleteObjectsByExternalId.mockImplementationOnce(() => new Promise(() => {}));
+    expect(await retractEvidence({ id: '10042', key: 'FAC-12' }, 50)).toBe(false);
   });
 });
 
