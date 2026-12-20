@@ -179,6 +179,26 @@ describe('panel resolver', () => {
     expect((await call('getState')).afterMissing).toBe(false);
   });
 
+  it('getState shows the after photo under check while verifying, not the last verdict\'s after photo', async () => {
+    const issue = issueWith([
+      att('1', 'leak.jpg', '2026-12-01T10:01:00Z'),
+      att('2', 'ghostline-after-1.jpg', '2026-12-03T10:00:00Z', 'tech'),
+      att('3', 'ghostline-after-2.jpg', '2026-12-04T10:00:00Z', 'tech'),
+      att('4', 'ghostline-after-3.jpg', '2026-12-05T10:00:00Z', 'tech'),
+    ]);
+    m.jira.getIssue.mockResolvedValue(issue);
+    const failed = { status: 'fail', verdict: { verdict: 'fail', model: 'claude-x', after: { attachmentId: '2' } } };
+    // Settled: the verdict's own after photo, even with newer ones attached.
+    m.jira.getState.mockResolvedValue(failed);
+    expect((await call('getState')).photos.after.id).toBe('2');
+    // Checking a new photo: the one recorded when the check was queued.
+    m.jira.getState.mockResolvedValue({ ...failed, status: 'verifying', priorStatus: 'fail', verifyingAfterId: '3' });
+    expect((await call('getState')).photos.after.id).toBe('3');
+    // Checking with no recorded photo (an older state): the newest after photo, never the old verdict's.
+    m.jira.getState.mockResolvedValue({ ...failed, status: 'verifying', priorStatus: 'fail' });
+    expect((await call('getState')).photos.after.id).toBe('4');
+  });
+
   it('getState without issue context returns an error object, never throws', async () => {
     const res = await panelResolver({ call: { functionKey: 'getState' }, context: {} });
     expect(res.error).toBe("Ghostline isn't open on a Jira work item here. Open it from a work item.");
@@ -243,6 +263,7 @@ describe('panel resolver', () => {
     expect(m.jira.setState).toHaveBeenCalledWith('FAC-7', {
       status: 'verifying',
       priorStatus: 'none',
+      verifyingAfterId: '99',
       capture: { attachmentId: '99', alignmentScore: 0.83, source: 'camera', at: expect.any(String) },
     });
     expect(m.enqueue.enqueueVerify).toHaveBeenCalledWith('FAC-7', {

@@ -11,7 +11,13 @@ const card = readFileSync(path.join(ROOT, 'static/panel/src/components/VerdictCa
 
 describe('VerdictCard: verified after photo removed', () => {
   it('works out from the photos getState classified (verified one preferred) whether it is gone', () => {
-    expect(card).toMatch(/const afterGone =\s*isPass && !alreadyDone && verifiedAfterId != null && photos != null && String\(photos\.after\?\.id \?\? ''\) !== String\(verifiedAfterId\)/);
+    expect(card).toMatch(
+      /const afterGone =\s*isPass &&\s*!alreadyDone &&\s*state\?\.status !== STATUS\.VERIFYING &&\s*verifiedAfterId != null &&\s*photos != null &&\s*String\(photos\.after\?\.id \?\? ''\) !== String\(verifiedAfterId\)/,
+    );
+  });
+
+  it('never reads a stalled re-check as a removed photo (getState prefers the photo under check while verifying)', () => {
+    expect(card).toMatch(/const afterGone =[^;]*state\?\.status !== STATUS\.VERIFYING/);
   });
 
   it('hides "Close as verified" and offers a new after photo instead, saying why', () => {

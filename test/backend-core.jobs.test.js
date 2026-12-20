@@ -407,6 +407,8 @@ describe('runVerify', () => {
     expect(db.jobs.get('FAC-1').state).toBe('done');
     // went through 'verifying' on the way
     expect(setState.mock.calls.some(([, p]) => p.status === 'verifying')).toBe(true);
+    // ...recording the photo under check, so the panel shows it while the check runs.
+    expect(setState.mock.calls.find(([, p]) => p.status === 'verifying')[1].verifyingAfterId).toBe('200');
     // The audit guide's "Verify a fix live" learns that a live check gave a verdict.
     expect(recordLiveVerdict).toHaveBeenCalledTimes(1);
     expect(recordLiveVerdict).toHaveBeenCalledWith({ projectKey: 'FAC', issueKey: 'FAC-1', verdict: 'pass', at: 'y' });

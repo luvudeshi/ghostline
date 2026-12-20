@@ -208,7 +208,13 @@ export async function queueVerify(issueKey, opts, statePatch = {}) {
   try {
     const current = await readState(issueKey).catch(() => null);
     const priorStatus = settledStatus(current);
-    await setState(issueKey, { ...statePatch, status: STATUS.VERIFYING, priorStatus });
+    // verifyingAfterId: the photo under check, so the panel shows it (not the last verdict's) until the verdict lands.
+    await setState(issueKey, {
+      ...statePatch,
+      status: STATUS.VERIFYING,
+      priorStatus,
+      verifyingAfterId: afterId != null ? String(afterId) : null,
+    });
     try {
       // enqueueVerify records the KVS job as 'queued' before pushing (and 'error' if the push fails).
       await enqueueVerify(issueKey, { mode: 'live', ...opts, ...(lock ? { lock } : {}) });
@@ -293,7 +299,10 @@ export async function handleGetState(req) {
   // The job record only refines the panel (progress, in-flight dedupe): KVS trouble must not hide the work item.
   const [state, issue, job] = await Promise.all([readState(issueKey), getIssue(issueKey, STATE_FIELDS), getJob(issueKey).catch(() => null)]);
   if (!issue) throw new UserError(`Work item ${issueKey} wasn't found, or you don't have access to it.`);
-  const photos = photosForIssue(issue, state?.verdict?.after?.attachmentId);
+  // While a check runs, the after photo is the one under check (else the newest after photo), not the last verdict's.
+  const preferredAfterId =
+    state?.status === STATUS.VERIFYING ? state.verifyingAfterId ?? undefined : state?.verdict?.after?.attachmentId;
+  const photos = photosForIssue(issue, preferredAfterId);
   const projectKey = String(issue.fields?.project?.key || keyPrefix).toUpperCase();
   await gateWarm;
   const settings = await settingsRead;

@@ -10,7 +10,7 @@ import { ReviewStamp } from './ReviewStamp.jsx';
 import { Button, PunchList, PunchRow, certaintyWord, photoCaption, toneState } from './ui.jsx';
 import { CameraIcon, OpenIcon, RefreshIcon, VerdictGlyph } from './Icons.jsx';
 import { formatWhen } from './format.js';
-import { QUESTIONS, STATUS, TERMINAL_STATUSES, currentReview, flagText, hardFlagsOf, statusMeta, verdictAnswer } from '../lib/status.js';
+import { QUESTIONS, STATUS, TERMINAL_STATUSES, currentReview, flagText, hardFlagsOf, NOT_ASKED_TEXT, statusMeta, verdictAnswer } from '../lib/status.js';
 import { orderPunchRows } from '../lib/punchOrder.js';
 
 /** Sentence under the verdict word when the check gave no reason of its own. Never celebrates. */
@@ -84,9 +84,16 @@ export function VerdictCard({ state, photos, gate = null, onCloseVerified, closi
   // A pass whose verified after photo was removed (getState classifies the photos with the verified one
   // preferred, so it is missing exactly when it is no longer attached): the Done gate blocks, and so does
   // "Close as verified" (src/resolvers/panel.js handleCloseAsVerified). Same rule as getState's afterMissing.
+  // While a status still reads `verifying` (a re-check that stalled), getState prefers the photo under
+  // check instead, so a different photos.after there says nothing about the verified one.
   const verifiedAfterId = verdict?.after?.attachmentId;
   const afterGone =
-    isPass && !alreadyDone && verifiedAfterId != null && photos != null && String(photos.after?.id ?? '') !== String(verifiedAfterId);
+    isPass &&
+    !alreadyDone &&
+    state?.status !== STATUS.VERIFYING &&
+    verifiedAfterId != null &&
+    photos != null &&
+    String(photos.after?.id ?? '') !== String(verifiedAfterId);
   const confidence = state?.confidence ?? verdict?.confidence;
   const animate = isFresh(review?.at || verdict?.createdAt);
 
@@ -128,6 +135,10 @@ export function VerdictCard({ state, photos, gate = null, onCloseVerified, closi
   // Punch list.
   // Any hard flag decides the verdict before the visual check (combine() short-circuits on it).
   const stoppedEarly = hardFlags.length > 0;
+  // Same rule as the Jira evidence comment (src/jobs/effects.js): Claude vision ran only when the model was asked.
+  const visualCheckRan = !stoppedEarly && Boolean(verdict?.model) && verdict.model !== 'none';
+  // The job's own failure verdict (model 'none') and an unreadable photo (analysis null) never ran the photo checks.
+  const checksRan = !(verdict?.model === 'none' || verdict?.analysis === null);
   // Stored crops exist only when the model compared close-ups (verdicts carry the crop region then).
   // The job's own failure verdict (model 'none') and an unreadable photo (analysis null) compared
   // nothing; only verdicts from before `analysis` existed fall back to asking.
@@ -136,7 +147,7 @@ export function VerdictCard({ state, photos, gate = null, onCloseVerified, closi
       ? Boolean(verdict.analysis.afterCropRegion)
       : Boolean(verdict) && verdict.model !== 'none' && verdict.analysis !== null && !stoppedEarly;
   const cropsMarked = verdict?.verdict === 'fail' && Boolean(verdict?.remainingDefectBox);
-  const photoChecksState = hardFlags.length ? 'fail' : flags.length ? 'uncertain' : 'pass';
+  const photoChecksState = hardFlags.length ? 'fail' : flags.length ? 'uncertain' : checksRan ? 'pass' : 'idle';
   const rows = [];
   if (verdict) {
     rows.push({
@@ -154,8 +165,10 @@ export function VerdictCard({ state, photos, gate = null, onCloseVerified, closi
             );
           })}
         </ul>
-      ) : (
+      ) : checksRan ? (
         'Passed. Taken after the report, not used on any other work item.'
+      ) : (
+        NOT_ASKED_TEXT['check-failed']
       ),
     });
     if (!stoppedEarly) {
@@ -414,7 +427,7 @@ export function VerdictCard({ state, photos, gate = null, onCloseVerified, closi
 
       {verdict?.createdAt ? (
         <p className="gl-footnote">
-          Checked by Ghostline with photo checks and Claude vision.
+          Checked by Ghostline with photo checks{visualCheckRan ? ' and Claude vision' : ''}.
         </p>
       ) : null}
     </section>
