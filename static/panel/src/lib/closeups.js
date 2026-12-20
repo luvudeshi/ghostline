@@ -1,6 +1,6 @@
 /**
  * Close-up geometry (pure, unit-tested from the repo root): where a crop sits in its photo, how a stored crop
- * fits a tile of the pair's shape, and when a tile's role tag would sit on its mark.
+ * fills a tile of the pair's shape, and when a tile's role tag would sit on its mark.
  */
 import { normalizeBox } from './geometry.js';
 
@@ -62,21 +62,35 @@ export function roleTagHitsMark(role, box, crop, size) {
 }
 
 /**
- * A stored crop shown whole inside a tile of `aspect` (width / height), letterboxed rather than cut, so a
- * mark near the crop's edge is never lost; `frac` is an optional box in fractions (0..1) of the crop.
- * Both tiles of a pair get the same aspect, so they are the same height (x and y may be negative: bands).
+ * A stored crop filling a tile of `aspect` (width / height): the crop is trimmed to the tile's shape, so both
+ * tiles of a pair are full-bleed at the same height. `frac` is an optional box in fractions (0..1) of the crop:
+ * the trim is centred on it and never cuts it. Only a mark too big for the trimmed window widens the window,
+ * and then just enough to keep it whole (x or y may then be negative: bands on the other axis).
  */
 export function fitCrop(img, frac, aspect) {
-  let w = img.width;
-  let h = img.height;
-  if (aspect > 0 && w > 0 && h > 0) {
-    if (w / h < aspect) w = h * aspect;
-    else h = w / aspect;
+  const W = img.width;
+  const H = img.height;
+  const scale = (x, y) => (frac ? { x1: frac.x1 * W - x, y1: frac.y1 * H - y, x2: frac.x2 * W - x, y2: frac.y2 * H - y } : null);
+  if (!(aspect > 0 && W > 0 && H > 0)) return { x: 0, y: 0, w: W, h: H, box: scale(0, 0) };
+  // Trim the width of a crop wider than the tile, the height of one taller than it.
+  const wide = W / H > aspect;
+  const full = wide ? W : H;
+  const other = wide ? H : W;
+  let span = wide ? other * aspect : other / aspect;
+  let centre = full / 2;
+  if (frac) {
+    const a = Math.max(0, Math.min(wide ? frac.x1 : frac.y1, wide ? frac.x2 : frac.y2)) * full;
+    const b = Math.min(1, Math.max(wide ? frac.x1 : frac.y1, wide ? frac.x2 : frac.y2)) * full;
+    centre = (a + b) / 2;
+    // The mark's brackets with a little room either side.
+    span = Math.min(full, Math.max(span, (b - a) * 1.1));
   }
-  const x = (img.width - w) / 2;
-  const y = (img.height - h) / 2;
-  const box = frac
-    ? { x1: frac.x1 * img.width - x, y1: frac.y1 * img.height - y, x2: frac.x2 * img.width - x, y2: frac.y2 * img.height - y }
-    : null;
-  return { x, y, w, h, box };
+  const start = Math.max(0, Math.min(full - span, centre - span / 2));
+  const otherSpan = wide ? span / aspect : span * aspect;
+  const otherStart = (other - otherSpan) / 2;
+  const x = wide ? start : otherStart;
+  const y = wide ? otherStart : start;
+  const w = wide ? span : otherSpan;
+  const h = wide ? otherSpan : span;
+  return { x, y, w, h, box: scale(x, y) };
 }

@@ -71,7 +71,7 @@ export function ConfirmStep({
       : `Nearly lined up.${move ? ` To line it up, ${move.charAt(0).toLowerCase()}${move.slice(1)}` : ''} Ghostline will check it as it is${canRetake ? `, or you can ${shot.source === 'file' ? 'choose another photo' : 'retake it'}` : ''}.`;
 
   return (
-    <div className="gl-capture-grid gl-capture-body">
+    <div className="gl-capture-grid gl-capture-body gl-confirm-grid">
       <div className="gl-capture-main">
         <GhostStage
           aspect={ghost.aspect}
