@@ -110,6 +110,11 @@ export function CaptureFlow({ state, photos, onCancel, onUploaded, initialStep =
   const [uploadStatus, setUploadStatus] = useState(null); // { phase, bytes, startedAt }
   const [slow, setSlow] = useState(false);
   const viewport = useCaptureViewport();
+  // The button that opened this screen is gone: keyboard and screen reader users land on its heading.
+  const titleRef = useRef(null);
+  useEffect(() => {
+    titleRef.current?.focus({ preventScroll: true });
+  }, []);
 
   // One upload at a time, ever: a double tap on Verify fix (or Try again while a slow request is still out)
   // must not attach two photos. The encoded JPEG is kept so Try again resends the same bytes.
@@ -429,7 +434,7 @@ export function CaptureFlow({ state, photos, onCancel, onUploaded, initialStep =
     >
       <div className="gl-capture-head">
         <div>
-          <h2 className="gl-h2" id="gl-capture-title">
+          <h2 className="gl-h2" id="gl-capture-title" ref={titleRef} tabIndex={-1}>
             {step === 'confirm' ? 'Check the after photo' : 'Line up with the before photo'}
           </h2>
           <p className="gl-subtle">

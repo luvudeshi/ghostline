@@ -57,7 +57,8 @@ export function BaselineView({ state, photos, gate = null, onCapture, onVerifyAt
         </div>
 
         <div className="gl-split-detail">
-          <h3 className="gl-h3">The reported problem</h3>
+          {/* h2: the first heading on this screen (the band above has none), styled as a section head. */}
+          <h2 className="gl-h3">The reported problem</h2>
           {hasBox ? (
             <ol className="gl-regions">
               <li>

@@ -176,19 +176,19 @@ export function VerifyingView({ since, previewUrl, afterId, beforeId, timedOut, 
           }
         >
           Your after photo is saved. The queue may be busy: Ghostline comments on the work item when it finishes, so you
-          can leave this page. If nothing changes, start the check again or take a new after photo.
+          can leave this page. If nothing changes, verify the fix again or capture the after photo again.
         </Banner>
       ) : null}
       {timedOut ? (
         <div className="gl-actions">
           {onRerun && afterId ? (
             <Button appearance="primary" loading={rerunning} onClick={onRerun}>
-              Run verification again
+              Verify fix again
             </Button>
           ) : null}
           {onRecapture ? (
             <Button appearance="default" onClick={onRecapture}>
-              Take a new after photo
+              Capture after photo again
             </Button>
           ) : null}
         </div>
