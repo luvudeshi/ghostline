@@ -25,9 +25,10 @@ export function scaleFromLoad(load = os.loadavg()[0], cpus = os.availableParalle
   return Math.min(MAX_TIME_SCALE, Math.max(1, Math.ceil((1.5 * load) / cpus)));
 }
 
-/** The factor for this test file: the variable when it is set, 1 in CI, otherwise measured from the load. */
+/** The factor for this test file: 1 in CI whatever else is set, else the variable when it is set, else measured from the load. */
 export function timeScale(env = process.env, load, cpus) {
-  return scaleFromEnv(env.GHOSTLINE_TEST_TIME_SCALE) ?? (env.CI ? 1 : scaleFromLoad(load, cpus));
+  if (env.CI) return 1;
+  return scaleFromEnv(env.GHOSTLINE_TEST_TIME_SCALE) ?? scaleFromLoad(load, cpus);
 }
 
 /** Worked out once per test file, when the file starts. */

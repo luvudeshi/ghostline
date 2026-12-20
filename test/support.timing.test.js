@@ -30,11 +30,13 @@ describe('time scale', () => {
     expect(scaleFromLoad(5, 0)).toBe(1);
   });
 
-  it('the variable wins, CI is always 1, and otherwise the load decides', () => {
-    expect(timeScale({ GHOSTLINE_TEST_TIME_SCALE: '3', CI: 'true' }, 80, 4)).toBe(3);
-    expect(timeScale({ GHOSTLINE_TEST_TIME_SCALE: '1' }, 80, 4)).toBe(1);
+  it('CI is always 1 whatever the variable says, then the variable wins, and otherwise the load decides', () => {
     expect(timeScale({ CI: 'true' }, 80, 4)).toBe(1);
+    expect(timeScale({ GHOSTLINE_TEST_TIME_SCALE: '3', CI: 'true' }, 80, 4)).toBe(1);
+    expect(timeScale({ GHOSTLINE_TEST_TIME_SCALE: '8', CI: '1' }, 0, 4)).toBe(1);
     expect(timeScale({ GHOSTLINE_TEST_TIME_SCALE: 'nonsense', CI: 'true' }, 80, 4)).toBe(1);
+    expect(timeScale({ GHOSTLINE_TEST_TIME_SCALE: '3' }, 80, 4)).toBe(3);
+    expect(timeScale({ GHOSTLINE_TEST_TIME_SCALE: '1' }, 80, 4)).toBe(1);
     expect(timeScale({}, 8.5, 4)).toBe(4);
     expect(timeScale({}, 0, 4)).toBe(1);
   });
