@@ -57,8 +57,16 @@ export async function restrictedKeys(issueKey, keys) {
 
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
+/** Stand-ins while a string is rewritten (private-use characters): one unnamed work item, and a run of them said once. */
+const ONE = '\uE000';
+const RUN = '\uE001';
+const RUN_OF_ONES = new RegExp(`${ONE}(?:,? (?:and )?${ONE})+`, 'g');
+
 /**
- * Deep copy of `value` with every key in `restricted` replaced by "another work item" in its strings.
+ * Deep copy of `value` with every key in `restricted` replaced in its strings. The first one in a string
+ * reads "another work item"; a run of them ("FAC-2, FAC-3") reads "other work items"; one that comes
+ * later in the same string reads "one more work item", so a sentence never says "another work item"
+ * twice for two different work items.
  * Entries under the `keep` property names are left as they are: `sources` holds the keys on purpose,
  * `resolutionComment` is the technician's own words, and `after` is the photo's own record (its file name
  * is the uploader's, and Jira shows it on the attachment anyway).
@@ -68,11 +76,16 @@ export function unnameKeys(value, restricted, { keep = ['sources', 'resolutionCo
   if (!keys.length) return value;
   // A key, not the start of something longer: "FAC-2" is left alone inside "FAC-21" and inside a tag "FAC-2-A".
   const re = new RegExp(`(?<![A-Za-z0-9_-])(?:${keys.map(escapeRe).join('|')})(?![A-Za-z0-9_]|-[A-Za-z0-9])`, 'g');
-  // "FAC-3, another work item" reads fine; a run of placeholders is said once.
-  const run = new RegExp(`${UNNAMED_WORK_ITEM}(?:,? (?:and )?${UNNAMED_WORK_ITEM})+`, 'g');
   const kept = new Set(keep);
+  const text = (v) => {
+    let said = 0;
+    return v
+      .replace(re, ONE)
+      .replace(RUN_OF_ONES, RUN)
+      .replace(/[\uE000\uE001]/g, (mark) => (mark === RUN ? 'other work items' : said++ ? 'one more work item' : UNNAMED_WORK_ITEM));
+  };
   const fix = (v) => {
-    if (typeof v === 'string') return v.replace(re, UNNAMED_WORK_ITEM).replace(run, 'other work items');
+    if (typeof v === 'string') return text(v);
     if (Array.isArray(v)) return v.map(fix);
     if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, kept.has(k) ? x : fix(x)]));
     return v;

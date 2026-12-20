@@ -395,6 +395,23 @@ describe('evidence card', { timeout: scaled(30000) }, () => {
     expect(keys(['FAC-104', 'FAC-88', 'FAC-61'])).toEqual(['FAC-104', 'FAC-88']); // only keys take the redline ink
   });
 
+  it('#457 earlier work items that may not be named are each counted in the "Came back" note', () => {
+    const say = (r, max) => recurrenceNote(r, max).map((x) => x.text).join('');
+    const keys = (r) => recurrenceNote(r).filter((x) => x.key).map((x) => x.text);
+    // No key may be named: the note says how many there are, in plain ink.
+    expect(say([{ unnamed: 1 }])).toBe('Came back. Closed as fixed before in another work item.');
+    expect(say([{ unnamed: 3 }])).toBe('Came back. Closed as fixed before in 3 other work items.');
+    expect(keys([{ unnamed: 3 }])).toEqual([]);
+    // Next to keys, each unnamed work item is one of the "+n more".
+    expect(say(['FAC-104', { unnamed: 1 }])).toBe('Came back. Closed as fixed before in FAC-104 +1 more.');
+    expect(say(['FAC-104', 'FAC-88', { unnamed: 2 }])).toBe('Came back. Closed as fixed before in FAC-104, FAC-88 +2 more.');
+    expect(say(['FAC-104', 'FAC-88', 'FAC-61', { unnamed: 2 }])).toBe('Came back. Closed as fixed before in FAC-104, FAC-88 +3 more.');
+    expect(say(['FAC-104', 'FAC-88', { unnamed: 2 }], 1)).toBe('Came back. Closed as fixed before in FAC-104 +3 more.');
+    // An entry that carries no count changes nothing.
+    expect(say(['FAC-104', { unnamed: 0 }, { unnamed: 'x' }, {}])).toBe('Came back. Closed as fixed before in FAC-104.');
+    expect(recurrenceNote([{ unnamed: 0 }])).toBeNull();
+  });
+
   it('a card for a problem that came back carries the note on the title line, the only redline in the header', async () => {
     const L = cardLayout();
     const band = { x: L.width / 2, y: 0, w: L.width / 2 - L.margin, h: L.header.h };

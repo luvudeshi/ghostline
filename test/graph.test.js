@@ -175,7 +175,14 @@ describe('buildEvidenceText', () => {
   it('#448 an earlier work item stored as restricted is counted in "Came back", never named', () => {
     const cameBack = (recurrenceOf) => buildEvidenceText(issue, mkState({ recurrenceOf })).split('\n').find((l) => l.startsWith('Came back'));
     expect(cameBack([{ issueKey: 'FAC-3', distance: 10 }, { issueKey: 'FAC-5', distance: 4, restricted: true }])).toBe(
-      'Came back: this problem was closed as Done before in FAC-3, another work item (same asset, matched by photo similarity).',
+      'Came back: this problem was closed as Done before in FAC-3 and another work item (same asset, matched by photo similarity).',
+    );
+    // #457: named keys keep their commas; the unnamed ones follow after "and".
+    expect(cameBack([{ issueKey: 'FAC-3', distance: 10 }, { issueKey: 'FAC-4', distance: 9 }, { issueKey: 'FAC-5', distance: 4, restricted: true }, { issueKey: 'FAC-6', distance: 4, restricted: true }])).toBe(
+      'Came back: this problem was closed as Done before in FAC-3, FAC-4 and 2 other work items (same asset, matched by photo similarity).',
+    );
+    expect(cameBack([{ issueKey: 'FAC-3', distance: 10 }, { issueKey: 'FAC-4', distance: 9 }])).toBe(
+      'Came back: this problem was closed as Done before in FAC-3, FAC-4 (same asset, matched by photo similarity).',
     );
     expect(cameBack([{ issueKey: 'FAC-5', distance: 4, restricted: true }, { issueKey: 'FAC-6', distance: 4, restricted: true }])).toBe(
       'Came back: this problem was closed as Done before in 2 other work items (same asset, matched by photo similarity).',

@@ -662,22 +662,35 @@ function recurrenceKeys(recurrenceOf) {
   return [...new Set(list.map((r) => (typeof r === 'string' ? r : r?.issueKey)).filter(Boolean).map(String))];
 }
 
+/** How many earlier work items the list counts without naming them: its `{ unnamed: n }` entries (#448). */
+function unnamedCount(recurrenceOf) {
+  const list = Array.isArray(recurrenceOf) ? recurrenceOf : [];
+  return list.reduce((n, r) => n + (r && typeof r === 'object' && Number.isInteger(r.unnamed) && r.unnamed > 0 ? r.unnamed : 0), 0);
+}
+
 /**
  * The "Came back" note for the title line as text runs (`key: true` runs are drawn in redline ink):
  * "Came back. Closed as fixed before in FAC-104." with at most `max` keys, then "+n more".
+ * A `{ unnamed: n }` entry stands for n earlier work items that may not be named: each counts towards
+ * "+n more", and when no key may be named the note says "another work item" or "n other work items".
  * Null when there is no earlier work item.
  */
 export function recurrenceNote(recurrenceOf, max = 2) {
   const keys = recurrenceKeys(recurrenceOf);
-  if (!keys.length) return null;
-  const shown = keys.slice(0, Math.max(1, max));
-  const more = keys.length - shown.length;
+  const unnamed = unnamedCount(recurrenceOf);
+  if (!keys.length && !unnamed) return null;
   const runs = [{ text: 'Came back. Closed as fixed before in ' }];
-  shown.forEach((k, i) => {
-    if (i) runs.push({ text: more ? ', ' : ' and ' });
-    runs.push({ text: k, key: true });
-  });
-  if (more) runs.push({ text: ` +${more} more` });
+  if (!keys.length) {
+    runs.push({ text: unnamed === 1 ? 'another work item' : `${unnamed} other work items` });
+  } else {
+    const shown = keys.slice(0, Math.max(1, max));
+    const more = keys.length - shown.length + unnamed;
+    shown.forEach((k, i) => {
+      if (i) runs.push({ text: more ? ', ' : ' and ' });
+      runs.push({ text: k, key: true });
+    });
+    if (more) runs.push({ text: ` +${more} more` });
+  }
   runs.push({ text: '.' });
   return runs;
 }
