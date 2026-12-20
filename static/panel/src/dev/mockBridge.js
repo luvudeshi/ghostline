@@ -32,6 +32,8 @@
  *   after-removed  a verified fix whose after photo was later removed from the work item: getState no longer
  *           lists it (`photos.after` null, `afterMissing` true) and getImage can't find it, while the stored
  *           close-ups remain. The panel says so and offers a new capture instead of "Close as verified".
+ *           &ctx=1 shows it in the issue-context view: the status reads "After photo removed", as Jira's
+ *           collapsed lozenge does, over an empty after frame and none of the old verdict's answers.
  *   already-queued  "Verify fix again" on a verified fix while another request holds the check of that photo
  *           and is just finishing: requestVerify answers `alreadyQueued`, no check is in flight and the verdict
  *           is unchanged, so the panel shows "No new check was started" instead of waiting. The button is
