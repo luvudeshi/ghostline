@@ -7,7 +7,7 @@
 //   - Forge SQL review_decisions.reviewer_account_id  who decided a review (calibration history)
 //   - KVS settings:v1.updatedBy                        the admin who last saved the settings
 //   - KVS calibrationReset:<PROJECT>.by                the admin who last reset a project's calibration
-//   - KVS capturer:<ISSUEKEY>:<filename>.by            who captured an after photo in the panel, so that
+//   - KVS capturer:<ISSUEID>:<filename>.by             who captured an after photo in the panel, so that
 //                                                      person can't review their own fix (security/capturer.js)
 //
 // Once a week (scheduledTrigger ghostline-personal-data-report) every stored account is reported with
@@ -68,7 +68,7 @@ async function recordsWithPrefix(prefix, maxPages) {
 /** Every calibrationReset:<PROJECT> record ({key, value}). */
 const calibrationResets = () => recordsWithPrefix(CALIBRATION_RESET_PREFIX, 50);
 
-/** Every capturer:<ISSUEKEY>:<filename> record ({key, value}). */
+/** Every capturer:<ISSUEID>:<filename> record ({key, value}). */
 const captureRecords = () => recordsWithPrefix(CAPTURER_PREFIX, MAX_CAPTURE_PAGES);
 
 /**

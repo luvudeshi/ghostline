@@ -421,6 +421,10 @@ export async function applyReview({ issueKey, decision, note, reviewerAccountId,
   } else if (![STATUS.UNCERTAIN, STATUS.FAIL, STATUS.PASS].includes(current)) {
     throw new UserError('This work item has no current Ghostline verdict to review.');
   }
+  // The work item decides who may not review it (below), whether it is closed and how the review
+  // comment is posted. Without it none of that is known, so nothing is decided: a failed read must
+  // never let the assignee or the capturer through as "nobody" (#354).
+  if (!issue) throw new UserError("Ghostline couldn't read this work item from Jira, so nothing was changed. Try again in a moment.");
   // Separation of duties: the assignee or the person who took the AFTER photo cannot review it.
   const afterId = String(state.verdict?.after?.attachmentId ?? '');
   const afterPhoto = afterId ? (issue?.fields?.attachment ?? []).find((a) => String(a?.id) === afterId) : null;
@@ -429,7 +433,13 @@ export async function applyReview({ issueKey, decision, note, reviewerAccountId,
   const uploader = afterPhoto?.author?.accountId ?? null;
   const assignee = issue?.fields?.assignee?.accountId ?? null;
   if (reviewerAccountId && (!jiraAdmin || strictSeparation)) {
-    const own = reviewerAccountId === assignee || reviewerAccountId === uploader || (afterPhoto?.filename ? await wasCapturedBy(issue?.id, afterPhoto.filename, reviewerAccountId) : false);
+    let own = reviewerAccountId === assignee || reviewerAccountId === uploader;
+    if (!own && afterPhoto?.filename) {
+      own = await wasCapturedBy(issue.id, afterPhoto.filename, reviewerAccountId).catch((err) => {
+        console.error(`[ghostline] review of ${issueKey}: capture record not read:`, err);
+        throw new UserError("Ghostline couldn't check who took this after photo, so nothing was changed. Try again in a moment.");
+      });
+    }
     if (own) throw new UserError("You can't review your own fix: you are its assignee or you took its after photo. Ask another reviewer to approve or reject it.");
   }
 
