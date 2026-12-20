@@ -511,6 +511,15 @@ describe('untrusted user text (src/rovo/untrusted.js)', async () => {
     expect(lines.at(-1)).toMatch(/^Next: a reviewer rejected this fix/);
   });
 
+  it('#155 decideReviewSummary where Jira does not block Done: no "stays blocked"', () => {
+    const c = { issueKey: 'GHST-7', status: 'override_fail', review: { decision: 'reject', note: '' } };
+    const off = f.decideReviewSummary(c, { title: 'Leaking tap', decision: 'reject', priorStatus: 'uncertain', priorConfidence: 58, doneBlocked: false });
+    expect(off.split('\n')[0]).toBe('GHST-7 "Leaking tap": Fix rejected by reviewer. A new after photo is needed to show the fix.');
+    expect(off).not.toMatch(/blocked/);
+    const on = f.decideReviewSummary(c, { title: 'Leaking tap', decision: 'reject', priorStatus: 'uncertain', priorConfidence: 58, doneBlocked: true });
+    expect(on.split('\n')[0]).toMatch(/Done stays blocked until a new after photo shows the fix\.$/);
+  });
+
   it('decideReviewSummary on an already-Done audited work item: no gate wording, no evidence image claim', () => {
     const banned = /Done stays blocked|Done is allowed|can be closed|evidence image is attached/;
     const pass = { issueKey: 'GHST-10', status: 'override_pass', evidenceAttachmentId: null, review: { decision: 'approve', note: '' } };

@@ -168,12 +168,17 @@ export function claimApplies(c) {
 /**
  * What a reviewer's decision means, in the words of decide-review and the review comment. `closed`: the
  * work item is already Done (an audited item from the review queue), so the gate has nothing to block.
+ * `doneBlocked`: applyReview's answer for a rejection; only `false` (Jira does not block Done here)
+ * drops the "Done stays blocked" claim, so an unknown gate keeps the usual wording.
  */
-export function reviewOutcome(decision, closed = false) {
+export function reviewOutcome(decision, closed = false, { doneBlocked = null } = {}) {
   if (decision === 'approve') {
     return closed ? 'Fix approved by reviewer. The work item is already closed; the audit now counts it as fixed.' : 'Fix approved by reviewer. Done is allowed.';
   }
-  return closed ? 'Fix rejected by reviewer. The work item is already closed: reopen it so the work is redone.' : 'Fix rejected by reviewer. Done stays blocked until a new after photo shows the fix.';
+  if (closed) return 'Fix rejected by reviewer. The work item is already closed: reopen it so the work is redone.';
+  return doneBlocked === false
+    ? 'Fix rejected by reviewer. A new after photo is needed to show the fix.'
+    : 'Fix rejected by reviewer. Done stays blocked until a new after photo shows the fix.';
 }
 
 /**
@@ -478,13 +483,13 @@ export function recurrenceSummary(issueKey, recurrences) {
  * 2-5 line summary of a decide-review result: the reviewer's decision, the note, what Ghostline had
  * said before, and the next step. `c` is the compact state after the decision.
  */
-export function decideReviewSummary(c, { title, decision, alreadyDecided = false, priorStatus = null, priorConfidence = null, closed = false } = {}) {
+export function decideReviewSummary(c, { title, decision, alreadyDecided = false, priorStatus = null, priorConfidence = null, closed = false, doneBlocked = null } = {}) {
   const who = `${c.issueKey}${title ? ` ${quoteUserText(title, 120)}` : ''}`;
   const approved = decision === 'approve';
   const lines = [
     alreadyDecided
       ? `${who}: a reviewer already ${approved ? 'approved' : 'rejected'} this fix; nothing changed.`
-      : `${who}: ${reviewOutcome(decision, closed)}`,
+      : `${who}: ${reviewOutcome(decision, closed, { doneBlocked })}`,
   ];
   if (c?.review?.note) lines.push(`Reviewer note: ${quoteUserText(c.review.note, 160)}.`);
   if (!alreadyDecided && priorStatus) {

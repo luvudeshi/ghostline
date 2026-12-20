@@ -56,7 +56,7 @@ describe('security: reviewer overrides', () => {
     }
     expect(reviewRows(issue.key)).toHaveLength(1);
     // A Jira admin may overturn it; the calibration row is replaced, not added.
-    expect(await audit('submitReview', { issueKey: issue.key, decision: 'reject', note: 'not fixed' }, ADMIN)).toEqual({ ok: true, status: 'override_fail' });
+    expect(await audit('submitReview', { issueKey: issue.key, decision: 'reject', note: 'not fixed' }, ADMIN)).toMatchObject({ ok: true, status: 'override_fail' });
     const rows = reviewRows(issue.key);
     expect(rows).toHaveLength(1);
     expect(rows[0].decision).toBe('reject');

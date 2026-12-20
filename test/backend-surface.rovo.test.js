@@ -30,6 +30,8 @@ const m = vi.hoisted(() => ({
   },
   recurrence: { findRecurrenceCandidates: vi.fn(async () => []) },
   seal: { readStateSeal: vi.fn(async () => null) },
+  // The Done gate's state for a rejection (src/jobs/effects.js readGate); unknown unless a test says otherwise.
+  gate: { gateOn: vi.fn(async () => null) },
 }));
 
 vi.mock('@forge/api', () => {
@@ -46,6 +48,7 @@ vi.mock('../src/jobs/enqueue.js', () => m.enqueue);
 vi.mock('../src/jobs/verify.js', () => ({ runVerify: vi.fn(), pickResolutionComment: vi.fn(() => null) }));
 vi.mock('../src/pipeline/recurrence.js', () => m.recurrence);
 vi.mock('../src/pipeline/image.js', () => ({ normalize: vi.fn(), toDataUrl: vi.fn() }));
+vi.mock('../src/pipeline/gateStatus.js', () => m.gate);
 vi.mock('../src/security/stateSeal.js', async () => ({ ...(await vi.importActual('../src/security/stateSeal.js')), readStateSeal: m.seal.readStateSeal }));
 vi.mock('../src/graph/publish.js', async () => ({ ...(await vi.importActual('../src/graph/publish.js')), publishEvidence: vi.fn(async () => ({ skipped: true })) }));
 
@@ -87,6 +90,7 @@ const verdictState = (createdAt) => ({
 
 beforeEach(() => {
   vi.clearAllMocks();
+  m.gate.gateOn.mockResolvedValue(null);
   m.kvs.getJob.mockResolvedValue(null);
   m.jira.getIssueAsUser.mockResolvedValue({ key: 'FAC-12', fields: { summary: 'Leak', project: { key: 'FAC' } } });
   m.requestJira.mockImplementation(async (r) => {
@@ -489,6 +493,25 @@ describe('decide-review (separation of duties enforced server-side)', () => {
     const res = await rovoActions({ issueKey: 'FAC-12', decision: 'Reject: the stain is still there' }, ctx());
     expect(res.error).toBeUndefined();
     expect(res).toMatchObject({ status: 'override_fail', decision: 'reject' });
+  });
+
+  it('#155 a rejection says "Done stays blocked" only where Jira blocks Done', async () => {
+    m.gate.gateOn.mockResolvedValue(true);
+    const on = await rovoActions({ issueKey: 'FAC-12', decision: 'reject' }, ctx());
+    expect(on.error).toBeUndefined();
+    expect(on.message).toBe('Fix rejected by reviewer. Done stays blocked until a new after photo shows the fix.');
+    expect(on.summary.split('\n')[0]).toBe('FAC-12 "Leak": Fix rejected by reviewer. Done stays blocked until a new after photo shows the fix.');
+    expect(on.doneBlocked).toBeUndefined();
+
+    current = uncertain();
+    m.gate.gateOn.mockResolvedValue(false);
+    const off = await rovoActions({ issueKey: 'FAC-12', decision: 'reject' }, ctx());
+    expect(off.error).toBeUndefined();
+    expect(off.message).toBe('Fix rejected by reviewer. A new after photo is needed to show the fix.');
+    expect(off.summary.split('\n')[0]).toBe('FAC-12 "Leak": Fix rejected by reviewer. A new after photo is needed to show the fix.');
+    expect(off.summary).not.toMatch(/blocked/);
+    // The review comment on the work item says the same.
+    expect(JSON.stringify(m.jira.addComment.mock.calls.at(-1)[1])).toContain('Fix rejected. A new after photo is needed to show the fix.');
   });
 
   it('on an already-Done work item (audit review queue): closed-aware wording, no gate or evidence claims', async () => {

@@ -22,6 +22,22 @@ describe('reviewOutcome', () => {
     expect(reviewOutcome('reject')).toBe('Fix rejected by reviewer. Done stays blocked until a new after photo shows the fix.');
   });
 
+  it('#155 reject where Jira blocks Done (or the gate is unknown) keeps the blocking claim', () => {
+    const blocked = 'Fix rejected by reviewer. Done stays blocked until a new after photo shows the fix.';
+    expect(reviewOutcome('reject', false, { doneBlocked: true })).toBe(blocked);
+    expect(reviewOutcome('reject', false, { doneBlocked: null })).toBe(blocked);
+    expect(reviewOutcome('reject', false, {})).toBe(blocked);
+  });
+
+  it('#155 reject where Jira does not block Done: no blocking claim', () => {
+    const text = reviewOutcome('reject', false, { doneBlocked: false });
+    expect(text).toBe('Fix rejected by reviewer. A new after photo is needed to show the fix.');
+    expect(text).not.toMatch(/blocked/);
+    // Approvals and closed work items do not depend on the gate.
+    expect(reviewOutcome('approve', false, { doneBlocked: false })).toBe('Fix approved by reviewer. Done is allowed.');
+    expect(reviewOutcome('reject', true, { doneBlocked: false })).toBe(reviewOutcome('reject', true));
+  });
+
   it('reject on a closed work item asks to reopen it', () => {
     expect(reviewOutcome('reject', true)).toBe('Fix rejected by reviewer. The work item is already closed: reopen it so the work is redone.');
   });
