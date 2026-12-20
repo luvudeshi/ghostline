@@ -147,10 +147,10 @@ export function buildEvidenceText(issue, state) {
   // A match stored as restricted (#448) is counted, never named: this text is read by everyone who can
   // see this work item, and the earlier one sits behind a security level this one doesn't share.
   const rec = nameable((state?.recurrenceOf || []).filter((x) => x && x.issueKey));
-  const earlier = [...rec.keys, ...(rec.unnamed.length ? [unnamedPhrase(rec.unnamed.length)] : [])];
-  if (earlier.length) {
+  const earlier = [rec.keys.join(', '), rec.unnamed.length ? unnamedPhrase(rec.unnamed.length) : ''].filter(Boolean).join(' and ');
+  if (earlier) {
     lines.push('');
-    lines.push(`Came back: this problem was closed as Done before in ${earlier.join(', ')} (same asset, matched by photo similarity).`);
+    lines.push(`Came back: this problem was closed as Done before in ${earlier} (same asset, matched by photo similarity).`);
   }
   if (v.evidenceAttachmentId) lines.push(`The evidence image (before and after photos, marked up) is attached to ${key} (attachment ${v.evidenceAttachmentId}).`);
   lines.push('');

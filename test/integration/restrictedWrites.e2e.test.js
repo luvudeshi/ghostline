@@ -19,6 +19,7 @@ const { world, drain, state, photosFor, baselinedIssue, uploadAfter, panel, SAFE
 const { scene } = await import('./fakes/images.js');
 const { cardRecurrences } = await import('../../src/jobs/effects.js');
 const { buildEvidenceText } = await import('../../src/graph/publish.js');
+const { recurrenceNote } = await import('../../src/pipeline/card.js');
 
 h.installLifecycle();
 
@@ -101,7 +102,8 @@ describe('#448 write side: a restricted match is not named in what Ghostline wri
     expect(commentsOf(second.key)).not.toContain(first.key);
 
     // Later writers read the mark: the evidence card's history note and the Teamwork Graph text.
-    expect(cardRecurrences(s.recurrenceOf)).toEqual([UNNAMED]);
+    expect(cardRecurrences(s.recurrenceOf)).toEqual([{ unnamed: 1 }]);
+    expect(recurrenceNote(cardRecurrences(s.recurrenceOf)).map((r) => r.text).join('')).toBe(`Came back. Closed as fixed before in ${UNNAMED}.`);
     const graphText = buildEvidenceText(world.jira.mustIssue(second.key), { ...s, status: 'uncertain', verdict: { verdict: 'uncertain', confidence: 60, reasons: [], flags: [] } });
     expect(graphText).toContain(`closed as Done before in ${UNNAMED} (same asset`);
     expect(graphText).not.toContain(first.key);

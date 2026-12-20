@@ -121,6 +121,20 @@ describe('unnameKeys', () => {
     expect(unnameKeys('On FAC-1, FAC-2.', ['FAC-2'])).toBe(`On FAC-1, ${UNNAMED_WORK_ITEM}.`);
   });
 
+  it('#457 never says "another work item" twice in one string for two different work items', () => {
+    const detail = 'The after photo is already attached to FAC-2. It also looks like photos on FAC-3.';
+    expect(unnameKeys(detail, ['FAC-2', 'FAC-3'])).toBe('The after photo is already attached to another work item. It also looks like photos on one more work item.');
+    expect(unnameKeys(`${detail.slice(0, -1)}, FAC-4.`, ['FAC-2', 'FAC-3', 'FAC-4'])).toBe(
+      'The after photo is already attached to another work item. It also looks like photos on other work items.',
+    );
+    // Each string starts afresh, and the words the similar-photo sentence already has are not counted.
+    const similar = 'The after photo closely resembles a photo on FAC-2. It may be the same thing photographed again for another work item, or a recycled photo.';
+    expect(unnameKeys({ reasons: [detail, similar] }, ['FAC-2', 'FAC-3']).reasons).toEqual([
+      'The after photo is already attached to another work item. It also looks like photos on one more work item.',
+      'The after photo closely resembles a photo on another work item. It may be the same thing photographed again for another work item, or a recycled photo.',
+    ]);
+  });
+
   it('returns the value itself when there is nothing to take out', () => {
     const v = { reasons: ['x'] };
     expect(unnameKeys(v, new Set())).toBe(v);

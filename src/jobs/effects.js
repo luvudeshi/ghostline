@@ -25,7 +25,7 @@ import { publishEvidence } from '../graph/publish.js';
 import { describeFlag, certaintyText } from '../pipeline/verdict.js';
 import { gateOn } from '../pipeline/gateStatus.js';
 import { getSettings, isEnforcedFor } from '../settings.js';
-import { nameable, unnamedPhrase } from '../security/restricted.js';
+import { nameable } from '../security/restricted.js';
 
 export const LABELS = {
   VERIFIED: 'ghostline-verified',
@@ -292,13 +292,13 @@ export function evidenceBoxes(verdict, baseline) {
 }
 
 /**
- * The earlier work items the evidence card's "Came back" note names. The card is an attachment everyone
- * who sees this work item can open, so a match stored as restricted (#448) is counted, never named:
- * "Closed as fixed before in FAC-3 and another work item."
+ * The earlier work items for the evidence card's "Came back" note. The card is an attachment everyone
+ * who sees this work item can open, so a match stored as restricted (#448) is counted, never named: the
+ * keys that may be named, then one `{ unnamed: n }` entry for the rest (card.js recurrenceNote).
  */
 export function cardRecurrences(recurrenceOf) {
   const { keys, unnamed } = nameable(recurrenceOf);
-  return unnamed.length ? [...keys, unnamedPhrase(unnamed.length)] : keys;
+  return unnamed.length ? [...keys, { unnamed: unnamed.length }] : keys;
 }
 
 /**
