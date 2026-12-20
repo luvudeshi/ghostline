@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { events, showFlag, view } from '@forge/bridge';
 import { api } from './api.js';
 import {
@@ -16,7 +16,6 @@ import { Header } from './components/Header.jsx';
 import { Banner, Button, Skeleton } from './components/ui.jsx';
 import { EmptyState, PendingBaseline } from './components/EmptyState.jsx';
 import { BaselineView } from './components/BaselineView.jsx';
-import { CaptureFlow } from './components/capture/CaptureFlow.jsx';
 import { VerifyingView } from './components/VerifyingView.jsx';
 import { VerdictCard } from './components/VerdictCard.jsx';
 import { ContextView } from './components/ContextView.jsx';
@@ -26,6 +25,37 @@ import { hasSampleAfter, loadSampleAfter } from './lib/sampleAfter.js';
 import { samplePreset, sendPreset } from './lib/samplePreset.js';
 
 const CONTEXT_MODULE_KEY = 'ghostline-status';
+
+// The capture flow (camera, file picker, EXIF reader, line-up maths) is never the first screen: it is split into
+// its own chunk so the panel paints sooner, and fetched once the panel has painted so opening it stays instant.
+const loadCaptureFlow = () => import('./components/capture/CaptureFlow.jsx');
+const CaptureFlow = lazy(() =>
+  loadCaptureFlow().then(
+    (m) => ({ default: m.CaptureFlow }),
+    // The chunk didn't arrive (offline, a deploy mid-session): say so and offer the way back, never a blank panel.
+    () => ({ default: CaptureLoadFailed }),
+  ),
+);
+function CaptureLoadFailed({ onCancel }) {
+  return (
+    <Banner
+      tone="danger"
+      title="Ghostline couldn’t open the camera"
+      action={
+        <Button appearance="default" onClick={onCancel}>
+          Back
+        </Button>
+      }
+    >
+      Check the connection, then reload the work item and try again.
+    </Banner>
+  );
+}
+function prefetchCaptureFlow() {
+  const go = () => loadCaptureFlow().catch(() => {});
+  if (typeof window.requestIdleCallback === 'function') window.requestIdleCallback(go, { timeout: 2000 });
+  else setTimeout(go, 200);
+}
 /** Light follow-up poll for the evidence card after a fresh verdict (see startEvidenceWait). */
 const EVIDENCE_POLL_MS = 3000;
 const EVIDENCE_POLL_FOR_MS = 30000;
@@ -127,6 +157,12 @@ export default function App() {
   const isContextView = moduleKey === CONTEXT_MODULE_KEY;
   // Side effects (auto-baseline, waiting + flags) belong to the panel only, once we know which view this is.
   const panelEffects = contextReady && !isContextView;
+
+  // Warm the capture chunk after the first screen is up (the issue-context view never captures).
+  const hasData = Boolean(data);
+  useEffect(() => {
+    if (panelEffects && hasData) prefetchCaptureFlow();
+  }, [panelEffects, hasData]);
 
   // Opening the panel while a verification is already running: attach to it. A layout effect, so the
   // progress screen replaces the loading screen before the browser paints.
@@ -395,18 +431,20 @@ export default function App() {
     body = <Skeleton aspect={16 / 9} label="Loading the photos" />;
   } else if (mode === 'capture') {
     body = (
-      <CaptureFlow
-        state={data.state}
-        photos={data.photos}
-        initialStep={captureStart}
-        preset={capturePreset}
-        onPresetFailed={onSamplePresetFailed}
-        onCancel={() => {
-          setMode('view');
-          setCapturePreset(null);
-        }}
-        onUploaded={onUploaded}
-      />
+      <Suspense fallback={<Skeleton aspect={16 / 9} label="Loading the camera" />}>
+        <CaptureFlow
+          state={data.state}
+          photos={data.photos}
+          initialStep={captureStart}
+          preset={capturePreset}
+          onPresetFailed={onSamplePresetFailed}
+          onCancel={() => {
+            setMode('view');
+            setCapturePreset(null);
+          }}
+          onUploaded={onUploaded}
+        />
+      </Suspense>
     );
   } else if (wait) {
     body = (
