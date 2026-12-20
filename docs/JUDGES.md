@@ -78,7 +78,7 @@ To load your own photo fixtures instead of the built-in sample data, use `script
 
 **Admin step (once per site).** In [Atlassian Administration](https://admin.atlassian.com/), make sure Rovo is on for the site. Then open **Apps → Sites →** your site **→ Connected apps → Ghostline → View app details → Details**. Scroll to **Tools**, select **Enable tools**, confirm **Enable**, and check that **Expose tools to MCP-compatible apps** shows **Enabled**.
 
-**Rovo.** In Jira, open **Ask Rovo**, pick the **Fix Auditor** agent and choose a conversation starter, such as "What's waiting in the Ghostline review queue?".
+**Rovo.** In Jira, open **Ask Rovo**, pick the **Fix Auditor** agent and choose a conversation starter, such as "What's waiting in the Ghostline review queue?". Live answers to the four starters are in [rovo-transcripts.md](rovo-transcripts.md).
 
 **MCP in Claude Code.**
 

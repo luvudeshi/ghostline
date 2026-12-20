@@ -86,6 +86,8 @@ Tool calls: `find-recurrences {issueKey:"GHST-<n>"}`, then `get-fix-evidence` on
 
 ## Secondary: Best Rovo Agents
 
+Sanitized transcripts of the four live Fix Auditor conversation starters on development 4.3.0 are in [rovo-transcripts.md](rovo-transcripts.md).
+
 Inside Jira, the same actions power the Rovo agent **Fix Auditor** (`rovo:agent` `fix-auditor`), with:
 - a **skeptical QA persona** ([`prompts/fix-auditor.txt`](../prompts/fix-auditor.txt)). It never calls a fix verified without a `pass`/`override_pass`, it always cites keys, verdicts and reasons, and it explains uncertain cases with concrete next steps such as re-capturing with the ghost overlay or sending to review;
 - a **reusable `rovo:skill`**, `ghostline-verifier` ([`skills/ghostline-verifier/SKILL.md`](../skills/ghostline-verifier/SKILL.md)). It packages the four workflows (verify one fix, audit a project, triage the review queue, investigate recurrences) and the flag reference, so any other Rovo agent on the site can reuse Ghostline's know-how;
