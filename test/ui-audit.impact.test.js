@@ -49,8 +49,8 @@ describe.each([
   it('says "estimated", shows the multiplication and names the source', () => {
     const c = repeatVisitsCopy(estimateRepeatVisits({ stillBroken: 13 }));
     expect(c.lead).toBe('An estimated 21 repeat visits');
-    expect(c.math).toBe('13 still broken × 1.6 extra visits per missed fix (Aberdeen benchmark).');
-    expect(c.line).toBe('An estimated 21 repeat visits: 13 still broken × 1.6 extra visits per missed fix (Aberdeen benchmark).');
+    expect(c.math).toBe('13 not fixed × 1.6 extra visits per missed fix (Aberdeen benchmark).');
+    expect(c.line).toBe('An estimated 21 repeat visits: 13 not fixed × 1.6 extra visits per missed fix (Aberdeen benchmark).');
     expect(repeatVisitsCopy(estimateRepeatVisits({ stillBroken: 1, visitsPerMissedFix: 1 })).lead).toBe('An estimated 1 repeat visit');
   });
 

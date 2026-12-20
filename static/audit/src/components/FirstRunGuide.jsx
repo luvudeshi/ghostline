@@ -85,7 +85,7 @@ export function useFirstRun({ projectKey, projects, reloadToken, forced = false 
     };
   }, [projectKey, projects, reloadToken]);
 
-  // Scenario words for the open sample work items ("Still broken", "Reused photo"), from the bundled manifest.
+  // Scenario words for the open sample work items ("Not fixed", "Reused photo"), from the bundled manifest.
   const hasSample = Boolean(info.sampleKey);
   useEffect(() => {
     if (!hasSample || cases.length) return;

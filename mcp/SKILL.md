@@ -42,7 +42,7 @@ Errors come back as `{ "error": "..." }`, for example when there is no access, t
 
 ## Example workflows
 
-On a new install the only data is the sample project that **Ghostline Audit → Load sample data** creates (key `GHST`, "Ghostline Demo — Facilities"). Its work item numbers depend on creation order, so start from the project, not from a number.
+On a new install the only data is the sample project that **Ghostline Audit → Load sample data** creates (key `GHST`, "Ghostline Sample — Facilities"). Its work item numbers depend on creation order, so start from the project, not from a number.
 
 **"Which contractor has the worst real fix rate in GHST?"**
 1. `get-audit-report {projectKey: "GHST"}`. If there is no run, or the run is older than the user's window, call `run-fix-audit {projectKey: "GHST", days: 180}`, then poll `get-audit-report` every 30 to 60s until `run.state` is `done`.

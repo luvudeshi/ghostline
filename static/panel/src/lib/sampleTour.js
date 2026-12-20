@@ -18,7 +18,7 @@ export const TOUR_ORDER = ['fail', 'reused', 'wrong-place', 'identical', 'pass',
  */
 export const TOUR_COPY = {
   fail: {
-    label: 'Still broken',
+    label: 'Not fixed',
     sentence: 'A repair note that says the problem is fixed, and an after photo of the same spot.',
   },
   reused: {

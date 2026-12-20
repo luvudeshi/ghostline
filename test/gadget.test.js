@@ -208,7 +208,7 @@ describe('getFixRate resolver', () => {
 
   it('returns {error} without project access or a valid key', async () => {
     m.requestJira.mockResolvedValue(jsonRes({ permissions: { BROWSE_PROJECTS: { havePermission: false } } }));
-    expect((await call('getFixRate', { projectKey: 'FAC' })).error).toMatch(/do not have access/);
+    expect((await call('getFixRate', { projectKey: 'FAC' })).error).toBe("Project FAC wasn't found, or you don't have access to it.");
     expect((await call('getFixRate', {})).error).toMatch(/project key/);
   });
 
@@ -331,7 +331,7 @@ describe('worst items in the resolvers', () => {
     m.sql.getAuditItem.mockResolvedValue({ ...failItem(1, 90), verdict: 'pass' });
     expect(await call('getWorstThumb', { projectKey: 'FAC', issueKey: 'FAC-1' })).toEqual({ thumb: null });
     perms(['FAC-1']);
-    expect((await call('getWorstThumb', { projectKey: 'FAC', issueKey: 'FAC-1' })).error).toMatch(/do not have access/);
+    expect((await call('getWorstThumb', { projectKey: 'FAC', issueKey: 'FAC-1' })).error).toBe("Work item wasn't found, or you don't have access to it.");
     expect(m.photo.downloadAttachmentDecodable).not.toHaveBeenCalled();
   });
 });

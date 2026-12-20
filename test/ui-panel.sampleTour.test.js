@@ -86,7 +86,7 @@ describe('ui-panel sample tour position', () => {
 
   it('says which sample this is, with its name and sentence', () => {
     const first = tourPosition(stops, stops[0].caseId);
-    expect(first).toMatchObject({ index: 0, number: 1, total: stops.length, scenario: 'fail', label: 'Still broken' });
+    expect(first).toMatchObject({ index: 0, number: 1, total: stops.length, scenario: 'fail', label: 'Not fixed' });
     expect(first.sentence).toBe(TOUR_COPY.fail.sentence);
     const last = tourPosition(stops, stops.at(-1).caseId);
     expect(last).toMatchObject({ number: stops.length, total: stops.length, scenario: 'uncertain' });

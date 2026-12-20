@@ -22,7 +22,7 @@ import { closedBy } from '../pipeline/contractor.js';
 import { isLivecheckIssue } from '../pipeline/livecheck.js';
 import { downloadAttachmentDecodable } from '../pipeline/photoSource.js';
 import { normalize, crop, toDataUrl } from '../pipeline/image.js';
-import { assertProjectAccess, handleListProjects, normalizeItem } from './audit.js';
+import { handleListProjects, normalizeItem } from './audit.js';
 import { safe, UserError, userHasPermissions, userCanSeeAttachment } from './panel.js';
 
 export const WINDOW_OPTIONS = [30, 90, 180];
@@ -511,9 +511,21 @@ export async function buildFixRate(projectKey, days) {
 // Handlers
 // ---------------------------------------------------------------------------------------------
 
+/**
+ * The gadget's project check: the same BROWSE_PROJECTS test as the audit's assertProjectAccess, worded the
+ * way the gadget shows it ("Fix rate didn't load. Project FAC wasn't found, or you don't have access to it.").
+ */
+async function assertGadgetProjectAccess(projectKey) {
+  const key = assertProjectKey(projectKey);
+  if (!(await userHasPermissions({ projectKey: key }, ['BROWSE_PROJECTS']))) {
+    throw new UserError(`Project ${key} wasn't found, or you don't have access to it.`);
+  }
+  return key;
+}
+
 export async function handleGetFixRate(req) {
   const { projectKey, days } = req.payload ?? {};
-  const key = await assertProjectAccess(projectKey);
+  const key = await assertGadgetProjectAccess(projectKey);
   return buildFixRate(key, days);
 }
 
@@ -524,11 +536,11 @@ export async function handleGetFixRate(req) {
  */
 export async function handleGetWorstThumb(req) {
   const { projectKey, issueKey } = req.payload ?? {};
-  const key = await assertProjectAccess(projectKey);
+  const key = await assertGadgetProjectAccess(projectKey);
   const ik = String(issueKey ?? '').toUpperCase();
   if (!ik.startsWith(`${key}-`) || !/^\d+$/.test(ik.slice(key.length + 1))) throw new UserError('Invalid work item key.');
   if (!(await userHasPermissions({ issueKey: ik }, ['BROWSE_PROJECTS']))) {
-    throw new UserError('Work item not found or you do not have access to it.');
+    throw new UserError("Work item wasn't found, or you don't have access to it.");
   }
   await ensureSchema();
   // Same sources as the tiles: a newer (running / failed) run's row, else the newest finished run's,
