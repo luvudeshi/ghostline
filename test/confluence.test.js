@@ -94,11 +94,14 @@ describe('confluence/report (pure)', () => {
     expect(pct(3 / 11)).toBe('27.3%');
     expect(pct(0.5)).toBe('50%');
     expect(pct(undefined)).toBe('0%');
-    expect(buildReportTitle('FAC', new Date('2026-12-17T23:00:00Z'))).toBe('Ghostline Fix Quality Report — FAC — 2026-12-17');
+    expect(buildReportTitle('FAC', new Date('2026-12-17T23:00:00Z'))).toBe('Ghostline fix quality report: FAC, 2026-12-17');
     // 7pm and 9pm US Eastern on Dec 17 are Dec 18 in UTC: the publisher's day wins when a zone is given.
-    expect(buildReportTitle('FAC', new Date('2026-12-18T00:00:00Z'), 'America/New_York')).toBe('Ghostline Fix Quality Report — FAC — 2026-12-17');
-    expect(buildReportTitle('FAC', new Date('2026-12-18T02:00:00Z'), 'America/New_York')).toBe('Ghostline Fix Quality Report — FAC — 2026-12-17');
-    expect(buildReportTitle('FAC', new Date('2026-12-18T02:00:00Z'), 'Not/AZone')).toBe('Ghostline Fix Quality Report — FAC — 2026-12-18');
+    expect(buildReportTitle('FAC', new Date('2026-12-18T00:00:00Z'), 'America/New_York')).toBe('Ghostline fix quality report: FAC, 2026-12-17');
+    expect(buildReportTitle('FAC', new Date('2026-12-18T02:00:00Z'), 'America/New_York')).toBe('Ghostline fix quality report: FAC, 2026-12-17');
+    expect(buildReportTitle('FAC', new Date('2026-12-18T02:00:00Z'), 'Not/AZone')).toBe('Ghostline fix quality report: FAC, 2026-12-18');
+    // Sentence case, the audit page's name for it, and no em dashes.
+    expect(buildReportTitle('FAC')).toMatch(/^Ghostline fix quality report: FAC, \d{4}-\d{2}-\d{2}$/);
+    expect(buildReportTitle('FAC')).not.toMatch(/[—–]/);
     expect(report.isoMinute('2026-12-18T02:05:00Z', 'America/New_York')).toBe('2026-12-17 21:05 EST');
     expect(report.isoMinute('2026-12-18T02:05:00Z')).toBe('2026-12-18 02:05 UTC');
   });
@@ -314,7 +317,7 @@ describe('confluence/publish', () => {
     expect(out).toMatchObject({
       url: 'https://acme.atlassian.net/wiki/spaces/OPS/pages/999/Report',
       pageId: '999',
-      title: 'Ghostline Fix Quality Report — FAC — 2026-12-17',
+      title: 'Ghostline fix quality report: FAC, 2026-12-17',
       spaceKey: 'OPS',
       created: true,
       version: 1,
@@ -326,11 +329,11 @@ describe('confluence/publish', () => {
     expect(post[1].headers['Content-Type']).toBe('application/json');
     const search = m.requestConfluence.mock.calls.find(([r]) => r.value.startsWith('/wiki/api/v2/pages?'))[0].value;
     expect(search).toContain('space-id=22');
-    expect(search).toContain('title=Ghostline+Fix+Quality+Report');
+    expect(search).toContain('title=Ghostline+fix+quality+report%3A+FAC%2C+');
   });
 
   it('dates the page in the publisher\'s time zone, so 7pm and 9pm Eastern update one page', async () => {
-    const pages = [{ id: '555', spaceId: '22', title: 'Ghostline Fix Quality Report — FAC — 2026-12-17', version: { number: 1 } }];
+    const pages = [{ id: '555', spaceId: '22', title: 'Ghostline fix quality report: FAC, 2026-12-17', version: { number: 1 } }];
     site({ pages });
     const out = await publish.publishReport({ projectKey: 'FAC', spaceKey: 'OPS', timeZone: 'America/New_York', now: new Date('2026-12-18T02:00:00Z') });
     expect(out).toMatchObject({ created: false, pageId: '555', title: pages[0].title });
@@ -339,7 +342,7 @@ describe('confluence/publish', () => {
   });
 
   it('updates the existing page for today with version + 1', async () => {
-    site({ pages: [{ id: '555', spaceId: '22', title: 'Ghostline Fix Quality Report — FAC — 2026-12-17', version: { number: 4 } }] });
+    site({ pages: [{ id: '555', spaceId: '22', title: 'Ghostline fix quality report: FAC, 2026-12-17', version: { number: 4 } }] });
     const out = await publish.publishReport({ projectKey: 'FAC', spaceKey: 'OPS', now: new Date('2026-12-17T08:00:00Z') });
     expect(out).toMatchObject({ created: false, version: 5, pageId: '555', url: 'https://acme.atlassian.net/wiki/spaces/OPS/pages/555' });
     const put = m.requestConfluence.mock.calls.find(([, init]) => init?.method === 'PUT');
@@ -353,7 +356,7 @@ describe('confluence/publish', () => {
       pages,
       post: () => {
         // Someone else published the same report a moment earlier.
-        pages.push({ id: '777', spaceId: '22', title: 'Ghostline Fix Quality Report — FAC — 2026-12-17', version: { number: 1 } });
+        pages.push({ id: '777', spaceId: '22', title: 'Ghostline fix quality report: FAC, 2026-12-17', version: { number: 1 } });
         return res({ message: 'A page with this title already exists' }, 400);
       },
     });
@@ -453,7 +456,7 @@ describe('confluence/publish', () => {
       site();
       const out = await defs.publishReport({ payload: { projectKey: 'FAC', spaceKey: 'OPS', timeZone: 'Pacific/Kiritimati' } });
       const expected = new Date().toLocaleDateString('en-CA', { timeZone: 'Pacific/Kiritimati' });
-      expect(out.title).toBe(`Ghostline Fix Quality Report — FAC — ${expected}`);
+      expect(out.title).toBe(`Ghostline fix quality report: FAC, ${expected}`);
     });
 
     it('publish-audit-report without a space key publishes nothing and offers writable spaces', async () => {

@@ -169,7 +169,7 @@ export function SampleDataInstaller({ projects = [], currentProjectKey, onClose,
       setProjectNote(`Still creating project ${newKey}…`);
       r = await call('sampleCreateProject', { projectKey: newKey, name: newName, resume: r.resume });
     }
-    if (r?.pending) throw new Error(`Jira is taking too long to create project ${newKey}. Try again, or pick an existing project.`);
+    if (r?.pending) throw new Error(`Jira is taking too long to create project ${newKey}. Try again, or select an existing project.`);
     const key = r?.project?.key || newKey;
     const made = r?.created ? `Created ${r.project?.style ? `${r.project.style} ` : ''}project ${key}.` : `Using existing project ${key}.`;
     setProjectNote(made);

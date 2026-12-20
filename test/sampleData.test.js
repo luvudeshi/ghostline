@@ -160,7 +160,8 @@ describe('sampleCreateProject', () => {
   it('refuses without Jira admin and tells the user to pick a project', async () => {
     m.user.mockResolvedValueOnce(res(404, {})).mockResolvedValueOnce(res(200, { permissions: { ADMINISTER: { havePermission: false } } }));
     const r = await create({ payload: { projectKey: 'GHST' }, context: ctx });
-    expect(r.error).toMatch(/administrator.*Pick an existing project/);
+    expect(r.error).toMatch(/administrator.*Select an existing project/);
+    expect(plan.isTransient(new Error(r.error))).toBe(false);
   });
 
   it('creates a company-managed project led by the caller, falling back to team-managed', async () => {
@@ -234,7 +235,8 @@ describe('sampleCreateProject', () => {
       .mockResolvedValue(res(400, { errorMessages: ['Bad template'] }));
     m.app.mockResolvedValue(res(400, { errorMessages: ['Bad template'] }));
     const r = await create({ payload: { projectKey: 'GHST' }, context: ctx });
-    expect(r.error).toMatch(/Jira didn't create project GHST.*Pick an existing project/);
+    expect(r.error).toMatch(/Jira didn't create project GHST.*Select an existing project/);
+    expect(plan.isTransient(new Error(r.error))).toBe(false);
   });
 
   it('needs the caller account id', async () => {
@@ -573,6 +575,15 @@ describe('installer planning (static/audit/src/lib/samplePlan.js)', () => {
     for (const msg of ['429 Too Many Requests', 'Invocation timed out', 'HTTP 503', 'Could not reach Ghostline (sampleAttach).', 'Could not reach Ghostline. Try again in a moment.', 'Rate limited', 'socket hang up', 'Temporarily busy, retrying.'])
       expect(plan.isTransient(new Error(msg)), msg).toBe(true);
     for (const msg of ['Photo is too large (max 500 KB)', 'Please use a separate project', 'Could not generate the thumbnail', 'moderate', 'Field accurate is invalid'])
+      expect(plan.isTransient(new Error(msg)), msg).toBe(false);
+  });
+
+  it('does not retry a project failure that tells the user to select an existing project, even with a 503 or a timeout in it', () => {
+    for (const msg of [
+      "Jira didn't create project GHST: HTTP 503; timed out. Select an existing project instead (any project where you can create work items).",
+      "Jira didn't create project GHST (Rate limited). Select an existing project instead (any project where you can create work items).",
+      'Jira is taking too long to create project GHST. Try again, or select an existing project.',
+    ])
       expect(plan.isTransient(new Error(msg)), msg).toBe(false);
   });
 

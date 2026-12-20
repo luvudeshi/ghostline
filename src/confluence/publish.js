@@ -1,4 +1,4 @@
-// Publishes a Ghostline audit as a Confluence "Fix Quality Report" page (Confluence REST v2, as the user).
+// Publishes a Ghostline audit as a Confluence "Fix quality report" page (Confluence REST v2, as the user).
 // Every call runs with the caller's own Confluence permissions (api.asUser()), so a user can only
 // publish into spaces they can already create pages in.
 //
@@ -319,7 +319,7 @@ async function updatePage(existing, { title, body, runId, spaceKey }) {
 }
 
 /**
- * Publishes (creates or updates in place) today's Fix Quality Report for a project. A space key is
+ * Publishes (creates or updates in place) today's fix quality report for a project. A space key is
  * required: the report contains ticket summaries and assignee names, so Ghostline never chooses
  * where they become visible.
  * @param {{projectKey:string, spaceKey:string, parentId?:string, now?:Date, timeZone?:string}} input

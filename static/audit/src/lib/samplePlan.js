@@ -125,7 +125,7 @@ export function planTotals(plan) {
 /** Errors worth retrying: network blips, rate limits, timeouts, Jira 5xx. */
 export function isTransient(err) {
   const m = String(err?.message || err || '').toLowerCase();
-  if (/permission|not a ghostline sample|invalid|required|administrator|pick an existing|too large/.test(m)) return false;
+  if (/permission|not a ghostline sample|invalid|required|administrator|select an existing|too large/.test(m)) return false;
   return /\b(timeout|timed out|rate[- ]limit(ed)?|429|too many requests|50[0234]|network|failed to fetch|econnreset|socket hang up|temporarily)\b|could(?: not|n't) reach ghostline/.test(m);
 }
 

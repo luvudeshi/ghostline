@@ -452,7 +452,7 @@ const handlers = {
     await delay(250);
     if (uploads.has(attachmentId)) return uploads.get(attachmentId);
     const make = images[attachmentId];
-    if (!make) return { error: 'Attachment not found or you do not have access to it.' };
+    if (!make) return { error: "The photo wasn't found, or you don't have access to it." };
     try {
       return { dataUrl: await make(), width: W, height: H };
     } catch (err) {
@@ -462,7 +462,7 @@ const handlers = {
   async getRecurrence({ earlierKey } = {}) {
     await delay(350);
     const key = String(earlierKey || '').toUpperCase();
-    if (!(sim.recurrenceOf || []).some((r) => r.issueKey === key)) return { error: `${key} is not recorded as an earlier fix of this work item.` };
+    if (!(sim.recurrenceOf || []).some((r) => r.issueKey === key)) return { error: `${key} isn't recorded as an earlier fix of this work item.` };
     const recur = params.get('recur');
     // &recur=slow: the lookup takes 20 s, to see the strip keep its room while it loads.
     if (recur === 'slow') await delay(20000);
@@ -550,7 +550,7 @@ const handlers = {
     return { queued: true };
   },
   async uploadAfterPhoto({ base64, mimeType, alignmentScore, source, uploadId }) {
-    if (!base64 || base64.length > 500 * 1024) return { error: 'Photo is too large (max 500 KB). Please retake it.' };
+    if (!base64 || base64.length > 500 * 1024) return { error: 'The photo is too large (max 500 KB). Retake it.' };
     // ?upload=slow (a 3G-like 12 s upload) | fail-once (the first attempt loses the network)
     //   | lost-reply (the first attempt attaches the photo but its reply is lost: "Try again" must not
     //     attach it twice, the resolver answers from its uploadId record)
@@ -609,7 +609,7 @@ const handlers = {
   },
   async sampleUseAfterPhoto({ base64, mimeType = 'image/jpeg', comment }) {
     if (!isSample) return { error: 'Only the open work items from "Load sample data" have a sample after photo.' };
-    if (!base64) return { error: 'No photo data received.' };
+    if (!base64) return { error: "The photo didn't arrive. Try again." };
     await delay(900);
     const id = String(nextId++);
     const img = await new Promise((resolve) => {
@@ -641,7 +641,7 @@ const handlers = {
     await delay(500);
     return ['pass', 'override_pass'].includes(sim.status)
       ? { ok: true }
-      : { ok: false, error: 'This fix has not been verified yet, so it cannot be closed as verified.' };
+      : { ok: false, error: "This fix hasn't been verified yet, so it can't be closed as verified." };
   },
 };
 

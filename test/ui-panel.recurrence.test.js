@@ -94,7 +94,7 @@ describe('ui-panel recurrence canShowStrip', () => {
     expect(canShowStrip(undefined)).toBe(false);
     expect(canShowStrip({ hidden: true })).toBe(false);
     expect(canShowStrip({ ...ok, hidden: true })).toBe(false);
-    expect(canShowStrip({ error: 'FAC-7 is not recorded as an earlier fix of this work item.' })).toBe(false);
+    expect(canShowStrip({ error: "FAC-7 isn't recorded as an earlier fix of this work item." })).toBe(false);
     expect(canShowStrip({ ...ok, afterThumb: null })).toBe(false);
     expect(canShowStrip({ ...ok, afterThumb: { dataUrl: '' } })).toBe(false);
     expect(canShowStrip({ afterThumb: ok.afterThumb })).toBe(false);

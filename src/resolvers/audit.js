@@ -760,7 +760,7 @@ resolver.define('getGraphStatus', safe('getGraphStatus', (req) => handleGetGraph
 resolver.define('publishEvidenceToGraph', safe('publishEvidenceToGraph', (req) => handlePublishEvidenceToGraph(req, userHasPermissions)));
 // One-click sample data installer (src/resolvers/sampleData.js).
 for (const [name, fn] of Object.entries(SAMPLE_RESOLVERS)) resolver.define(name, fn);
-// Publish the audit as a Confluence "Fix Quality Report" (src/resolvers/confluence.js).
+// Publish the audit as a Confluence "Fix quality report" (src/resolvers/confluence.js).
 registerConfluence(resolver);
 
 export const auditResolver = resolver.getDefinitions();

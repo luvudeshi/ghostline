@@ -45,7 +45,7 @@ const ISSUE_FIELDS = ['summary', 'status', 'labels', 'attachment', 'comment', 'p
 const PROJECT_KEY_RE = /^[A-Z][A-Z0-9]{1,9}$/;
 const ISSUE_KEY_RE = /^[A-Z][A-Z0-9_]*-\d+$/;
 const CASE_ID_RE = /^[a-z0-9][a-z0-9-]{0,40}$/;
-const PICK_EXISTING_HINT = 'Pick an existing project instead (any project where you can create work items).';
+const PICK_EXISTING_HINT = 'Select an existing project instead (any project where you can create work items).';
 const MAX_SUMMARY = 250;
 const MAX_TEXT = 4000;
 

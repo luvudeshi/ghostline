@@ -1,4 +1,4 @@
-// Confluence "Fix Quality Report": turns a Ghostline audit (run + items + summary) into a Confluence
+// Confluence "Fix quality report": turns a Ghostline audit (run + items + summary) into a Confluence
 // storage-format (XHTML) page body. Pure: no I/O, so it is fully unit tested and reused by the audit
 // page resolver and the `publish-audit-report` Rovo/MCP action.
 import { VERDICT } from '../contracts.js';
@@ -100,7 +100,7 @@ export function isoMinute(value, timeZone) {
  * @param {string} [timeZone] IANA zone, e.g. "America/New_York"
  */
 export function buildReportTitle(projectKey, date = new Date(), timeZone) {
-  return `Ghostline Fix Quality Report — ${projectKey} — ${isoDate(date, timeZone)}`;
+  return `Ghostline fix quality report: ${projectKey}, ${isoDate(date, timeZone)}`;
 }
 
 /** Normalizes a site base ("https://x.atlassian.net" or ".../wiki") to the bare site URL, or ''. */
