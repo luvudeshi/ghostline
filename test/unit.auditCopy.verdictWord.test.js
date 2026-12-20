@@ -4,7 +4,7 @@ import { verdictWord } from '../static/audit/src/components/copy.js';
 describe('verdictWord (static/audit/src/components/copy.js)', () => {
   it('maps each model verdict to its audit word', () => {
     expect(verdictWord('pass')).toBe('Verified');
-    expect(verdictWord('fail')).toBe('Still broken');
+    expect(verdictWord('fail')).toBe('Not fixed');
     expect(verdictWord('uncertain')).toBe('Needs review');
     expect(verdictWord('skipped')).toBe('Not checked');
   });
@@ -27,6 +27,6 @@ describe('verdictWord (static/audit/src/components/copy.js)', () => {
 
   it('treats a falsy override flag as no override', () => {
     expect(verdictWord('pass', false)).toBe('Verified');
-    expect(verdictWord('fail', 0)).toBe('Still broken');
+    expect(verdictWord('fail', 0)).toBe('Not fixed');
   });
 });

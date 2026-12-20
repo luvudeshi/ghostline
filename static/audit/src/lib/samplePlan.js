@@ -126,7 +126,7 @@ export function planTotals(plan) {
 export function isTransient(err) {
   const m = String(err?.message || err || '').toLowerCase();
   if (/permission|not a ghostline sample|invalid|required|administrator|pick an existing|too large/.test(m)) return false;
-  return /\b(timeout|timed out|rate[- ]limit(ed)?|429|too many requests|50[0234]|network|failed to fetch|econnreset|socket hang up|temporarily)\b|could not reach ghostline/.test(m);
+  return /\b(timeout|timed out|rate[- ]limit(ed)?|429|too many requests|50[0234]|network|failed to fetch|econnreset|socket hang up|temporarily)\b|could(?: not|n't) reach ghostline/.test(m);
 }
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

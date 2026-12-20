@@ -459,7 +459,7 @@ export const INTERACTIONS = [
       if ((await step().getAttribute('class')).includes('guide-step--done')) throw new Error('the verify step is done with no live verdict');
       t.step('no live verdict: the step is still to do');
       await page.goto(page.url().replace('scenario=fresh-loaded', 'scenario=fresh-loaded&live=checked'), { waitUntil: 'load', timeout: 15000 });
-      await step().getByText(/live\. Verdict: Still broken\./).waitFor({ timeout: 8000 });
+      await step().getByText(/live\. Verdict: Not fixed\./).waitFor({ timeout: 8000 });
       if (!(await step().getAttribute('class')).includes('guide-step--done')) throw new Error('the verify step is not done after a live verdict');
       await step().locator('.guide-step__text').getByRole('link', { name: 'GHST-18' }).waitFor({ timeout: 2000 });
       t.step('a live verdict on GHST-18: the step is done and names it');

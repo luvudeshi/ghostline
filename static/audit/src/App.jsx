@@ -199,7 +199,7 @@ export default function App() {
         <h1 className="wordmark">
           <GhostMark />
           Ghostline
-          <span className="wordmark__screen"> audit</span>
+          <span className="wordmark__screen"> Audit</span>
         </h1>
         <div className="project-picker">
           <label htmlFor="project">Project</label>
@@ -277,7 +277,7 @@ export default function App() {
       </nav>
       </div>
 
-      <ErrorBanner error={projectsError} onRetry={loadProjects} />
+      <ErrorBanner error={projectsError} onRetry={loadProjects} what="Projects" />
 
       <main>
         {sampleOpen && (

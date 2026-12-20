@@ -262,7 +262,7 @@ export function ReviewTab({ projectKey, projects, ready = true, toast, onCountCh
         {queue && queue.length > 0 && <span className="runbar__meta">{queue.length === 1 ? '1 work item is waiting.' : `${queue.length} work items are waiting, least certain first.`}</span>}
       </div>
 
-      <ErrorBanner error={error} onRetry={load} />
+      <ErrorBanner error={error} onRetry={load} what="The review queue" />
       {loading && !queue && <LoadingBlock label="Loading the review queue" />}
 
       {queue && sorted.length === 0 && !leaving && (

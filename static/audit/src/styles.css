@@ -1937,7 +1937,7 @@ kbd {
 /* ---------- Where the gap is ---------- */
 .gap {
   --name-w: 11rem;
-  --value-w: 6.5rem;
+  --value-w: 8.5rem;
 }
 
 .gap__legend {
@@ -2028,7 +2028,7 @@ kbd {
 
 .gap__sub {
   font: var(--gl-font-caption);
-  color: var(--gl-text-subtle);
+  color: var(--gl-fail);
 }
 
 .gap__ruler {
@@ -3956,19 +3956,20 @@ body {
   box-shadow: none;
 }
 
+/* The verdict chip every Ghostline app shares: the --gl-*-fill tokens and their --gl-on-*-fill text. */
 .app .lozenge--pass {
-  background: var(--bp-pass);
-  color: var(--bp-on-fill);
+  background: var(--gl-pass-fill);
+  color: var(--gl-on-pass-fill);
 }
 
 .app .lozenge--fail {
-  background: var(--bp-fail);
-  color: var(--bp-on-fill);
+  background: var(--gl-fail-fill);
+  color: var(--gl-on-fail-fill);
 }
 
 .app .lozenge--uncertain {
-  background: var(--bp-review-fill);
-  color: var(--bp-on-review);
+  background: var(--gl-uncertain-fill);
+  color: var(--gl-on-uncertain-fill);
 }
 
 .app .lozenge--skipped {
@@ -4360,9 +4361,7 @@ body {
   padding-bottom: var(--gl-space-2);
   border-bottom: 2px solid color-mix(in srgb, var(--bp-cyan) 45%, var(--bp-sheet-edge));
   background: color-mix(in srgb, var(--bp-cyan) 7%, var(--bp-sheet));
-  font: var(--gl-weight-semibold) 11px / 16px var(--gl-family-body);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  font: var(--gl-weight-semibold) 12px / 16px var(--gl-family-body);
   color: var(--gl-text-subtle);
 }
 
@@ -4429,9 +4428,7 @@ body {
   padding: 0 var(--gl-space-2);
   border-radius: 999px;
   background: color-mix(in srgb, var(--gl-text-subtle) 12%, var(--bp-sheet));
-  font: var(--gl-weight-semibold) 11px / 16px var(--gl-family-body);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  font: var(--gl-weight-semibold) 12px / 16px var(--gl-family-body);
   color: var(--gl-text-subtle);
   white-space: nowrap;
 }

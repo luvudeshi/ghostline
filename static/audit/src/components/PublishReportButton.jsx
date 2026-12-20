@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { invoke, router } from '@forge/bridge';
 import './PublishReportButton.css';
+import { errorText } from './ui.jsx';
 
 const LAST_SPACE_KEY = 'ghostline.publish.space';
 const OTHER = '__other__';
@@ -26,7 +27,7 @@ async function call(name, payload) {
   try {
     res = await invoke(name, payload);
   } catch (e) {
-    throw new Error(e?.message || 'Could not reach Ghostline. Try again in a moment.');
+    throw new Error(e?.message || "Couldn't reach Ghostline. Try again in a moment.");
   }
   if (res && typeof res === 'object' && typeof res.error === 'string' && res.error) throw new Error(res.error);
   return res;
@@ -149,7 +150,7 @@ export function PublishReportButton({ projectKey, disabled = false, toast }) {
     setBusy(true);
     setError(null);
     try {
-      if (!spaceKeyValid) throw new Error('Choose a Confluence space to publish into.');
+      if (!spaceKeyValid) throw new Error('Select a Confluence space to publish into.');
       const r = await call('publishReport', { projectKey, spaceKey, timeZone: browserTimeZone() });
       setResult(r);
       if (r?.spaceKey) writeLastSpace(r.spaceKey);
@@ -199,8 +200,8 @@ export function PublishReportButton({ projectKey, disabled = false, toast }) {
 
           {loadError && (
             <div className="publish__msg publish__msg--error" role="alert">
-              {loadError}{' '}
-              <button type="button" className="btn btn--link" onClick={retryLoad}>
+              {errorText(loadError, 'Confluence spaces')}{' '}
+              <button type="button" className="btn btn--sm" onClick={retryLoad}>
                 Try again
               </button>
             </div>
@@ -212,7 +213,7 @@ export function PublishReportButton({ projectKey, disabled = false, toast }) {
               <select className="select" value={choice} onChange={(e) => setChoice(e.target.value)} disabled={busy}>
                 {!choice && (
                   <option value="" disabled>
-                    Choose a space…
+                    Select a space…
                   </option>
                 )}
                 {spaces.map((s) => (
