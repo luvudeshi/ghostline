@@ -52,3 +52,35 @@
 .twg .btn:hover:not(:disabled) {
   background: var(--gl-neutral-fill-hover);
 }
+
+/* Connected: one status line and the Publish button; scope, privacy and the bulk-publish record fold into
+ * "About publishing" under it. */
+.twg__about {
+  flex: 1 0 100%;
+  min-width: 0;
+  padding-left: calc(10px + var(--gl-space-3));
+}
+
+.twg__about > summary {
+  display: inline;
+  list-style: none;
+  color: var(--gl-link);
+  cursor: pointer;
+  text-decoration: underline 1px;
+  text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
+  text-underline-offset: 3px;
+}
+
+.twg__about > summary::-webkit-details-marker {
+  display: none;
+}
+
+.twg__about > summary:hover {
+  text-decoration-color: currentColor;
+}
+
+.twg__about > p {
+  max-width: 80ch;
+  margin: var(--gl-space-2) 0 0;
+  text-wrap: pretty;
+}

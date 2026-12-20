@@ -185,8 +185,24 @@ export function useFirstRun({ projectKey, projects, reloadToken, forced = false 
 
 const STEP_WORD = { done: 'Done', next: 'Next', ready: 'Ready', waiting: 'Not yet' };
 
+/** Done: the pass check. Not done yet: a plain hollow circle, since the next move is the user's (the dotted ring means running). */
 function StepGlyph({ state }) {
-  return <VerdictGlyph verdict={state === 'done' ? 'pass' : 'pending'} size={16} className={`guide-step__glyph guide-step__glyph--${state}`} />;
+  if (state === 'done') return <VerdictGlyph verdict="pass" size={16} className="guide-step__glyph guide-step__glyph--done" />;
+  return (
+    <svg
+      className={`gl-icon guide-step__glyph guide-step__glyph--${state}`}
+      width={16}
+      height={16}
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <circle cx="8" cy="8" r="6.25" />
+    </svg>
+  );
 }
 
 function Suggestions({ items, compact = false, showScenario = true }) {
@@ -289,18 +305,19 @@ export function FirstRunGuide({ mode, info, derived, suggestions, gate = null, p
   return (
     <section className={`guide guide--${mode}`} aria-labelledby="guide-title">
       <div className="guide__head">
-        <h2 className="display" id="guide-title">
-          See a repair that was closed as fixed, and wasn&rsquo;t.
-        </h2>
-        <p className="lede">
-          Ghostline checks the before and after photos on work items closed as Done. Try it on a sample facilities project in about five
-          minutes. Nothing outside the sample project changes.
-        </p>
+        <div className="guide__intro">
+          <h2 className="display" id="guide-title">
+            See a repair that was closed as fixed, and wasn&rsquo;t.
+          </h2>
+          <p className="lede">
+            Ghostline checks the before and after photos on work items closed as Done. Try it on a sample facilities project in about five
+            minutes. Nothing outside the sample project changes.
+          </p>
+        </div>
+        <GuideSpecimen />
       </div>
 
       <div className="guide__grid">
-        <GuideSpecimen />
-
         <ol className="guide-steps">
           <li className={`guide-step guide-step--${step.sample.state}`}>
             <StepGlyph state={step.sample.state} />

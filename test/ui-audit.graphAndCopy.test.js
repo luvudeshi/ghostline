@@ -32,6 +32,9 @@ describe('Teamwork Graph strip', () => {
     expect(src).toContain('status.canPublish !== false');
     // Non-admins are not told to publish again: they have no button.
     expect(src).toContain('bf.truncated && canPublish');
+    // One status line: the amber note only for the project on screen; scope and privacy fold into a disclosure.
+    expect(src).toContain("bf.projectKey === projectKey");
+    expect(src).toMatch(/<details className="twg__about">\s*<summary>About publishing<\/summary>/);
   });
 });
 
@@ -55,5 +58,15 @@ describe('audit copy says work item, and names the panel buttons', () => {
     const panel = read('static/panel/src/components/BaselineView.jsx');
     expect(panel).toMatch(/Capture after photo/);
     expect(panel).toMatch(/Verify attached photo/);
+  });
+});
+
+describe('getting-started guide glyphs', () => {
+  it('steps not done yet use a plain hollow circle, not the animated pending ring', () => {
+    const src = read(`${COMPONENTS}/FirstRunGuide.jsx`);
+    const glyph = src.slice(src.indexOf('function StepGlyph'), src.indexOf('function Suggestions'));
+    expect(glyph).not.toContain("'pending'");
+    expect(glyph).not.toContain('glyph__trace');
+    expect(glyph).toContain('<circle cx="8" cy="8" r="6.25" />');
   });
 });
