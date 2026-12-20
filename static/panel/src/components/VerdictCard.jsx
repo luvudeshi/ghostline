@@ -101,6 +101,14 @@ export function VerdictCard({ state, photos, gate = null, onCloseVerified, closi
   const afterPhoto = usePhoto({ attachmentId: afterId });
   // The stamp seats after the marks are drawn on the hero print, so on a fresh verdict it waits for the print.
   const heroSettled = Boolean(afterPhoto.image) || (!afterPhoto.loading && (Boolean(beforePhoto.image) || !beforePhoto.loading));
+  // The after photo is gone or couldn't be loaded, so the stage shows the before photo: say so, and offer no
+  // After photo / Wipe / Ghost modes for a pair that can't be compared.
+  const afterUnavailable = Boolean(afterId) && !afterPhoto.image && !afterPhoto.loading;
+  const heroCaption = afterUnavailable
+    ? afterGone
+      ? 'Before photo. The after photo was removed from this work item.'
+      : 'Before photo. The after photo couldn’t be loaded.'
+    : photoCaption('After', verdict?.after?.capturedAt, verdict?.after?.created);
   const beforeSpace = baseline?.before?.analysedSize || (beforePhoto.image ? { width: beforePhoto.image.width, height: beforePhoto.image.height } : null);
   const afterSpace = verdict?.after?.analysedSize || (afterPhoto.image ? { width: afterPhoto.image.width, height: afterPhoto.image.height } : null);
 
@@ -240,13 +248,13 @@ export function VerdictCard({ state, photos, gate = null, onCloseVerified, closi
             <CompareStage
               before={{ image: beforePhoto.image, space: beforeSpace }}
               after={{ image: afterPhoto.image, space: afterSpace }}
-              expectCompare={Boolean(beforeId && afterId && String(beforeId) !== String(afterId))}
+              expectCompare={!afterUnavailable && Boolean(beforeId && afterId && String(beforeId) !== String(afterId))}
               beforeMarks={beforeMarks}
               afterMarks={afterMarks}
               animate={animate}
               rule={afterPhoto.image ? vstate : 'before'}
               maxHeight={520}
-              caption={photoCaption('After', verdict?.after?.capturedAt, verdict?.after?.created)}
+              caption={heroCaption}
               stamp={stamp}
             />
           ) : (
