@@ -223,6 +223,37 @@ export function verificationProgress(next, waitFor = {}) {
   return 'pending';
 }
 
+/**
+ * One poll of the verification the panel waits for. `next` is the latest getState, or null when that
+ * call failed: the wait still times out then, so a panel that is offline or whose reads keep failing
+ * never polls forever. A finished check wins over the timeout (a reload after "No result yet").
+ * @param {object|null} next
+ * @param {{since:number, afterAttachmentId?:string|null, prevVerdictAt?:string|null, sawActive?:boolean}} waitFor
+ * @returns {'done'|'error'|'timeout'|'pending'}
+ */
+export function waitStep(next, waitFor, now = Date.now()) {
+  if (next) {
+    const p = verificationProgress(next, waitFor);
+    if (p !== 'pending') return p;
+  }
+  return now - (waitFor?.since ?? now) > POLL_TIMEOUT_MS ? 'timeout' : 'pending';
+}
+
+/**
+ * The attached after photo the baseline screen may offer to verify, or null. Never the before photo,
+ * and never a photo taken before the work item was reopened: it can't prove the new round of work, and
+ * the resolver refuses it (src/resolvers/panel.js assertMayVerify, same rule).
+ */
+export function verifiableAttachedAfter(state, photos) {
+  const after = photos?.after;
+  const beforeId = state?.baseline?.before?.attachmentId || photos?.before?.id;
+  if (!after || String(after.id) === String(beforeId)) return null;
+  const reopened = Date.parse(state?.reopenedAt ?? '');
+  const taken = Date.parse(after.created ?? '');
+  if (Number.isFinite(reopened) && (!Number.isFinite(taken) || taken < reopened)) return null;
+  return after;
+}
+
 export function formatConfidence(c) {
   if (c == null || !Number.isFinite(Number(c))) return '–';
   return `${Math.round(Number(c))}%`;

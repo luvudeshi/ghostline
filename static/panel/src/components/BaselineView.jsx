@@ -5,6 +5,7 @@ import { CameraIcon, UploadIcon } from './Icons.jsx';
 import { RecurrenceNote } from './RecurrenceNote.jsx';
 import { GateNote } from './GateNote.jsx';
 import { sentenceCase } from './format.js';
+import { verifiableAttachedAfter } from '../lib/status.js';
 
 /**
  * Screen 2: the before photo is read; ask for the after photo.
@@ -17,7 +18,7 @@ export function BaselineView({ state, photos, gate = null, onCapture, onVerifyAt
   const before = baseline?.before;
   const beforeId = before?.attachmentId || photos?.before?.id;
   const hasBox = Boolean(baseline?.defectBox);
-  const attachedAfter = photos?.after && String(photos.after.id) !== String(beforeId) ? photos.after : null;
+  const attachedAfter = verifiableAttachedAfter(state, photos);
   const label = sentenceCase(baseline?.defectLabel) || 'Reported problem';
 
   return (
