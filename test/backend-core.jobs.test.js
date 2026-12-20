@@ -58,13 +58,14 @@ vi.mock('../src/jobs/effects.js', async () => {
 
 import { getIssue, setState, addComment, linkIssues } from '../src/pipeline/jira.js';
 import { analyzeBaseline, verifyFix } from '../src/pipeline/analyze.js';
-import { findRecurrenceCandidates } from '../src/pipeline/recurrence.js';
+import { findRecurrenceCandidates, confirmRecurrences } from '../src/pipeline/recurrence.js';
+import { timeLeftMs, withDeadline } from '../src/pipeline/claude.js';
 import { indexPhoto, setJob } from '../src/store/kvs.js';
 import { calibration } from '../src/store/sql.js';
 import { recordLiveVerdict } from '../src/store/guide.js';
 import { LIVECHECK_LABEL } from '../src/contracts.js';
 import { applyVerdictEffects } from '../src/jobs/effects.js';
-import { runBaseline, baselineJob, buildPhotoRef, mergePhotoRef } from '../src/jobs/baseline.js';
+import { runBaseline, baselineJob, buildPhotoRef, mergePhotoRef, BASELINE_BUDGET_MS, RECURRENCE_RESERVE_MS } from '../src/jobs/baseline.js';
 import { runVerify, verifyJob, pickResolutionComment, adfToText, loadCalibration, modelFor, captureInfoFor } from '../src/jobs/verify.js';
 
 const REPORTER = 'acc-reporter';
@@ -329,6 +330,50 @@ describe('runBaseline', () => {
     const r = await runBaseline({ issueKey: 'FAC-1' });
     expect(r).toMatchObject({ ok: false, error: '403 from media' });
     expect(db.jobs.get('FAC-1')).toMatchObject({ state: 'error', error: '403 from media' });
+  });
+
+  it('the baseline job runs under a deadline well inside the 300 s consumer timeout', async () => {
+    expect(BASELINE_BUDGET_MS).toBe(240 * 1000);
+    getIssue.mockResolvedValue(mkIssue());
+    let left = null;
+    analyzeBaseline.mockImplementationOnce(async () => {
+      left = timeLeftMs();
+      return baselineResult;
+    });
+    await baselineJob({ body: { issueKey: 'FAC-1' } });
+    // Claude calls inside the job see the budget (Infinity without one): retries stop before Forge kills the job.
+    expect(Number.isFinite(left)).toBe(true);
+    expect(left).toBeLessThanOrEqual(BASELINE_BUDGET_MS);
+    expect(left).toBeGreaterThan(BASELINE_BUDGET_MS - 10_000);
+  });
+
+  it('same-place checks stop a minute before the job deadline', async () => {
+    getIssue.mockResolvedValue(mkIssue());
+    findRecurrenceCandidates.mockResolvedValueOnce([{ issueKey: 'FAC-0', attachmentId: '5', distance: 12 }]);
+    const start = Date.now();
+    await baselineJob({ body: { issueKey: 'FAC-1' } });
+    expect(confirmRecurrences).toHaveBeenCalledTimes(1);
+    const { deadline } = confirmRecurrences.mock.calls[0][2];
+    expect(Number.isFinite(deadline)).toBe(true);
+    expect(deadline).toBeGreaterThanOrEqual(start + BASELINE_BUDGET_MS - RECURRENCE_RESERVE_MS - 10_000);
+    expect(deadline).toBeLessThanOrEqual(Date.now() + BASELINE_BUDGET_MS - RECURRENCE_RESERVE_MS);
+
+    // Almost out of time: no new check may start (the deadline has already arrived).
+    confirmRecurrences.mockClear();
+    db.state.clear();
+    findRecurrenceCandidates.mockResolvedValueOnce([{ issueKey: 'FAC-0', attachmentId: '5', distance: 12 }]);
+    const before = Date.now();
+    await withDeadline(Date.now() + 30_000, () => runBaseline({ issueKey: 'FAC-1' }));
+    const late = confirmRecurrences.mock.calls[0][2].deadline;
+    expect(late).toBeGreaterThanOrEqual(before);
+    expect(late).toBeLessThanOrEqual(Date.now());
+
+    // No job deadline (e.g. a test or script calling runBaseline directly): unchanged, no limit.
+    confirmRecurrences.mockClear();
+    db.state.clear();
+    findRecurrenceCandidates.mockResolvedValueOnce([{ issueKey: 'FAC-0', attachmentId: '5', distance: 12 }]);
+    await runBaseline({ issueKey: 'FAC-1' });
+    expect(confirmRecurrences.mock.calls[0][2].deadline).toBe(Infinity);
   });
 });
 

@@ -11,12 +11,22 @@ import { normalize } from '../pipeline/image.js';
 import { dhash } from '../pipeline/hash.js';
 import { readExif } from '../pipeline/exif.js';
 import { analyzeBaseline } from '../pipeline/analyze.js';
-import { resolveModel, hasApiKey } from '../pipeline/claude.js';
+import { resolveModel, hasApiKey, withDeadline, timeLeftMs } from '../pipeline/claude.js';
 import { modelForMode, recurrenceMaxDistance, withUsageScope } from '../settings.js';
 import { findRecurrenceCandidates, confirmRecurrences, modelSamePlaceConfirmer, recycledBeforeMatches, baselineShowsDefect } from '../pipeline/recurrence.js';
 import { indexPhoto, setJob, getJob, projectOf } from '../store/kvs.js';
 import { createStageTimer, queueWaitMs, jobSummaryLine } from './timing.js';
 import { isLivecheckIssue } from '../pipeline/livecheck.js';
+
+/**
+ * Wall-clock budget of one baseline job. The baseline-job consumer times out at 300 s (manifest.yml)
+ * and Forge kills it without running any catch block, so Claude calls stop retrying well before that
+ * and the job still records its result.
+ */
+export const BASELINE_BUDGET_MS = 240 * 1000;
+
+/** Time kept back from the same-place checks so the baseline is still stored when they run long. */
+export const RECURRENCE_RESERVE_MS = 60 * 1000;
 
 /** Statuses a (re-)baseline may move back to BASELINED; later statuses are kept. */
 const PRE_VERDICT = new Set([STATUS.NONE, STATUS.BASELINED, undefined, null]);
@@ -112,7 +122,9 @@ export async function detectRecurrences({ issue, issueKey, beforeRef, beforeImag
   });
   if (!candidates.length) return [];
   const confirm = modelSamePlaceConfirmer({ issue, baseline, beforeImage, mode });
-  const confirmed = await confirmRecurrences(candidates, confirm, { defectPresent: baselineShowsDefect(baseline) });
+  // No new same-place check starts in the last minute of the job's budget (Infinity when none is set).
+  const deadline = Date.now() + Math.max(0, timeLeftMs() - RECURRENCE_RESERVE_MS);
+  const confirmed = await confirmRecurrences(candidates, confirm, { deadline, defectPresent: baselineShowsDefect(baseline) });
   if (Array.isArray(suspects)) for (const c of recycledBeforeMatches(candidates, confirmed)) suspects.push({ issueKey: c.issueKey, distance: c.distance });
   return confirmed.map(({ issueKey: k, distance }) => ({ issueKey: k, distance }));
 }
@@ -255,7 +267,8 @@ export const baselineJob = async (event) => {
   }
   let result;
   try {
-    result = await withUsageScope(() => runBaseline({ issueKey, force: Boolean(force), timer })); // usage written once per job
+    // usage written once per job; Claude calls give up before the consumer timeout
+    result = await withUsageScope(() => withDeadline(Date.now() + BASELINE_BUDGET_MS, () => runBaseline({ issueKey, force: Boolean(force), timer })));
     return result;
   } finally {
     // One `[ghostline] baseline` timing line per job (#78). Inline baselines are a verify stage instead.
