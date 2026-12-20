@@ -790,6 +790,19 @@ describe('audit resolver', () => {
     expect(m.jira.setState).not.toHaveBeenCalled();
   });
 
+  it('#354 submitReview refuses, and changes nothing, when the work item cannot be read from Jira', async () => {
+    m.jira.getState.mockResolvedValue({ status: 'uncertain', verdict: { verdict: 'uncertain', confidence: 50 } });
+    // A failed read, then a work item Jira no longer returns: either way nobody's assignee or photo is known.
+    for (const read of [async () => Promise.reject(new Error('Jira 503')), async () => null]) {
+      m.jira.getIssue.mockImplementationOnce(read);
+      const res = await call('submitReview', { issueKey: 'FAC-4', decision: 'approve', note: '' });
+      expect(res).toEqual({ error: "Ghostline couldn't read this work item from Jira, so nothing was changed. Try again in a moment." });
+    }
+    expect(m.jira.setState).not.toHaveBeenCalled();
+    expect(m.sql.recordReview).not.toHaveBeenCalled();
+    expect(m.jira.addComment).not.toHaveBeenCalled();
+  });
+
   it('submitReview refuses a live verification but accepts a stalled one', async () => {
     const recent = new Date(Date.now() - 5000).toISOString();
     m.jira.getState.mockResolvedValue({ status: 'verifying', updatedAt: recent, verdict: { verdict: 'uncertain', confidence: 50 } });

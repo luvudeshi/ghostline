@@ -784,6 +784,31 @@ describe('decide-review (separation of duties enforced server-side)', () => {
     expect(other.status).toBe('override_pass');
   });
 
+  it('#354 refuses, and changes nothing, when the work item cannot be read: nobody slips through as "not the assignee"', async () => {
+    // The assignee asks. With the work item unread, the old code saw no assignee and let them through.
+    for (const read of [async () => Promise.reject(new Error('Jira 503')), async () => null]) {
+      m.jira.getIssue.mockImplementation(read);
+      for (const who of ['tech', 'rev']) {
+        const res = await rovoActions({ issueKey: 'FAC-12', decision: 'approve' }, ctx(who));
+        expect(res, who).toEqual({ error: "Ghostline couldn't read this work item from Jira, so nothing was changed. Try again in a moment." });
+      }
+    }
+    expect(m.jira.setState).not.toHaveBeenCalled();
+    expect(m.sql.recordReview).not.toHaveBeenCalled();
+  });
+
+  it('#354 a capture record that cannot be read refuses the review in plain words, never with the storage error', async () => {
+    m.jira.getIssue.mockResolvedValue({ ...photoIssue(), id: '10012', fields: { ...photoIssue().fields, assignee: null, attachment: [att('2', 'ghostline-after-1.jpg', 'x', 'app')] } });
+    m.capturer.wasCapturedBy.mockRejectedValue(new Error('KVS unavailable'));
+    const res = await rovoActions({ issueKey: 'FAC-12', decision: 'approve' }, ctx('rev'));
+    expect(res).toEqual({ error: "Ghostline couldn't check who took this after photo, so nothing was changed. Try again in a moment." });
+    expect(m.jira.setState).not.toHaveBeenCalled();
+    expect(m.sql.recordReview).not.toHaveBeenCalled();
+    // The assignee and Jira's own attachment author are refused before the record is ever read.
+    m.jira.getIssue.mockResolvedValue({ ...photoIssue(), id: '10012', fields: { ...photoIssue().fields, assignee: { accountId: 'tech' } } });
+    expect((await rovoActions({ issueKey: 'FAC-12', decision: 'approve' }, ctx('tech'))).error).toMatch(/can't review your own fix/);
+  });
+
   it('refuses a record changed outside Ghostline (seal mismatch) and items not waiting for review', async () => {
     m.seal.readStateSeal.mockResolvedValue({ status: 'fail', afterId: '2' });
     expect((await rovoActions({ issueKey: 'FAC-12', decision: 'approve' }, ctx())).error).toMatch(/changed outside Ghostline/);

@@ -120,6 +120,8 @@ describe('applyVerdictEffects -> Teamwork Graph', () => {
 describe('submitReview -> Teamwork Graph', () => {
   // The app's own seal (src/security/stateSeal.js, KVS seal:<KEY>): a review only touches a record the app wrote.
   const sealFor = (key, state) => m.store.set(`seal:${key}`, { ...sealOf(state), at: '2026-12-01T00:00:00.000Z' });
+  // A review needs the work item itself (#354): who is assigned, its photos, whether it is closed.
+  beforeEach(() => m.jira.getIssue.mockResolvedValue({ id: '10004', key: 'FAC-4', fields: { assignee: null, attachment: [], labels: [], project: { key: 'FAC' } } }));
 
   it('republishes with the override status and review, capped by a timeout', async () => {
     const state = verdictState({ status: 'uncertain', verdict: { ...verdictState().verdict, verdict: 'uncertain', confidence: 60 } });
