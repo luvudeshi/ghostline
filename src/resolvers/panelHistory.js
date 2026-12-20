@@ -12,6 +12,8 @@
 //   - Every earlier work item is read as the user. One the user can't browse is counted, never shown:
 //     its key is not returned, and the walk does not go on through it.
 //   - What the technician wrote is user text: it is returned through quoteUserText (src/rovo/untrusted.js).
+//   - When a visit is hidden, the days are not given: a hidden visit can't be placed in the order, so how
+//     long each repair held (`heldDays`) and the days since the first report (`spanDays`) are null.
 // Registered on the panel resolver from src/index.js (like panelSample.js).
 import api, { route } from '@forge/api';
 import { getIssue, getState as readState } from '../pipeline/jira.js';
@@ -151,14 +153,17 @@ export async function loadHistory(issueKey, fields = CURRENT_FIELDS) {
   if (!recurrenceKeys(state).length) return { state, current: null, visits: [], hiddenCount: 0, truncated: false };
   const [current, chain] = await Promise.all([getIssue(issueKey, fields), walkChain(issueKey, state)]);
   const ordered = orderVisits(chain.visits, current?.fields?.created ?? null);
+  // A hidden visit may fall between any two shown ones: a repair's held days would run past it.
+  const visits = chain.hiddenCount > 0 ? ordered.map((v) => ({ ...v, heldDays: null })) : ordered;
   // The latest visits matter most: they say what was tried last.
-  return { state, current, visits: ordered.slice(-MAX_VISITS), hiddenCount: chain.hiddenCount, truncated: chain.truncated || ordered.length > MAX_VISITS };
+  return { state, current, visits: visits.slice(-MAX_VISITS), hiddenCount: chain.hiddenCount, truncated: chain.truncated || ordered.length > MAX_VISITS };
 }
 
 /**
  * – -> { visits: [{ issueKey, summary, reportedAt, resolvedAt, assignee, verdictStatus, claim, heldDays }],
  *        hiddenCount, truncated, current: { issueKey, reportedAt }, spanDays }
- * `visits` is empty for a work item that repeats nothing (and the panel shows nothing).
+ * `visits` is empty for a work item that repeats nothing (and the panel shows nothing). With a hidden
+ * visit (`hiddenCount` > 0), `heldDays` and `spanDays` are null: the hidden one can't be placed.
  */
 export async function handleGetRepairHistory(req) {
   const issueKey = issueKeyFromContext(req);
@@ -169,7 +174,7 @@ export async function handleGetRepairHistory(req) {
     hiddenCount: h.hiddenCount,
     truncated: h.truncated,
     current: { issueKey, reportedAt },
-    spanDays: spanDays(h.visits, reportedAt),
+    spanDays: h.hiddenCount > 0 ? null : spanDays(h.visits, reportedAt),
   };
 }
 

@@ -9,7 +9,7 @@ vi.mock('@forge/events', () => ({ Queue: class { push = vi.fn(); } }));
 vi.mock('@forge/resolver', () => ({ default: class { define() {} getDefinitions() { return () => {}; } } }));
 vi.mock('@forge/teamwork-graph', () => ({ graph: {} }));
 
-const { heldText, pickRootCauseType, rootCauseSummary, rootCauseDescription, linkedKeys, mayCopyFrom, createRefusal, ROOT_CAUSE_LABEL, GENERIC_SUMMARY, RESTRICTED_ITEM } = await import(
+const { heldText, pickRootCauseType, rootCauseSummary, rootCauseDescription, linkedKeys, mayCopyFrom, createRefusal, guardHeldDays, ROOT_CAUSE_LABEL, GENERIC_SUMMARY, RESTRICTED_ITEM } = await import(
   '../src/resolvers/panelRootCause.js'
 );
 const { orderVisits } = await import('../src/resolvers/panelHistory.js');
@@ -151,6 +151,35 @@ describe('a restricted visit is linked, never named or quoted', () => {
 
   it('leaves the other visits as they were', () => {
     expect(texts(table.content[1])).toEqual(['1', 'Dec 2, 2026', '6 days', '"Tightened the joint."']);
+  });
+});
+
+describe('guardHeldDays: a restricted visit is not dated through the row before it', () => {
+  const visits = orderVisits(
+    [
+      { issueKey: 'FAC-3', reportedAt: D(1), resolvedAt: D(2), claim: null },
+      { issueKey: 'SEC-7', reportedAt: D(8), resolvedAt: D(11), claim: null, restricted: true },
+      { issueKey: 'FAC-9', reportedAt: D(12), resolvedAt: D(13), claim: null },
+    ],
+    D(17),
+  );
+
+  it('drops "Repair held" on the visit before a restricted one, and on the latest when the work item itself is restricted', () => {
+    expect(visits.map((v) => v.heldDays)).toEqual([6, 1, 4]);
+    expect(guardHeldDays(visits, false).map((v) => v.heldDays)).toEqual([null, 1, 4]);
+    expect(guardHeldDays(visits, true).map((v) => v.heldDays)).toEqual([null, 1, null]);
+    // Nothing else changes, and the input is left as it was.
+    expect(guardHeldDays(visits, false)[0]).toMatchObject({ issueKey: 'FAC-3', resolvedAt: D(2) });
+    expect(visits[0].heldDays).toBe(6);
+    expect(guardHeldDays([], true)).toEqual([]);
+  });
+
+  it('so the description gives no date the restricted visit could be read from', () => {
+    const doc = rootCauseDescription({ visits: guardHeldDays(visits, false), current: { issueKey: 'FAC-18', reportedAt: D(17) }, base: null });
+    const rows = doc.content.find((n) => n.type === 'table').content;
+    // FAC-3 closed Dec 2 and "held 6 days" would say SEC-7 was reported Dec 8.
+    expect(texts(rows[1])).toEqual(['1', 'FAC-3', 'Dec 2, 2026', '–', '–']);
+    expect(texts(rows[3])).toEqual(['3', 'FAC-9', 'Dec 13, 2026', '4 days', '–']);
   });
 });
 

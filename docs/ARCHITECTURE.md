@@ -86,6 +86,7 @@ Workflow "Done" ────────▶ done-gate (reads property only)     
 | Component | Manifest module | Code |
 |---|---|---|
 | Issue panel (ghost capture, verdict, evidence) | `jira:issuePanel` `ghostline-panel` | `static/panel/`, resolver `src/resolvers/panel.js` (`panelResolver`) |
+| Repair history and root-cause work item (a spot that keeps coming back) | `jira:issuePanel` `ghostline-panel` | `src/resolvers/panelHistory.js` (read-only), `src/resolvers/panelRootCause.js`: on a confirmed click it writes to Jira as the user: one root-cause work item in the same project, labelled `ghostline-root-cause` and `ghostline-exempt` and linked to the visits. KVS keeps a create lock (`lock:rootcause:<KEY>`, with a TTL) and, when Jira did not link or label the item, its key (`rootcause:<KEY>`) |
 | Status lozenge | `jira:issueContext` `ghostline-status` | `src/validator/doneGate.js` `statusLozenge` (dynamic properties, exported via `src/index.js`) |
 | Audit page (headline, review queue, calibration) | `jira:globalPage` `ghostline-audit` | `static/audit/`, resolver `src/resolvers/audit.js` (`auditResolver`) |
 | Real fix rate gadget (Jira's resolution rate next to the share of Done work items verified as fixed, trend, worst work items) | `jira:dashboardGadget` `ghostline-fix-rate-gadget` | `static/gadget/`, resolver `src/resolvers/gadget.js` (`gadgetResolver`, read-only: JQL, the `ghostline` property and the latest audit run) |
@@ -195,7 +196,7 @@ dHash is a 64-bit difference hash: 9×8 grayscale, comparing adjacent pixels. It
 
 | Limit | Value | Design response |
 |---|---|---|
-| UI resolver timeout | 25 s | Resolvers only read state, upload, and enqueue. No AI work runs in a resolver. |
+| UI resolver timeout | 25 s | Resolvers only read state, upload, and enqueue, plus the panel's one root-cause work item on a confirmed click (one create and a few links). No AI work runs in a resolver. |
 | Rovo/MCP action timeout | 55 s | `verify-fix` enqueues, then polls the property for up to 40 s and returns whatever is current. `run-fix-audit` returns a run id at once. |
 | Queue consumer timeout | up to 900 s (`timeoutSeconds`) | baseline 300 s, verify 600 s, audit 900 s, with ≤10 work items per audit event. |
 | Workflow validator | undocumented (treated as 25 s) | Reads one issue property and makes no network calls beyond Jira. |

@@ -3,6 +3,7 @@
 //   KVS   hash:<PROJECT>:<KEY>:*  photo fingerprints (reuse / recurrence index)
 //         crops:<KEY>:*           the compared close-ups ("What the AI saw")
 //         job:<KEY>, seal:<KEY>, upload:<KEY>
+//         rootcause:<KEY>         the root-cause work item's key, kept when Jira did not link or label it
 //         reclinks:<PROJECT>      recurrence links to or from it
 //         guide:liveverdict:<PROJECT>  its live verdict in the audit guide's record
 //   SQL   review_decisions row, audit_items + audit_item_evidence rows (audit runs are recounted)
@@ -38,7 +39,7 @@ async function deletePrefix(prefix) {
 export function issueKeys(issueKey, projectKey = projectOf(issueKey)) {
   return {
     prefixes: [`hash:${projectKey}:${issueKey}:`, `crops:${issueKey}:`],
-    keys: [`job:${issueKey}`, `seal:${issueKey.toUpperCase()}`, `upload:${issueKey}`],
+    keys: [`job:${issueKey}`, `seal:${issueKey.toUpperCase()}`, `upload:${issueKey}`, `rootcause:${issueKey.toUpperCase()}`],
   };
 }
 
