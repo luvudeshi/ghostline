@@ -35,6 +35,24 @@ export function scenarioMeta(scenario) {
   return SCENARIO_META[scenario] || { label: scenario || 'Sample', tone: 'neutral', hint: '' };
 }
 
+/**
+ * What each sample tests, for the getting-started guide on still-open sample work items: the setup, never the
+ * verdict it was built to produce, so the result comes from the check (as the panel's sample tour words it).
+ */
+export const SCENARIO_TESTS = {
+  pass: { short: 'repair note vs. after photo', sentence: 'A repair note that says the problem is fixed, and an after photo taken after the work.' },
+  fail: { short: 'repair note vs. after photo', sentence: 'A repair note that says the problem is fixed, and an after photo of the same spot.' },
+  'wrong-place': { short: 'after photo vs. reported spot', sentence: 'An after photo that has to be matched to the spot in the report.' },
+  reused: { short: 'photo also on another item', sentence: 'An after photo that also appears on another work item.' },
+  identical: { short: 'photo already on this item', sentence: 'An after photo attached from the files already on this work item.' },
+  uncertain: { short: 'photo in poor light', sentence: 'An after photo taken in poor light, at an angle.' },
+  recurrence: { short: 'spot fixed once before', sentence: 'A spot that was closed as fixed once before and has been reported again.' },
+};
+
+export function scenarioTest(scenario) {
+  return SCENARIO_TESTS[scenario] || null;
+}
+
 /** Validates/normalizes manifest.json. Throws with a readable message when unusable. */
 export function parseManifest(json) {
   const cases = Array.isArray(json?.cases) ? json.cases : null;

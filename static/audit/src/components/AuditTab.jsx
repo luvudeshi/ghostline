@@ -584,7 +584,8 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview, filter 
                             {it.afterId ? (
                               <Thumb attachmentId={it.afterId} alt="" className={`thumb--${it.verdict}`}>
                                 {(it.verdict === 'fail' || it.verdict === 'uncertain') && (
-                                  <Marks kind={it.verdict === 'fail' ? 'brackets' : 'cloud'} tone={it.verdict} inset={THUMB_INSET} />
+                                  // Brackets for both: a cloud at thumbnail size covers the photo it is about.
+                                  <Marks kind="brackets" tone={it.verdict} inset={THUMB_INSET} />
                                 )}
                               </Thumb>
                             ) : (
@@ -729,8 +730,9 @@ function ReportedVsVerified({ counts, audited }) {
   const w = (n) => `${(n / audited) * 100}%`;
   const verifiedAt = (counts.pass / audited) * 100;
   const unverified = counts.fail + counts.uncertain;
-  // Percent points when the audit is big enough for percentages, else a count, matching the values.
-  const gapWords = audited >= 20 ? `${100 - Math.round(verifiedAt)} points` : `${unverified} of ${audited}`;
+  // Percent points when the audit is big enough for percentages, else a count, matching the values. The label names
+  // what it counts, so it never reads as a second, disagreeing 'N of M' under the headline's.
+  const gapWords = audited >= 20 ? `${100 - Math.round(verifiedAt)} points not verified` : `${unverified} not verified`;
   return (
     <figure className="pair-bars" aria-label={`Reported fixed ${share(audited, audited)}. Verified fixed ${share(counts.pass, audited)}. ${gapPoints} percentage points not verified.`}>
       <div className="pair-bars__row">

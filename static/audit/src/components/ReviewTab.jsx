@@ -298,7 +298,8 @@ export function ReviewTab({ projectKey, projects, ready = true, toast, onCountCh
                     }}
                   >
                     <Thumb attachmentId={item.afterId} alt="" className="queue-row__thumb">
-                      <Marks kind="cloud" tone="uncertain" scallop={10} inset={{ t: 0.22, r: 0.22, b: 0.22, l: 0.22 }} />
+                      {/* Corner brackets, not a cloud: at 88px a cloud covers the photo the reviewer is here to judge. */}
+                      <Marks kind="brackets" tone="uncertain" inset={{ t: 0.16, r: 0.16, b: 0.16, l: 0.16 }} />
                     </Thumb>
                     <span className="queue-row__text">
                       <span className="queue-row__key">

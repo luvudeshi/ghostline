@@ -4,6 +4,7 @@ import { Marks } from "./Marks.jsx";
 import { ClockIcon, LoopIcon, StackIcon, VerdictGlyph } from "./Icons.jsx";
 import { agoWords, findingTag, verdictWord } from "./copy.js";
 import { coverFrame, tileRegion } from "../lib/regions.js";
+import { WALL_MAX_COLS, wallColumns } from "../lib/wallLayout.js";
 
 const TILE_EDGE = 360;
 const ANIMATED = 12;
@@ -62,6 +63,8 @@ export function FindingWall({
   }
   const playing = draw && !lit;
   const visible = all ? items : items.slice(0, limit);
+  // More than one row: even rows (7 as 4 + 3, 10 as 5 + 5), so no tile sits alone on an empty plate.
+  const balanced = visible.length > WALL_MAX_COLS;
   const waitFor = Math.min(ANIMATED, visible.length);
   const onSettled = useCallback(
     (key) => setSettled((cur) => (cur.has(key) ? cur : new Set(cur).add(key))),
@@ -86,7 +89,8 @@ export function FindingWall({
     <div className={`wall-wrap plate ${playing ? "is-lighting" : ""}`} id={id}>
       <p className="plate__caption">Most certain first</p>
       <ul
-        className="wall"
+        className={`wall ${balanced ? "wall--balanced" : ""}`}
+        style={balanced ? { "--wall-cols": wallColumns(visible.length) } : undefined}
         aria-label="Work items closed as Done that still show the problem"
       >
         {visible.map((it, i) => (
