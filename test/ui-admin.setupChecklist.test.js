@@ -34,7 +34,7 @@ function text(node) {
 function rows(setup) {
   const out = [];
   walk(render(setup), (el) => {
-    if (el.type === 'li' && /\bpunch__row\b/.test(el.props.className || '')) out.push({ id: el.key, next: /\bis-next\b/.test(el.props.className), text: text(el.props.children) });
+    if (el.type === 'li' && /\bpunch__row\b/.test(el.props.className || '')) out.push({ id: el.key, next: /\bis-next\b/.test(el.props.className), cls: el.props.className, text: text(el.props.children) });
   });
   return out;
 }
@@ -47,6 +47,14 @@ describe('Setup checklist: next step', () => {
     const r = rows(setup);
     expect(r.filter((x) => x.next).map((x) => x.id)).toEqual(['sampleData']);
     expect(r.find((x) => x.id === 'sampleData').text).toMatch(/^Work items with photos to check/);
+  });
+
+  it('an unmet step reads as to do, not as an error (no fail tone on a fresh install)', () => {
+    const r = rows(setupWith(FRESH));
+    const gate = r.find((x) => x.id === 'validator');
+    expect(gate.cls).toMatch(/\bpunch__row--todo\b/);
+    expect(gate.text).toMatch(/To do/);
+    expect(r.some((x) => /\bpunch__row--fail\b/.test(x.cls))).toBe(false);
   });
 
   it('sample data first even when other rows are open (no API key, draft-only gate)', () => {

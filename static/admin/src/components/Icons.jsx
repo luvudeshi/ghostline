@@ -37,6 +37,13 @@ export function Glyph({ tone, className = '', style }) {
       </svg>
     );
   }
+  if (tone === 'todo') {
+    return (
+      <svg {...base} className={cls} style={style}>
+        <circle cx="8" cy="8" r="6.25" className="glyph__shape" />
+      </svg>
+    );
+  }
   if (tone === 'pending') {
     return (
       <svg {...base} className={cls} style={style}>

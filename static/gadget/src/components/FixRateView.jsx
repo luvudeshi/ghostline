@@ -160,7 +160,8 @@ export function FixRateError({ projectKey, days, message, refreshing, onRetry })
           </div>
           <div className="note" role="alert">
             <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" className="note__glyph">
-              <circle cx="8" cy="8" r="6.25" fill="none" stroke="currentColor" strokeWidth="1.5" strokeDasharray="3 2" />
+              <rect x="2.25" y="2.25" width="11.5" height="11.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
+              <path d="M5.6 5.6l4.8 4.8M10.4 5.6l-4.8 4.8" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="square" />
             </svg>
             <p>Fix rate didn't load. {message}</p>
             <button type="button" className="btn" onClick={onRetry} disabled={refreshing}>
