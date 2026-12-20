@@ -31,6 +31,7 @@
   display: grid;
   gap: var(--gl-space-0-5);
   max-width: var(--gl-measure);
+  text-wrap: pretty;
 }
 
 .gl-sample-offer-title {
@@ -70,6 +71,7 @@
 
 .gl-tour-what {
   margin: 0;
+  text-wrap: pretty;
 }
 
 .gl-tour-what strong {
