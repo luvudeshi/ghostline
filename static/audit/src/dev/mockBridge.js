@@ -944,7 +944,8 @@ const handlers = {
       at: new Date().toISOString(),
     });
     item.verdict = decision === 'approve' ? 'override_pass' : 'override_fail';
-    return { ok: true };
+    // Same shape as src/resolvers/audit.js applyReview: doneBlocked on a rejection (the demo gate is on).
+    return decision === 'reject' ? { ok: true, doneBlocked: true } : { ok: true };
   },
   async getCalibration({ projectKey }) {
     return calibration(projectKey);

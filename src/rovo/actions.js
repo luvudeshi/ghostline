@@ -507,7 +507,7 @@ async function decideReview(payload, inv, context) {
     );
   }
   const before = { priorStatus: current, priorConfidence: state.verdict?.confidence ?? state.confidence ?? null };
-  const { status } = await applyReview({ issueKey, decision, note, reviewerAccountId, strictSeparation: true });
+  const { status, doneBlocked = null } = await applyReview({ issueKey, decision, note, reviewerAccountId, strictSeparation: true });
   const after = (await getState(issueKey).catch(() => null)) ?? { ...state, status };
   return {
     ...compactState(issueKey, after),
@@ -515,7 +515,8 @@ async function decideReview(payload, inv, context) {
     alreadyDecided: false,
     ...before,
     closed,
-    message: reviewOutcome(decision, closed),
+    doneBlocked,
+    message: reviewOutcome(decision, closed, { doneBlocked }),
   };
 }
 
@@ -544,11 +545,11 @@ async function decorate(key, result, payload, inv) {
       }
       case 'decide-review': {
         const base = await resolveSiteBase(payload, inv.issue);
-        const { priorStatus, priorConfidence, closed, ...rest } = result;
+        const { priorStatus, priorConfidence, closed, doneBlocked, ...rest } = result;
         return {
           ...rest,
           title,
-          summary: decideReviewSummary(rest, { title, decision: result.decision, alreadyDecided: result.alreadyDecided, priorStatus, priorConfidence, closed: Boolean(closed) }),
+          summary: decideReviewSummary(rest, { title, decision: result.decision, alreadyDecided: result.alreadyDecided, priorStatus, priorConfidence, closed: Boolean(closed), doneBlocked }),
           links: linksFor(base, referencedKeys(result)),
         };
       }

@@ -182,7 +182,7 @@ describe('#279 the comments Ghostline writes for the team', () => {
     const before = appComments(issue.key).length;
 
     const r = await audit('submitReview', { issueKey: issue.key, decision: 'reject', note: 'Still cracked on site. Send the technician back.' });
-    expect(r).toEqual({ ok: true, status: 'override_fail' });
+    expect(r).toMatchObject({ ok: true, status: 'override_fail' });
 
     const mine = appComments(issue.key);
     expect(mine).toHaveLength(before + 1);

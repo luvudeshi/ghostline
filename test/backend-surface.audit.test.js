@@ -36,6 +36,9 @@ const m = vi.hoisted(() => ({
   verify: { runVerify: vi.fn() },
   recurrence: { findRecurrenceCandidates: vi.fn(async () => []) },
   sweep: { sweepRecurrences: vi.fn(async ({ projectKey }) => ({ projectKey, checked: 0, linked: [] })) },
+  // The Done gate is in force unless a test says otherwise (src/pipeline/gateStatus.js, src/settings.js).
+  gate: { gateOn: vi.fn(async () => true) },
+  settings: { getSettings: vi.fn(async () => null) },
 }));
 
 vi.mock('@forge/api', () => {
@@ -63,6 +66,8 @@ vi.mock('../src/jobs/verify.js', () => m.verify);
 vi.mock('../src/pipeline/recurrence.js', () => m.recurrence);
 vi.mock('../src/jobs/recurrenceSweep.js', () => m.sweep);
 vi.mock('../src/pipeline/image.js', () => ({ normalize: vi.fn(), toDataUrl: vi.fn() }));
+vi.mock('../src/pipeline/gateStatus.js', () => m.gate);
+vi.mock('../src/settings.js', async (importOriginal) => ({ ...(await importOriginal()), getSettings: m.settings.getSettings }));
 
 const auditJobs = await import('../src/jobs/audit.js');
 const { startAudit, auditJob, auditJql, deriveProgress } = auditJobs;
@@ -98,6 +103,8 @@ const item = (o) => ({ issueKey: 'FAC-1', summary: 's', assignee: 'Ann', verdict
 
 beforeEach(() => {
   vi.clearAllMocks();
+  m.gate.gateOn.mockResolvedValue(true);
+  m.settings.getSettings.mockResolvedValue(null);
   m.kvs.claimOnce.mockResolvedValue(true);
   m.kvs.listRecurrenceLinks.mockResolvedValue([]);
   m.sql.getLatestAuditRun.mockResolvedValue(null);
@@ -670,9 +677,68 @@ describe('audit resolver', () => {
     m.jira.getState.mockResolvedValue({ status: 'uncertain', verdict: { verdict: 'uncertain', confidence: 50 } });
     m.jira.addComment.mockRejectedValue(new Error('comment failed'));
     const res = await call('submitReview', { issueKey: 'FAC-4', decision: 'reject', note: '' });
-    expect(res).toEqual({ ok: true, status: 'override_fail' });
+    expect(res).toEqual({ ok: true, status: 'override_fail', doneBlocked: true });
     expect(m.jira.removeLabels).toHaveBeenCalledWith('FAC-4', ['ghostline-review']);
     expect(m.jira.addLabels).toHaveBeenCalledWith('FAC-4', ['ghostline-fail']);
+  });
+
+  describe('#155 a rejection says "Done stays blocked" only where Jira blocks Done', () => {
+    const openIssue = (typeId = '10004') => ({
+      key: 'FAC-4',
+      fields: { labels: [], attachment: [], assignee: null, status: { statusCategory: { key: 'indeterminate' } }, project: { key: 'FAC', projectTypeKey: 'software' }, issuetype: { id: typeId } },
+    });
+    const outcomeText = () => JSON.stringify(m.jira.addComment.mock.calls[0][1]);
+    const reject = async () => {
+      m.jira.getState.mockResolvedValue({ status: 'uncertain', verdict: { verdict: 'uncertain', confidence: 50 } });
+      m.jira.getIssue.mockResolvedValue(openIssue());
+      return call('submitReview', { issueKey: 'FAC-4', decision: 'reject', note: '' });
+    };
+
+    it('gate on: the comment and the answer say Done stays blocked; one gate lookup for the issue type', async () => {
+      m.gate.gateOn.mockResolvedValue(true);
+      expect(await reject()).toEqual({ ok: true, status: 'override_fail', doneBlocked: true });
+      expect(outcomeText()).toContain('Fix rejected. Done stays blocked until a new after photo shows the fix.');
+      expect(m.gate.gateOn).toHaveBeenCalledTimes(1);
+      expect(m.gate.gateOn).toHaveBeenCalledWith('FAC', { issueTypeId: '10004' });
+      // The issue type comes with the one read the review already makes.
+      expect(m.jira.getIssue).toHaveBeenCalledTimes(1);
+      expect(m.jira.getIssue).toHaveBeenCalledWith('FAC-4', expect.arrayContaining(['issuetype', 'status', 'project']));
+    });
+
+    it('gate unknown keeps the usual wording', async () => {
+      m.gate.gateOn.mockResolvedValue(null);
+      expect((await reject()).doneBlocked).toBe(true);
+      expect(outcomeText()).toContain('Done stays blocked');
+    });
+
+    it('no gate rule on the workflow: no blocking claim, a new after photo is needed', async () => {
+      m.gate.gateOn.mockResolvedValue(false);
+      expect(await reject()).toEqual({ ok: true, status: 'override_fail', doneBlocked: false });
+      expect(outcomeText()).toContain('Fix rejected. A new after photo is needed to show the fix.');
+      expect(outcomeText()).not.toMatch(/blocked/);
+      // The fail label still goes on: the validator blocks Done again as soon as the gate is turned on.
+      expect(m.jira.addLabels).toHaveBeenCalledWith('FAC-4', ['ghostline-fail']);
+    });
+
+    it('project outside the enforced list: no blocking claim', async () => {
+      const { DEFAULT_SETTINGS } = await import('../src/settings.js');
+      m.settings.getSettings.mockResolvedValue({ ...DEFAULT_SETTINGS, enforcement: { ...DEFAULT_SETTINGS.enforcement, allProjects: false, projects: ['OPS'] } });
+      expect((await reject()).doneBlocked).toBe(false);
+      expect(outcomeText()).not.toMatch(/blocked/);
+    });
+
+    it('an approval or a closed work item never looks the gate up', async () => {
+      m.jira.getState.mockResolvedValue({ status: 'uncertain', verdict: { verdict: 'uncertain', confidence: 50 } });
+      m.jira.getIssue.mockResolvedValue(openIssue());
+      expect(await call('submitReview', { issueKey: 'FAC-4', decision: 'approve', note: '' })).toEqual({ ok: true, status: 'override_pass' });
+      const closed = openIssue();
+      closed.fields.status = { statusCategory: { key: 'done' } };
+      m.jira.getIssue.mockResolvedValue(closed);
+      m.jira.getState.mockResolvedValue({ status: 'uncertain', verdict: { verdict: 'uncertain', confidence: 50 } });
+      expect(await call('submitReview', { issueKey: 'FAC-4', decision: 'reject', note: '' })).toEqual({ ok: true, status: 'override_fail', doneBlocked: false });
+      expect(m.gate.gateOn).not.toHaveBeenCalled();
+      expect(m.settings.getSettings).not.toHaveBeenCalled();
+    });
   });
 
   it('submitReview leaves the issue untouched when the calibration row cannot be stored', async () => {

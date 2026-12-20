@@ -41,6 +41,7 @@ import { effectiveCalibration, decisionsSince } from '../settingsCalibration.js'
 import { SAMPLE_RESOLVERS } from './sampleData.js';
 import { registerConfluence } from './confluence.js';
 import { excludeLivecheck, isLivecheckIssue } from '../pipeline/livecheck.js';
+import { readGate, gateOffReason } from '../jobs/effects.js';
 
 export const REVIEW_QUEUE_LIMIT = 50;
 export const REVIEW_LABEL = 'ghostline-review';
@@ -376,6 +377,8 @@ export async function recordReviewOnAudit(projectKey, issueKey, status, review) 
  * Applies a reviewer decision: issue property, SQL calibration row, comment, labels, photo index.
  * `strictSeparation` (the Rovo / MCP decide-review action): a named reviewer is required and nobody,
  * a Jira admin included, may decide on a fix they are the assignee of or took the after photo for.
+ * @returns {Promise<{ok:true, status:string, doneBlocked?:boolean}>} doneBlocked only on a rejection:
+ *   false where Jira does not block Done (gate off, project not enforced) or the work item is closed.
  */
 export async function applyReview({ issueKey, decision, note, reviewerAccountId, strictSeparation = false }) {
   if (typeof issueKey !== 'string' || !ISSUE_KEY_RE.test(issueKey)) throw new UserError('A valid issueKey is required.');
@@ -394,7 +397,8 @@ export async function applyReview({ issueKey, decision, note, reviewerAccountId,
     getState(issueKey),
     Promise.resolve().then(() => getJob(issueKey)).catch(() => null),
     // `project`: its type decides whether the review comment is an internal note (pipeline/teamComment.js).
-    Promise.resolve().then(() => getIssue(issueKey, ['assignee', 'attachment', 'labels', 'status', 'project'])).catch(() => null),
+    // `issuetype`: which workflow's Done gate applies to a rejected fix (same read, no extra request).
+    Promise.resolve().then(() => getIssue(issueKey, ['assignee', 'attachment', 'labels', 'status', 'project', 'issuetype'])).catch(() => null),
   ]);
   if (!state?.verdict) throw new UserError('There is no Ghostline verdict on this work item to review.');
   // A verification that died (consumer killed, push failed) must not lock the item out of review.
@@ -415,6 +419,13 @@ export async function applyReview({ issueKey, decision, note, reviewerAccountId,
   if (reviewerAccountId && (!jiraAdmin || strictSeparation) && (reviewerAccountId === assignee || reviewerAccountId === uploader)) {
     throw new UserError("You can't review your own fix. Ask another reviewer: the assignee and whoever took the after photo can't approve it.");
   }
+
+  // An audited Done work item from the review queue: the Done gate has nothing left to block.
+  const closed = issue?.fields?.status?.statusCategory?.key === 'done';
+  // Only a rejection on an open work item can say "Done stays blocked", and only where Jira blocks it
+  // (src/jobs/effects.js readGate, the evidence comment's rule). Started now so the lookup (cached
+  // per project; never throws) runs alongside the SQL writes below.
+  const gateRead = decision === 'reject' && !closed ? readGate(issueKey, { issueTypeId: issue?.fields?.issuetype?.id ?? null }) : null;
 
   const at = new Date().toISOString();
   const status = decision === 'approve' ? STATUS.OVERRIDDEN_PASS : STATUS.OVERRIDDEN_FAIL;
@@ -443,8 +454,8 @@ export async function applyReview({ issueKey, decision, note, reviewerAccountId,
   await setState(issueKey, { status, review, priorStatus: null });
 
   // Side effects are best-effort: the decision itself is already stored.
-  // An audited Done work item from the review queue: the Done gate has nothing left to block.
-  const closed = issue?.fields?.status?.statusCategory?.key === 'done';
+  // Unknown gate state keeps the usual "blocked" wording (as in the evidence comment).
+  const doneBlocked = gateRead ? !gateOffReason(await gateRead) : false;
   const outcome =
     decision === 'approve'
       ? closed
@@ -452,7 +463,9 @@ export async function applyReview({ issueKey, decision, note, reviewerAccountId,
         : 'Fix approved. Done is allowed.'
       : closed
         ? 'Fix rejected. The work item is already closed: reopen it so the work is redone.'
-        : 'Fix rejected. Done stays blocked until a new after photo shows the fix.';
+        : doneBlocked
+          ? 'Fix rejected. Done stays blocked until a new after photo shows the fix.'
+          : 'Fix rejected. A new after photo is needed to show the fix.';
   const verdictWord = { [VERDICT.PASS]: 'Verified', [VERDICT.FAIL]: 'Not fixed', [VERDICT.UNCERTAIN]: 'Needs review' }[model.verdict] || 'Needs review';
   const pct = Number(model.confidence);
   const paragraphs = [
@@ -476,7 +489,8 @@ export async function applyReview({ issueKey, decision, note, reviewerAccountId,
   for (const r of settled) {
     if (r.status === 'rejected') console.warn(`[ghostline] review side effect failed for ${issueKey}:`, r.reason?.message);
   }
-  return { ok: true, status };
+  // doneBlocked (rejections only): whether Jira keeps blocking Done, so the audit page and Rovo say what is true.
+  return decision === 'reject' ? { ok: true, status, doneBlocked } : { ok: true, status };
 }
 
 // ---------------------------------------------------------------------------------------------

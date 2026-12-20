@@ -51,3 +51,22 @@ export function prefersReducedMotion() {
 export function skipsHold(key) {
   return ['j', 'k', 'a', 'r'].includes(String(key || '').toLowerCase());
 }
+
+/**
+ * The toast after a saved decision. Only an open work item is gated; one already closed as Done (an audit item)
+ * just gets its verdict settled. A rejection says "stays blocked" only where Jira blocks Done: the resolver's
+ * `doneBlocked` (src/resolvers/audit.js applyReview); a missing answer keeps the usual wording.
+ * @param {{issueKey:string, open?:boolean}} item
+ * @param {'approve'|'reject'} decision
+ * @param {{doneBlocked?:boolean}|null} [res] submitReview's answer
+ */
+export function decisionToast(item, decision, res = null) {
+  const approved = decision === 'approve';
+  const key = item?.issueKey ?? '';
+  let then;
+  if (item?.open === false) then = `${key} now counts as ${approved ? 'verified' : 'still broken'}.`;
+  else if (approved) then = `${key} can now move to Done.`;
+  else if (res?.doneBlocked === false) then = `${key} needs a new after photo to show the fix.`;
+  else then = `${key} stays blocked.`;
+  return `${approved ? 'Fix approved.' : 'Fix rejected.'} ${then}`;
+}

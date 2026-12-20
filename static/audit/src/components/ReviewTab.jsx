@@ -6,7 +6,7 @@ import { Marks } from './Marks.jsx';
 import { ConfidenceMeter, EmptyState, ErrorBanner, FlagChip, IssueKey, LoadingBlock, VerdictPill } from './ui.jsx';
 import { RefreshIcon, VerdictGlyph } from './Icons.jsx';
 import { certaintyWord, flagSentence, flagWords } from './copy.js';
-import { countersign, holdMs, prefersReducedMotion, skipsHold } from '../lib/reviewSign.js';
+import { countersign, decisionToast, holdMs, prefersReducedMotion, skipsHold } from '../lib/reviewSign.js';
 import { dropDecided, forgetDecision, markDeciding, markSaved } from '../lib/reviewDecided.js';
 import './review-sign.css';
 
@@ -160,13 +160,8 @@ export function ReviewTab({ projectKey, projects, ready = true, toast, onCountCh
         const { [item.issueKey]: _drop, ...rest } = n;
         return rest;
       });
-      // Only an open work item is gated; one already closed as Done (an audit item) just gets its verdict settled.
-      const approved = decision === 'approve';
-      const then =
-        item.open === false
-          ? ` ${item.issueKey} now counts as ${approved ? 'verified' : 'still broken'}.`
-          : ` ${item.issueKey} ${approved ? 'can now move to Done' : 'stays blocked'}.`;
-      toast('success', `${approved ? 'Fix approved.' : 'Fix rejected.'}${then}`);
+      // A rejection says "stays blocked" only where Jira blocks Done (res.doneBlocked).
+      toast('success', decisionToast(item, decision, res));
     } catch (e) {
       // Not saved: no countersignature. Put the item back and open it, as before.
       forgetDecision(decidedRef.current, item.issueKey);

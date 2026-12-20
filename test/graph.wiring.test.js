@@ -137,7 +137,8 @@ describe('submitReview -> Teamwork Graph', () => {
   it('a failing publish does not fail the review', async () => {
     m.jira.getState.mockResolvedValue(verdictState({ status: 'fail' }));
     m.publishEvidence.mockRejectedValueOnce(new Error('graph down'));
-    expect(await call('submitReview', { issueKey: 'FAC-4', decision: 'reject', note: '' })).toEqual({ ok: true, status: 'override_fail' });
+    // doneBlocked (the Done gate's state) is covered in backend-surface.audit.test.js.
+    expect(await call('submitReview', { issueKey: 'FAC-4', decision: 'reject', note: '' })).toEqual(expect.objectContaining({ ok: true, status: 'override_fail' }));
   });
 });
 
