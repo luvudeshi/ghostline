@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { scaled } from './support/timing.js'; // time limits stretch on a busy machine: test/README.md
 
 const m = vi.hoisted(() => ({
   kv: new Map(),
@@ -320,7 +321,7 @@ describe('gateOn', () => {
       return answer(...a);
     });
     expect(await gateOn('FAC', { now: T0, timeoutMs: 5 })).toBeNull();
-    await new Promise((r) => setTimeout(r, 200));
+    await new Promise((r) => setTimeout(r, scaled(200))); // the lookup finishes in the background
     expect(await gateOn('FAC', { now: T0 + 1000, timeoutMs: 5 })).toBe(true);
   });
 });

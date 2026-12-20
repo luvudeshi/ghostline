@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { scaled } from './support/timing.js'; // time limits stretch on a busy machine: test/README.md
 
 const store = new Map();
 vi.mock('@forge/kvs', () => ({
@@ -250,10 +251,20 @@ describe('sendObjects', () => {
   });
   it('caps a hanging setObjects call at the remaining budget', async () => {
     graph.setObjects.mockImplementation(() => new Promise(() => {}));
-    const t0 = Date.now();
-    const r = await sendObjects([{ id: 'a' }], 'c', { deadline: Date.now() + 2300 });
-    expect(Date.now() - t0).toBeLessThan(4000);
-    expect(r.errors[0]).toMatch(/timed out/);
+    // On a fake clock: the test waits for whichever timer the code set, and reads how long that timer was.
+    // The same check as on the real clock, without 2.3 s of waiting and without depending on the machine.
+    vi.useFakeTimers();
+    try {
+      const t0 = Date.now();
+      const sending = sendObjects([{ id: 'a' }], 'c', { deadline: Date.now() + 2300 });
+      await vi.advanceTimersToNextTimerAsync();
+      const r = await sending;
+      expect(Date.now() - t0).toBeLessThan(4000);
+      expect(Date.now() - t0).toBe(2300);
+      expect(r.errors[0]).toMatch(/timed out/);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -549,7 +560,7 @@ describe('onConnectionChange', () => {
     // 1 page per call; loop keeps paging until the budget's search share or BACKFILL_MAX ends it.
     expect(r.success).toBe(true);
     expect(r.message).toMatch(/Publish <project> verdicts/);
-  }, 60000);
+  }, scaled(60000));
 
   it('rejects unknown actions and missing ids without throwing', async () => {
     expect((await onConnectionChange({ action: 'WAT' })).success).toBe(false);

@@ -6,6 +6,7 @@
  *  - deleting a work item removes what Ghostline kept about it outside Jira.
  */
 import { describe, it, expect, vi } from 'vitest';
+import { scaled } from '../support/timing.js'; // time limits stretch on a busy machine: test/README.md
 
 vi.mock('@forge/api', () => import('./fakes/forge.js').then((m) => m.forgeApiModule()));
 vi.mock('@forge/kvs', () => import('./fakes/forge.js').then((m) => m.forgeKvsModule()));
@@ -73,7 +74,7 @@ describe('#128 the ghostline issue property keeps no account IDs or GPS coordina
     // The Rovo / MCP evidence explains the location check from the stored distance.
     const location = forensicChecks({ ...s.verdict, before: s.baseline.before }, s.capture).find((c) => c.check.startsWith('Location'));
     expect(location).toMatchObject({ result: 'passed', detail: `${s.verdict.gpsDistanceMeters} m apart` });
-  }, 60000);
+  }, scaled(60000));
 
   it('a far-away after photo is still flagged (verdict logic unchanged), without storing where either was taken', async () => {
     const seed = SAFE_SEEDS[5];
@@ -86,7 +87,7 @@ describe('#128 the ghostline issue property keeps no account IDs or GPS coordina
     expect(s.verdict.gpsDistanceMeters).toBeGreaterThan(900);
     const location = forensicChecks({ ...s.verdict, before: s.baseline.before }, s.capture).find((c) => c.check.startsWith('Location'));
     expect(location.result).toBe('flagged');
-  }, 60000);
+  }, scaled(60000));
 
   it('a property written before #128 is cleaned on its next write, keeping its location result', async () => {
     const seed = SAFE_SEEDS[9];
@@ -105,7 +106,7 @@ describe('#128 the ghostline issue property keeps no account IDs or GPS coordina
     expectNoPersonalData(s);
     expect(s.verdict.gpsDistanceMeters).toBeGreaterThan(25);
     expect(s.verdict.gpsDistanceMeters).toBeLessThan(45);
-  }, 60000);
+  }, scaled(60000));
 });
 
 describe('#128 personal data reporting (privacy.reportPersonalData)', () => {
@@ -158,7 +159,7 @@ describe('#128 personal data reporting (privacy.reportPersonalData)', () => {
     expect(r2).toMatchObject({ accounts: 1, closed: 1, erased: { reviews: 1 } });
     expect(reviewerIds()).toEqual([null]);
     expect(world.sql.tables.get('review_decisions').rows[0]).toMatchObject({ issue_key: issue.key, decision: 'approve' });
-  }, 90000);
+  }, scaled(90000));
 
   it('without the report:personal-data scope the run is logged and retried next cycle, nothing is erased', async () => {
     await reviewed('PRS', 14, REVIEWER);
@@ -169,7 +170,7 @@ describe('#128 personal data reporting (privacy.reportPersonalData)', () => {
     expect(reviewerIds()).toEqual([REVIEWER]);
     // The scheduled handler never throws.
     await expect(app.personalDataReport()).resolves.toBeTruthy();
-  }, 60000);
+  }, scaled(60000));
 });
 
 describe('#128 a deleted work item leaves nothing behind in Ghostline storage', () => {
@@ -198,7 +199,7 @@ describe('#128 a deleted work item leaves nothing behind in Ghostline storage', 
     expect([...world.kvs.store.keys()].some((k) => k.includes(`${other.key}:`))).toBe(true);
     // Unknown payloads are ignored, never thrown.
     expect(await app.onIssueDeleted({})).toMatchObject({ ok: false, reason: 'no-issue' });
-  }, 90000);
+  }, scaled(90000));
 
   it("takes the deleted item out of its audit runs' scope, so a running audit still finishes", async () => {
     const sqlStore = await import('../../src/store/sql.js');
@@ -212,7 +213,7 @@ describe('#128 a deleted work item leaves nothing behind in Ghostline storage', 
     // PRA-3 is still to come: 1 of 2, not 1 of 3 forever.
     expect(after).toMatchObject({ total: 2, eligible: 2, processed: 1, reusedPhotos: 0, counts: { pass: 1, fail: 0 } });
     expect((await sqlStore.listAuditItems(runRow.id)).map((i) => i.issueKey)).toEqual(['PRA-2']);
-  }, 30000);
+  }, scaled(30000));
 
   async function reviewedDeleted() {
     const seed = SAFE_SEEDS[16];

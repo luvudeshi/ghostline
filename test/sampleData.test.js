@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, onTestFinished } from 'vitest';
+import { scaled } from './support/timing.js'; // time limits stretch on a busy machine: test/README.md
 import { readFileSync, existsSync, statSync } from 'node:fs';
 import path from 'node:path';
 
@@ -673,7 +674,7 @@ describe('bundled sample set (static/audit/public/sample)', () => {
       }
     }
     expect(problems).toEqual([]);
-  }, 60000);
+  }, scaled(60000));
 
   it('wrong-place after photos show a different asset plate', () => {
     for (const p of planPhotos(SAMPLE_CASES)) {

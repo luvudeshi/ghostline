@@ -4,6 +4,7 @@
  * ONE after photo and Ghostline must run ONE verification.
  */
 import { describe, it, expect, vi } from 'vitest';
+import { scaled } from '../support/timing.js'; // time limits stretch on a busy machine: test/README.md
 
 vi.mock('@forge/api', () => import('./fakes/forge.js').then((m) => m.forgeApiModule()));
 vi.mock('@forge/kvs', () => import('./fakes/forge.js').then((m) => m.forgeKvsModule()));
@@ -47,7 +48,7 @@ describe('panel after-photo upload idempotency', () => {
     expect(await send(issue.key, p.afterFixed)).toMatchObject({ attachmentId: first.attachmentId, duplicate: true });
     expect(afterPhotos(issue.key)).toHaveLength(1);
     expect(world.queue).toEqual([]);
-  }, 60000);
+  }, scaled(60000));
 
   it('retry while the first call is still in flight -> { pending: true }, then one attachment, one verify', async () => {
     const seed = SAFE_SEEDS[1];
@@ -82,7 +83,7 @@ describe('panel after-photo upload idempotency', () => {
     expect(afterPhotos(issue.key)).toHaveLength(1);
     const log = await drain();
     expect(log.filter((l) => l.queue === 'ghostline-verify')).toHaveLength(1);
-  }, 60000);
+  }, scaled(60000));
 
   it('the record is lost but the photo landed -> the filename carries the uploadId, nothing is attached or queued again', async () => {
     const seed = SAFE_SEEDS[1];
@@ -95,7 +96,7 @@ describe('panel after-photo upload idempotency', () => {
     expect(afterPhotos(issue.key)).toHaveLength(1);
     const log = await drain();
     expect(log.filter((l) => l.queue === 'ghostline-verify')).toHaveLength(1);
-  }, 60000);
+  }, scaled(60000));
 
   it('a new photo (different uploadId) is attached and verified again', async () => {
     const seed = SAFE_SEEDS[1];
@@ -109,5 +110,5 @@ describe('panel after-photo upload idempotency', () => {
     expect(afterPhotos(issue.key)).toHaveLength(2);
     const log = await drain();
     expect(log.filter((l) => l.queue === 'ghostline-verify')).toHaveLength(1);
-  }, 60000);
+  }, scaled(60000));
 });

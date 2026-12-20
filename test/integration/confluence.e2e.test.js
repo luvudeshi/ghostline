@@ -5,6 +5,7 @@
  * (fakes/confluence.js) after a real retroactive audit on the fake Jira.
  */
 import { describe, it, expect, vi } from 'vitest';
+import { scaled } from '../support/timing.js'; // time limits stretch on a busy machine: test/README.md
 
 vi.mock('@forge/api', () => import('./fakes/forge.js').then((m) => m.forgeApiModule()));
 vi.mock('@forge/kvs', () => import('./fakes/forge.js').then((m) => m.forgeKvsModule()));
@@ -143,7 +144,7 @@ describe('Confluence Fix Quality Report e2e', () => {
     const third = await audit('publishReport', { projectKey: 'AUD', spaceKey: 'OPS' });
     expect(third).toMatchObject({ created: false, version: 3 });
     expect(world.confluence.page(page.id).body).toContain(`audit run ${latest.run.id}`);
-  }, 120000);
+  }, scaled(120000));
 
   it('C2. refusals: read-only space, unknown space, no audit yet, project the user cannot browse, bad parent id', async () => {
     await auditedProject('AUD', { fixed: 1, broken: 1, seedOffset: 10 });
@@ -163,7 +164,7 @@ describe('Confluence Fix Quality Report e2e', () => {
     const parent = await audit('publishReport', { projectKey: 'NEW', spaceKey: 'OPS', parentId: '12; DROP' });
     expect(parent.error).toMatch(/parentId must be a numeric/);
     expect(world.confluence.pages.size).toBe(0);
-  }, 60000);
+  }, scaled(60000));
 
   it("C3. today's page exists but the user can't see it -> clear error; a page created concurrently is updated instead", async () => {
     await auditedProject('AUD', { fixed: 2, broken: 1, seedOffset: 20 });
@@ -183,7 +184,7 @@ describe('Confluence Fix Quality Report e2e', () => {
     const res = await audit('publishReport', { projectKey: 'AUD', spaceKey: 'OPS', parentId: '500', timeZone: 'UTC' });
     expect(res).toMatchObject({ created: true, version: 1 });
     expect(world.confluence.page(res.pageId).parentId).toBe('500');
-  }, 60000);
+  }, scaled(60000));
 
   it('C4. Rovo publish-audit-report: asks for a space first (nothing published), then creates, then updates', async () => {
     const { keys } = await auditedProject('AUD', { fixed: 2, broken: 1, seedOffset: 30 });
@@ -225,5 +226,5 @@ describe('Confluence Fix Quality Report e2e', () => {
     } finally {
       delete world.confluence.handle;
     }
-  }, 60000);
+  }, scaled(60000));
 });

@@ -1,5 +1,6 @@
 // "What the AI saw": compared crops stored small in KVS and served by the panel's getCrops resolver.
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { scaled } from './support/timing.js'; // time limits stretch on a busy machine: test/README.md
 import { Jimp, JimpMime } from 'jimp';
 
 const m = vi.hoisted(() => ({ store: new Map(), getState: vi.fn() }));
@@ -45,7 +46,7 @@ beforeEach(async () => {
 });
 
 // jimp encodes in pure JS: generous timeouts for a loaded parallel test run.
-describe('crops store', { timeout: 30000 }, () => {
+describe('crops store', { timeout: scaled(30000) }, () => {
   it('re-encodes the crops to at most CROP_STORE_EDGE and stays under the KVS cap', async () => {
     const v = await encodeCrops(crops);
     expect(Math.max(v.before.width, v.before.height)).toBeLessThanOrEqual(CROP_STORE_EDGE);
@@ -73,7 +74,7 @@ describe('crops store', { timeout: 30000 }, () => {
   });
 });
 
-describe('getCrops resolver', { timeout: 30000 }, () => {
+describe('getCrops resolver', { timeout: scaled(30000) }, () => {
   it('returns data URLs for the verdict photo and maps the remaining defect into the after crop', async () => {
     await saveCrops('FAC-7', '200', crops);
     m.getState.mockResolvedValue({ verdict: { verdict: 'fail', after: { attachmentId: '200' }, remainingDefectBox: { x1: 300, y1: 175, x2: 400, y2: 250 } } });

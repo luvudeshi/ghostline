@@ -10,6 +10,7 @@
  * and Jira runs the app's own workflow validator (doneGate) on every transition to Done.
  */
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach, afterAll } from 'vitest';
+import { scaled } from '../support/timing.js'; // time limits stretch on a busy machine: test/README.md
 import { Jimp } from 'jimp';
 
 vi.mock('@forge/api', () => import('./fakes/forge.js').then((m) => m.forgeApiModule()));
@@ -242,7 +243,7 @@ describe('Ghostline e2e (real handlers, fake Forge + Jira + Claude)', () => {
     expect(g.errorMessage).toBe(
       'Ghostline: Done is blocked because there is no after photo yet. Open the Ghostline panel to capture an after photo of the repair.',
     );
-  }, 60000);
+  }, scaled(60000));
 
   it('2. panel uploadAfterPhoto -> verify job -> PASS: property, evidence comment + PNG, labels; doneGate allows; closeAsVerified transitions', async () => {
     const seed = SAFE_SEEDS[1];
@@ -336,7 +337,7 @@ describe('Ghostline e2e (real handlers, fake Forge + Jira + Claude)', () => {
     // The app's own transition must not re-trigger anything (ignoreSelf), and nothing is queued.
     const after = await drain();
     expect(after.filter((l) => l.queue)).toEqual([]);
-  }, 60000);
+  }, scaled(60000));
 
   it('2b. Teamwork Graph connected -> a PASS verdict is published as an evidence object', async () => {
     const connected = await world.withNoUser(() => app.twgConnectionChange({ action: 'CREATED', connectionId: 'conn-e2e', name: 'Ghostline' }));
@@ -354,7 +355,7 @@ describe('Ghostline e2e (real handlers, fake Forge + Jira + Claude)', () => {
     expect(mine, JSON.stringify(objects).slice(0, 500)).toBeTruthy();
     expect(JSON.stringify(mine)).toMatch(new RegExp(`"displayName":"Proof-of-fix evidence ${issue.key} [^"]*: Verified"`));
     expect(JSON.stringify(mine)).toContain('Result: Verified (the visual check said Verified, ');
-  }, 60000);
+  }, scaled(60000));
 
   it('3. FAIL: defect still visible -> doneGate blocks with an actionable message, ghostline-fail label; a new good photo then passes', async () => {
     const seed = SAFE_SEEDS[2];
@@ -400,7 +401,7 @@ describe('Ghostline e2e (real handlers, fake Forge + Jira + Claude)', () => {
     expect(labels(issue.key)).toContain('ghostline-verified');
     expect(labels(issue.key)).not.toContain('ghostline-fail');
     expect((await gate(issue.key)).result).toBe(true);
-  }, 90000);
+  }, scaled(90000));
 
   it('3b. FAIL: AFTER photo of a different place', async () => {
     const seed = SAFE_SEEDS[3];
@@ -414,7 +415,7 @@ describe('Ghostline e2e (real handlers, fake Forge + Jira + Claude)', () => {
     expect(s.verdict.reasons[0]).toMatch(/^The after photo shows a different place \((sure|fairly sure), \d+%\)$/);
     expect(world.claude.byKind.compare).toBe(0); // no point zooming into a different place
     expect((await gate(issue.key)).result).toBe(false);
-  }, 60000);
+  }, scaled(60000));
 
   it('4. reused photo across issues -> hard-flag FAIL without calling Claude', async () => {
     const [sa, sb, sc] = [SAFE_SEEDS[4], SAFE_SEEDS[5], SAFE_SEEDS[6]];
@@ -454,7 +455,7 @@ describe('Ghostline e2e (real handlers, fake Forge + Jira + Claude)', () => {
     expect(state(c.key).status).toBe('fail');
     expect(state(c.key).verdict.flags.map((f) => f.code)).toContain('after_identical_to_before');
     expect(world.claude.count).toBe(calls2);
-  }, 90000);
+  }, scaled(90000));
 
   it('5. UNCERTAIN -> review queue -> submitReview approve -> override_pass -> doneGate allows; calibration records it', async () => {
     const seed = SAFE_SEEDS[7];
@@ -523,7 +524,7 @@ describe('Ghostline e2e (real handlers, fake Forge + Jira + Claude)', () => {
     await drain();
     const lastCompare = world.claude.calls.filter((c) => c.kind === 'compare').at(-1);
     expect(lastCompare.text).toContain('Panel replaced; crack gone on site.');
-  }, 90000);
+  }, scaled(90000));
 
   it('6. audit: 12 closed issues -> startAudit -> drain -> getAuditReport stillBrokenRate', async () => {
     const seeds = SAFE_SEEDS.slice(10, 22);
@@ -597,7 +598,7 @@ describe('Ghostline e2e (real handlers, fake Forge + Jira + Claude)', () => {
     // Audit mode is silent on historical tickets.
     expect(keys.map((k) => world.jira.comments(k).length)).toEqual(commentsBefore);
     for (const k of keys) expect(labels(k).filter((l) => l.startsWith('ghostline-'))).toEqual([]);
-  }, 240000);
+  }, scaled(240000));
 
   it('6b. audit of a reviewer-approved, closed work item never touches its live state', async () => {
     const seed = SAFE_SEEDS[31];
@@ -628,7 +629,7 @@ describe('Ghostline e2e (real handlers, fake Forge + Jira + Claude)', () => {
     const report = await audit('getAuditReport', { projectKey: 'LIVE' });
     expect(report.items.map((i) => i.issueKey)).toEqual([issue.key]);
     expect(report.run.state).toBe('done');
-  }, 60000);
+  }, scaled(60000));
 
   it('7. Rovo actions: get-fix-evidence, run-fix-audit, get-audit-report, list-review-queue, find-recurrences', async () => {
     const [s1, s2, s3, s4] = [SAFE_SEEDS[22], SAFE_SEEDS[23], SAFE_SEEDS[24], SAFE_SEEDS[25]];
@@ -695,7 +696,7 @@ describe('Ghostline e2e (real handlers, fake Forge + Jira + Claude)', () => {
     expect(unknown.error).toMatch(/Unknown Ghostline action/);
     const bad = await rovo('get-fix-evidence', { issueKey: 'not a key' });
     expect(bad.error).toMatch(/Provide a Jira work item key/);
-  }, 120000);
+  }, scaled(120000));
 
   it('7c. Rovo verify-fix enqueues, waits for the verify job and returns the verdict', async () => {
     const seed = SAFE_SEEDS[28];
@@ -717,7 +718,7 @@ describe('Ghostline e2e (real handlers, fake Forge + Jira + Claude)', () => {
     } finally {
       vi.useRealTimers();
     }
-  }, 60000);
+  }, scaled(60000));
 
   it('7b. recurrence: a new BEFORE photo matching a verified AFTER photo is linked and found by find-recurrences', async () => {
     const seed = SAFE_SEEDS[26];
@@ -757,7 +758,7 @@ describe('Ghostline e2e (real handlers, fake Forge + Jira + Claude)', () => {
     const rec = await rovo('find-recurrences', { issueKey: second.key });
     expect(rec.error).toBeUndefined();
     expect(rec.recurrences.map((r) => r.issueKey)).toContain(first.key);
-  }, 90000);
+  }, scaled(90000));
 
   it('8. no ANTHROPIC_API_KEY -> verdict uncertain, nothing crashes, no model calls', async () => {
     delete process.env.ANTHROPIC_API_KEY;
@@ -789,7 +790,7 @@ describe('Ghostline e2e (real handlers, fake Forge + Jira + Claude)', () => {
     expect(g.errorMessage).toBe('Ghostline: Done is blocked because the fix is waiting for a reviewer. It is in the review queue on the Ghostline audit page.');
     // The review queue still works without a key.
     expect((await audit('listReviewQueue', { projectKey: 'NOKEY' })).map((q) => q.issueKey)).toEqual([issue.key]);
-  }, 60000);
+  }, scaled(60000));
 
   it('9b. backup path: photo attached in Jira, exempt transition to Done -> onIssueUpdated verifies it', async () => {
     const seed = SAFE_SEEDS[29];
@@ -814,7 +815,7 @@ describe('Ghostline e2e (real handlers, fake Forge + Jira + Claude)', () => {
     expect(s.status).toBe('pass');
     expect(s.verdict.after.filename).toBe('IMG_20261217_1030.jpg');
     expect(labels(issue.key)).toEqual(expect.arrayContaining(['ghostline-exempt', 'ghostline-verified']));
-  }, 60000);
+  }, scaled(60000));
 
   it('8b. Claude overloaded / refusing -> uncertain with a reason, fallback model tried, nothing crashes', async () => {
     const seed = SAFE_SEEDS[32];
@@ -842,7 +843,7 @@ describe('Ghostline e2e (real handlers, fake Forge + Jira + Claude)', () => {
     await drain();
     expect(state(issue2.key).status).toBe('uncertain');
     expect(state(issue2.key).verdict.reasons).toContain('The visual check is unavailable right now, so a reviewer will decide');
-  }, 60000);
+  }, scaled(60000));
 
   it('8c. panel upload guards: oversized photo, non-image, missing permission', async () => {
     const seed = SAFE_SEEDS[34];
@@ -860,7 +861,7 @@ describe('Ghostline e2e (real handlers, fake Forge + Jira + Claude)', () => {
     expect(state(issue.key).status).toBe('baselined');
     // Closing is refused for an unverified fix and for a user without TRANSITION_ISSUES.
     expect((await panel('closeAsVerified', {}, issue.key)).ok).toBe(false);
-  }, 30000);
+  }, scaled(30000));
 
   it('9. doneGate on an issue with no photos -> blocked with guidance; ghostline-exempt label -> allowed', async () => {
     const issue = world.jira.createIssue({ projectKey: 'EXM', summary: 'Replace door closer', reporter: REPORTER, assignee: TECH, status: 'inprogress' });
@@ -885,5 +886,5 @@ describe('Ghostline e2e (real handlers, fake Forge + Jira + Claude)', () => {
     // The user's transition reaches onIssueUpdated, which finds nothing to verify.
     expect(after.filter((l) => l.trigger === 'avi:jira:updated:issue').map((l) => l.result.reason)).toContain('no-photo-pair');
     expect(after.filter((l) => l.queue)).toEqual([]);
-  }, 30000);
+  }, scaled(30000));
 });
