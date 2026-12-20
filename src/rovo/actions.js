@@ -798,7 +798,7 @@ async function decorate(key, result, payload, inv) {
           ...result,
           title,
           summary: notSearched
-            ? `${result.issueKey}: ${result.message}\nNext: attach a before photo to ${result.issueKey}, or wait for Ghostline to read it, then ask again.`
+            ? `${result.issueKey}: ${result.message}\nNext: open the Ghostline panel on ${result.issueKey} so it reads the before photo (attach one first if there is none), then ask again.`
             : recurrenceSummary(result.issueKey, result.recurrences ?? [], result.history ?? null),
           links: linksFor(base, [...referencedKeys(result), ...historyKeys]),
         };

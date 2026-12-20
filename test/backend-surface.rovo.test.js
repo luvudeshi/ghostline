@@ -431,7 +431,7 @@ describe('audit, review queue and recurrence actions', () => {
     expect(res).toMatchObject({ issueKey: 'FAC-12', recurrences: [], searched: false });
     expect(res.summary).toBe(
       'FAC-12: Ghostline has not read the before photo on this work item yet, so it cannot look for earlier work items with a matching photo.\n' +
-        'Next: attach a before photo to FAC-12, or wait for Ghostline to read it, then ask again.',
+        'Next: open the Ghostline panel on FAC-12 so it reads the before photo (attach one first if there is none), then ask again.',
     );
     expect(res.summary).not.toMatch(/first occurrence/);
   });
