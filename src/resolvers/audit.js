@@ -36,6 +36,7 @@ import {
   recurrenceKeys,
   withTruncation,
   lastItemAtFor,
+  deriveProgress,
 } from '../jobs/audit.js';
 import { safe, UserError, userHasPermissions, loadImageDataUrl } from './panel.js';
 import { effectiveCalibration, decisionsSince } from '../settingsCalibration.js';
@@ -252,10 +253,24 @@ export async function buildAuditReport(projectKey, { cache = createAccessCache()
   const run = await withTruncation(await getLatestAuditRun(projectKey)); // + truncatedFrom when the run was capped
   if (!run) return { run: null, items: [], summary: summarizeAudit([]) };
   const [rows, allLinks] = await Promise.all([listAuditItems(run.id), recordedRecurrenceLinks(projectKey)]);
-  const { items, links } = await visibleAuditView(dedupeItems(rows).map(normalizeItem), allLinks, cache);
+  const unique = dedupeItems(rows);
+  const { items, links } = await visibleAuditView(unique.map(normalizeItem), allLinks, cache);
   const summary = summarizeAudit(items);
   const recurrences = await withRecurrenceStubs(mergeRecurrences(summary.recurrences, links), items);
-  return { run, items, summary: { ...summary, recurrences } };
+  return { run: visibleRun(run, items, unique.length - items.length), items, summary: { ...summary, recurrences } };
+}
+
+/**
+ * The run row was counted as the app, over every work item. When some are hidden from the caller, its
+ * numbers are recounted over the visible items so the gap does not tell how many are hidden: Done work
+ * items without photos and the cap's "of N" are left out, since they can't be told apart.
+ */
+export function visibleRun(run, items, hidden) {
+  if (!run || !(hidden > 0)) return run;
+  const { truncatedFrom: _truncatedFrom, ...rest } = run;
+  const eligible = Math.max(items.length, (Number(run.eligible) || 0) - hidden);
+  const { processed, counts, reusedPhotos, recurrences } = deriveProgress(items, eligible);
+  return { ...rest, total: eligible, eligible, processed, counts, reusedPhotos, recurrences };
 }
 
 /** Most work items outside the audit a report describes for "Came back" (one getIssue + getState each). */

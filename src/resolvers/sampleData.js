@@ -15,6 +15,7 @@ import { uploadAttachment, toMeta } from '../pipeline/attachments.js';
 import { safe, UserError, userHasPermissions, decodeUpload } from './panel.js';
 import { indexClosedIssueWithin } from '../jobs/recurrenceSweep.js';
 import { latestLiveVerdict } from '../store/guide.js';
+import { visibleIssueKeys } from '../security/access.js';
 import { contractorLabel, SAMPLE_CONTRACTORS } from '../pipeline/contractor.js';
 import { handleSampleGateStatus, handleSampleEnableGate, handleSampleTryDone } from './sampleGate.js';
 
@@ -451,9 +452,13 @@ export async function handleSampleStatus(req) {
   const byKey = new Map();
   for (const it of found ?? []) if (it?.key) byKey.set(it.key, it);
   for (const it of fresh) if (it?.key) byKey.set(it.key, it);
+  // Searched and read as the app: only the work items this person can see (issue security).
+  const visible = await visibleIssueKeys([...byKey.keys(), ...(liveVerdict?.issueKey ? [liveVerdict.issueKey] : [])]);
+  for (const k of [...byKey.keys()]) if (!visible.has(String(k).toUpperCase())) byKey.delete(k);
+  const shownVerdict = liveVerdict?.issueKey && visible.has(String(liveVerdict.issueKey).toUpperCase()) ? liveVerdict : null;
   const issues = [...byKey.values()].sort((a, b) => Number(a.id ?? 0) - Number(b.id ?? 0) || String(a.key).localeCompare(String(b.key), undefined, { numeric: true }));
   const out = { projectKey: key, exists: true, project, issues: issues.map(summarizeSampleIssue) };
-  return indexOnly ? out : { ...out, liveVerdict: liveVerdict || null };
+  return indexOnly ? out : { ...out, liveVerdict: shownVerdict };
 }
 
 /** {projectKey, caseId, kind:'history'|'live', meta} -> {issueKey, created} */

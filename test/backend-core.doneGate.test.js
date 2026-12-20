@@ -150,7 +150,7 @@ describe('doneGate handler', () => {
     getJob.mockResolvedValue(null);
     const r = await doneGate({ issue: { id: '10001', key: 'FAC-1' }, transition: { from: { id: '1' }, to: { id: '3' } } });
     expect(r).toEqual({ result: true });
-    expect(getIssue).toHaveBeenCalledWith('FAC-1', ['labels', 'attachment', 'assignee']);
+    expect(getIssue).toHaveBeenCalledWith('FAC-1', ['labels', 'attachment', 'assignee', 'creator']);
   });
 
   it('fails closed on internal errors', async () => {

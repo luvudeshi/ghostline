@@ -389,6 +389,8 @@ export class FakeJira {
             ? { type: 'doc', version: 1, content: [{ type: 'paragraph', content: [{ type: 'text', text: spec.description }] }] }
             : null,
         reporter: this.userRef(spec.reporter),
+        // Who created it (Jira sets it; it can differ from the reporter). Read by the Done gate's exempt check.
+        creator: this.userRef(spec.creator || spec.reporter),
         assignee: spec.assignee ? this.userRef(spec.assignee) : null,
         created,
         updated: created,
@@ -614,6 +616,10 @@ export class FakeJira {
     }
     if (!this.hasPermission(accountId, 'TRANSITION_ISSUES', issue.fields.project.key)) {
       return jiraError(403, 'You do not have permission to transition this issue.');
+    }
+    // Jira only offers the Resolution field to someone with Resolve issues.
+    if (resolution && !this.hasPermission(accountId, 'RESOLVE_ISSUES', issue.fields.project.key)) {
+      return json(400, { errorMessages: [], errors: { resolution: "Field 'resolution' cannot be set. It is not on the appropriate screen, or unknown." } });
     }
     if (issue.fields.status.name === STATUSES[t.to].name) return jiraError(400, `Issue is already in ${STATUSES[t.to].name}.`);
     // With the workflow model on, Jira only asks the app when the transition carries its rule.
@@ -1025,6 +1031,7 @@ export class FakeJira {
         summary: f.summary,
         descriptionAdf: f.description || null,
         reporter: f.reporter?.accountId || actor,
+        creator: actor,
         assignee: f.assignee?.accountId || null,
         labels: f.labels || [],
         issuetype: { id: type.id, name: type.name, subtask: false },

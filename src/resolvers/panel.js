@@ -20,7 +20,7 @@ import { recordCapturer } from '../security/capturer.js';
 import { enqueueBaseline, enqueueVerify } from '../jobs/enqueue.js';
 import { takeVerifyLock, releaseVerifyLock } from '../store/verifyLock.js';
 import { settledStatus, OVERRIDE_STATUSES } from '../jobs/status.js';
-import { canReview } from '../security/access.js';
+import { canReview, visibleIssueKeys } from '../security/access.js';
 import { gateOn } from '../pipeline/gateStatus.js';
 import { getSettings, isEnforcedFor } from '../settings.js';
 import { verdictUnfinished } from '../jobs/verify.js';
@@ -395,9 +395,12 @@ export async function handleSampleSiblings(req) {
   const issueKey = issueKeyFromContext(req);
   const projectKey = issueKey.replace(/-\d+$/, '').toUpperCase();
   if (!(await userHasPermissions({ issueKey }, ['BROWSE_PROJECTS']))) return { projectKey, samples: [] };
-  const issues = await searchJql(`project = "${projectKey}" AND labels = ghostline-sample ORDER BY created ASC`, ['labels'], SAMPLE_SIBLINGS_MAX);
+  const found = await searchJql(`project = "${projectKey}" AND labels = ghostline-sample ORDER BY created ASC`, ['labels'], SAMPLE_SIBLINGS_MAX);
+  // Searched as the app: only the work items this person can see (issue security).
+  const visible = await visibleIssueKeys((found ?? []).map((it) => it?.key));
+  const issues = (found ?? []).filter((it) => visible.has(String(it?.key ?? '').toUpperCase()));
   const byCase = new Map();
-  for (const it of issues ?? []) {
+  for (const it of issues) {
     const caseId = liveSampleCaseOf(it?.fields?.labels);
     if (caseId && it?.key && !byCase.has(caseId)) byCase.set(caseId, String(it.key));
   }
@@ -671,7 +674,8 @@ export async function handleCloseAsVerified(req) {
   // Someone already closed it (another panel, a second tab, Jira's own status menu): Done has no
   // transition to Done, so answer what the caller wanted instead of a transition error.
   if (issue.fields?.status?.statusCategory?.key === 'done') return { ok: true, alreadyDone: true };
-  const result = await transitionToDone(issueKey);
+  // As the user: Jira decides whether this person may run the Done transition and set its resolution.
+  const result = await transitionToDone(issueKey, { asUser: true });
   return result?.ok ? { ok: true } : { ok: false, error: result?.error || 'No transition to a Done status is available.' };
 }
 

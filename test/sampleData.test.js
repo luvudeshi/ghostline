@@ -76,6 +76,10 @@ beforeEach(() => {
   vi.clearAllMocks();
   m.kv.clear();
   m.user.mockReset();
+  // Issue security: the caller sees every work item unless a test hides some (src/security/access.js bulkfetch).
+  m.user.mockImplementation(async (path, init) =>
+    String(path?.value ?? path).includes('/issue/bulkfetch') ? res(200, { issues: JSON.parse(init.body).issueIdsOrKeys.map((key) => ({ key })) }) : undefined,
+  );
   m.app.mockReset();
   m.jira.getIssue.mockReset();
   m.perm.mockResolvedValue(true);
@@ -496,6 +500,16 @@ describe('sampleStatus', () => {
     m.jira.getIssue.mockResolvedValueOnce({ key: 'GHST-2', id: '1002', fields: { labels: ['ghostline-sample', 'ghostline-sample-history-02'], status: { name: 'Done', statusCategory: { key: 'done' } } } });
     const r = await sd.SAMPLE_RESOLVERS.sampleStatus({ payload: { projectKey: 'GHST' } });
     expect(r.issues.map((i) => [i.caseId, i.done])).toEqual([['history-01', false], ['history-02', true]]);
+  });
+
+  it('security: leaves out sample work items, and a live verdict, the caller cannot see (issue security)', async () => {
+    m.kv.set('guide:liveverdict:GHST', { items: [{ issueKey: 'GHST-2', verdict: 'fail', at: 't2' }] });
+    m.user.mockResolvedValueOnce(res(200, { id: '1', key: 'GHST', name: 'Demo' }));
+    m.jira.searchJql.mockResolvedValueOnce([sampleIssue({}), sampleIssue({ summary: 'Restricted', labels: ['ghostline-sample', 'ghostline-sample-live-02'] })].map((it, i) => ({ ...it, key: `GHST-${i + 1}` })));
+    m.user.mockImplementationOnce(async (path, init) => res(200, { issues: JSON.parse(init.body).issueIdsOrKeys.filter((k) => k !== 'GHST-2').map((key) => ({ key })) }));
+    const r = await sd.SAMPLE_RESOLVERS.sampleStatus({ payload: { projectKey: 'GHST' } });
+    expect(r.issues.map((i) => i.issueKey)).toEqual(['GHST-1']);
+    expect(r.liveVerdict).toBeNull();
   });
 
   it('returns the newest live verdict for the guide, but not to an index-only check', async () => {

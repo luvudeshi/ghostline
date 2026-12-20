@@ -97,18 +97,18 @@ beforeEach(() => {
 describe('applyVerdictEffects -> Teamwork Graph', () => {
   it('publishes the verdict with the uploaded evidence attachment id', async () => {
     const state = verdictState();
-    const r = await applyVerdictEffects('FAC-1', state);
+    const r = await applyVerdictEffects('FAC-1', state, { attachmentIds: ['100', '200'] });
     expect(r.evidenceAttachmentId).toBe('999');
     expect(m.publishEvidence).toHaveBeenCalledTimes(1);
     expect(m.publishEvidence).toHaveBeenCalledWith('FAC-1', { ...state, verdict: { ...state.verdict, evidenceAttachmentId: '999' } });
   });
 
   it('a rejecting or erroring publish leaves actions and errors unchanged', async () => {
-    const baseline = await applyVerdictEffects('FAC-1', verdictState());
+    const baseline = await applyVerdictEffects('FAC-1', verdictState(), { attachmentIds: ['100', '200'] });
     m.publishEvidence.mockRejectedValueOnce(new Error('graph down'));
-    const rejected = await applyVerdictEffects('FAC-1', verdictState());
+    const rejected = await applyVerdictEffects('FAC-1', verdictState(), { attachmentIds: ['100', '200'] });
     m.publishEvidence.mockResolvedValueOnce({ error: 'forbidden' });
-    const errored = await applyVerdictEffects('FAC-1', verdictState());
+    const errored = await applyVerdictEffects('FAC-1', verdictState(), { attachmentIds: ['100', '200'] });
     for (const r of [rejected, errored]) {
       expect(r.actions).toEqual(baseline.actions);
       expect(r.errors).toEqual(baseline.errors);
