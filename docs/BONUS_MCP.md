@@ -50,7 +50,7 @@ Jira already holds the facts: who closed what, when, and with which photos. What
    mkdir -p ~/.claude/skills/ghostline-mcp && cp mcp/SKILL.md ~/.claude/skills/ghostline-mcp/
    ```
 
-Development connection verified with the TypeScript MCP SDK 2.6.0: OAuth succeeded and `tools/list` returned all nine actions with a `_development` suffix. Use the names returned by the live server (for example, `get-audit-report_development`). For custom OAuth clients, [Atlassian requires identity and refresh scopes](https://support.atlassian.com/rovo/kb/mcp-v2-oauth-required-base-scopes-for-custom-clients/) in addition to the relevant product scopes. The direct audit and verdict calls and Claude Code session are tracked in [#15](https://github.com/luvudeshi/ghostline/issues/15).
+Development connection verified with the TypeScript MCP SDK 2.6.0: OAuth succeeded, `tools/list` returned all nine actions with a `_development` suffix, and two read-only tool calls succeeded on version 4.2.0. With `projectKey: GHST`, `get-audit-report_development` returned a completed 180-day audit with 16 processed work items, 3 failed and 13 uncertain (18.8% still broken). With `issueKey: GHST-8`, `explain-verdict_development` returned `fail`. See the [sanitized live results](https://github.com/luvudeshi/ghostline/issues/15#issuecomment-7880584999). Use the names returned by the live server. For custom OAuth clients, [Atlassian requires identity and refresh scopes](https://support.atlassian.com/rovo/kb/mcp-v2-oauth-required-base-scopes-for-custom-clients/) in addition to the relevant product scopes. The Claude Code session and Rovo conversations remain pending.
 
 ## Example prompts and expected outputs
 
