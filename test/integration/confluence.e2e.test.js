@@ -119,7 +119,9 @@ describe('Confluence Fix Quality Report e2e', () => {
     expect(body).toContain('AUD Facilities &amp; Grounds (AUD)');
     // Every still-broken ticket is linked to Jira; genuinely fixed ones are not listed as broken.
     for (const k of keys.broken) expect(body).toContain(`<a href="${SITE}/browse/${k}">${k}</a>`);
-    const brokenSection = body.slice(body.indexOf('<h2>Still broken'), body.indexOf('<h2>', body.indexOf('<h2>Still broken') + 5));
+    const brokenSection = body.slice(body.indexOf('<h2>Not fixed'), body.indexOf('<h2>', body.indexOf('<h2>Not fixed') + 5));
+    expect(body.indexOf('<h2>Not fixed')).toBeGreaterThan(-1);
+    expect(body).not.toMatch(/still.broken/i); // #374
     for (const k of keys.fixed) expect(brokenSection).not.toContain(`/browse/${k}"`);
     // User text is escaped, never injected.
     expect(body).not.toContain('<cracked>');

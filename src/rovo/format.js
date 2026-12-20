@@ -454,7 +454,7 @@ export function auditSummaryText({ projectKey, run, summary, ranked, worst, clus
   }
   const top = ranked.filter(isRankable).slice(0, 3);
   if (top.length) lines.push(`Worst real fix rates: ${top.map((r) => `${cleanUserText(r.name, 80)} ${r.realFixRatePercent}% (${r.verifiedFixed}/${r.audited})`).join(', ')}.`);
-  if (worst.length) lines.push(`Still broken: ${worst.slice(0, 3).map((w) => `${w.issueKey} (${cleanUserText(w.assignee, 80)}${w.reason ? `: ${cleanUserText(w.reason, 70)}` : ''})`).join('; ')}.`);
+  if (worst.length) lines.push(`Not fixed: ${worst.slice(0, 3).map((w) => `${w.issueKey} (${cleanUserText(w.assignee, 80)}${w.reason ? `: ${cleanUserText(w.reason, 70)}` : ''})`).join('; ')}.`);
   const extra = [];
   if (clusters.length) extra.push(`${plural(clusters.length, 'reused photo')} (${clusters.map((c) => c.issueKeys.join('+')).slice(0, 2).join(', ')})`);
   if (chains.length) extra.push(`${plural(chains.length, 'problem that came back', 'problems that came back')} (${chains.map((c) => c.chain.join(' > ')).slice(0, 2).join(', ')})`);

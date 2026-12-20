@@ -144,7 +144,7 @@ export function panel(kind, title, innerXhtml) {
 }
 
 const STATUS_COLOUR = { pass: 'Green', fail: 'Red', uncertain: 'Yellow', skipped: 'Grey' };
-const STATUS_TITLE = { pass: 'Verified', fail: 'Still broken', uncertain: 'Needs review', skipped: 'Skipped' };
+const STATUS_TITLE = { pass: 'Verified', fail: 'Not fixed', uncertain: 'Needs review', skipped: 'Skipped' };
 
 /** Status lozenge macro for a verdict. */
 export function lozenge(verdict) {
@@ -263,7 +263,7 @@ function statsSection(run, h, summary, timeZone) {
     ['With a before and an after photo', esc(run?.eligible ?? 0)],
     ['Audited', esc(h.judged)],
     [`${lozenge('pass')} Verified`, esc(h.counts.pass)],
-    [`${lozenge('fail')} Still broken`, esc(h.counts.fail)],
+    [`${lozenge('fail')} Not fixed`, esc(h.counts.fail)],
     [`${lozenge('uncertain')} Needs review`, esc(h.counts.uncertain)],
     [`${lozenge('skipped')} Skipped (unusable photos)`, esc(h.counts.skipped)],
     ['Reused photos', esc(summary.reusedPhotos ?? run?.reusedPhotos ?? 0)],
@@ -288,7 +288,7 @@ function assigneeSection(rows) {
     '<h2>Real fix rate by assignee</h2>' +
     '<p>Real fix rate = work items whose after photo proves the fix ÷ audited work items. ' +
     'Sorted worst first. Every row was closed as Done, so the reported fix rate for each of them is 100%.</p>' +
-    table(['Assignee', 'Audited', 'Verified', 'Still broken', 'Needs review', 'Real fix rate'], body)
+    table(['Assignee', 'Audited', 'Verified', 'Not fixed', 'Needs review', 'Real fix rate'], body)
   );
 }
 
@@ -315,12 +315,12 @@ function sortByConfidence(list) {
 function brokenSection(items, site) {
   const broken = sortByConfidence(items.filter((i) => i.verdict === VERDICT.FAIL));
   if (!broken.length) {
-    return '<h2>Still broken</h2><p>No audited Done work item still shows the problem.</p>';
+    return '<h2>Not fixed</h2><p>No audited Done work item still shows the problem.</p>';
   }
   const shown = broken.slice(0, MAX_BROKEN_ROWS);
   const more = broken.length - shown.length;
   return (
-    `<h2>Still broken (${esc(broken.length)})</h2>` +
+    `<h2>Not fixed (${esc(broken.length)})</h2>` +
     '<p>Closed as Done, but the after photo still shows the reported problem, or a photo check failed (for example, a reused photo). ' +
     'Most certain first. Consider reopening these.</p>' +
     table(['Work item', 'Summary', 'Assignee', 'Certainty', 'Why'], itemRows(shown, site)) +
@@ -394,7 +394,7 @@ function methodologySection() {
     '<li><p><strong>Review and calibration.</strong> Results Ghostline is unsure about go to the review queue. Reviewer decisions become worked examples and ' +
     'adjust the project\'s pass threshold, so the audit gets more accurate the more it is used.</p></li>' +
     '</ol>' +
-    '<p>Still-broken rate = still broken ÷ audited (verified + still broken + needs review). The upper bound also counts the ones that need review. ' +
+    '<p>Not-fixed rate = not fixed ÷ audited (verified + not fixed + needs review). The upper bound also counts the ones that need review. ' +
     'Work items without a usable before and after photo are skipped and not counted.</p>'
   );
 }
