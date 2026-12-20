@@ -298,14 +298,19 @@ export default function App() {
       await load({ silent: true });
     });
 
-  const onUploaded = ({ attachmentId, previewUrl, queueError = null, commentWarning = null }) => {
+  const onUploaded = ({ attachmentId, previewUrl, queueError = null, needsEditor = false, commentWarning = null }) => {
     setMode('view');
     setCapturePreset(null);
     setClosedLocally(false);
     if (commentWarning) setBanner({ tone: 'warning', title: 'The repair note was not posted', text: commentWarning });
     if (queueError) {
-      // The photo is attached but no verification is running: say so, and offer to verify it.
-      setBanner({ tone: 'warning', title: 'Photo attached, but the check didn’t start', text: `${queueError} Select Verify attached photo to try again.` });
+      // The photo is attached but no verification is running: say so, and offer to verify it, unless
+      // this person may not start the check (then the server's sentence says who can).
+      setBanner({
+        tone: 'warning',
+        title: 'Photo attached, but the check didn’t start',
+        text: needsEditor ? queueError : `${queueError} Select Verify attached photo to try again.`,
+      });
       load({ silent: true });
       return;
     }

@@ -10,7 +10,16 @@
 import { getIssue, getState as readState } from '../pipeline/jira.js';
 import { getJob } from '../store/kvs.js';
 import { caseIdFromLabels, handleSampleAttach, handleSampleComment, SAMPLE_LABEL } from './sampleData.js';
-import { definePanelResolver, issueKeyFromContext, jobInFlight, queueVerify, reviewerDecided, UserError } from './panel.js';
+import {
+  definePanelResolver,
+  issueKeyFromContext,
+  jobInFlight,
+  NEEDS_EDITOR_TO_VERIFY,
+  queueVerify,
+  reviewerDecided,
+  userHasPermissions,
+  UserError,
+} from './panel.js';
 
 export const LIVE_CASE_RE = /^live-\d{1,3}$/;
 const MIME_EXT = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
@@ -57,11 +66,15 @@ export async function handleSampleUseAfterPhoto(req) {
     }
   }
 
-  const [job, state] = await Promise.all([getJob(issueKey), readState(issueKey)]);
+  const [job, state] = await Promise.all([getJob(issueKey).catch(() => null), readState(issueKey)]);
   if (jobInFlight(job) && job.kind === 'verify') return { attachmentId: afterId, uploaded, queued: true, alreadyQueued: true, commentWarning };
   if (reviewerDecided(state, afterId)) {
     throw new UserError('A reviewer already decided on the sample after photo. Capture a new after photo to verify the fix again.');
   }
+  // Attaching needs only Create attachments; starting the check changes the work item, so it needs Edit
+  // work items, as on every other way to verify. The panel's sample path (lib/samplePreset.js) waits for a
+  // verdict on any answer with an attachment id, so this is an error, which the panel shows as it is.
+  if (!(await userHasPermissions({ issueKey }, ['EDIT_ISSUES']))) throw new UserError(NEEDS_EDITOR_TO_VERIFY);
   await queueVerify(issueKey, { afterAttachmentId: afterId });
   return { attachmentId: afterId, uploaded, queued: true, commentWarning };
 }
