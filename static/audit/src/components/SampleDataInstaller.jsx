@@ -182,9 +182,12 @@ export function SampleDataInstaller({ projects = [], currentProjectKey, onClose,
     setProjectNote(
       g?.on
         ? `${made} The Done gate is on for ${key}.`
-        : g?.manual?.kind === 'pending' || g?.manual?.kind === 'enforce'
-          ? `${made} ${g.manual.reason}`
-          : `${made} The Done gate is not on yet: ${g?.manual?.reason || 'Ghostline could not add it.'} Getting started shows how to add it.`,
+        : g?.manual?.kind === 'pending'
+          ? // The backend reason says "Select Check again", but that button is in Getting started, hidden while this card is open.
+            `${made} Jira is still adding the Done gate to ${key}. Close this card and select Check again in Getting started to confirm it.`
+          : g?.manual?.kind === 'enforce'
+            ? `${made} ${g.manual.reason}`
+            : `${made} The Done gate is not on yet: ${g?.manual?.reason || 'Ghostline could not add it.'} Getting started shows how to add it.`,
     );
     return key;
   }
@@ -520,7 +523,9 @@ export function SampleDataInstaller({ projects = [], currentProjectKey, onClose,
                 and select Verify attached photo.{' '}
                 {gate?.on
                   ? `Then try moving it to Done: the Done gate on ${projectKey} blocks work items that aren’t really fixed.`
-                  : 'Moving it to Done is only blocked once the Done gate is on the workflow. Getting started shows how to add it.'}
+                  : gate?.manual?.kind === 'pending'
+                    ? `Jira is still adding the Done gate to ${projectKey}. Once it is on, moving a work item to Done is blocked until it is really fixed.`
+                    : 'Moving it to Done is only blocked once the Done gate is on the workflow. Getting started shows how to add it.'}
               </p>
               <ul className="sample-live__list">
                 {liveRows.map((r) => {
@@ -549,7 +554,10 @@ export function SampleDataInstaller({ projects = [], currentProjectKey, onClose,
               </ul>
             </div>
           )}
-          {phase === 'done' && !fatal && projectKey && liveRows.length > 0 && <SampleReset projectKey={projectKey} toast={toast} />}
+          {phase === 'done' && !fatal && projectKey && liveRows.length > 0 && (
+            // A reset deletes the attached after photos, so the attach buttons above come back.
+            <SampleReset projectKey={projectKey} toast={toast} onReset={() => setAfterBusy({})} />
+          )}
         </>
       )}
     </section>

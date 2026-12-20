@@ -36,7 +36,7 @@ function usedWhat(it) {
   return text ? `${text[0].toUpperCase()}${text.slice(1)}` : '';
 }
 
-export function SampleReset({ projectKey, toast }) {
+export function SampleReset({ projectKey, toast, onReset }) {
   const [phase, setPhase] = useState('idle'); // idle | loading | confirm | running | finished
   const [items, setItems] = useState([]);
   const [results, setResults] = useState({}); // issueKey -> {state: 'running'|'reset'|'error', text}
@@ -109,6 +109,7 @@ export function SampleReset({ projectKey, toast }) {
       if (!live.current) return;
     }
     setPhase('finished');
+    if (ok) onReset?.();
     if (failed) toast?.('error', `${plural(failed, 'live sample')} could not be reset. See the list for what to do.`);
     else toast?.('success', `${plural(ok, 'live sample')} reset in ${projectKey}. Open one to verify it again.`);
   }
