@@ -27,7 +27,7 @@
   --bp-coral: #f2643d;
   /* text on pass, fail, violet and ink fills; ochre fills always take --bp-on-review */
   --bp-on-fill: #ffffff;
-  --bp-on-review: #2b1d00;
+  --bp-on-review: #261a00; /* 4.7:1 on --bp-review (#2b1d00 was 4.4998:1), 10.2:1 on the bright ochre */
   /* the blueprint field is dark in both themes: marks on it use the bright (dark-theme) values */
   --bp-lit-pass: #3fd1ab;
   --bp-lit-fail: #ff6b86;
@@ -41,7 +41,10 @@
     linear-gradient(90deg, var(--bp-grid) 1px, transparent 1px) 0 0 / 24px 24px,
     linear-gradient(135deg, var(--bp-ink), var(--bp-ink-2));
   --bp-lift: 0 10px 28px color-mix(in srgb, var(--bp-ink) 18%, transparent);
-  --gl-focus-ring: 2px solid var(--bp-cyan);
+  /* Focus ring: cyan is 2.3:1 on the white sheet and 2.0:1 on the ground, so light surfaces ring in blueprint
+     ink (8.6:1 and 7.3:1). The blueprint field and dark mode keep cyan (6:1 and up). */
+  --bp-focus: #12507a;
+  --gl-focus-ring: 2px solid var(--bp-focus);
   --gl-focus-offset: 2px;
 }
 html[data-color-mode='dark'] {
@@ -58,6 +61,7 @@ html[data-color-mode='dark'] {
   --bp-coral: #ff8a66;
   --bp-on-fill: #071c2c;
   --bp-lift: 0 10px 28px rgba(0, 0, 0, 0.45);
+  --bp-focus: var(--bp-cyan);
 }
 @media (prefers-color-scheme: dark) {
   html:not([data-color-mode]) {
@@ -74,6 +78,7 @@ html[data-color-mode='dark'] {
     --bp-coral: #ff8a66;
     --bp-on-fill: #071c2c;
     --bp-lift: 0 10px 28px rgba(0, 0, 0, 0.45);
+    --bp-focus: var(--bp-cyan);
   }
 }
 
@@ -1318,6 +1323,7 @@ body {
 .state--setup,
 .config__head,
 .config__preview {
+  --gl-focus-ring: 2px solid var(--bp-cyan);
   --gl-text: #ffffff;
   --gl-text-subtle: var(--bp-on-ink-subtle);
   --gl-text-subtlest: var(--bp-on-ink-subtlest);
@@ -2071,12 +2077,12 @@ select:focus-visible {
 .worst {
   --gl-link: color-mix(in srgb, var(--bp-cyan) 40%, var(--gl-text));
 }
-/* light cyan on a white sheet is 2.3:1: focus rings and hovers on sheets use the sheet link blue (6.4:1) */
+/* light cyan on a white sheet is 2.3:1: focus rings on sheets use the page's --bp-focus (8.6:1; cyan in dark mode) */
 .trend,
 .off,
 .worst__head,
 .config {
-  --gl-focus-ring: 2px solid color-mix(in srgb, var(--bp-cyan) 40%, var(--gl-text));
+  --gl-focus-ring: 2px solid var(--bp-focus);
 }
 .worst__all:hover,
 .off__row:hover .off__name {
