@@ -12,6 +12,7 @@ import {
   getAuditRun,
   addAuditItem,
   listAuditItems,
+  latestAuditItemAt,
 } from '../store/sql.js';
 import { enqueueAuditBatches, enqueueAuditScan, enqueueAuditSweep, AUDIT_BATCH_SIZE } from './enqueue.js';
 import { runVerify } from './verify.js';
@@ -27,7 +28,10 @@ import { excludeLivecheck, isLivecheckIssue } from '../pipeline/livecheck.js';
 export { AUDIT_BATCH_SIZE };
 export const AUDIT_FIELDS = ['attachment', 'reporter', 'created', 'summary', 'assignee', 'labels'];
 export const MAX_AUDIT_DAYS = 3650;
-/** A run still running (with work enqueued) and younger than this is reused instead of starting a parallel one. */
+/**
+ * A run still running (with work enqueued) is reused instead of starting a parallel one while it is
+ * younger than this, or recorded a work item less than this long ago (a big audit runs for longer).
+ */
 export const RUN_REUSE_MS = 20 * 60 * 1000;
 /** A run still 'queued' (its scan was handed to the consumer) is only reused for this long. */
 export const QUEUED_REUSE_MS = 5 * 60 * 1000;
@@ -238,15 +242,31 @@ async function failRun(runId, err, fallback) {
   }).catch(() => {});
 }
 
-/** An in-flight run of the same window that should be shown instead of starting a parallel one. */
-export function reusableRun(latest, window, now = Date.now()) {
+/**
+ * An in-flight run of the same window that should be shown instead of starting a parallel one.
+ * `lastItemAt`: when the run last recorded a work item (lastItemAtFor), so a long run still counts.
+ */
+export function reusableRun(latest, window, now = Date.now(), lastItemAt = null) {
   if (!latest || Number(latest.days) !== window) return null;
   const started = Date.parse(latest.startedAt);
   if (!Number.isFinite(started)) return null;
   const age = now - started;
-  if (latest.state === 'running' && Number(latest.eligible) > 0 && age < RUN_REUSE_MS) return latest;
+  if (latest.state === 'running' && Number(latest.eligible) > 0 && (age < RUN_REUSE_MS || now - Date.parse(lastItemAt) < RUN_REUSE_MS)) return latest;
   if (latest.state === 'queued' && age < QUEUED_REUSE_MS) return latest;
   return null;
+}
+
+/**
+ * When a 'running' run older than RUN_REUSE_MS last recorded a work item (ISO), else null (a younger
+ * run is active anyway: no read). Never throws.
+ */
+export async function lastItemAtFor(run, now = Date.now()) {
+  if (run?.state !== 'running' || !run.id || !(now - Date.parse(run.startedAt) >= RUN_REUSE_MS)) return null;
+  try {
+    return await latestAuditItemAt(run.id);
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -261,7 +281,8 @@ export async function startAudit({ projectKey, days = 180 } = {}) {
   const window = normalizeDays(days);
   await ensureSchema();
 
-  const reuse = reusableRun(await getLatestAuditRun(key), window);
+  const latest = await getLatestAuditRun(key);
+  const reuse = reusableRun(latest, window, Date.now(), await lastItemAtFor(latest));
   if (reuse) return reuse;
 
   const run = await createAuditRun({ projectKey: key, days: window });

@@ -35,6 +35,7 @@ import {
   reusedFromKeys,
   recurrenceKeys,
   withTruncation,
+  lastItemAtFor,
 } from '../jobs/audit.js';
 import { safe, UserError, userHasPermissions, loadImageDataUrl } from './panel.js';
 import { effectiveCalibration, decisionsSince } from '../settingsCalibration.js';
@@ -526,12 +527,15 @@ export async function handleListProjects() {
 export const AUDIT_WINDOWS = [30, 90, 180, 365];
 export const snapAuditDays = (days) => AUDIT_WINDOWS.find((w) => w >= normalizeDays(days)) ?? AUDIT_WINDOWS.at(-1);
 
-/** True while a run is still queued or scanning/verifying (same freshness rule as jobs/audit.js reusableRun). */
-export function activeRun(run, now = Date.now()) {
+/**
+ * True while a run is still queued or scanning/verifying (same freshness rule as jobs/audit.js reusableRun):
+ * `lastItemAt` is when it last recorded a work item, so a long run that is still moving stays active.
+ */
+export function activeRun(run, now = Date.now(), lastItemAt = null) {
   if (!run) return false;
   const age = now - Date.parse(run.startedAt ?? '');
   if (!Number.isFinite(age)) return false;
-  return (run.state === 'running' && age < RUN_REUSE_MS) || (run.state === 'queued' && age < QUEUED_REUSE_MS);
+  return (run.state === 'running' && (age < RUN_REUSE_MS || now - Date.parse(lastItemAt) < RUN_REUSE_MS)) || (run.state === 'queued' && age < QUEUED_REUSE_MS);
 }
 
 /** How long a finished run counts as fresh for Rovo/MCP run-fix-audit (no silent re-run on top of it). */
@@ -561,7 +565,7 @@ export async function startAuditAuthorized(projectKey, days, { reuseRecentDone =
   await ensureSchema();
   const windowDays = snapAuditDays(days);
   const latest = await getLatestAuditRun(key).catch(() => null);
-  if (activeRun(latest)) return { projectKey: key, run: latest };
+  if (activeRun(latest, Date.now(), await lastItemAtFor(latest))) return { projectKey: key, run: latest };
   if (reuseRecentDone && recentDoneRun(latest, windowDays)) return { projectKey: key, run: latest, reused: true };
   return { projectKey: key, run: await startAudit({ projectKey: key, days: windowDays }) };
 }
