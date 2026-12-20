@@ -547,9 +547,13 @@ export function heldWords(days) {
   return d === 0 ? 'held under a day' : `held ${plural(d, 'day')}`;
 }
 
-/** How Ghostline judged an earlier visit, in the glossary's words; "never verified" without a settled verdict. */
-function visitVerdict(status) {
-  return OVERRIDE_OR_SETTLED.has(status) ? statusWord(status) : 'never verified';
+/**
+ * How Ghostline judged an earlier visit, in the glossary's words; "never verified" without a settled
+ * verdict. A visit the audit judged after it was closed (no live check) says so: "Verified in the audit".
+ */
+function visitVerdict(v) {
+  if (!OVERRIDE_OR_SETTLED.has(v?.verdictStatus)) return 'never verified';
+  return `${statusWord(v.verdictStatus)}${v.verdictSource === 'audit' ? ' in the audit' : ''}`;
 }
 
 /** The technician's words as one quoted line, or null. The value comes cleaned and quoted; it is cleaned again here. */
@@ -567,7 +571,7 @@ function visitClaim(claim) {
 export function visitLine(v) {
   const day = historyDay(v.resolvedAt);
   const who = cleanUserText(v.assignee, 60);
-  const parts = [`${v.issueKey} (${visitVerdict(v.verdictStatus)})`, `closed${day ? ` ${day}` : ' as fixed'}${who ? ` by ${who}` : ''}`];
+  const parts = [`${v.issueKey} (${visitVerdict(v)})`, `closed${day ? ` ${day}` : ' as fixed'}${who ? ` by ${who}` : ''}`];
   const held = heldWords(v.heldDays);
   if (held) parts.push(held);
   const claim = visitClaim(v.claim);

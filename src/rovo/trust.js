@@ -61,15 +61,25 @@ export function recordMessage(issueKey, problem) {
 }
 
 /**
+ * The status Ghostline's own seal holds for a work item, or null (no seal, or it could not be read).
+ * Only the app writes the seal, so this says what the app last recorded whatever the user-writable
+ * record shows now. One KVS read; no Jira read; never throws.
+ */
+export async function sealedStatus(issueKey) {
+  const seal = await readStateSeal(issueKey).catch(() => null);
+  return typeof seal?.status === 'string' && KNOWN_STATUSES.has(seal.status) ? seal.status : null;
+}
+
+/**
  * How Ghostline judged another work item, or null. For a caller that holds only a status (an earlier
  * visit in a repair history, #283): it counts when it is one of Ghostline's own statuses and the seal
- * holds the same status for that work item. One KVS read; no Jira read; never throws.
+ * holds the same status for that work item. One KVS read, or none when the caller already holds the
+ * sealed status (`sealed`, from sealedStatus); no Jira read; never throws.
  */
-export async function trustedVerdictStatus(visit) {
+export async function trustedVerdictStatus(visit, sealed = undefined) {
   const status = visit?.verdictStatus;
   if (typeof status !== 'string' || !KNOWN_STATUSES.has(status)) return null;
-  const seal = await readStateSeal(visit.issueKey).catch(() => null);
-  return seal?.status === status ? status : null;
+  return (sealed === undefined ? await sealedStatus(visit.issueKey) : sealed) === status ? status : null;
 }
 
 // ---------------------------------------------------------------------------------------------

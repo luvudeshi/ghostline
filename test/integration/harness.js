@@ -139,8 +139,12 @@ export async function baselinedIssue(projectKey, seed, opts) {
   return issue;
 }
 
-/** Registers the per-file lifecycle hooks (fresh world per test, gap/anomaly checks after it). */
-export function installLifecycle() {
+/**
+ * Registers the per-file lifecycle hooks (fresh world per test, gap/anomaly checks after it).
+ * `once: true` builds the world once for the whole file instead, for a suite whose tests all read one
+ * set of data (test/rovo.acceptance.test.js); the checks still run after every test.
+ */
+export function installLifecycle({ once = false } = {}) {
   let savedKey;
   beforeAll(() => {
     savedKey = process.env.ANTHROPIC_API_KEY;
@@ -151,7 +155,7 @@ export function installLifecycle() {
     if (savedKey === undefined) delete process.env.ANTHROPIC_API_KEY;
     else process.env.ANTHROPIC_API_KEY = savedKey;
   });
-  beforeEach(() => {
+  (once ? beforeAll : beforeEach)(() => {
     resetWorld();
     _resetSettingsMemo(); // settings are memoised per module for 30 s; KVS was just wiped
     process.env.ANTHROPIC_API_KEY = FAKE_KEY;
