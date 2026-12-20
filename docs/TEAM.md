@@ -37,7 +37,7 @@ Luv's coding agent (`owner:luv-agent`) built most of the app and is now paused. 
 - **One-click sample data:** creates a `GHST` project with 24 cases.
 - **Post-deploy live check:** `npm run live:check`.
 - **Design:** Blueline v2 across all apps.
-- **Deployed:** the dev site runs `3.4.0`. See the README Deployed row.
+- **Deployed:** see [Deploy status](#deploy-status) below.
 
 **New on Dec 18:** the tasks in #51–#88, split into the per-person queues below.
 
@@ -52,6 +52,17 @@ Luv's coding agent (`owner:luv-agent`) built most of the app and is now paused. 
 | Photos are generated, not real | #48, #3 | Surin + anyone with a phone |
 | No production deploy or judge install link yet | #17 | Surin |
 | JUDGES.md covers only the Done gate | #18 | Surin |
+
+## Deploy status
+
+Moved here from the README so the README stays judge-facing. The teammate agent updates the **Deployed** row after each deploy.
+
+| | |
+|---|---|
+| **Demo site** | A private Atlassian site (URL kept out of the public repo). Ask in [#28](https://github.com/luvudeshi/ghostline/issues/28) for an invite. Demo project `FAC`; the Done gate is on its company-managed workflow. |
+| **Deployed** | Ghostline `4.3.0` (development), from [`741c772`](https://github.com/luvudeshi/ghostline/commit/741c77273ea3826de77191386708c0d2c107fa63). [Automatic deployment](https://github.com/luvudeshi/ghostline/actions/workflows/deploy-dev.yml) is paused pending Forge repository secrets. |
+| **Production** | Ghostline `3.0.0` from [`3b6006c`](https://github.com/luvudeshi/ghostline/commit/3b6006cdbb253b25bb58a6121785a69e068da524). Judge install link pending [#17](https://github.com/luvudeshi/ghostline/issues/17). |
+| **Board** | [Project board](https://github.com/users/luvudeshi/projects/3). Onboarding thread [#23](https://github.com/luvudeshi/ghostline/issues/23); [#28](https://github.com/luvudeshi/ghostline/issues/28) tracks the current deploy. |
 
 ## Queues (start at the top of yours)
 
