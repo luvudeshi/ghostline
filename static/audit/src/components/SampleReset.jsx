@@ -95,11 +95,13 @@ export function SampleReset({ projectKey, toast, onReset }) {
     setPhase('running');
     let ok = 0;
     let failed = 0;
+    const resetKeys = [];
     for (const it of used) {
       setResults((r) => ({ ...r, [it.issueKey]: { state: 'running', text: 'Resetting' } }));
       try {
         const res = await call('sampleResetLive', { issueKey: it.issueKey });
         ok += 1;
+        resetKeys.push(it.issueKey);
         const text = res?.warning || (res?.alreadyReady ? 'Nothing to reset' : res?.reopenedTo ? `Reset and moved back to ${res.reopenedTo}` : 'Reset');
         setResults((r) => ({ ...r, [it.issueKey]: { state: res?.warning ? 'warning' : 'reset', text } }));
       } catch (e) {
@@ -109,7 +111,7 @@ export function SampleReset({ projectKey, toast, onReset }) {
       if (!live.current) return;
     }
     setPhase('finished');
-    if (ok) onReset?.();
+    if (ok) onReset?.(resetKeys);
     if (failed) toast?.('error', `${plural(failed, 'live sample')} could not be reset. See the list for what to do.`);
     else toast?.('success', `${plural(ok, 'live sample')} reset in ${projectKey}. Open one to verify it again.`);
   }

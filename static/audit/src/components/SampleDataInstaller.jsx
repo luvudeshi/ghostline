@@ -183,8 +183,9 @@ export function SampleDataInstaller({ projects = [], currentProjectKey, onClose,
       g?.on
         ? `${made} The Done gate is on for ${key}.`
         : g?.manual?.kind === 'pending'
-          ? // The backend reason says "Select Check again", but that button is in Getting started, hidden while this card is open.
-            `${made} Jira is still adding the Done gate to ${key}. Close this card and select Check again in Getting started to confirm it.`
+          ? // The backend reason says "Select Check again", but this card has no such button, and closing it makes
+            // Getting started read the gate again (sampleGateStatus), which shows it on or offers Add Done gate.
+            `${made} Jira is still adding the Done gate to ${key}. Getting started checks it again when you close this card.`
           : g?.manual?.kind === 'enforce'
             ? `${made} ${g.manual.reason}`
             : `${made} The Done gate is not on yet: ${g?.manual?.reason || 'Ghostline could not add it.'} Getting started shows how to add it.`,
@@ -555,8 +556,17 @@ export function SampleDataInstaller({ projects = [], currentProjectKey, onClose,
             </div>
           )}
           {phase === 'done' && !fatal && projectKey && liveRows.length > 0 && (
-            // A reset deletes the attached after photos, so the attach buttons above come back.
-            <SampleReset projectKey={projectKey} toast={toast} onReset={() => setAfterBusy({})} />
+            // A reset deletes the attached after photos, so the attach buttons of the samples it reset come back.
+            // A sample it skipped (still being verified) keeps its photo, and an attach in flight stays busy.
+            <SampleReset
+              projectKey={projectKey}
+              toast={toast}
+              onReset={(keys) =>
+                setAfterBusy((b) =>
+                  Object.fromEntries(Object.entries(b).filter(([id, v]) => v === 'busy' || !liveRows.some((r) => r.id === id && keys.includes(r.issueKey)))),
+                )
+              }
+            />
           )}
         </>
       )}
