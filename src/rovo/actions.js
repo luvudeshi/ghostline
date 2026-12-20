@@ -20,7 +20,7 @@ import { loadHistory, spanDays } from '../resolvers/panelHistory.js';
 import { findRootCause } from '../resolvers/panelRootCause.js';
 import { publishAuditReport } from './publishReport.js';
 import { sanitizeResult, cleanAuditData, cleanStateText, cleanUserText } from './untrusted.js';
-import { RECORD, recordProblem, recordMarks, recordMessage, storedState, storedFlags, storedPercent, storedReasons, trustedVerdictStatus } from './trust.js';
+import { RECORD, recordProblem, recordMarks, recordMessage, sealedStub, storedState, storedFlags, storedPercent, storedReasons, trustedVerdictStatus } from './trust.js';
 import {
   resolveSiteBase,
   linksFor,
@@ -374,6 +374,27 @@ async function runFixAudit(payload) {
   };
 }
 
+/**
+ * The audit report's "Came back" rows. A row can describe a work item outside the audit (`issue`, `ofIssue`)
+ * from that work item's own record, so each description goes through sealedStub: one seal read per work
+ * item, at most two per row.
+ */
+async function sealedRecurrences(rows) {
+  const checked = new Map();
+  const once = (stub) => {
+    const key = String(stub?.issueKey);
+    if (!checked.has(key)) checked.set(key, sealedStub(stub));
+    return checked.get(key);
+  };
+  return Promise.all(
+    rows.map(async (r) => {
+      if (!r || typeof r !== 'object') return r;
+      const [issue, ofIssue] = await Promise.all([r.issue === undefined ? undefined : once(r.issue), r.ofIssue === undefined ? undefined : once(r.ofIssue)]);
+      return { ...r, ...(issue === undefined ? {} : { issue }), ...(ofIssue === undefined ? {} : { ofIssue }) };
+    }),
+  );
+}
+
 async function getAuditReport(payload) {
   const projectKey = await assertProjectAccess(projectKeyFrom(payload));
   const report = await buildAuditReport(projectKey);
@@ -412,7 +433,7 @@ async function getAuditReport(payload) {
     countsMeaning: AUDIT_COUNTS_MEANING,
     reusedPhotos: summary.reusedPhotos,
     reusedClusters: summary.reusedClusters.slice(0, 5),
-    recurrences: summary.recurrences.slice(0, 10),
+    recurrences: await sealedRecurrences(summary.recurrences.slice(0, 10)),
     byAssignee: summary.byAssignee.slice(0, 5).map(({ name, total, fail }) => ({ name, total, fail })),
     worst: summary.worst.slice(0, 5),
     // Ranked views for "who is worst" questions (real fix rate = verified fixed / audited).

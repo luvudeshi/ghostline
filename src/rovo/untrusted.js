@@ -123,6 +123,8 @@ export const UNTRUSTED_PATHS = Object.freeze({
     ['worst[].summary', 200],
     ['worst[].assignee', NAMES],
     ['worst[].reason', 300],
+    ['recurrences[].issue.summary', 200],
+    ['recurrences[].ofIssue.summary', 200],
     ['reusedPhotoClusters[].assignees[]', NAMES],
     ['recurrenceChains[].assignees[]', NAMES],
   ],

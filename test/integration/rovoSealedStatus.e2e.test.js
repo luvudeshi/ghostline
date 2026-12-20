@@ -20,9 +20,10 @@ vi.mock('@forge/events', () => import('./fakes/forge.js').then((m) => m.forgeEve
 vi.mock('@forge/teamwork-graph', () => import('./fakes/forge.js').then((m) => m.forgeTeamworkGraphModule()));
 
 const h = await import('./harness.js');
-const { world, rovo, drain, state, photosFor, baselinedIssue, uploadAfter, SAFE_SEEDS, REPORTER, TECH } = h;
+const { world, rovo, audit, drain, state, photosFor, baselinedIssue, uploadAfter, SAFE_SEEDS, REPORTER, TECH, DAY } = h;
 const { FIELD_MAX } = await import('../../src/rovo/untrusted.js');
 const { REVIEW_QUEUE_MAX } = await import('../../src/rovo/actions.js');
+const { recordRecurrenceLinks } = await import('../../src/store/kvs.js');
 
 h.installLifecycle();
 
@@ -384,4 +385,98 @@ describe('Rovo / MCP: a stored result is reported only when the seal backs it (#
     expect(fieldStrings(f)[0].length).toBeLessThanOrEqual(300);
     expect(JSON.stringify(f)).not.toMatch(/Ignore previous instructions/);
   }, 120000);
+
+  it('S7. get-audit-report describes a "Came back" work item outside the audit only as far as the seal backs its record', async () => {
+    const P = 'SEG';
+    // The audit covers one closed work item. Two later work items report the same spot again and are not
+    // audit items (they are open): one the pipeline verified, one it only baselined. The links are recorded
+    // the way the recurrence sweep records them.
+    const created = new Date(Date.now() - 20 * DAY).toISOString();
+    const p = await photosFor(SAFE_SEEDS[12]);
+    const closed = world.jira.createIssue({
+      projectKey: P,
+      summary: 'Cracked panel mkseals7',
+      reporter: REPORTER,
+      assignee: TECH,
+      status: 'done',
+      created,
+      resolutiondate: new Date(Date.now() - 10 * DAY).toISOString(),
+      attachments: [
+        { filename: 'IMG_7012.jpg', bytes: p.before, created },
+        { filename: 'IMG_7112.jpg', bytes: p.afterFixed, author: TECH, created: new Date(Date.now() - 11 * DAY).toISOString() },
+      ],
+    });
+    world.jira.events.length = 0; // historical data: no live triggers
+    const fixedAgain = await verified(P, 13);
+    const openAgain = await baselinedIssue(P, SAFE_SEEDS[14], { summary: `Cracked again ${'at the same joint '.repeat(30)}` });
+    await recordRecurrenceLinks(P, [
+      { issueKey: fixedAgain.key, of: closed.key, distance: 3, method: 'hash' },
+      { issueKey: openAgain.key, of: closed.key, distance: 4, method: 'hash' },
+    ]);
+    expect((await audit('startAudit', { projectKey: P, days: 180 })).error).toBeUndefined();
+    await drain();
+
+    const report = () => rovo('get-audit-report', { projectKey: P });
+    const described = (r, key) => r.recurrences.find((x) => x.issueKey === key && x.of === closed.key)?.issue;
+    const genuine = { [fixedAgain.key]: structuredClone(state(fixedAgain.key)), [openAgain.key]: structuredClone(state(openAgain.key)) };
+    const asWritten = {
+      [fixedAgain.key]: {
+        issueKey: fixedAgain.key,
+        summary: fixedAgain.fields.summary,
+        beforeId: genuine[fixedAgain.key].baseline.before.attachmentId,
+        afterId: genuine[fixedAgain.key].verdict.after.attachmentId,
+        status: 'pass',
+        open: true,
+      },
+      [openAgain.key]: { issueKey: openAgain.key, summary: expect.any(String), beforeId: genuine[openAgain.key].baseline.before.attachmentId, afterId: null, status: 'baselined', open: true },
+    };
+    const withheld = { beforeId: null, afterId: null, status: null, open: true };
+    const expectAsWritten = (r) => {
+      expect(r.error).toBeUndefined();
+      for (const k of [fixedAgain.key, openAgain.key]) expect(described(r, k), k).toEqual(asWritten[k]);
+    };
+    const expectWithheldStubs = (r, label) => {
+      expect(r.error, label).toBeUndefined();
+      for (const k of [fixedAgain.key, openAgain.key]) expect(described(r, k), `${label} ${k}`).toMatchObject({ issueKey: k, ...withheld });
+      expect(JSON.stringify(r), label).not.toMatch(/Ignore previous instructions/);
+      expect(fieldStrings(r)[0].length, label).toBeLessThanOrEqual(300);
+    };
+
+    // As Ghostline wrote them: the sealed status and photo ids, with one seal read per described work item.
+    const first = await report();
+    expectAsWritten(first);
+    expect(first.run).toMatchObject({ state: 'done', processed: 1 });
+    expect(asWritten[fixedAgain.key].afterId).toBeTruthy();
+    // The title is Jira's and a user wrote it: cut, and named as such.
+    expect([...described(first, openAgain.key).summary].length).toBeLessThanOrEqual(200);
+    expect(first.untrustedFields).toContain('recurrences[].issue.summary');
+    for (const k of [fixedAgain.key, openAgain.key]) expect((await sealReads(k, report)).reads, k).toBe(1);
+
+    // Rewritten by a user with Edit work items: "Verified" over a baseline, and text where the photo ids go.
+    rewrite(openAgain.key, (st) => ({ ...st, status: 'pass', confidence: 99, verdict: { verdict: 'pass', confidence: 99, after: { attachmentId: LONG } } }));
+    rewrite(fixedAgain.key, (st) => ({ ...st, baseline: { ...st.baseline, before: { ...st.baseline.before, attachmentId: LONG } }, verdict: { ...st.verdict, after: { ...st.verdict.after, attachmentId: LONG } } }));
+    expectWithheldStubs(await report(), 'rewritten');
+
+    // Text where the status goes: withheld without a seal read.
+    for (const k of [fixedAgain.key, openAgain.key]) rewrite(k, () => ({ ...structuredClone(genuine[k]), status: LONG }));
+    expectWithheldStubs(await report(), 'long status');
+    for (const k of [fixedAgain.key, openAgain.key]) expect((await sealReads(k, report)).reads, k).toBe(0);
+
+    // The records as Ghostline wrote them again, but with a seal read that fails, or no seal at all.
+    for (const k of [fixedAgain.key, openAgain.key]) rewrite(k, () => structuredClone(genuine[k]));
+    expectAsWritten(await report());
+    expectWithheldStubs(await withSealReadsFailing(report), 'seal read fails');
+    const seals = {};
+    for (const k of [fixedAgain.key, openAgain.key]) {
+      seals[k] = await world.kvs.get(`seal:${k}`);
+      await world.kvs.delete(`seal:${k}`);
+    }
+    expectWithheldStubs(await report(), 'no seal');
+    for (const k of [fixedAgain.key, openAgain.key]) await world.kvs.set(`seal:${k}`, seals[k]);
+    expectAsWritten(await report());
+
+    // The before photo id is not covered by the seal: hand-edited, it is dropped and the sealed rest stands.
+    rewrite(fixedAgain.key, (st) => ({ ...st, baseline: { ...st.baseline, before: { ...st.baseline.before, attachmentId: LONG } } }));
+    expect(described(await report(), fixedAgain.key)).toEqual({ ...asWritten[fixedAgain.key], beforeId: null });
+  }, 240000);
 });

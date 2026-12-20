@@ -111,6 +111,28 @@ export const storedFlags = (flags) => list(flags).map(storedFlag).filter(Boolean
 export const storedReasons = (reasons) => list(reasons).filter((r) => typeof r === 'string' && r).slice(0, 12);
 export const storedPercent = percent;
 
+/**
+ * The audit report's short description of a work item outside the audit ("Came back" rows,
+ * withRecurrenceStubs in resolvers/audit.js). Its status and photo ids are read from that work item's own
+ * record, which its editors can rewrite. The status and the after photo are kept only when the seal holds
+ * the same two; the before photo, which the seal does not cover, only when it has the shape of an id.
+ * The title and the open flag come from Jira and stay. At most one KVS read, and none when the stub has
+ * no status (no record was read for the work item) or text in its place; no Jira read; never throws.
+ */
+export async function sealedStub(stub) {
+  if (!isObject(stub)) return null;
+  const out = {
+    issueKey: stub.issueKey,
+    summary: typeof stub.summary === 'string' ? stub.summary : '',
+    beforeId: null,
+    afterId: null,
+    status: null,
+    open: typeof stub.open === 'boolean' ? stub.open : null,
+  };
+  const problem = await recordProblem(stub.issueKey, { status: stub.status, verdict: { after: { attachmentId: stub.afterId ?? null } } });
+  return problem ? out : { ...out, beforeId: id(stub.beforeId), afterId: id(stub.afterId), status: stub.status };
+}
+
 function analysis(a) {
   if (!isObject(a)) return null;
   const threshold = percent(a.threshold);

@@ -5,7 +5,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 const m = vi.hoisted(() => ({ readStateSeal: vi.fn() }));
 vi.mock('../src/security/stateSeal.js', async () => ({ ...(await vi.importActual('../src/security/stateSeal.js')), readStateSeal: m.readStateSeal }));
 
-const { RECORD, KNOWN_STATUSES, recordProblem, recordMarks, recordMessage, trustedVerdictStatus, storedState, storedFlags, storedRecurrences } = await import('../src/rovo/trust.js');
+const { RECORD, KNOWN_STATUSES, recordProblem, recordMarks, recordMessage, trustedVerdictStatus, sealedStub, storedState, storedFlags, storedRecurrences } = await import('../src/rovo/trust.js');
 const { verdictLine, nextStep, issueSummary, notListedLine, reviewQueueSummary, recordWithheld } = await import('../src/rovo/format.js');
 const { sanitizeResult, cleanStateText, FIELD_MAX } = await import('../src/rovo/untrusted.js');
 const { compactState } = await import('../src/rovo/actions.js');
@@ -75,6 +75,59 @@ describe('recordProblem: the seal decides whether a stored record is reported', 
     m.readStateSeal.mockRejectedValue(new Error('KVS unavailable'));
     expect(await trustedVerdictStatus({ issueKey: 'FAC-3', verdictStatus: 'pass' })).toBeNull();
     expect([...KNOWN_STATUSES].sort()).toEqual(Object.values(STATUS).sort());
+  });
+});
+
+describe("sealedStub: the audit report's description of a work item outside the audit", () => {
+  const stub = (over = {}) => ({ issueKey: 'FAC-20', summary: 'Leak again', beforeId: '70', afterId: '77', status: 'pass', open: true, ...over });
+
+  it('keeps the status and the after photo when the seal holds the same two', async () => {
+    m.readStateSeal.mockResolvedValue({ status: 'pass', afterId: '77' });
+    expect(await sealedStub(stub())).toEqual(stub());
+    expect(m.readStateSeal).toHaveBeenCalledTimes(1);
+    expect(m.readStateSeal).toHaveBeenCalledWith('FAC-20');
+    // Ids as stored: a number stays a number, and a baseline has no after photo.
+    m.readStateSeal.mockResolvedValue({ status: 'pass', afterId: '77' });
+    expect(await sealedStub(stub({ afterId: 77, beforeId: 70 }))).toEqual(stub({ afterId: 77, beforeId: 70 }));
+    m.readStateSeal.mockResolvedValue({ status: 'baselined', afterId: null });
+    expect(await sealedStub(stub({ status: 'baselined', afterId: null }))).toEqual(stub({ status: 'baselined', afterId: null }));
+  });
+
+  it('withholds the status and both photo ids when the seal is missing, different or unreadable', async () => {
+    const withheld = stub({ beforeId: null, afterId: null, status: null });
+    for (const seal of [null, undefined, { status: 'fail', afterId: '77' }, { status: 'pass', afterId: '76' }, { status: 'pass', afterId: null }]) {
+      m.readStateSeal.mockResolvedValue(seal);
+      expect(await sealedStub(stub()), JSON.stringify(seal)).toEqual(withheld);
+    }
+    m.readStateSeal.mockRejectedValue(new Error('KVS unavailable'));
+    expect(await sealedStub(stub())).toEqual(withheld);
+  });
+
+  it('never reads the seal for a status Ghostline does not write, or for no status', async () => {
+    for (const status of [LONG, 'verified', 7, {}, ['pass'], true]) {
+      expect(await sealedStub(stub({ status })), String(status).slice(0, 20)).toEqual(stub({ beforeId: null, afterId: null, status: null }));
+    }
+    for (const status of [null, undefined]) {
+      // No Ghostline record was read for the work item: nothing to report, whatever else the stub carries.
+      expect(await sealedStub(stub({ status, beforeId: LONG, afterId: LONG }))).toEqual(stub({ beforeId: null, afterId: null, status: null }));
+    }
+    expect(m.readStateSeal).not.toHaveBeenCalled();
+  });
+
+  it('the before photo id is not covered by the seal: kept only when it has the shape of an id', async () => {
+    m.readStateSeal.mockResolvedValue({ status: 'pass', afterId: '77' });
+    for (const beforeId of [LONG, 'a b', '', {}, -1, 1.5, null, undefined]) {
+      expect(await sealedStub(stub({ beforeId })), String(beforeId).slice(0, 20)).toEqual(stub({ beforeId: null }));
+    }
+    expect(await sealedStub(stub({ beforeId: 'att_10-2' }))).toEqual(stub({ beforeId: 'att_10-2' }));
+  });
+
+  it('returns only its own six fields, each of its kind, and null for anything that is not a stub', async () => {
+    m.readStateSeal.mockResolvedValue({ status: 'pass', afterId: '77' });
+    const out = await sealedStub(stub({ summary: 7, open: 'yes', note: LONG, verdict: { reasons: [LONG] } }));
+    expect(out).toEqual(stub({ summary: '', open: null }));
+    expect(Object.keys(out)).toEqual(['issueKey', 'summary', 'beforeId', 'afterId', 'status', 'open']);
+    for (const v of [null, undefined, 'FAC-20', 7, [stub()]]) expect(await sealedStub(v)).toBeNull();
   });
 });
 
