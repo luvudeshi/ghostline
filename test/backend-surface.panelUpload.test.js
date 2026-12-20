@@ -108,7 +108,8 @@ describe('uploadAfterPhoto idempotency (uploadId)', () => {
     const res = await call('uploadAfterPhoto', { base64: b64, mimeType: 'image/jpeg' });
     expect(res).toEqual({ attachmentId: '100', queued: true });
     expect(m.att.uploadAttachment.mock.calls[0][1]).toMatch(/^ghostline-after-\d+\.jpg$/);
-    expect(m.kv.size).toBe(0);
+    // Only the verify enqueue lock (released by the verify job, which is mocked here): no upload record.
+    expect([...m.kv.keys()]).toEqual(['lock:verify:FAC-7:100']);
   });
 
   it('rejects a malformed uploadId before uploading', async () => {
@@ -139,7 +140,13 @@ describe('uploadAfterPhoto idempotency (uploadId)', () => {
     expect(await upload(ID_A)).toEqual({ attachmentId: '77', queued: true, uploadId: ID_A, duplicate: true });
     expect(m.att.uploadAttachment).not.toHaveBeenCalled();
     expect(m.enqueue.enqueueVerify).toHaveBeenCalledTimes(1);
-    expect(m.enqueue.enqueueVerify).toHaveBeenCalledWith('FAC-7', { mode: 'live', afterAttachmentId: '77', alignmentScore: 0.8, captureSource: 'camera' });
+    expect(m.enqueue.enqueueVerify).toHaveBeenCalledWith('FAC-7', {
+      mode: 'live',
+      afterAttachmentId: '77',
+      alignmentScore: 0.8,
+      captureSource: 'camera',
+      lock: expect.objectContaining({ token: expect.any(String) }),
+    });
   });
 
   it('without Edit work items, neither a new photo nor one that landed earlier starts a check', async () => {

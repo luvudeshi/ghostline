@@ -46,7 +46,7 @@
  * with `resolutionOnDone: false` (team-managed style) leaves resolutiondate empty unless the
  * transition sends a resolution.
  *
- * Supported JQL (the shapes src/ builds): project = X, statusCategory = Done, resolved >= -Nd,
+ * Supported JQL (the shapes src/ builds): project = X, statusCategory = done (key, name or id), resolved >= -Nd,
  * created >= -Nd, labels = x / in (..) / != / NOT IN (..) / IS [NOT] EMPTY, ghostlineStatus = x / in (..) (entity property
  * alias from manifest.yml), ghostlineConfidence (number), key in (..), key = X, parenthesised OR
  * groups, ORDER BY resolved|updated|created|key ASC|DESC.
@@ -1352,8 +1352,20 @@ function buildPredicate(field, op, rhs, fail) {
     case 'key':
     case 'issuekey':
       return setOp((i) => i.key);
-    case 'statuscategory':
-      return setOp((i) => i.fields.status.statusCategory.name);
+    case 'statuscategory': {
+      // Like Jira: a status category matches by its key ('done', the same on every site language), its
+      // (translated) name or its id.
+      const forms = (i) => {
+        const c = i.fields.status.statusCategory;
+        return [c.key, c.name, String(c.id)].map(ci);
+      };
+      const hit = (i, v) => forms(i).includes(ci(v));
+      if (op === '=') return (i) => hit(i, rhs);
+      if (op === '!=') return (i) => !hit(i, rhs);
+      if (op === 'in') return (i) => rhs.some((v) => hit(i, v));
+      if (op === 'not in') return (i) => !rhs.some((v) => hit(i, v));
+      return fail(`operator ${op} not supported for ${field}`);
+    }
     case 'status':
       return setOp((i) => i.fields.status.name);
     case 'labels': {

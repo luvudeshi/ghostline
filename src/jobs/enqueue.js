@@ -74,8 +74,9 @@ export async function enqueueBaseline(issueKey) {
  * Queue a verification of the issue's AFTER photo.
  * @param {string} issueKey
  * @param {{afterAttachmentId?:string, mode?:'live'|'audit', auditRunId?:string,
- *          alignmentScore?:number, captureSource?:'camera'|'file'}} [opts]
+ *          alignmentScore?:number, captureSource?:'camera'|'file', lock?:{token:string, at:string, until:string}}} [opts]
  *        `alignmentScore` / `captureSource` describe a panel capture (ghost-overlay match 0..1).
+ *        `lock` is the verify enqueue lock taken by the caller (takeVerifyLock), released by the job.
  */
 export async function enqueueVerify(issueKey, opts = {}) {
   if (!issueKey) throw new Error('enqueueVerify requires issueKey');
@@ -85,6 +86,8 @@ export async function enqueueVerify(issueKey, opts = {}) {
   const score = opts.alignmentScore == null ? NaN : Number(opts.alignmentScore);
   if (Number.isFinite(score)) body.alignmentScore = Math.max(0, Math.min(1, score));
   if (opts.captureSource === 'camera' || opts.captureSource === 'file') body.captureSource = opts.captureSource;
+  // The verify enqueue lock (src/store/verifyLock.js) this request holds: the consumer releases it.
+  if (body.mode === 'live' && opts.lock?.token) body.lock = { token: String(opts.lock.token), at: opts.lock.at, until: opts.lock.until };
   return pushTracked(QUEUES.VERIFY, 'verify', body, issueKey);
 }
 

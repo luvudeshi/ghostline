@@ -75,8 +75,8 @@ export async function handleSampleUseAfterPhoto(req) {
   // work items, as on every other way to verify. The panel's sample path (lib/samplePreset.js) waits for a
   // verdict on any answer with an attachment id, so this is an error, which the panel shows as it is.
   if (!(await userHasPermissions({ issueKey }, ['EDIT_ISSUES']))) throw new UserError(NEEDS_EDITOR_TO_VERIFY);
-  await queueVerify(issueKey, { afterAttachmentId: afterId });
-  return { attachmentId: afterId, uploaded, queued: true, commentWarning };
+  const { alreadyQueued } = await queueVerify(issueKey, { afterAttachmentId: afterId });
+  return { attachmentId: afterId, uploaded, queued: true, ...(alreadyQueued ? { alreadyQueued: true } : {}), commentWarning };
 }
 
 definePanelResolver('sampleUseAfterPhoto', handleSampleUseAfterPhoto);

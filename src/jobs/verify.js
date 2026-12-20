@@ -15,6 +15,7 @@ import { isLivecheckIssue } from '../pipeline/livecheck.js';
 import { saveCrops } from '../store/crops.js';
 import { recordLiveVerdict } from '../store/guide.js';
 import { calibration, recentReviews } from '../store/sql.js';
+import { releaseVerifyLock } from '../store/verifyLock.js';
 import { runBaseline, buildPhotoRef, mergePhotoRef, payloadOf, baselineNeedsAnalysis } from './baseline.js';
 import { applyVerdictEffects, statusForVerdict } from './effects.js';
 import { settledStatus, OVERRIDE_STATUSES } from './status.js';
@@ -512,6 +513,11 @@ async function verifyStages({ issueKey, afterAttachmentId, mode = 'live', auditR
 
 /** Queue consumer. Never throws (a retry would repeat paid model calls); failures are in the job record. */
 export const verifyJob = async (event) => {
-  const { issueKey, afterAttachmentId, mode, auditRunId, alignmentScore, captureSource } = payloadOf(event);
-  return runVerify({ issueKey, afterAttachmentId, mode, auditRunId, alignmentScore, captureSource });
+  const { issueKey, afterAttachmentId, mode, auditRunId, alignmentScore, captureSource, lock } = payloadOf(event);
+  try {
+    return await runVerify({ issueKey, afterAttachmentId, mode, auditRunId, alignmentScore, captureSource });
+  } finally {
+    // The enqueue lock the request that queued this job took (src/store/verifyLock.js): the job is over.
+    if (lock?.token) await releaseVerifyLock(issueKey, afterAttachmentId, lock);
+  }
 };

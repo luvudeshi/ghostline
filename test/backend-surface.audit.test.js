@@ -203,7 +203,7 @@ describe('audit report aggregation', () => {
 
 describe('startAudit', () => {
   it('builds the spec JQL and rejects injection', () => {
-    expect(auditJql('fac', 90)).toBe('project = "FAC" AND statusCategory = Done AND resolved >= -90d AND (labels IS EMPTY OR labels NOT IN ("ghostline-livecheck")) ORDER BY resolved DESC');
+    expect(auditJql('fac', 90)).toBe('project = "FAC" AND statusCategory = done AND resolved >= -90d AND (labels IS EMPTY OR labels NOT IN ("ghostline-livecheck")) ORDER BY resolved DESC');
     expect(() => auditJql('FAC" OR 1=1', 90)).toThrow();
   });
 
@@ -214,7 +214,7 @@ describe('startAudit', () => {
     const run = await startAudit({ projectKey: 'FAC', days: 180 });
 
     expect(m.jira.searchJql).toHaveBeenCalledWith(
-      'project = "FAC" AND statusCategory = Done AND resolved >= -180d AND (labels IS EMPTY OR labels NOT IN ("ghostline-livecheck")) ORDER BY resolved DESC',
+      'project = "FAC" AND statusCategory = done AND resolved >= -180d AND (labels IS EMPTY OR labels NOT IN ("ghostline-livecheck")) ORDER BY resolved DESC',
       ['attachment', 'reporter', 'created', 'summary', 'assignee', 'labels'],
       1000,
     );

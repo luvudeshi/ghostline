@@ -17,6 +17,7 @@ import { getJob } from '../store/kvs.js';
 import { getCrops as readCrops } from '../store/crops.js';
 import { getUploadRecord, putUploadRecord, deleteUploadRecord, UPLOAD_ID_RE, UPLOAD_PENDING_MS } from '../store/uploads.js';
 import { enqueueBaseline, enqueueVerify } from '../jobs/enqueue.js';
+import { takeVerifyLock, releaseVerifyLock } from '../store/verifyLock.js';
 import { settledStatus, OVERRIDE_STATUSES } from '../jobs/status.js';
 import { canReview } from '../security/access.js';
 import { gateOn } from '../pipeline/gateStatus.js';
@@ -192,20 +193,33 @@ function extensionFor(mimeType) {
  * consumer's verdict is never overwritten by it) together with `priorStatus`, the settled status it
  * replaces: the job restores it when there is nothing to verify, and it is restored here when the
  * queue push fails, so the Done gate never waits on a job that does not exist.
+ * -> `{ alreadyQueued: true }` when another request is queuing (or running) the same check.
  */
 export async function queueVerify(issueKey, opts, statePatch = {}) {
-  const current = await readState(issueKey).catch(() => null);
-  const priorStatus = settledStatus(current);
-  await setState(issueKey, { ...statePatch, status: STATUS.VERIFYING, priorStatus });
+  // Two requests that both passed their caller's "already running" check: only one queues a job
+  // (src/store/verifyLock.js); the other is answered like "already running" and changes nothing.
+  const afterId = opts?.afterAttachmentId ?? null;
+  const { held, lock } = await takeVerifyLock(issueKey, afterId);
+  if (held) return { alreadyQueued: true };
   try {
-    // enqueueVerify records the KVS job as 'queued' before pushing (and 'error' if the push fails).
-    await enqueueVerify(issueKey, { mode: 'live', ...opts });
+    const current = await readState(issueKey).catch(() => null);
+    const priorStatus = settledStatus(current);
+    await setState(issueKey, { ...statePatch, status: STATUS.VERIFYING, priorStatus });
+    try {
+      // enqueueVerify records the KVS job as 'queued' before pushing (and 'error' if the push fails).
+      await enqueueVerify(issueKey, { mode: 'live', ...opts, ...(lock ? { lock } : {}) });
+    } catch (err) {
+      await setState(issueKey, { status: priorStatus, priorStatus: null }).catch((e) =>
+        console.error(`[ghostline] could not restore the status of ${issueKey} after a failed queue push:`, e),
+      );
+      throw err;
+    }
   } catch (err) {
-    await setState(issueKey, { status: priorStatus, priorStatus: null }).catch((e) =>
-      console.error(`[ghostline] could not restore the status of ${issueKey} after a failed queue push:`, e),
-    );
+    // No job will release it.
+    await releaseVerifyLock(issueKey, afterId, lock);
     throw err;
   }
+  return { alreadyQueued: false };
 }
 
 /** True when a reviewer already decided on exactly this AFTER photo (re-verifying would discard it). */
@@ -625,8 +639,8 @@ export async function handleRequestVerify(req) {
     throw new UserError('A reviewer already decided on this after photo. Capture a new after photo to verify the fix again.');
   }
   await assertMayVerify(issueKey, { state, after, newestAfterId: photosForIssue(issue).after?.id ?? null });
-  await queueVerify(issueKey, { afterAttachmentId: String(after.id) });
-  return { queued: true };
+  const { alreadyQueued } = await queueVerify(issueKey, { afterAttachmentId: String(after.id) });
+  return alreadyQueued ? { queued: true, alreadyQueued: true } : { queued: true };
 }
 
 export async function handleCloseAsVerified(req) {

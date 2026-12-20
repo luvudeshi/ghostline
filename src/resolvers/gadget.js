@@ -69,11 +69,15 @@ export function normalizeWindow(days) {
 // JQL (pure)
 // ---------------------------------------------------------------------------------------------
 
-/** Every query leaves out live-check work items (tools/live-check): they are deployment tests, not fixes. */
+/**
+ * Every query leaves out live-check work items (tools/live-check): they are deployment tests, not fixes.
+ * `statusCategory = done` is the category's key, which is the same on every site language (its name,
+ * "Done", is translated).
+ */
 export function fixRateJql(projectKey, days) {
   const scope = `project = "${assertProjectKey(projectKey)}"`;
   const d = normalizeWindow(days);
-  const done = `${scope} AND statusCategory = Done AND resolved >= -${d}d AND ${NOT_LIVECHECK_JQL}`;
+  const done = `${scope} AND statusCategory = done AND resolved >= -${d}d AND ${NOT_LIVECHECK_JQL}`;
   return {
     /** Numerator of the reported rate: items Jira calls resolved in the window. */
     done: `${done} ORDER BY resolved DESC`,
