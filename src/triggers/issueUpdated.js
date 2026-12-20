@@ -9,6 +9,7 @@ import { getIssue, getState, setState, requestJiraRaw, route } from '../pipeline
 import { listImageAttachments, classifyPhotos } from '../pipeline/attachments.js';
 import { getJob } from '../store/kvs.js';
 import { enqueueVerify } from '../jobs/enqueue.js';
+import { takeVerifyLock, releaseVerifyLock } from '../store/verifyLock.js';
 import { jobInFlight } from './issueCreated.js';
 import { indexClosedIssueWithin } from '../jobs/recurrenceSweep.js';
 
@@ -94,7 +95,15 @@ export async function onIssueUpdated(event) {
       return indexedThen({ enqueued: false, reason: 'already-verified-this-photo', issueKey });
     }
 
-    await enqueueVerify(issueKey, { mode: 'live', afterAttachmentId: after.id });
+    // A panel request (or a second event) queuing this same check right now: leave it to that one.
+    const { held, lock } = await takeVerifyLock(issueKey, after.id);
+    if (held) return { enqueued: false, reason: 'job-in-flight', issueKey };
+    try {
+      await enqueueVerify(issueKey, { mode: 'live', afterAttachmentId: after.id, ...(lock ? { lock } : {}) });
+    } catch (e) {
+      await releaseVerifyLock(issueKey, after.id, lock);
+      throw e;
+    }
     return { enqueued: true, reason: 'verify-queued', issueKey };
   } catch (e) {
     console.error(`[ghostline] onIssueUpdated failed: ${e?.message || e}`);

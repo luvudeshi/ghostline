@@ -63,9 +63,12 @@ export function normalizeDays(days) {
   return Math.min(n, MAX_AUDIT_DAYS);
 }
 
-/** Done work items resolved in the window; live-check items (tools/live-check) are never audited. */
+/**
+ * Done work items resolved in the window; live-check items (tools/live-check) are never audited.
+ * `statusCategory = done` is the category's key, the same on every site language (the name is translated).
+ */
 export function auditJql(projectKey, days) {
-  return excludeLivecheck(`project = "${assertProjectKey(projectKey)}" AND statusCategory = Done AND resolved >= -${normalizeDays(days)}d ORDER BY resolved DESC`);
+  return excludeLivecheck(`project = "${assertProjectKey(projectKey)}" AND statusCategory = done AND resolved >= -${normalizeDays(days)}d ORDER BY resolved DESC`);
 }
 
 export function chunk(list, size = AUDIT_BATCH_SIZE) {
