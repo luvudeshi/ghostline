@@ -11,7 +11,7 @@ Every fact here comes from [AGENTS.md](../AGENTS.md), [TEAM.md](TEAM.md), [JUDGE
 | Check | How |
 | --- | --- |
 | Which commit | The newest deploy target Luv named on #28. `main` only advances when the full gate is green, so the latest `main` is safe to deploy. Write the commit down: step 6 needs it. |
-| What production runs now | Ghostline `3.0.0` from `3b6006c`, per the Deploy status table in TEAM.md. <!-- TODO(swettimu): confirm, and say which site or sites have the production install. TEAM.md only says it is tested on a second site. --> |
+| What production runs now | Ghostline `3.0.0` from `3b6006c`, deployed Dec 19. Surin confirmed it from the Forge deploy list on Dec 20 (#28). **No site has the production install yet:** the install list shows only the development install on the demo site. |
 | Tools | Node 22 or 24, and the latest Forge CLI (`16.2.x` on #28). |
 | No new permissions | `git diff 3b6006c <commit> -- manifest.yml` should show no change under `permissions:`. On Dec 20 the only differences were Rovo action descriptions, so Forge should not ask anyone to consent again. If the diff shows a scope or an address, stop and ask Luv first. |
 
@@ -46,8 +46,15 @@ forge install --upgrade -e production
 ```
 
 - **Known and harmless on #28:** the warning `Could not perform some linting actions for PermissionLinter due to unhandled error "Unknown product"`, and Forge saying the version is not eligible for Runs on Atlassian. The deploy still succeeds.
-- **`forge install --upgrade`** is only needed when Forge asks for it. If it lists a permission you didn't expect from the diff above, stop.
-- **A first install on a judge's site** goes through the install link, which #17 tracks. <!-- TODO(swettimu): confirm the link still works after this deploy. -->
+- **`forge install --upgrade`** upgrades a site that already has the production install. On Dec 20 no site had one (#28), so skip it and do the first install below. Once a site has it, run this only when Forge asks, and stop if it lists a permission you didn't expect from the diff above.
+- **First production install.** Step 3 needs a site with the production install. Use the install link once #17 has it, because that is what judges do. Until then, install from the command line:
+
+  ```bash
+  forge install -s <site>.atlassian.net -p Jira -e production
+  ```
+
+  Use a second site, not the demo site. The demo site already runs the development install, and Forge would run both side by side there. <!-- TODO(swettimu): name the site. -->
+- **A first install on a judge's site** goes through the install link, which #17 tracks. On Dec 20 there was no link yet: the distribution form in the Developer Console still needs a signed-in admin. <!-- TODO(swettimu): confirm the link works after this deploy. -->
 - **Anything else:** copy the exact error text into an issue with the right owner label (AGENTS.md rule 7) and link it on #28.
 
 ## 2. Variables, names only
@@ -57,7 +64,7 @@ forge variables list -e production
 ```
 
 - `ANTHROPIC_API_KEY` must be in the list. Report "set" or "not set" on #28, nothing more. <!-- TODO(swettimu): confirm the list hides an encrypted value before you copy any of its output. -->
-- The last word on #28 (Dec 19) was that the production variable was absent. <!-- TODO(swettimu): confirm it is set now. -->
+- On Dec 20 Surin reported on #28 that it wasn't set in production or in development, so expect to set it here.
 - If it is missing, the key comes from Luv. Set it, then deploy again:
 
 ```bash
@@ -70,7 +77,7 @@ forge deploy -e production
 
 ## 3. Click through, about 10 minutes
 
-Use a Jira admin account on a site with the production install. The words in bold are what the page shows, as in JUDGES.md.
+Use a Jira admin account on the site with the production install (the first install in step 1). The words in bold are what the page shows, as in JUDGES.md.
 
 | # | Do this | Expect |
 | --- | --- | --- |
@@ -107,6 +114,8 @@ Since the Dec 17 security change, Ghostline only trusts a result it sealed itsel
 - the Done gate blocks them, even one that passed, until it is verified again.
 
 This matters only on a site where Ghostline verified work items before Dec 17, which is the demo site. A site that installs from the judge link has no old records.
+
+The demo site runs the development install, which a production deploy doesn't change, so this part doesn't have to wait for step 1. It does have to wait for the key on the development environment: without it, a fresh check comes back **Needs review** and replaces the older result.
 
 **The Teamwork Graph has a second, wider case.** From `994ba04` the seal also carries a digest of what the Graph connector publishes (#28, Dec 20). A result written before the deploy that brings that in has no digest, so the Graph backfill skips it until Ghostline writes the result again. This applies on any site that already has results and has the connector on.
 
