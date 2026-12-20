@@ -19,13 +19,16 @@ html[data-color-mode='light'] {
   --bp-pass: #0A7A63;
   --bp-fail: #C81E45;
   --bp-review: #B7790A;
-  --bp-review-text: #2B1D00;
+  --bp-review-text: #261A00; /* 4.7:1 on --bp-review (#2B1D00 was 4.4998:1) */
   --bp-review-fill: color-mix(in srgb, var(--bp-review) 84%, #FFFFFF); /* ochre under small dark text: keeps it above 4.5:1 */
   --bp-violet: #6B4FD8;
   --bp-coral: #F2643D;
   --bp-coral-text: #B15541; /* coral for small text on the sheet: 4.9:1 (the fill coral is 3.2:1) */
   --bp-on-fill: #FFFFFF;
   --bp-shadow: rgba(11, 47, 74, 0.12);
+  /* Focus ring: cyan is 2.3:1 on the white sheet, so light surfaces ring in blueprint ink (8.6:1). The dark hero
+     band, the on-photo rail and dark mode switch back to cyan (6:1 and up). */
+  --bp-focus: #12507A;
 }
 
 html[data-color-mode='dark'] {
@@ -43,6 +46,7 @@ html[data-color-mode='dark'] {
   --bp-coral-text: #FF8A66;
   --bp-on-fill: #071C2C;
   --bp-shadow: rgba(0, 0, 0, 0.45);
+  --bp-focus: var(--bp-cyan);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -61,6 +65,7 @@ html[data-color-mode='dark'] {
     --bp-coral-text: #FF8A66;
     --bp-on-fill: #071C2C;
     --bp-shadow: rgba(0, 0, 0, 0.45);
+    --bp-focus: var(--bp-cyan);
   }
 }
 
@@ -2980,7 +2985,7 @@ body {
 }
 
 .gl-segmented:not(.gl-segmented-rail) .gl-seg:has(input:focus-visible) {
-  outline: 2px solid var(--bp-cyan);
+  outline: 2px solid var(--bp-focus);
   outline-offset: 2px;
 }
 
@@ -3052,8 +3057,14 @@ html[data-color-mode='dark'] .gl-btn-primary:not(:disabled) {
 .gl-btn:focus-visible,
 .gl-icon-btn:focus-visible,
 .gl-link:focus-visible {
-  outline: 2px solid var(--bp-cyan);
+  outline: 2px solid var(--bp-focus);
   outline-offset: 2px;
+}
+
+/* Dark grounds keep the cyan ring: the hero band and the rail over a photo (not the docked rail beside it). */
+.gl-band,
+.gl-rail:not(.gl-rail-docked) {
+  --bp-focus: var(--bp-cyan);
 }
 
 /* ------------------------------------------------------------------ banners */

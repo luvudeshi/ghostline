@@ -30,7 +30,7 @@
   --bp-fail-fill: #c81e45;
   --bp-violet-fill: #6b4fd8;
   --bp-review-fill: #f5c04f;
-  --bp-on-review: #2b1d00;
+  --bp-on-review: #261a00; /* 4.7:1 on --bp-review (#2b1d00 was 4.4998:1), 10.2:1 on the bright ochre */
   --bp-settings: #12507a; /* the ink stripe for settings sections, lifted in dark so it reads on the sheet */
   --bp-shadow: rgba(11, 47, 74, 0.1);
 }

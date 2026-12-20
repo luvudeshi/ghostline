@@ -549,7 +549,7 @@ describe('installer planning (static/audit/src/lib/samplePlan.js)', () => {
   });
 
   it('classifies transient errors by whole tokens, not substrings', () => {
-    for (const msg of ['429 Too Many Requests', 'Invocation timed out', 'HTTP 503', 'Could not reach Ghostline (sampleAttach).', 'Rate limited', 'socket hang up', 'Temporarily busy, retrying.'])
+    for (const msg of ['429 Too Many Requests', 'Invocation timed out', 'HTTP 503', 'Could not reach Ghostline (sampleAttach).', 'Could not reach Ghostline. Try again in a moment.', 'Rate limited', 'socket hang up', 'Temporarily busy, retrying.'])
       expect(plan.isTransient(new Error(msg)), msg).toBe(true);
     for (const msg of ['Photo is too large (max 500 KB)', 'Please use a separate project', 'Could not generate the thumbnail', 'moderate', 'Field accurate is invalid'])
       expect(plan.isTransient(new Error(msg)), msg).toBe(false);
