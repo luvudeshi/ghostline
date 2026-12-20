@@ -265,24 +265,32 @@ function FormulaNote({ reported, days }) {
  * Architectural dimension line (BLUELINE_V2 2.4) from the verified end to the reported end: 1px line, 45-degree
  * slash ticks, extension lines rising to both bar ends, the measurement in a break in the line. When the gap is
  * too narrow to show line on both sides of the label (56px at least) the label moves to the right of the reported end. Decorative: the bar group carries the words.
+ * The label's measured width goes to CSS as --lw, so a narrow-gap chip centred under the gap is clamped inside the
+ * track at a low or full rate (the lead clips, and the number comes first).
  */
 function Dimension({ points, span }) {
   const ref = useRef(null);
   const labelRef = useRef(null);
   const [narrow, setNarrow] = useState(false);
+  const [lw, setLw] = useState(0);
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return undefined;
     // In the line only while at least 12px of line shows on each side of the label (and never under 56px).
-    const check = () => setNarrow(span * el.getBoundingClientRect().width < Math.max(56, (labelRef.current?.offsetWidth || 0) + 24));
+    const check = () => {
+      const w = labelRef.current?.offsetWidth || 0;
+      setLw(w);
+      setNarrow(span * el.getBoundingClientRect().width < Math.max(56, w + 24));
+    };
     check();
     if (typeof ResizeObserver === 'undefined') return undefined;
     const ro = new ResizeObserver(check);
     ro.observe(el);
+    if (labelRef.current) ro.observe(labelRef.current);
     return () => ro.disconnect();
-  }, [span]);
+  }, [span, points]);
   return (
-    <div ref={ref} className={`dim ${narrow ? 'dim--narrow' : ''}`} aria-hidden="true">
+    <div ref={ref} className={`dim ${narrow ? 'dim--narrow' : ''}`} style={lw ? { '--lw': `${lw}px` } : undefined} aria-hidden="true">
       <span className="dim__ext dim__ext--from" />
       <span className="dim__ext dim__ext--to" />
       <span className="dim__line" />
