@@ -17,8 +17,8 @@ Each test file works out one number when it starts, the **time scale**:
 
 | Where | Time scale |
 |---|---|
-| CI (`CI` is set) | always 1 |
-| `GHOSTLINE_TEST_TIME_SCALE=<n>` is set | `n`, from 1 to 8 |
+| CI (`CI` is set) | always 1, whatever else is set |
+| `GHOSTLINE_TEST_TIME_SCALE=<n>` is set, outside CI | `n`, from 1 to 8 |
 | Anywhere else | the one-minute load average per CPU, plus half again, rounded up, from 1 to 8 |
 
 For example, on a 4-CPU machine: idle gives 1, one test run gives 2, two runs at once give 4, and a load of 20 or more gives 8.
@@ -28,7 +28,7 @@ Every time limit is multiplied by it:
 - A test or hook that names no timeout gets 30 seconds times the scale (`test/support/setup.js`).
 - A timeout written in a test goes through `scaled()`, so it gets the same factor.
 
-In CI the scale is 1, so every limit there is exactly the number written in the test. To switch the stretching off on your own machine, run `GHOSTLINE_TEST_TIME_SCALE=1 npm test`.
+In CI the scale is 1 and the variable cannot change it, so every limit there is exactly the number written in the test. To switch the stretching off on your own machine, run `GHOSTLINE_TEST_TIME_SCALE=1 npm test`.
 
 ### Rules when you write a test
 
