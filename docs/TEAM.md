@@ -60,7 +60,7 @@ Moved here from the README so the README stays judge-facing. The teammate agent 
 | | |
 |---|---|
 | **Demo site** | A private Atlassian site (URL kept out of the public repo). Ask in [#28](https://github.com/luvudeshi/ghostline/issues/28) for an invite. Demo project `FAC`; the Done gate is on its company-managed workflow. |
-| **Deployed** | Ghostline `4.4.0` (development), from [`07c079a`](https://github.com/luvudeshi/ghostline/commit/07c079a8d047f91353b18cc1b516756ec87b4983). [Automatic deployment](https://github.com/luvudeshi/ghostline/actions/workflows/deploy-dev.yml) is paused pending Forge repository secrets. |
+| **Deployed** | Ghostline `4.5.0` (development), from [`5ba7be5`](https://github.com/luvudeshi/ghostline/commit/5ba7be57a0487ff96a9e8c92245932cdabbda9b5). Encrypted Anthropic key configured, live check pending [#28](https://github.com/luvudeshi/ghostline/issues/28#issuecomment-7894438073). [Automatic deployment](https://github.com/luvudeshi/ghostline/actions/workflows/deploy-dev.yml) is paused pending Forge repository secrets. |
 | **Production** | Ghostline `3.0.0` from [`3b6006c`](https://github.com/luvudeshi/ghostline/commit/3b6006cdbb253b25bb58a6121785a69e068da524). [Judge installation link generated and consent preview verified](https://github.com/luvudeshi/ghostline/issues/17#issuecomment-7889648783). Final deploy and fresh-site rehearsal pending. |
 | **Board** | [Project board](https://github.com/users/luvudeshi/projects/3). Onboarding thread [#23](https://github.com/luvudeshi/ghostline/issues/23); [#28](https://github.com/luvudeshi/ghostline/issues/28) tracks the current deploy. |
 
