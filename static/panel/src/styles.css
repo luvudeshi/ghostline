@@ -23,6 +23,7 @@ html[data-color-mode='light'] {
   --bp-review-fill: color-mix(in srgb, var(--bp-review) 84%, #FFFFFF); /* ochre under small dark text: keeps it above 4.5:1 */
   --bp-violet: #6B4FD8;
   --bp-coral: #F2643D;
+  --bp-coral-text: #B15541; /* coral for small text on the sheet: 4.9:1 (the fill coral is 3.2:1) */
   --bp-on-fill: #FFFFFF;
   --bp-shadow: rgba(11, 47, 74, 0.12);
 }
@@ -39,6 +40,7 @@ html[data-color-mode='dark'] {
   --bp-review: #F5C04F;
   --bp-violet: #A08CFF;
   --bp-coral: #FF8A66;
+  --bp-coral-text: #FF8A66;
   --bp-on-fill: #071C2C;
   --bp-shadow: rgba(0, 0, 0, 0.45);
 }
@@ -56,6 +58,7 @@ html[data-color-mode='dark'] {
     --bp-review: #F5C04F;
     --bp-violet: #A08CFF;
     --bp-coral: #FF8A66;
+    --bp-coral-text: #FF8A66;
     --bp-on-fill: #071C2C;
     --bp-shadow: rgba(0, 0, 0, 0.45);
   }
@@ -3102,7 +3105,7 @@ html[data-color-mode='dark'] .gl-btn-primary:not(:disabled) {
 }
 
 .gl-history-num {
-  color: var(--bp-coral);
+  color: var(--bp-coral-text);
   font-weight: var(--gl-weight-semibold);
 }
 

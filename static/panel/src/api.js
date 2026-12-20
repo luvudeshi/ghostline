@@ -30,7 +30,7 @@ export async function call(name, payload) {
   try {
     res = await invoke(name, payload ?? {});
   } catch (err) {
-    throw new ApiError(friendly(err?.message || `Could not reach Ghostline (${name}).`), { name, cause: err });
+    throw new ApiError(friendly(err?.message || 'Could not reach Ghostline. Try again in a moment.'), { name, cause: err });
   }
   if (res && typeof res === 'object' && 'body' in res && Object.keys(res).every((k) => k === 'body' || k === 'metadata')) {
     res = res.body;

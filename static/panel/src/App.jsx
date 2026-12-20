@@ -155,7 +155,7 @@ export default function App() {
               key,
               tone: 'warning',
               title: 'Verification didn’t finish',
-              text: 'The last check stopped without a result. Run the verification again, or take a new after photo.',
+              text: 'The last check stopped without a result. Verify the fix again, or capture the after photo again.',
             },
       );
       return;

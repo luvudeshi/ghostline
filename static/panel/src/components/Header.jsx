@@ -31,8 +31,9 @@ export function Header({ status, refreshing, onRefresh, subtitle, checkedAt, rev
           <button
             type="button"
             className="gl-icon-btn gl-status-refresh"
-            onClick={onRefresh}
-            disabled={refreshing}
+            // aria-disabled, not disabled: a disabled button drops keyboard focus to the page while it refreshes.
+            onClick={refreshing ? undefined : onRefresh}
+            aria-disabled={refreshing || undefined}
             aria-label={refreshing ? 'Refreshing' : 'Refresh'}
             title="Refresh"
           >
