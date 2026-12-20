@@ -418,6 +418,13 @@ export const AUDIT_COUNTS_MEANING = Object.freeze({
 export function auditHeadline(projectKey, run, summary, ranked = []) {
   if (!summary?.judged) {
     if (run?.state === 'error') return `The audit stopped with an error before any work item was judged (${run.processed ?? 0} of ${run.eligible ?? 0} processed).`;
+    // A finished run that judged nothing will not change: say why, never "no results yet".
+    if (run?.state === 'done') {
+      const skipped = summary?.counts?.skipped ?? 0;
+      return skipped
+        ? `The audit finished but judged nothing: all ${skipped} work items with photos were skipped (the reasons are on each row).`
+        : `The audit finished: none of the ${run.total ?? 0} Done work items${run.days ? ` in the last ${run.days} days` : ''} had a before and an after photo to judge.`;
+    }
     return run && run.state !== 'done'
       ? `Audit ${run.state}, no work items judged yet (${run.processed ?? 0} of ${run.eligible ?? 0} processed).`
       : 'No audited work items yet.';
@@ -449,7 +456,13 @@ export function auditSummaryText({ projectKey, run, summary, ranked, worst, clus
   const capped = auditTruncationText(run);
   const lines = [`${projectKey}${run?.days ? `, last ${run.days} days` : ''}: ${auditHeadline(projectKey, run, summary, ranked)}${capped ? ` ${capped}` : ''}`];
   if (!summary?.judged) {
-    lines.push(run?.state === 'error' ? 'Next: start a fresh audit with run-fix-audit.' : 'Next: ask for the report again in a few minutes.');
+    lines.push(
+      run?.state === 'error'
+        ? 'Next: start a fresh audit with run-fix-audit.'
+        : run?.state === 'done'
+          ? 'Next: capture before and after photos in the Ghostline panel on work items, or run-fix-audit with a longer days window (force=true).'
+          : 'Next: ask for the report again in a few minutes.',
+    );
     return lines.join('\n');
   }
   const top = ranked.filter(isRankable).slice(0, 3);
@@ -697,8 +710,10 @@ const QUESTION_TEXT = {
 /**
  * Deterministic checks that ran, in plain words, each with passed / flagged / flagged (soft) /
  * not checkable. `capture` (the panel capture record) only counts when it is for this AFTER photo.
+ * `T`: the photo-check thresholds in force (forensicThresholds of the admin settings), so the limits
+ * named here are the ones the verdict used.
  */
-export function forensicChecks(verdict, capture) {
+export function forensicChecks(verdict, capture, T = THRESHOLDS) {
   const flags = verdict?.flags ?? [];
   const has = (code) => flags.find((f) => f?.code === code);
   const before = verdict?.before ?? null;
@@ -709,7 +724,7 @@ export function forensicChecks(verdict, capture) {
   checks.push({
     check: 'Same photo as the before photo (photo fingerprint)',
     result: identical ? 'flagged' : 'passed',
-    detail: identical ? flagText(identical) : dist != null ? `fingerprint difference ${dist} of 64 (the same photo is ${THRESHOLDS.DHASH_IDENTICAL} or less)` : 'the after photo is a different photo',
+    detail: identical ? flagText(identical) : dist != null ? `fingerprint difference ${dist} of 64 (the same photo is ${T.DHASH_IDENTICAL} or less)` : 'the after photo is a different photo',
   });
   const reused = has('after_reused_from_other_issue');
   const similar = has('after_similar_to_other_issue');
@@ -742,7 +757,7 @@ export function forensicChecks(verdict, capture) {
   const stored = verdict?.gpsDistanceMeters;
   const m = stored != null && Number.isFinite(Number(stored)) ? Math.round(Number(stored)) : meters(before?.gps, after?.gps);
   checks.push({
-    check: `Location (GPS within ${THRESHOLDS.GPS_MAX_METERS} m)`,
+    check: `Location (GPS within ${T.GPS_MAX_METERS} m)`,
     result: gps ? 'flagged' : m != null || fromAudit ? 'passed' : 'not checkable',
     detail: gps ? flagText(gps) : m != null ? `${m} m apart` : fromAudit ? 'checked during the audit: nothing flagged' : 'one or both photos have no GPS position',
   });
@@ -824,13 +839,15 @@ export function reviewerChecklist(state) {
 
 /**
  * Plain-language account of how a verdict was reached. `state` is the stored GhostlineIssueState.
- * Returns structured parts plus a short `narrative` paragraph list.
+ * Returns structured parts plus a short `narrative` paragraph list. `thresholds`: the admin's photo-check
+ * thresholds (forensicThresholds); the built-in ones when not given.
  */
-export function explainVerdict(issueKey, rawState, { title } = {}) {
+export function explainVerdict(issueKey, rawState, { title, thresholds } = {}) {
   // Every user-written or photo-derived string is cleaned before it is quoted in the narrative.
   const state = cleanStateText(rawState);
   const status = state?.status ?? STATUS.NONE;
-  const v = state?.verdict ?? null;
+  // While a check runs, the stored verdict is the previous photo's: there is nothing to explain yet.
+  const v = status === STATUS.VERIFYING ? null : (state?.verdict ?? null);
   const baseline = state?.baseline ?? null;
   if (!v) {
     const why =
@@ -842,7 +859,7 @@ export function explainVerdict(issueKey, rawState, { title } = {}) {
     return { issueKey, status, verdict: null, narrative: [why], decisionRule: decisionRule(state), forensics: [], questions: [], compared: null, reviewerChecklist: [] };
   }
   const a = v.analysis ?? {};
-  const forensics = forensicChecks({ ...v, before: baseline?.before ?? null }, state?.capture);
+  const forensics = forensicChecks({ ...v, before: baseline?.before ?? null }, state?.capture, thresholds ?? THRESHOLDS);
   const hardFired = (v.flags ?? []).some((f) => f.hard);
   const noComment = !v.resolutionComment || a.claimReason === NO_RESOLUTION_COMMENT;
   // "Same place? no" at decisive confidence: analyze.js skipped the crop comparison and the claim check.

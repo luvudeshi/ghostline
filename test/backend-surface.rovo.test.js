@@ -38,6 +38,8 @@ const m = vi.hoisted(() => ({
   gate: { gateOn: vi.fn(async () => null) },
   // Who captured an after photo in the panel (src/security/capturer.js); nobody unless a test says otherwise.
   capturer: { wasCapturedBy: vi.fn(async () => false) },
+  // The admin settings (src/settings.js); the real read (defaults here) unless a test says otherwise.
+  settings: { getSettings: vi.fn(), real: null },
 }));
 
 vi.mock('@forge/api', () => {
@@ -62,9 +64,15 @@ vi.mock('../src/pipeline/image.js', () => ({ normalize: vi.fn(), toDataUrl: vi.f
 vi.mock('../src/pipeline/gateStatus.js', () => m.gate);
 vi.mock('../src/security/stateSeal.js', async () => ({ ...(await vi.importActual('../src/security/stateSeal.js')), readStateSeal: m.seal.readStateSeal }));
 vi.mock('../src/security/capturer.js', async () => ({ ...(await vi.importActual('../src/security/capturer.js')), wasCapturedBy: m.capturer.wasCapturedBy }));
+vi.mock('../src/settings.js', async (importOriginal) => {
+  const real = await importOriginal();
+  m.settings.real = real.getSettings;
+  return { ...real, getSettings: m.settings.getSettings };
+});
 vi.mock('../src/graph/publish.js', async () => ({ ...(await vi.importActual('../src/graph/publish.js')), publishEvidence: vi.fn(async () => ({ skipped: true })) }));
 
 const { rovoActions, resolveActionKey, compactState, REOPENED_MESSAGE } = await import('../src/rovo/actions.js');
+const { withDefaults } = await import('../src/settings.js');
 
 const jsonRes = (body, status = 200) => ({ ok: status < 300, status, json: async () => body });
 const att = (id, filename, created, author) => ({ id, filename, mimeType: 'image/jpeg', size: 1, created, author: { accountId: author } });
@@ -116,6 +124,7 @@ const sealOfLastRead = async (issueKey) => {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  m.settings.getSettings.mockImplementation((...args) => m.settings.real(...args));
   m.seal.readStateSeal.mockImplementation(sealOfLastRead);
   m.gate.gateOn.mockResolvedValue(null);
   m.kvs.getJob.mockResolvedValue(null);
@@ -1191,5 +1200,91 @@ describe('#59 wording: audit uncertain vs review queue, photo flags without cond
     ]);
     const audit = await rovoActions({ projectKey: 'GHST' }, { moduleKey: 'get-audit-report' });
     for (const out of [evidence, explained, audit]) expect(JSON.stringify(out)).not.toMatch(CONDUCT);
+  });
+});
+
+describe('answers that follow the work item as it is now (#hunt7)', () => {
+  const passState = () => {
+    const st = verdictState('2026-12-02T10:05:00.000Z');
+    return { ...st, status: 'pass', confidence: 92, verdict: { ...st.verdict, verdict: 'pass', confidence: 92, defectResolved: 'yes', claimSupported: 'yes', flags: [], reasons: ['The leak is gone.'] } };
+  };
+  const settingsWith = (enforcement = {}, thresholds = {}) => {
+    const s = withDefaults({});
+    return { ...s, enforcement: { ...s.enforcement, ...enforcement }, thresholds: { ...s.thresholds, ...thresholds } };
+  };
+
+  it('while a re-check runs, get-fix-evidence and explain-verdict report no verdict from the previous photo', async () => {
+    // queueVerify keeps the old verdict in the record while the new photo is checked.
+    m.jira.getState.mockResolvedValue({ ...verdictState('2026-12-02T10:05:00.000Z'), status: 'verifying', verifyingAfterId: '4' });
+    m.jira.getIssue.mockResolvedValue(photoIssue());
+    const res = await rovoActions({ issueKey: 'FAC-12' }, { moduleKey: 'get-fix-evidence' });
+    expect(res).toMatchObject({ status: 'verifying', gateOpen: false, verdict: null, confidence: null, samePlace: null, defectResolved: null, flags: [], reasons: [], afterAttachmentId: null });
+    expect(res.message).toMatch(/still running/);
+    expect(res.summary).not.toMatch(/95%|sure|Checks:|Reason:/);
+    expect(res.summary.split('\n')[0]).toBe('FAC-12 "Leak": Verifying fix. Reported problem: water leak.');
+    expect(res.summary.split('\n').at(-1)).toBe('Next: the check is still running; ask again in a minute.');
+
+    const why = await rovoActions({ issueKey: 'FAC-12' }, { moduleKey: 'explain-verdict' });
+    expect(why).toMatchObject({ status: 'verifying', verdict: null, forensics: [], questions: [] });
+    expect(why.narrative).toEqual(['A verification is running right now; there is nothing to explain yet.']);
+    expect(why.summary).not.toMatch(/Final:|95%/);
+  });
+
+  it('get-fix-evidence on a work item already Done says there is nothing to do, never "can be closed"', async () => {
+    m.jira.getIssueAsUser.mockResolvedValue({ key: 'FAC-12', fields: { summary: 'Leak', project: { key: 'FAC' }, status: { statusCategory: { key: 'done' } } } });
+    m.jira.getState.mockResolvedValue(passState());
+    m.jira.getIssue.mockResolvedValue(photoIssue());
+    const res = await rovoActions({ issueKey: 'FAC-12' }, { moduleKey: 'get-fix-evidence' });
+    expect(res.summary.split('\n').at(-1)).toBe('Next: nothing to do; the work item is closed and the audit counts it as fixed.');
+    expect(res.summary).not.toMatch(/can be closed/);
+
+    // Still open: the usual next step.
+    m.jira.getIssueAsUser.mockResolvedValue({ key: 'FAC-12', fields: { summary: 'Leak', project: { key: 'FAC' }, status: { statusCategory: { key: 'indeterminate' } } } });
+    const open = await rovoActions({ issueKey: 'FAC-12' }, { moduleKey: 'get-fix-evidence' });
+    expect(open.summary).toMatch(/Next: the work item can be closed/);
+  });
+
+  it('gateOpen follows the Done gate: the admin settings and a removed after photo', async () => {
+    m.jira.getIssue.mockResolvedValue(photoIssue());
+    // Not fixed, every project enforced (defaults): blocked.
+    m.jira.getState.mockResolvedValue(verdictState('2026-12-02T10:05:00.000Z'));
+    expect((await rovoActions({ issueKey: 'FAC-12' }, { moduleKey: 'get-fix-evidence' })).gateOpen).toBe(false);
+    // The gate is limited to another project: Done is allowed on FAC.
+    m.settings.getSettings.mockResolvedValue(settingsWith({ allProjects: false, projects: ['OPS'] }));
+    expect((await rovoActions({ issueKey: 'FAC-12' }, { moduleKey: 'get-fix-evidence' })).gateOpen).toBe(true);
+    expect((await rovoActions({ issueKey: 'FAC-12' }, { moduleKey: 'explain-verdict' })).gateOpen).toBe(true);
+
+    // Needs review under "When Ghostline isn't sure: allow".
+    m.settings.getSettings.mockResolvedValue(settingsWith({ uncertainPolicy: 'allow' }));
+    const unsure = verdictState('2026-12-02T10:05:00.000Z');
+    m.jira.getState.mockResolvedValue({ ...unsure, status: 'uncertain', confidence: 55, verdict: { ...unsure.verdict, verdict: 'uncertain', confidence: 55 } });
+    expect((await rovoActions({ issueKey: 'FAC-12' }, { moduleKey: 'get-fix-evidence' })).gateOpen).toBe(true);
+    expect((await rovoActions({ issueKey: 'FAC-12' }, { moduleKey: 'explain-verdict' })).gateOpen).toBe(true);
+
+    // Verified, but the verified after photo was removed: the gate blocks Done.
+    m.settings.getSettings.mockImplementation((...args) => m.settings.real(...args));
+    m.jira.getState.mockResolvedValue(passState());
+    m.jira.getIssue.mockResolvedValue(photoIssue(true));
+    expect((await rovoActions({ issueKey: 'FAC-12' }, { moduleKey: 'get-fix-evidence' })).gateOpen).toBe(true);
+    m.jira.getIssue.mockResolvedValue(photoIssue(false));
+    expect((await rovoActions({ issueKey: 'FAC-12' }, { moduleKey: 'get-fix-evidence' })).gateOpen).toBe(false);
+    expect((await rovoActions({ issueKey: 'FAC-12' }, { moduleKey: 'explain-verdict' })).gateOpen).toBe(false);
+
+    // The work item can't be read: the answer never claims Done is allowed, and still answers.
+    m.jira.getIssue.mockRejectedValue(new Error('Jira 503'));
+    const res = await rovoActions({ issueKey: 'FAC-12' }, { moduleKey: 'get-fix-evidence' });
+    expect(res).toMatchObject({ status: 'pass', verdict: 'pass', gateOpen: false });
+  });
+
+  it("explain-verdict names the admin's photo-check limits, the ones the verdict used", async () => {
+    m.settings.getSettings.mockResolvedValue(settingsWith({}, { gpsMaxMeters: 200, dhashIdentical: 2 }));
+    m.jira.getIssue.mockResolvedValue(photoIssue());
+    const st = passState();
+    st.verdict.gpsDistanceMeters = 150;
+    m.jira.getState.mockResolvedValue(st);
+    const why = await rovoActions({ issueKey: 'FAC-12' }, { moduleKey: 'explain-verdict' });
+    const gps = why.forensics.find((f) => f.check.startsWith('Location'));
+    expect(gps).toMatchObject({ check: 'Location (GPS within 200 m)', result: 'passed', detail: '150 m apart' });
+    expect(why.forensics.find((f) => f.check.startsWith('Same photo')).detail).toMatch(/the same photo is 2 or less/);
   });
 });
