@@ -160,6 +160,49 @@ export async function exemptLabelHistory(issueKey, label) {
   return { addedBy, assignees };
 }
 
+/**
+ * Keys the work item had before it was moved to another project, newest first, from its latest 100
+ * history entries (Jira records each move as a "Key" change and keeps the old key as an alias).
+ * Empty when the history can't be read.
+ */
+export async function previousIssueKeys(issueKey) {
+  const page = async (startAt) => {
+    const res = await requestJiraRaw(route`/rest/api/3/issue/${issueKey}/changelog?startAt=${String(startAt)}&maxResults=${'100'}`, {
+      headers: { Accept: 'application/json' },
+    });
+    if (!res?.ok) return null;
+    return res.json();
+  };
+  let body = await page(0);
+  if (!body) return [];
+  const total = Number(body.total);
+  if (Number.isFinite(total) && total > (body.values?.length ?? 0)) body = (await page(Math.max(0, total - 100))) ?? body;
+  const keys = [];
+  for (const h of [...(body.values ?? [])].reverse()) {
+    for (const i of h?.items ?? []) {
+      const isKey = String(i?.field ?? '').toLowerCase() === 'key' || i?.fieldId === 'issuekey';
+      const from = isKey ? String(i?.fromString ?? '').trim().toUpperCase() : '';
+      if (from && from !== String(issueKey).toUpperCase() && !keys.includes(from)) keys.push(from);
+    }
+  }
+  return keys;
+}
+
+/**
+ * The app's seal for the work item. The seal is stored per key, so a work item verified and then moved
+ * to another project (new key) finds it under the key it had when the app last wrote its state.
+ */
+async function readSealFollowingMoves(issueKey) {
+  const seal = await readStateSeal(issueKey);
+  if (seal) return seal;
+  const oldKeys = await previousIssueKeys(issueKey).catch(() => []);
+  for (const k of oldKeys) {
+    const old = await readStateSeal(k).catch(() => null);
+    if (old) return old;
+  }
+  return null;
+}
+
 /** Account id of whoever last added `label` to the work item (issue history), or null. */
 export async function exemptLabelAddedBy(issueKey, label) {
   return (await exemptLabelHistory(issueKey, label))?.addedBy ?? null;
@@ -192,7 +235,7 @@ export async function doneGate(payload) {
     let decision = decideGate({ state, labels: plainLabels, attachmentIds, job });
     if (decision.result && GATE_ALLOWED_STATUSES.includes(state?.status)) {
       // The issue property is user-writable: only trust a passing status the app itself wrote.
-      const seal = await readStateSeal(key);
+      const seal = await readSealFollowingMoves(key);
       if (!sealMatches(state, seal)) decision = { result: false, errorMessage: UNSEALED_MESSAGE };
     }
     if (decision.result || !usedExempt) return applyGatePolicy(decision, { settings, issueKey: key, labels: plainLabels, state });

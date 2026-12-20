@@ -189,6 +189,37 @@ describe('doneGate handler', () => {
     expect(readStateSeal).toHaveBeenCalledWith('FAC-1');
   });
 
+  it('a work item moved to another project keeps its verified pass (seal written under the old key)', async () => {
+    // Moving FAC-1 to OPS makes it OPS-7: the ghostline property moves with it, the app's seal stays under seal:FAC-1.
+    getIssue.mockResolvedValue({ key: 'OPS-7', fields: { labels: [], attachment: [{ id: '200' }] } });
+    getState.mockResolvedValue({ status: STATUS.PASS, verdict: verdict() });
+    getJob.mockResolvedValue(null);
+    readStateSeal.mockImplementation(async (k) => (k === 'FAC-1' ? { status: STATUS.PASS, afterId: '200' } : null));
+    requestJiraRaw.mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        startAt: 0,
+        total: 1,
+        values: [{ items: [{ field: 'project', fromString: 'Facilities', toString: 'Operations' }, { field: 'Key', fieldtype: 'jira', fromString: 'FAC-1', toString: 'OPS-7' }] }],
+      }),
+    });
+    expect(await doneGate({ issue: { key: 'OPS-7' } })).toEqual({ result: true });
+    expect(readStateSeal).toHaveBeenCalledWith('OPS-7');
+    expect(readStateSeal).toHaveBeenCalledWith('FAC-1');
+    expect(requestJiraRaw.mock.calls[0][0]).toBe('/rest/api/3/issue/OPS-7/changelog?startAt=0&maxResults=100');
+  });
+
+  it('security: an old key seal for a different state still blocks a moved work item', async () => {
+    getIssue.mockResolvedValue({ key: 'OPS-7', fields: { labels: [], attachment: [{ id: '200' }] } });
+    getState.mockResolvedValue({ status: STATUS.PASS, verdict: verdict() });
+    getJob.mockResolvedValue(null);
+    readStateSeal.mockImplementation(async (k) => (k === 'FAC-1' ? { status: STATUS.FAIL, afterId: '200' } : null));
+    requestJiraRaw.mockResolvedValue({ ok: true, json: async () => ({ startAt: 0, total: 1, values: [{ items: [{ field: 'Key', fromString: 'FAC-1', toString: 'OPS-7' }] }] }) });
+    const r = await doneGate({ issue: { key: 'OPS-7' } });
+    expect(r.result).toBe(false);
+    expect(r.errorMessage).toMatch(/couldn't confirm this work item's verification record/);
+  });
+
   it('a job-record KVS failure does not block an otherwise valid PASS', async () => {
     getIssue.mockResolvedValue({ fields: { labels: [], attachment: [{ id: '200' }] } });
     getState.mockResolvedValue({ status: STATUS.PASS, verdict: verdict() });

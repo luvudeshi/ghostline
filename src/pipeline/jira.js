@@ -74,8 +74,39 @@ async function readJson(res) {
   return text ? JSON.parse(text) : null;
 }
 
+/** Retries of a request Jira Cloud answered 429 (rate limited); nothing was done, so it is safe to resend. */
+const RATE_LIMIT_RETRIES = 2;
+const RATE_LIMIT_MAX_WAIT_MS = 3000;
+const RATE_LIMIT_BASE_WAIT_MS = 1000;
+
+/** Wait before retry `attempt` (0-based): Jira's Retry-After seconds, capped, else 1 s, 2 s. */
+export function retryAfterMs(res, attempt = 0) {
+  let raw = null;
+  try {
+    raw = res?.headers?.get?.('retry-after') ?? null;
+  } catch {
+    raw = null;
+  }
+  const seconds = raw === null || raw === '' ? NaN : Number(raw);
+  const ms = Number.isFinite(seconds) && seconds >= 0 ? seconds * 1000 : RATE_LIMIT_BASE_WAIT_MS * 2 ** attempt;
+  return Math.min(RATE_LIMIT_MAX_WAIT_MS, ms);
+}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** api.asApp(), whose requestJira waits and retries when Jira Cloud rate limits the app (HTTP 429). */
 function jira() {
-  return api.asApp();
+  const app = api.asApp();
+  return {
+    async requestJira(path, init) {
+      let res = await app.requestJira(path, init);
+      for (let attempt = 0; res?.status === 429 && attempt < RATE_LIMIT_RETRIES; attempt++) {
+        await sleep(retryAfterMs(res, attempt));
+        res = await app.requestJira(path, init);
+      }
+      return res;
+    },
+  };
 }
 
 // ---------------------------------------------------------------------------
