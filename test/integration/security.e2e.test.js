@@ -152,6 +152,57 @@ describe('security: issue-level visibility (issue security levels)', () => {
     expect(JSON.stringify(ev)).not.toContain(secret.key);
     await drain();
   }, scaled(60000));
+
+  it('#450: an equipment tag shaped like a work item key stays as written; a hidden work item is still not named', async () => {
+    // The live sample case live-03 is titled like this, and every sample case carries such a tag.
+    const pub = world.jira.createIssue({ projectKey: 'SECT', summary: 'Leak on condensate pipe above AHU-2', reporter: h.REPORTER, status: 'inprogress' });
+    const secret = world.jira.createIssue({ projectKey: 'SECT', summary: 'Vault lock', reporter: h.REPORTER, status: 'inprogress' });
+    world.jira.restrictIssue(secret.key, [REVIEWER, ADMIN]);
+    const { setState } = await import('../../src/pipeline/jira.js');
+    await setState(pub.key, {
+      status: 'uncertain',
+      verdict: {
+        verdict: 'uncertain',
+        confidence: 60,
+        // The sample set's own tags: CHW-PR-112, WAL-1-004, AHU-2-CND (and AHU-2 in the title above).
+        reasons: [
+          'Same chilled water pipe, valve and asset tag CHW-PR-112.',
+          'The wall panel tagged WAL-1-004 is behind the pipe in both photos.',
+          `The after photo closely resembles a photo on ${secret.key}.`,
+        ],
+        flags: [{ code: 'after_similar_to_other_issue', hard: false, detail: `Looks like the photo on ${secret.key}`, sources: [secret.key] }],
+        resolutionComment: 'Replaced the joint tagged AHU-2-CND above AHU-2.',
+      },
+    });
+    world.jira.reindex?.();
+    const [row] = await audit('listReviewQueue', { projectKey: 'SECT' }, TECH);
+    expect(row).toMatchObject({
+      issueKey: pub.key,
+      summary: 'Leak on condensate pipe above AHU-2',
+      reasons: [
+        'Same chilled water pipe, valve and asset tag CHW-PR-112.',
+        'The wall panel tagged WAL-1-004 is behind the pipe in both photos.',
+        'The after photo closely resembles a photo on another work item.',
+      ],
+      flags: [{ detail: 'Looks like the photo on another work item', sources: [] }],
+      resolutionComment: 'Replaced the joint tagged AHU-2-CND above AHU-2.',
+    });
+    expect(JSON.stringify(row)).not.toContain(secret.key);
+    // Rovo (the Fix Auditor's answers): the tags reach the answer, the hidden work item does not.
+    for (const action of ['get-fix-evidence', 'explain-verdict']) {
+      const res = await h.rovo(action, { issueKey: pub.key }, TECH);
+      expect(res.error, action).toBeUndefined();
+      const text = JSON.stringify(res);
+      for (const tag of ['CHW-PR-112', 'WAL-1-004', 'AHU-2-CND', 'above AHU-2']) expect(text, `${action}: ${tag}`).toContain(tag);
+      expect(text, action).not.toContain('another work item-');
+      expect(text, action).not.toContain(secret.key);
+    }
+    // Someone inside the security level reads the same tags, and the real key.
+    const [full] = (await audit('listReviewQueue', { projectKey: 'SECT' }, REVIEWER)).filter((r) => r.issueKey === pub.key);
+    expect(full.reasons[2]).toBe(`The after photo closely resembles a photo on ${secret.key}.`);
+    expect(full.summary).toBe('Leak on condensate pipe above AHU-2');
+    await drain();
+  }, scaled(60000));
 });
 
 describe('security: who can (re-)run verification', () => {
