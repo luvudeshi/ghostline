@@ -23,6 +23,7 @@ import { getIssue, getState, setState, removeLabels, adfText } from '../pipeline
 import { addTeamComment } from '../pipeline/teamComment.js';
 import { getJob, clearJob, listIssuePhotoIndex, unindexPhoto, updateIssuePhotoStatus } from '../store/kvs.js';
 import { cropsKey } from '../store/crops.js';
+import { forgetLiveVerdict } from '../store/guide.js';
 import { jobIsInFlight, isStaleVerifying } from '../jobs/status.js';
 import { planEffects } from '../jobs/effects.js';
 import { UserError } from './panel.js';
@@ -347,6 +348,8 @@ async function resetOne(loaded) {
   // 4. State, resealed by setState. 5. Job record, before photo's index status, labels.
   if (plan.stateDirty || !state) await setState(key, resetStatePatch(state));
   await clearJob(key).catch((e) => console.warn(`[ghostline] could not clear the job record of ${key}: ${errMsg(e)}`));
+  // The audit guide's "Verify a fix live" no longer counts this work item: its verdict is gone. Never throws.
+  await forgetLiveVerdict(projectKey, key);
   if (state?.baseline?.before?.attachmentId) {
     await updateIssuePhotoStatus(key, STATUS.BASELINED, { role: 'before' }).catch(() => 0);
   }

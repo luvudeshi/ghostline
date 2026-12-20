@@ -1,4 +1,4 @@
-// Audit page getting-started guide (static/audit/src/lib/firstRun.js): steps derived from Jira, no storage.
+// Audit page getting-started guide (static/audit/src/lib/firstRun.js): steps derived from Jira and the live verdict record.
 import { describe, it, expect } from 'vitest';
 import {
   DEFAULT_SAMPLE_KEY,
@@ -10,6 +10,7 @@ import {
   guideRequest,
   hasAfterPhoto,
   liveSuggestions,
+  liveVerdictOf,
   readBlocked,
   sampleCandidates,
 } from '../static/audit/src/lib/firstRun.js';
@@ -41,18 +42,36 @@ describe('deriveSteps', () => {
     expect(d.next).toBe('verify');
   });
 
-  it('an after photo on an open sample (bundled or captured in the panel) finishes it', () => {
+  it('an after photo alone does not finish "Verify a fix live": the check may still be running or never have started', () => {
     const issues = sampleSet();
     issues[17] = live(2, { attachments: ['before-live-02.jpg', 'ghostline-after-1765.jpg'] });
     const d = deriveSteps({ sampleKey: 'GHST', issues, run: { id: 'r1' } });
-    expect(states(d)).toMatchObject({ verify: 'done', gate: 'next', block: 'waiting' });
-    expect(d.allDone).toBe(false);
-    const all = deriveSteps({ sampleKey: 'GHST', issues, run: { id: 'r1' }, gate: { on: true }, blocked: { issueKey: 'GHST-18' } });
-    expect(all.allDone).toBe(true);
-    expect(all.doneCount).toBe(STEP_ORDER.length);
+    expect(states(d)).toMatchObject({ verify: 'next' });
+    expect(d.next).toBe('verify');
     expect(hasAfterPhoto(live(1, { hasAfter: true }))).toBe(true);
     expect(hasAfterPhoto(live(1))).toBe(false);
-    // A closed sample with an after photo does not count as a live verification.
+  });
+
+  it('a verdict from a live check (pass, fail or uncertain) finishes it', () => {
+    for (const verdict of ['pass', 'fail', 'uncertain']) {
+      const d = deriveSteps({ sampleKey: 'GHST', issues: sampleSet(), run: { id: 'r1' }, liveVerdict: { issueKey: 'GHST-18', verdict } });
+      expect(states(d)).toMatchObject({ verify: 'done', gate: 'next', block: 'waiting' });
+      expect(d.allDone).toBe(false);
+    }
+    const all = deriveSteps({ sampleKey: 'GHST', issues: sampleSet(), run: { id: 'r1' }, gate: { on: true }, blocked: { issueKey: 'GHST-18' }, liveVerdict: { issueKey: 'GHST-18', verdict: 'fail' } });
+    expect(all.allDone).toBe(true);
+    expect(all.doneCount).toBe(STEP_ORDER.length);
+  });
+
+  it('ignores anything that is not a live verdict, and needs the sample data', () => {
+    for (const liveVerdict of [null, {}, { issueKey: 'GHST-18' }, { issueKey: 'GHST-18', verdict: 'override_pass' }, { issueKey: '', verdict: 'pass' }, { verdict: 'pass' }]) {
+      expect(deriveSteps({ sampleKey: 'GHST', issues: sampleSet(), run: { id: 'r1' }, liveVerdict }).steps[2].done).toBe(false);
+    }
+    expect(liveVerdictOf({ issueKey: 'GHST-18', verdict: 'pass', at: 'x' })).toEqual({ issueKey: 'GHST-18', verdict: 'pass', at: 'x' });
+    expect(liveVerdictOf({ issueKey: 'GHST-18', verdict: 'skipped' })).toBe(null);
+    // No sample data: nothing to show the step against.
+    expect(deriveSteps({ sampleKey: null, issues: [], liveVerdict: { issueKey: 'KAN-1', verdict: 'pass' } }).steps[2].done).toBe(false);
+    // Closed samples with after photos (the history set) never count either.
     expect(deriveSteps({ sampleKey: 'GHST', issues: [hist(1)], run: null }).steps[2].done).toBe(false);
   });
 });

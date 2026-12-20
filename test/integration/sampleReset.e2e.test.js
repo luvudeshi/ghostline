@@ -87,9 +87,13 @@ describe('Reset live samples e2e (audit resolver -> Jira + KVS)', () => {
     expect(state(k).status).toBe('baselined');
     const baseline = state(k).baseline;
 
+    // The audit guide's "Verify a fix live" is still to do with only the sample photos installed.
+    expect((await call('sampleStatus', { projectKey: 'GHST' })).liveVerdict).toBe(null);
     const first = await useSampleAfter(k);
     expect(first.status).toBe('pass');
     const firstVerdict = first.verdict.verdict;
+    // The live check finished: the guide's step is done and names the work item.
+    expect((await call('sampleStatus', { projectKey: 'GHST' })).liveVerdict).toMatchObject({ issueKey: k, verdict: 'pass' });
     expect(codes(first)).not.toContain('after_reused_from_other_issue');
     expect(files(k).length).toBeGreaterThan(1);
     expect(indexed(k).length).toBe(2); // before + after
@@ -116,6 +120,8 @@ describe('Reset live samples e2e (audit resolver -> Jira + KVS)', () => {
     expect(indexed(k)).toHaveLength(1);
     expect((await world.kvs.get(indexed(k)[0])).role).toBe('before');
     expect(await world.kvs.get(`job:${k}`)).toBeUndefined();
+    // Its verdict is gone, so the audit guide no longer counts it.
+    expect((await call('sampleStatus', { projectKey: 'GHST' })).liveVerdict).toBe(null);
     const s = state(k);
     expect(s).toMatchObject({ status: 'baselined', verdict: null, review: null, confidence: null, priorStatus: null, reopenedAt: null });
     expect(s.baseline).toEqual(baseline);

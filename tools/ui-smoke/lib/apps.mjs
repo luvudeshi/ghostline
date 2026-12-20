@@ -9,7 +9,8 @@ export const APPS = {
   audit: {
     port: 6174,
     // `&gate=manual`: Ghostline cannot add the Done gate (shared workflow), so the guide shows the four clicks.
-    scenarios: ['empty', 'running', 'done', 'review', 'fresh', 'fresh-loaded', 'fresh-audited', 'fresh-loaded&gate=manual', 'done&truncated=812'],
+    // `&live=checked`: a live check already gave a verdict, so the guide's "Verify a fix live" step is done.
+    scenarios: ['empty', 'running', 'done', 'review', 'fresh', 'fresh-loaded', 'fresh-audited', 'fresh-loaded&gate=manual', 'fresh-loaded&live=checked', 'done&truncated=812'],
   },
   gadget: {
     port: 6175,
@@ -420,6 +421,25 @@ export const INTERACTIONS = [
       t.step("Move to Done shows Jira's refusal");
       await t.a11y('gate-blocked');
       await t.shot('gate-blocked');
+    },
+  },
+  {
+    app: 'audit',
+    name: 'guide: Verify a fix live is done only after a live verdict',
+    url: 'scenario=fresh-loaded',
+    async run(page, t) {
+      const step = () => page.locator('.guide-step').filter({ has: page.getByRole('heading', { name: 'Verify a fix live' }) });
+      await step().waitFor({ state: 'visible', timeout: 8000 });
+      await step().getByText(/select Use the sample after photo/).waitFor({ timeout: 5000 });
+      if ((await step().getAttribute('class')).includes('guide-step--done')) throw new Error('the verify step is done with no live verdict');
+      t.step('no live verdict: the step is still to do');
+      await page.goto(page.url().replace('scenario=fresh-loaded', 'scenario=fresh-loaded&live=checked'), { waitUntil: 'load', timeout: 15000 });
+      await step().getByText(/live\. Verdict: Still broken\./).waitFor({ timeout: 8000 });
+      if (!(await step().getAttribute('class')).includes('guide-step--done')) throw new Error('the verify step is not done after a live verdict');
+      await step().locator('.guide-step__text').getByRole('link', { name: 'GHST-18' }).waitFor({ timeout: 2000 });
+      t.step('a live verdict on GHST-18: the step is done and names it');
+      await t.a11y('verify-done');
+      await t.shot('verify-done');
     },
   },
   {

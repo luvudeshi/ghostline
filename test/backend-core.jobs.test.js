@@ -46,6 +46,7 @@ vi.mock('../src/store/kvs.js', () => ({
   getJob: vi.fn(async (k) => db.jobs.get(k) ?? null),
   projectOf: (k) => String(k).split('-')[0],
 }));
+vi.mock('../src/store/guide.js', () => ({ recordLiveVerdict: vi.fn(async () => null) }));
 vi.mock('../src/store/sql.js', () => ({
   calibration: vi.fn(async () => ({ threshold: 77, agreementRate: 0.6, total: 5 })),
   recentReviews: vi.fn(async () => [{ defectLabel: 'leak', modelVerdict: 'pass', decision: 'reject', note: 'still dripping', issueKey: 'FAC-0' }]),
@@ -60,6 +61,8 @@ import { analyzeBaseline, verifyFix } from '../src/pipeline/analyze.js';
 import { findRecurrenceCandidates } from '../src/pipeline/recurrence.js';
 import { indexPhoto, setJob } from '../src/store/kvs.js';
 import { calibration } from '../src/store/sql.js';
+import { recordLiveVerdict } from '../src/store/guide.js';
+import { LIVECHECK_LABEL } from '../src/contracts.js';
 import { applyVerdictEffects } from '../src/jobs/effects.js';
 import { runBaseline, baselineJob, buildPhotoRef, mergePhotoRef } from '../src/jobs/baseline.js';
 import { runVerify, verifyJob, pickResolutionComment, adfToText, loadCalibration, modelFor, captureInfoFor } from '../src/jobs/verify.js';
@@ -358,6 +361,38 @@ describe('runVerify', () => {
     expect(db.jobs.get('FAC-1').state).toBe('done');
     // went through 'verifying' on the way
     expect(setState.mock.calls.some(([, p]) => p.status === 'verifying')).toBe(true);
+    // The audit guide's "Verify a fix live" learns that a live check gave a verdict.
+    expect(recordLiveVerdict).toHaveBeenCalledTimes(1);
+    expect(recordLiveVerdict).toHaveBeenCalledWith({ projectKey: 'FAC', issueKey: 'FAC-1', verdict: 'pass', at: 'y' });
+  });
+
+  it('only a finished live check records a live verdict for the guide (not an error, an audit, a skip or a live-check work item)', async () => {
+    // Error path: the uncertain placeholder is not a verification.
+    getIssue.mockResolvedValue(mkIssue());
+    db.state.set('FAC-1', { status: 'baselined', baseline: baselineResult });
+    verifyFix.mockRejectedValueOnce(new Error('boom'));
+    await runVerify({ issueKey: 'FAC-1' });
+    // Audit mode.
+    db.state.set('FAC-1', { status: 'baselined', baseline: baselineResult });
+    await runVerify({ issueKey: 'FAC-1', mode: 'audit', auditRunId: 'run1' });
+    // No after photo.
+    getIssue.mockResolvedValue(mkIssue({ attachments: [mkIssue().fields.attachment[0]] }));
+    await runVerify({ issueKey: 'FAC-1' });
+    expect(recordLiveVerdict).not.toHaveBeenCalled();
+    // A live-check work item (tools/live-check) is checked but never counted.
+    const lc = mkIssue();
+    lc.fields.labels = [LIVECHECK_LABEL];
+    getIssue.mockResolvedValue(lc);
+    db.state.set('FAC-1', { status: 'baselined', baseline: baselineResult });
+    const r = await runVerify({ issueKey: 'FAC-1' });
+    expect(r.ok).toBe(true);
+    expect(recordLiveVerdict).not.toHaveBeenCalled();
+    // A failed record never fails the verification (recordLiveVerdict never throws; a stub that resolves null).
+    getIssue.mockResolvedValue(mkIssue());
+    db.state.set('FAC-1', { status: 'baselined', baseline: baselineResult });
+    verifyFix.mockResolvedValueOnce({ ...passVerdict, verdict: 'fail', createdAt: 'z' });
+    expect((await runVerify({ issueKey: 'FAC-1' })).ok).toBe(true);
+    expect(recordLiveVerdict).toHaveBeenLastCalledWith({ projectKey: 'FAC', issueKey: 'FAC-1', verdict: 'fail', at: 'z' });
   });
 
   it('error path: job error + state uncertain with a reason (never stuck verifying)', async () => {

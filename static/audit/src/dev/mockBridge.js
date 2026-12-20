@@ -23,6 +23,9 @@
  * Report items carry `evidence` (region boxes in the 1024x768 analysed space of the sample photos) and `resolvedAt`,
  * like the resolver. The GHST sample project (fresh-*) audits the 16 closed sample work items themselves.
  * ?confluence=on shows "Publish to Confluence" (off by default, like the real Jira-only install).
+ * &live=checked (fresh-loaded, fresh-audited): a live check already gave a verdict on an open sample (GHST-18, Still
+ *   broken), so the guide's "Verify a fix live" is done (sampleStatus liveVerdict, src/store/guide.js). Without it
+ *   no live check has finished, so the step is still to do.
  * ?gate=on|off|manual: the Done gate on the sample project (sampleGateStatus / sampleEnableGate / sampleTryDone).
  *   Default: off on a fresh site until "Load sample data" turns it on, on once the sample data is there.
  *   manual: Ghostline cannot add it (a shared workflow), so the guide shows the four clicks and Check again.
@@ -649,6 +652,8 @@ const twg = {
 /** projectKey -> Map(caseId -> {issueKey, caseId, summary, kind, attachments[], comments, done}) */
 const sampleProjects = new Map();
 let sampleSeq = 0;
+/** projectKey -> the newest verdict a live check gave there {issueKey, verdict, at} (src/store/guide.js). */
+const liveVerdicts = new Map();
 
 function sampleSummary(it) {
   const lower = it.attachments.map((n) => n.toLowerCase());
@@ -767,8 +772,8 @@ const sampleHandlers = {
     const key = String(projectKey || '').toUpperCase();
     if (!PROJECTS.some((p) => p.key === key)) return { projectKey: key, exists: false, project: null, issues: [] };
     const m = sampleProjects.get(key);
-    void indexOnly;
-    return { projectKey: key, exists: true, project: { key }, issues: m ? [...m.values()].map(sampleSummary) : [] };
+    const out = { projectKey: key, exists: true, project: { key }, issues: m ? [...m.values()].map(sampleSummary) : [] };
+    return indexOnly ? out : { ...out, liveVerdict: liveVerdicts.get(key) || null };
   },
   async sampleCreateProject({ projectKey = 'GHST', name = 'Ghostline Demo — Facilities' }) {
     await delay(900);
@@ -823,6 +828,15 @@ if (scenario === 'fresh-audited') {
   mark('live-02', { verdict: 'fail', done: false });
   mark('live-04', { verdict: null, done: false, busy: true });
 }
+if (FRESH && scenario !== 'fresh' && params.get('live') === 'checked') {
+  // The sample after photo was used on live-02 and the live check finished: Still broken.
+  const it = sampleProjects.get('GHST')?.get('live-02');
+  if (it) {
+    if (!it.attachments.includes('after-live-02.jpg')) it.attachments.push('after-live-02.jpg');
+    sampleUsed.set(it.issueKey, { verdict: 'fail', done: false });
+    liveVerdicts.set('GHST', { issueKey: it.issueKey, verdict: 'fail', at: iso(3 * 60000) });
+  }
+}
 function resetView(it) {
   const u = sampleUsed.get(it.issueKey);
   const afters = it.attachments.filter((n) => !/^before/i.test(n));
@@ -858,6 +872,8 @@ Object.assign(sampleHandlers, {
     if (view.busy) return { error: `Ghostline is still checking ${issueKey}. Wait for the check to finish, then reset it.` };
     if (!view.used) return { issueKey, caseId: it.caseId, reset: false, alreadyReady: true, removed: [] };
     sampleUsed.delete(issueKey);
+    const key = issueKey.split('-')[0];
+    if (liveVerdicts.get(key)?.issueKey === issueKey) liveVerdicts.delete(key);
     it.attachments = it.attachments.filter((n) => /^before/i.test(n));
     it.comments += 1;
     return { issueKey, caseId: it.caseId, reset: true, removed: view.removes, ...(view.done ? { reopenedTo: 'To Do' } : {}) };
