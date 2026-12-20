@@ -23,7 +23,7 @@ import { withDeadline } from '../pipeline/claude.js';
 import { getSettings, modelForMode, forensicThresholds, incrementUsage, withUsageScope } from '../settings.js';
 import { effectiveCalibration } from '../settingsCalibration.js';
 
-const FIX_WORDS = /\b(fix(ed|es)?|repair(ed|s)?|replac(ed|e)|resolv(ed|e)|done|complete(d)?|clean(ed)?|sealed|patched|install(ed)?|tighten(ed)?|swapp?ed|restored|working)\b/i;
+const FIX_WORDS = /\b(fix(ed|es)?|repair(ed|s)?|replac(ed|e)|resolv(ed|e)|done|complete(d)?|clean(ed)?|sealed|patched|install(ed)?|tighten(ed)?|swapp?ed|restored|working|filled|painted|laid|grouted|taped|sanded)\b/i;
 const errMsg = (e) => (e && e.message ? e.message : String(e));
 const pickDefined = (obj) => Object.fromEntries(Object.entries(obj || {}).filter(([, v]) => v !== undefined && v !== null && v !== ''));
 

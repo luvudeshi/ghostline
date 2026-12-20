@@ -681,6 +681,30 @@ describe('runVerify', () => {
     expect(pickResolutionComment(asAssignee)).toBe('Filled and painted the crack.');
   });
 
+  it("#369 every sample technician's comment stays the technician's words after a later comment by someone else", () => {
+    // The sample work items have no assignee set by the loader, so the technician's comment is picked by
+    // its repair verb. Four sample comments had none on the list ("Filled and painted the crack."), and
+    // any later comment (a judge's "Thanks") was then quoted as the technician's claim.
+    const manifest = JSON.parse(readFileSync(new URL('../static/audit/public/sample/manifest.json', import.meta.url), 'utf8'));
+    const claims = manifest.cases.map((k) => k.meta?.resolutionComment).filter(Boolean);
+    expect(claims.length).toBeGreaterThanOrEqual(16);
+    const c = (t, who, at) => ({ body: adf(t), author: { accountId: who, accountType: 'atlassian' }, created: at });
+    const LATER = ['Thanks, will tell the tenant.', 'Adding the facilities manager for visibility.', 'Invoice 4471 attached.'];
+    const lost = [];
+    for (const claim of claims) {
+      for (const later of LATER) {
+        const issue = mkIssue({ comments: [c(claim, 'tech2', '2026-12-02T10:00Z'), c(later, 'judge', '2026-12-20T10:00Z')] });
+        issue.fields.assignee = null;
+        if (pickResolutionComment(issue) !== claim) lost.push(claim);
+      }
+    }
+    expect([...new Set(lost)]).toEqual([]);
+    // Past tense only: a report about paint, tape or filler is not a fix claim.
+    const report = mkIssue({ comments: [c('Tile swapped.', 'tech2', '2026-12-02T10:00Z'), c('The paint above the sink needs a fill and some tape.', 'judge', '2026-12-20T10:00Z')] });
+    report.fields.assignee = null;
+    expect(pickResolutionComment(report)).toBe('Tile swapped.');
+  });
+
   it('security F5: pickResolutionComment never uses a restricted comment (role/group visibility, JSM internal note)', () => {
     const c = (t, who, at, extra = {}) => ({ body: adf(t), author: { accountId: who }, created: at, ...extra });
     const issue = mkIssue({
