@@ -119,13 +119,13 @@ Development adds a `_development` suffix to the tool names; the prompts below wo
 - Calls before the plan: on **ghostline**, `get-audit-report`, then `explain-verdict` five times. On **atlassian**, reads only: the site, each original, the link types, a search for earlier follow-ups. Then it stops and shows the plan.
 - Expected plan: "5 of 7 failed items; the rest are in the Ghostline Audit page", then one row per item:
 
-  | Original | Closed by | Status | Confidence | Main reason |
-  |---|---|---|---|---|
-  | **GHST-8** | Apex Building Services | fail | 95 | The after photo is already attached to GHST-1 |
-  | **GHST-9** | Apex Building Services | fail | 95 | The after photo is the same picture as the before photo |
-  | **GHST-14** | Northside HVAC Ltd | fail | 95 | The after photo is already attached to GHST-2 |
-  | GHST-5 | Northside HVAC Ltd | fail | 91 | The reported problem is still visible in the after photo |
-  | GHST-6 | Northside HVAC Ltd | fail | 91 | The reported problem is still visible in the after photo |
+  | Original | Closed by | Result | Main reason |
+  |---|---|---|---|
+  | **GHST-8** | Apex Building Services | Not fixed (sure, 95%) | The after photo is already attached to GHST-1 |
+  | **GHST-9** | Apex Building Services | Not fixed (sure, 95%) | The after photo is the same picture as the before photo |
+  | **GHST-14** | Northside HVAC Ltd | Not fixed (sure, 95%) | The after photo is already attached to GHST-2 |
+  | GHST-5 | Northside HVAC Ltd | Not fixed (sure, 91%) | The reported problem is still visible in the after photo |
+  | GHST-6 | Northside HVAC Ltd | Not fixed (sure, 91%) | The reported problem is still visible in the after photo |
 
   The first three rows are fixed. The last two are designed: on a live site they are the next two failures by certainty, which may be other work items.
   The plan ends with **"Create these 5 work items, 5 links and 5 comments? Reply yes to go ahead."**

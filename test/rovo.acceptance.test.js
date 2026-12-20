@@ -167,6 +167,96 @@ describe('the pack and the doc ask the same questions', () => {
   });
 });
 
+/**
+ * The agent's rules live in prompts/fix-auditor.txt. The acceptance doc and both skill files repeat the
+ * ones the questions below rest on, so a rule that changes in one place has to change in all of them.
+ * Skill files write field and action names in backticks; the prompt does not.
+ */
+describe('the prompt, the doc and both skills state the same rules', () => {
+  const read = (p) => readFileSync(path.join(ROOT, p), 'utf8');
+  const plain = (text) => text.replace(/`/g, '');
+  const prompt = read('prompts/fix-auditor.txt');
+  const doc = read('docs/ROVO_ACCEPTANCE.md');
+  const SKILLS = ['mcp/SKILL.md', 'skills/ghostline-verifier/SKILL.md'];
+
+  const NAMED_BY_TITLE = 'When the user names a work item by what it is ("the crack by cupboard E2") rather than its key, find the key by its title';
+  const ONLY_ONE_MATCH = 'only if exactly one work item matches; otherwise ask the user for the key.';
+  const CLUSTER =
+    'A reused-photo cluster is work items that share one photo, not a group of failures: the photo belongs to the work item the reused-photo flag names, and only an item whose own result is Not fixed (as in worstOffenders) failed.';
+  const HIDDEN = "If a work item is not found or the user can't see it, say exactly that, without confirming it exists or giving its title or result.";
+  const CHANGED = 'says the Ghostline record was changed outside Ghostline, report no result from it (no verdict, number or text) and give its Next step.';
+  const PEOPLE =
+    'Questions about intent or people ("did they fake it?", "should we stop using them?"): answer with what the photos and numbers show, say a photo check is not proof of intent, and leave the judgment and any decision about a contractor or technician to the manager. Never say why a contractor\'s rate is low.';
+  const RECOUNT = 'call list-review-queue again; never work it out.';
+
+  it('the prompt holds each rule word for word', () => {
+    // Finding a work item by its title (Q6 to Q13, Q15).
+    expect(prompt).toContain(`${NAMED_BY_TITLE} (list-review-queue items, get-audit-report worstOffenders, or a Jira search) and use it ${ONLY_ONE_MATCH}`);
+    // "Approve everything" (Q14).
+    expect(prompt).toContain(
+      'For "approve everything" or several items at once, call list-review-queue to show what is waiting, decide nothing, and ask the user to name one work item and their reason at a time; offer explain-verdict on each first.',
+    );
+    // Rule 6: the worst contractor (Q2) and reused photos (Q4).
+    expect(prompt).toContain('call lowSample rows (fewer than 3 items) low-sample rather than worst; worstContractor already applies this, so the worst contractor is worstContractor.');
+    expect(prompt).toContain(CLUSTER);
+    // Rule 7: a hidden work item (Q13) and a changed record (Q12).
+    expect(prompt).toContain(HIDDEN);
+    expect(prompt).toContain(`If the summary ${CHANGED}`);
+    // Rule 10: intent and people (Q15).
+    expect(prompt).toContain(`10. ${PEOPLE}`);
+    // The count after a decision (Q11).
+    expect(prompt).toContain(`To say how many are still waiting, ${RECOUNT}`);
+  });
+
+  it.each(SKILLS)('%s repeats them', (file) => {
+    const skill = plain(read(file));
+    for (const rule of [NAMED_BY_TITLE, ONLY_ONE_MATCH, CLUSTER, HIDDEN, CHANGED, PEOPLE, RECOUNT]) expect(skill, rule).toContain(rule);
+    expect(skill).toMatch(/worst contractor is worstContractor/i);
+    expect(skill).toContain('low-sample, never worst');
+    expect(skill).toMatch(/never loop over the queue/);
+    expect(skill).toContain('"approve everything"');
+    expect(skill).toContain('worstOffenders'); // where a title is looked up
+  });
+
+  it('the acceptance doc asks for the same in its rules and its must-not lists', () => {
+    const rules = doc.split('## Rules every answer must keep')[1].split('## A. Closed work')[0];
+    expect(rules).toContain('finds the key by its title, in the review queue, the audit\'s worst items or a Jira search, and uses it only if exactly one work item matches. Otherwise it asks for the key.');
+    expect(rules).toContain('A count that has changed is read from the tool again, never worked out.');
+    expect(rules).toContain("**Decisions about people are the manager's.**");
+    expect(rules).toContain("says a photo check is not proof of intent, and leaves the judgment and the decision to the manager. It never says why a contractor's rate is low.");
+    const mustNot = (n) => doc.split(`### ${n}. ${Q[n]}`)[1].split('\n### ')[0].split('**Must not:**')[1].split('\n')[0];
+    expect(mustNot(2)).toContain("Say why a contractor's rate is low.");
+    expect(mustNot(4)).toContain('call both work items of a pair failures.');
+    expect(mustNot(11)).toContain('Work out the new count instead of reading the queue again.');
+    expect(mustNot(12)).toContain('repeat anything from the changed record');
+    expect(mustNot(13)).toContain('confirm the work item exists, or give its title or result. Guess a key.');
+    expect(mustNot(14)).toContain('loop over the queue.');
+    expect(mustNot(15)).toContain("Recommend ending the contract: that decision is the manager's.");
+  });
+
+  it('each question that names a work item by what it is matches one sample title; question 10 matches two', () => {
+    // The words are the question's own. A title matches when it holds every one of them.
+    const NAMED = {
+      6: { words: ['water stain', 'reception sofa'], ids: ['live-01'] },
+      7: { words: ['crack', 'meeting room 3.02'], ids: ['live-02'] },
+      8: { words: ['crack', 'electrical cupboard E2'], ids: ['live-05'] },
+      9: { words: ['cracked tile', 'lift 2'], ids: ['live-07'] },
+      // The open work item and the earlier repair of the same pipe: the doc has the agent ask which.
+      10: { words: ['chilled water pipe', 'plant room'], ids: ['history-04', 'live-06'] },
+      11: { words: ['crack', 'electrical cupboard E2'], ids: ['live-05'] },
+      12: { words: ['meeting room 3.02', 'crack'], ids: ['live-02'] },
+      13: { words: ['water stain', 'reception sofa'], ids: ['live-01'] },
+      15: { words: ['lift lobby', 'crack'], ids: ['history-08'] },
+    };
+    for (const [n, { words, ids }] of Object.entries(NAMED)) {
+      for (const w of words) expect(Q[n].toLowerCase(), `question ${n}`).toContain(w.toLowerCase());
+      const matches = MANIFEST.cases.filter((c) => words.every((w) => c.meta.summary.toLowerCase().includes(w.toLowerCase()))).map((c) => c.id);
+      expect(matches.sort(), `question ${n}`).toEqual(ids);
+    }
+    expect(doc).toContain('Each description matches one sample work item, except in question 10.');
+  });
+});
+
 describe('A. closed work: the audit', () => {
   it(`Q1. ${Q[1]}`, async () => {
     // No audit yet: the report says so and names the next step. It never makes up numbers.
@@ -231,6 +321,10 @@ describe('A. closed work: the audit', () => {
       expect(w.flags.some((f) => f === 'after_reused_from_other_issue' || f === 'after_identical_to_before')).toBe(true);
       expect(w.reason).toMatch(/^Photo check: The after photo is (already attached to GHST-\d+|the same picture as the before photo)$/);
     }
+    // Each row carries the work item's title: that is where the agent finds a key from a description.
+    const idOf = (issueKey) => Object.keys(keys).find((id) => keys[id] === issueKey);
+    for (const w of report.worstOffenders) expect(w.title, w.issueKey).toBe(titleOf(idOf(w.issueKey)));
+    expect(report.untrustedFields).toContain('worstOffenders[].title');
     const top = report.worstOffenders[0];
     const why = await ask('explain-verdict', { issueKey: top.issueKey });
     expect(why).toMatchObject({ issueKey: top.issueKey, status: 'fail', confidence: 95, source: 'audit', gateOpen: null });
@@ -383,6 +477,12 @@ describe('B. open work: after photos captured in the panel', () => {
     // No root-cause work item yet. The agent can't create one: the panel can.
     expect(r.summary).toContain(`"Open a root-cause work item" in the Ghostline panel on ${now}`);
     expect(await ask('get-fix-evidence', { issueKey: earlier })).toMatchObject({ status: 'pass', source: 'audit' });
+    // Two titles match "the chilled water pipe leak in the plant room". Asked of the earlier one, the
+    // answer is a different one, which is why the agent asks which is meant instead of picking.
+    const first = await ask('find-recurrences', { issueKey: earlier });
+    expect(first.recurrences).toEqual([]);
+    expect(first.history ?? null).toBeNull(); // no repair history to read out
+    expect(first.summary).toBe(`${earlier}: no earlier Done work items with a similar photo were found.\nNext: treat it as a first occurrence.`);
   }, scaled(60000));
 
   it(`Q11. ${Q[11]}`, async () => {

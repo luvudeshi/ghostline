@@ -671,7 +671,9 @@ describe('runVerify', () => {
     const command = readFileSync(new URL('../mcp/commands/fix-audit-followup.md', import.meta.url), 'utf8');
     const template = command.split('addOrEditJiraIssueComment')[1].split('```')[1].trim();
     expect(template).toMatch(/Follow-up for a re-inspection: <new key>\.$/);
-    const followUp = template.replace('<status>', 'fail').replace('<confidence>', '95').replace('<reason>', 'Photo check: The after photo is already attached to GHST-1').replace('<new key>', 'GHST-25');
+    expect(template).toContain('Result: <result>. <reason>.'); // Ghostline's words ("Not fixed (sure, 95%)"), never a raw status
+    const followUp = template.replace('<result>', 'Not fixed (sure, 95%)').replace('<reason>', 'Photo check: The after photo is already attached to GHST-1').replace('<new key>', 'GHST-25');
+    expect(followUp).not.toMatch(/<[a-z ]+>/);
     const c = (t, who, at) => ({ body: adf(t), author: { accountId: who, accountType: 'atlassian' }, created: at });
     const issue = mkIssue({ comments: [c('Filled and painted the crack.', 'tech2', '2026-12-02T10:00Z'), c(followUp, 'mgr', '2026-12-20T10:00Z')] });
     issue.fields.assignee = null;
@@ -679,6 +681,25 @@ describe('runVerify', () => {
     // Even when whoever ran the command is the work item's assignee.
     const asAssignee = mkIssue({ comments: [c('Filled and painted the crack.', 'tech2', '2026-12-02T10:00Z'), c(followUp, TECH, '2026-12-20T10:00Z')] });
     expect(pickResolutionComment(asAssignee)).toBe('Filled and painted the crack.');
+  });
+
+  it("#389 the fix-audit-followup command writes Ghostline's words into Jira and says nothing about people", () => {
+    // The agent's rules (prompts/fix-auditor.txt, rules 2, 3 and 10) hold for what this command writes too.
+    const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
+    const command = read('mcp/commands/fix-audit-followup.md');
+    expect(command).toContain('**Say what the photos show, never what anyone did or meant.**');
+    expect(command).toContain('a photo check is not proof of intent');
+    expect(command).toContain('recommend nothing about a person or a contractor');
+    expect(command).toContain("**Write results in Ghostline's words, never as a raw status.**");
+    // Ghostline's own word for each status, as explain-verdict's "Final:" gives it.
+    expect(command).toContain('`fail` is "Not fixed", `uncertain` is "Needs review" and `override_fail` is "Rejected by a reviewer"');
+    // No template writes a raw status or a bare confidence number.
+    expect(command).not.toMatch(/<status>|confidence <confidence>/);
+    expect(command).toContain('| Original | Closed by | Result | Main reason | Will create |');
+    // The recording recipe shows the same words in its expected plan.
+    const recipe = read('docs/BONUS_MCP.md');
+    expect(recipe).toContain('| **GHST-8** | Apex Building Services | Not fixed (sure, 95%) | The after photo is already attached to GHST-1 |');
+    expect(recipe).not.toMatch(/\|\s*(pass|fail|uncertain)\s*\|/);
   });
 
   it("#369 every sample technician's comment stays the technician's words after a later comment by someone else", () => {
