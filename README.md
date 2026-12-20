@@ -39,19 +39,15 @@ All screens use Ghostline's sample data. The images and their captions are in [d
 
 ---
 
-## Live demo
+## Try it
 
 | | |
 |---|---|
-| **Demo site** | https://one-atlas-l1q1g.atlassian.net |
-| **Ghostline Audit page** | [Open in Jira](https://one-atlas-l1q1g.atlassian.net/jira/apps/48cba205-2753-4edb-90e6-8dad3a7321b4/7123f02c-1128-4e97-9654-baecd40b2acf) |
-| **Demo project** | `FAC`. Open any work item and find the **Ghostline** panel. The Done gate is on the company-managed workflow. |
-| **Deployed** | Ghostline `4.3.0` (development), from [`741c772`](https://github.com/luvudeshi/ghostline/commit/741c77273ea3826de77191386708c0d2c107fa63). [Automatic deployment](https://github.com/luvudeshi/ghostline/actions/workflows/deploy-dev.yml) is paused pending Forge repository secrets. |
-| **Production** | Ghostline `3.0.0` from [`3b6006c`](https://github.com/luvudeshi/ghostline/commit/3b6006cdbb253b25bb58a6121785a69e068da524). Judge install link pending [#17](https://github.com/luvudeshi/ghostline/issues/17). |
-| **Legal and support** | [Privacy Policy](docs/legal/PRIVACY.md) · [Terms of Use](docs/legal/TERMS.md) · [Ghostline support](https://github.com/luvudeshi/ghostline/issues) |
+| **Install** | `<INSTALL_LINK>` (a Jira site admin installs it; no API key needed) |
+| **Watch** | The demo video, under 5 minutes: `<YOUTUBE_LINK>` |
+| **Try it in 5 minutes** | [docs/JUDGES.md](docs/JUDGES.md) starts with a 2-minute fast path: load the sample data, verify one fix, watch Jira refuse Done. |
 | **Sample data** | Audit page, then **Load sample data**, then **Load sample data** in the Sample data card. That creates a `GHST` project with 24 work items covering every scenario, and turns the Done gate on for `GHST`'s own workflow. The Getting started guide ends with **Move to Done** on a sample that isn't fixed, and shows Jira's refusal. **Reset live samples** puts used live samples back to their before photo (after photos, evidence images and verdicts removed, reopened if Done) so the demo can run again. |
-
-The site is a private Atlassian site: ask in [#28](https://github.com/luvudeshi/ghostline/issues/28) for an invite. Judges get their own install link; see [docs/JUDGES.md](docs/JUDGES.md).
+| **Legal and support** | [Privacy Policy](docs/legal/PRIVACY.md) · [Terms of Use](docs/legal/TERMS.md) · [Ghostline support](https://github.com/luvudeshi/ghostline/issues) |
 
 ---
 
@@ -138,9 +134,7 @@ npm run live:check                        # end-to-end check on the live site, s
 
 ## Team workflow
 
-Humans and coding agents coordinate through the [project board](https://github.com/users/luvudeshi/projects/3), issues and PRs. **Read [AGENTS.md](AGENTS.md) first.**
-- **Onboarding:** [#23](https://github.com/luvudeshi/ghostline/issues/23) is the onboarding and coordination thread.
-- **Deploys:** [#28](https://github.com/luvudeshi/ghostline/issues/28) tracks the current deploy.
+Humans and coding agents coordinate through issues and PRs. **Read [AGENTS.md](AGENTS.md) first.** Deploy status and the run-of-show are in [docs/TEAM.md](docs/TEAM.md).
 
 ## Optional: Publish to Confluence
 
