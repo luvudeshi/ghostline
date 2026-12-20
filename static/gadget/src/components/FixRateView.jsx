@@ -250,7 +250,7 @@ function FormulaNote({ reported, days }) {
   return (
     <p className="impact fr__formula" data-gl-numeric>
       Marked Done: {done} of {active} work {plural(active, 'item', 'items')} opened or resolved in the last {days} days. Verified
-      fixed: that rate times the share of checked Done items that passed.
+      fixed: that rate times the share of checked Done work items that passed.
     </p>
   );
 }

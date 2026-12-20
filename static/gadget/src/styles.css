@@ -1687,12 +1687,19 @@ body {
 .seg--verified {
   background: linear-gradient(180deg, rgba(255, 255, 255, 0.3), rgba(255, 255, 255, 0) 60%), var(--bp-pass);
 }
+/* stipple and hatch, as in the pair and the months, so Needs review and Still broken never differ by colour alone */
 .seg--review {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.3), rgba(255, 255, 255, 0) 60%), var(--bp-review);
+  background:
+    radial-gradient(circle, color-mix(in srgb, var(--bp-on-review) 55%, transparent) 1px, transparent 1.3px) 0 0 / 4px 4px,
+    linear-gradient(180deg, rgba(255, 255, 255, 0.3), rgba(255, 255, 255, 0) 60%),
+    var(--bp-review);
   box-shadow: none;
 }
 .seg--broken {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.3), rgba(255, 255, 255, 0) 60%), var(--bp-fail);
+  background:
+    repeating-linear-gradient(135deg, color-mix(in srgb, var(--bp-on-fill) 55%, transparent) 0 1.5px, transparent 1.5px 5px),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.3), rgba(255, 255, 255, 0) 60%),
+    var(--bp-fail);
   box-shadow: none;
 }
 
@@ -2064,9 +2071,16 @@ select:focus-visible {
 .worst {
   --gl-link: color-mix(in srgb, var(--bp-cyan) 40%, var(--gl-text));
 }
+/* light cyan on a white sheet is 2.3:1: focus rings and hovers on sheets use the sheet link blue (6.4:1) */
+.trend,
+.off,
+.worst__head,
+.config {
+  --gl-focus-ring: 2px solid color-mix(in srgb, var(--bp-cyan) 40%, var(--gl-text));
+}
 .worst__all:hover,
 .off__row:hover .off__name {
-  color: var(--bp-cyan);
+  color: var(--gl-link);
 }
 .off__row:focus-visible {
   box-shadow:

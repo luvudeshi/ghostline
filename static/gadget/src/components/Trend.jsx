@@ -32,7 +32,7 @@ export function Trend({ trend, reportedRate }) {
       <h3 id="trend-title" className="sub">
         By month
       </h3>
-      <p className="trend__readout" aria-live="polite">
+      <p className="trend__readout">
         <span className="trend__month">{t.label}</span>{' '}
         {t.judged > 0 ? (
           <>
@@ -73,7 +73,7 @@ export function Trend({ trend, reportedRate }) {
               onMouseEnter={() => setActive(i)}
               onKeyDown={(e) => onKey(e, i)}
               tabIndex={i === shown ? 0 : -1}
-              aria-label={`${m.label}: ${v != null ? `${pct(v)} verified fixed, ${m.verified} of ${m.judged} checked` : !m.done ? 'no work items closed as Done' : 'nothing checked'}`}
+              aria-label={`${m.label}: ${v != null ? `${pct(v)} verified fixed, ${m.verified} of ${m.judged} checked, ${m.broken || 0} still broken, ${m.review || 0} ${plural(m.review || 0, 'needs', 'need')} review` : !m.done ? 'no work items closed as Done' : 'nothing checked'}`}
             >
               <span className="month__col" aria-hidden="true">
                 {v != null ? (

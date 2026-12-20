@@ -140,7 +140,7 @@ describe('gadget: the top bar is named for what it measures', () => {
     expect(note).toMatch(/className="impact fr__formula"/);
     const text = note.slice(note.indexOf('>', note.indexOf('<p ')) + 1, note.indexOf('</p>')).replace(/\s+/g, ' ').trim();
     expect(text).toBe(
-      "Marked Done: {done} of {active} work {plural(active, 'item', 'items')} opened or resolved in the last {days} days. Verified fixed: that rate times the share of checked Done items that passed.",
+      "Marked Done: {done} of {active} work {plural(active, 'item', 'items')} opened or resolved in the last {days} days. Verified fixed: that rate times the share of checked Done work items that passed.",
     );
   });
 });
