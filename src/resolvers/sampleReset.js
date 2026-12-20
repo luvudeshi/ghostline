@@ -173,7 +173,7 @@ async function myPermissions({ issueKey, projectKey }, permissions) {
 async function assertMayReset(where, projectKey) {
   const p = await myPermissions(where, ['BROWSE_PROJECTS', 'EDIT_ISSUES', 'ADMINISTER_PROJECTS', 'ADMINISTER']);
   if (!p.BROWSE_PROJECTS || (where.issueKey && !p.EDIT_ISSUES) || !(p.ADMINISTER_PROJECTS || p.ADMINISTER)) {
-    throw new UserError(`Resetting sample work items needs the Administer projects permission on ${projectKey}. Ask a project admin to reset them.`);
+    throw new UserError(`Resetting sample work items needs the Administer Projects permission on ${projectKey}. Ask a project admin to reset them.`);
   }
 }
 
@@ -219,12 +219,12 @@ async function reopen(issueKey) {
       const who = principal === 'app' ? api.asApp() : api.asUser();
       const res = await who.requestJira(route`/rest/api/3/issue/${issueKey}/transitions`, { headers: { Accept: 'application/json' } });
       if (!res.ok) {
-        error = `Could not load transitions: ${await errorText(res)}`;
+        error = `Jira didn't list its transitions (${await errorText(res)})`;
         continue;
       }
       const t = pickReopenTransition((await res.json())?.transitions);
       if (!t) {
-        error = 'No transition out of Done is available';
+        error = 'its workflow has no transition out of Done';
         continue;
       }
       const post = await who.requestJira(route`/rest/api/3/issue/${issueKey}/transitions`, {
@@ -326,7 +326,7 @@ async function resetOne(loaded) {
   if (failed.length) {
     const names = failed.map(({ a }) => a.filename).join(', ');
     throw new UserError(
-      `Could not delete ${names} from ${key} (${failed[0].error}). The reset stopped there. Ask a Jira admin for the Delete all attachments permission on ${projectKey}, then reset it again.`,
+      `Ghostline couldn't delete ${names} from ${key} (${failed[0].error}). The reset stopped there. Ask a Jira admin for the Delete all attachments permission on ${projectKey}, then reset it again.`,
     );
   }
 
@@ -342,7 +342,7 @@ async function resetOne(loaded) {
       if (after?.fields?.resolution) {
         warning = `Moved ${key} back to ${r.to || 'To Do'}, but Jira kept its resolution, so audits still count it as resolved. Clear the resolution in Jira.`;
       }
-    } else warning = `Could not move ${key} out of Done (${r.error}). Move it back to To Do by hand.`;
+    } else warning = `Ghostline couldn't move ${key} out of Done (${r.error}). Move it back to To Do by hand.`;
   }
 
   // 4. State, resealed by setState. 5. Job record, before photo's index status, labels.
@@ -355,7 +355,7 @@ async function resetOne(loaded) {
   }
   if (plan.labels.length) {
     await removeLabels(key, plan.labels).catch((e) => {
-      warning = warning || `Could not remove the ${plan.labels.join(', ')} label from ${key}.`;
+      warning = warning || `Ghostline couldn't remove the ${plan.labels.join(', ')} label from ${key}. Remove it in Jira.`;
       console.warn(`[ghostline] could not remove verdict labels from ${key}: ${errMsg(e)}`);
     });
   }

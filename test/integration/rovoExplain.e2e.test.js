@@ -83,7 +83,7 @@ describe.skipIf(!ACTION_KEYS.includes('explain-verdict'))('Rovo explain-verdict 
     expect(r.narrative[0]).toMatch(/1 check flagged/);
     expect(r.narrative[1]).toBe('2. Because a photo check failed, the visual check was skipped: these photos cannot prove this fix.');
     expect(r.questions.every((q) => q.asked === false)).toBe(true);
-    expect(r.decisionRule).toBe('A photo check failed, so the result is Not fixed without running the visual check (rule 1).');
+    expect(r.decisionRule).toBe('A photo check failed, so the result is Not fixed without running the visual check.');
     expect(r.reviewerChecklist.some((c) => c.includes('Open the other work item'))).toBe(true);
     expect(r.links).toMatchObject({ [second.key]: `${SITE}/browse/${second.key}`, [first.key]: `${SITE}/browse/${first.key}` });
   }, scaled(60000));

@@ -15,7 +15,7 @@ describe('issueKeyFromContext', () => {
 
   it('throws a UserError when there is no work item', () => {
     expect(() => issueKeyFromContext({})).toThrow(UserError);
-    expect(() => issueKeyFromContext(undefined)).toThrow('This view is not attached to a Jira work item.');
+    expect(() => issueKeyFromContext(undefined)).toThrow("Ghostline isn't open on a Jira work item here. Open it from a work item.");
     expect(() => issueKeyFromContext({ context: { extension: {} } })).toThrow(UserError);
   });
 

@@ -249,7 +249,7 @@ describe('sampleEnableGate', () => {
     ]);
     m.app.mockImplementation(j.handler);
     const out = await g.handleSampleEnableGate(req());
-    expect(out.manual.reason).toBe('Jira did not accept the change: The rule is not available.');
+    expect(out.manual.reason).toBe("Jira didn't accept the change: The rule is not available.");
     expect(j.calls.some((c) => /workflows\/update$/.test(c.path))).toBe(false);
     // Without capabilities or a reference rule, the key came from the Forge context.
     const sent = j.calls.find((c) => c.path.endsWith('/validation')).body.payload.workflows[0].transitions.find((t) => t.id === '31').validators[0];
@@ -280,7 +280,7 @@ describe('sampleEnableGate', () => {
     m.user.mockImplementation(async () => res(403, { errorMessages: ['No access'] }));
     const out = await g.handleSampleGateStatus(req());
     expect(out.on).toBeNull();
-    expect(out.manual.reason).toMatch(/could not read the workflow of GHST/);
+    expect(out.manual.reason).toMatch(/couldn't read the workflow of GHST/);
   });
 
   it("uses the rule key the workflow's capabilities offer when no rule exists on the site yet", async () => {
@@ -305,7 +305,7 @@ describe('sampleEnableGate', () => {
     ]);
     m.app.mockImplementation(j.handler);
     const out = await g.handleSampleEnableGate(req());
-    expect(out).toMatchObject({ on: false, manual: { kind: 'workflow', reason: 'Jira did not return a workflow for GHST.' } });
+    expect(out).toMatchObject({ on: false, manual: { kind: 'workflow', reason: "Jira didn't return a workflow for GHST." } });
     expect(out.manual.steps).toHaveLength(4);
   });
 

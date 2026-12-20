@@ -69,7 +69,7 @@ describe('Rovo decide-review e2e', () => {
     // Bad input and a missing principal (never falls back to the app identity).
     expect((await decide(k, 'maybe')).error).toBe("decision must be 'approve' or 'reject'.");
     const anon = await asUserContext(REVIEWER, () => app.rovoActions({ issueKey: k, decision: 'approve', reviewerAccountId: REVIEWER }, { moduleKey: 'decide-review' }));
-    expect(anon.error).toMatch(/could not tell who is reviewing/);
+    expect(anon.error).toBe("Ghostline couldn't tell who is reviewing, so nothing was changed. Sign in as the reviewer and try again.");
     unchanged();
 
     // A project admin approves ("Approved" in any case is accepted).

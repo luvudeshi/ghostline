@@ -41,13 +41,16 @@ const STATE_FIELDS = [...PHOTO_FIELDS, 'issuetype'];
 const ATTACHMENT_ID_RE = /^\d{1,20}$/;
 const ISSUE_KEY_RE = /^[A-Za-z][A-Za-z0-9_]*-\d+$/;
 
+/** What a person reads when something failed without a message of its own: never a handler's name. */
+export const UNFINISHED = "Ghostline couldn't finish that. Try again in a moment.";
+
 /** Wraps a handler so no exception ever reaches the browser: errors become `{ error }`. */
 export const safe = (name, fn) => async (req) => {
   try {
     return await fn(req);
   } catch (err) {
     console.error(`[ghostline] resolver ${name} failed:`, err);
-    return { error: err?.message ? String(err.message) : `${name} failed` };
+    return { error: err?.message ? String(err.message) : UNFINISHED };
   }
 };
 
@@ -55,7 +58,7 @@ export class UserError extends Error {}
 
 export function issueKeyFromContext(req) {
   const key = req?.context?.extension?.issue?.key;
-  if (!key || !ISSUE_KEY_RE.test(key)) throw new UserError('This view is not attached to a Jira work item.');
+  if (!key || !ISSUE_KEY_RE.test(key)) throw new UserError("Ghostline isn't open on a Jira work item here. Open it from a work item.");
   return key;
 }
 
@@ -89,8 +92,8 @@ export async function userCanSeeAttachment(attachmentId) {
  */
 export async function loadImageDataUrl(attachmentId, maxEdge = 1024) {
   const id = String(attachmentId ?? '');
-  if (!ATTACHMENT_ID_RE.test(id)) throw new UserError('Invalid attachmentId.');
-  if (!(await userCanSeeAttachment(id))) throw new UserError('Attachment not found or you do not have access to it.');
+  if (!ATTACHMENT_ID_RE.test(id)) throw new UserError("Ghostline couldn't tell which photo to show. Reload the page and try again.");
+  if (!(await userCanSeeAttachment(id))) throw new UserError("The photo wasn't found, or you don't have access to it.");
   let edge = Math.max(64, Math.min(Number(maxEdge) || 1024, THRESHOLDS.MAX_IMAGE_EDGE));
   // List thumbnails (audit rows, wall tiles, queue rows ask for ~360 px, dozens at once): Jira's own
   // rendered thumbnail is a few KB, not a multi-MB phone original decoded in pure JS per call.
@@ -116,7 +119,7 @@ export async function loadImageDataUrl(attachmentId, maxEdge = 1024) {
     source = img.buffer;
     edge = Math.floor(edge / 2);
   }
-  throw new UserError('Image is too large to display.');
+  throw new UserError("This photo is too large to show here. Open it from the work item's attachments.");
 }
 
 /** Classifies the issue's photos into before/after (pure helper over the raw issue JSON). */
@@ -165,19 +168,19 @@ export function verifiedAfterMissing(state, issue) {
 /** Strips an optional data-URL prefix and validates base64 content. Returns a Buffer. */
 export function decodeUpload(base64, mimeType) {
   if (typeof mimeType !== 'string' || !/^image\/[a-z0-9.+-]+$/i.test(mimeType)) {
-    throw new UserError('mimeType must be an image/* type.');
+    throw new UserError("That file isn't a photo. Use an image file.");
   }
-  if (typeof base64 !== 'string' || base64.length === 0) throw new UserError('No photo data received.');
+  if (typeof base64 !== 'string' || base64.length === 0) throw new UserError("The photo didn't arrive. Try again.");
   const raw = base64.replace(/^data:[^;,]+;base64,/, '').replace(/\s+/g, '');
-  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(raw)) throw new UserError('Photo data is not valid base64.');
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(raw)) throw new UserError('The photo arrived damaged. Try again.');
   // Cheap pre-check before allocating: decoded size is ~3/4 of the base64 length.
   if (Math.floor((raw.length * 3) / 4) > MAX_UPLOAD_BYTES + 3) {
-    throw new UserError(`Photo is too large (max ${Math.round(MAX_UPLOAD_BYTES / 1024)} KB). Please retake it.`);
+    throw new UserError(`The photo is too large (max ${Math.round(MAX_UPLOAD_BYTES / 1024)} KB). Retake it.`);
   }
   const buffer = Buffer.from(raw, 'base64');
-  if (buffer.length === 0) throw new UserError('Photo data is empty.');
+  if (buffer.length === 0) throw new UserError('The photo arrived empty. Try again.');
   if (buffer.length > MAX_UPLOAD_BYTES) {
-    throw new UserError(`Photo is too large (max ${Math.round(MAX_UPLOAD_BYTES / 1024)} KB). Please retake it.`);
+    throw new UserError(`The photo is too large (max ${Math.round(MAX_UPLOAD_BYTES / 1024)} KB). Retake it.`);
   }
   return buffer;
 }
@@ -256,7 +259,7 @@ export function modelJudged(state, afterId) {
  */
 export async function assertMayVerify(issueKey, { state, after, newestAfterId }) {
   if (!(await userHasPermissions({ issueKey }, ['BROWSE_PROJECTS', 'EDIT_ISSUES']))) {
-    throw new UserError('You do not have permission to verify this work item (Edit work items is required).');
+    throw new UserError("You don't have permission to verify this work item. It needs the Edit work items permission.");
   }
   const rejudge = modelJudged(state, after?.id);
   const older = newestAfterId != null && after?.id != null && String(after.id) !== String(newestAfterId);
@@ -289,7 +292,7 @@ export async function handleGetState(req) {
   const settingsRead = getSettings().catch(() => null);
   // The job record only refines the panel (progress, in-flight dedupe): KVS trouble must not hide the work item.
   const [state, issue, job] = await Promise.all([readState(issueKey), getIssue(issueKey, STATE_FIELDS), getJob(issueKey).catch(() => null)]);
-  if (!issue) throw new UserError(`Work item ${issueKey} was not found.`);
+  if (!issue) throw new UserError(`Work item ${issueKey} wasn't found, or you don't have access to it.`);
   const photos = photosForIssue(issue, state?.verdict?.after?.attachmentId);
   const projectKey = String(issue.fields?.project?.key || keyPrefix).toUpperCase();
   await gateWarm;
@@ -341,10 +344,10 @@ export function recurrenceKeys(state) {
 export async function handleGetRecurrence(req) {
   const issueKey = issueKeyFromContext(req);
   const earlierKey = String(req.payload?.earlierKey ?? '').trim().toUpperCase();
-  if (!ISSUE_KEY_RE.test(earlierKey)) throw new UserError('Invalid earlierKey.');
+  if (!ISSUE_KEY_RE.test(earlierKey)) throw new UserError("That isn't a work item key.");
   const state = await readState(issueKey);
   if (!recurrenceKeys(state).includes(earlierKey)) {
-    throw new UserError(`${earlierKey} is not recorded as an earlier fix of this work item.`);
+    throw new UserError(`${earlierKey} isn't recorded as an earlier fix of this work item.`);
   }
   // Authorization: the earlier work item may sit behind issue security or in a project this user can't browse.
   if (!(await getIssueAsUser(earlierKey))) return { hidden: true };
@@ -425,7 +428,7 @@ export async function handleGetCrops(req) {
   const issueKey = issueKeyFromContext(req);
   const { afterAttachmentId } = req.payload ?? {};
   if (afterAttachmentId != null && !ATTACHMENT_ID_RE.test(String(afterAttachmentId))) {
-    throw new UserError('Invalid afterAttachmentId.');
+    throw new UserError("Ghostline couldn't tell which after photo you mean. Reload the page and try again.");
   }
   const state = await readState(issueKey);
   const verdict = state?.verdict || null;
@@ -463,16 +466,19 @@ export async function handleGetCrops(req) {
 export async function handleRequestBaseline(req) {
   const issueKey = issueKeyFromContext(req);
   const [issue, job] = await Promise.all([getIssue(issueKey, PHOTO_FIELDS), getJob(issueKey).catch(() => null)]);
-  if (!issue) throw new UserError(`Work item ${issueKey} was not found.`);
+  if (!issue) throw new UserError(`Work item ${issueKey} wasn't found, or you don't have access to it.`);
   const { before } = photosForIssue(issue);
   if (!before) throw new UserError('Attach a before photo of the problem first.');
   if (!(await userHasPermissions({ issueKey }, ['BROWSE_PROJECTS', 'EDIT_ISSUES']))) {
-    throw new UserError('You do not have permission to analyse this work item (Edit work items is required).');
+    throw new UserError("You don't have permission to start Ghostline on this work item. It needs the Edit work items permission.");
   }
   if (jobInFlight(job)) return { queued: true, alreadyQueued: true };
   await enqueueBaseline(issueKey);
   return { queued: true };
 }
+
+/** What the panel says when the photo is attached but the check did not start (the panel adds the next step). */
+export const COULD_NOT_START = "The photo is attached, but Ghostline couldn't start the check.";
 
 /** What the panel says when the photo was attached by someone who may not start the check. */
 export const NEEDS_EDITOR_TO_VERIFY = 'Photo attached. Someone who can edit this work item needs to run the check.';
@@ -505,7 +511,8 @@ async function queueAfterPhotoVerify(issueKey, attachmentId, { alignmentScore, c
     return {
       attachmentId,
       queued: false,
-      queueError: err?.message ? String(err.message) : 'The verification could not be queued.',
+      // Only a message written for people is passed on; the panel adds how to try again.
+      queueError: err instanceof UserError && err.message ? err.message : COULD_NOT_START,
     };
   }
   return { attachmentId, queued: true };
@@ -550,10 +557,10 @@ export async function handleUploadAfterPhoto(req) {
   const issueKey = issueKeyFromContext(req);
   const { base64, mimeType, alignmentScore, source, uploadId: rawUploadId } = req.payload ?? {};
   const uploadId = rawUploadId == null || rawUploadId === '' ? null : String(rawUploadId).toLowerCase();
-  if (uploadId != null && !UPLOAD_ID_RE.test(uploadId)) throw new UserError('Invalid uploadId.');
+  if (uploadId != null && !UPLOAD_ID_RE.test(uploadId)) throw new UserError("Ghostline couldn't tell which upload this is. Reload the page and try again.");
   const buffer = decodeUpload(base64, mimeType);
   if (!(await userHasPermissions({ issueKey }, ['CREATE_ATTACHMENTS']))) {
-    throw new UserError('You do not have permission to add attachments to this work item.');
+    throw new UserError("You don't have permission to attach photos to this work item. It needs the Create attachments permission.");
   }
   const score = alignmentScore == null || alignmentScore === '' ? NaN : Number(alignmentScore);
   const clamped = Number.isFinite(score) ? Math.max(0, Math.min(1, score)) : null;
@@ -610,7 +617,7 @@ export async function handleUploadAfterPhoto(req) {
       throw new UserError("Ghostline couldn't record who is taking this photo, so it was not attached. Try again in a moment.");
     }
     meta = await uploadAttachment(issueKey, filename, buffer, mimeType.toLowerCase());
-    if (!meta?.id) throw new UserError('Jira did not accept the photo upload.');
+    if (!meta?.id) throw new UserError("Jira didn't accept the photo. Try again in a moment.");
   } catch (err) {
     // Let the panel's "Try again" start at once (the filename check still catches a photo that landed).
     if (uploadId) await uploadBookkeeping('release', () => deleteUploadRecord(issueKey, uploadId));
@@ -629,10 +636,10 @@ export async function handleRequestVerify(req) {
   const issueKey = issueKeyFromContext(req);
   const { afterAttachmentId } = req.payload ?? {};
   if (afterAttachmentId != null && !ATTACHMENT_ID_RE.test(String(afterAttachmentId))) {
-    throw new UserError('Invalid afterAttachmentId.');
+    throw new UserError("Ghostline couldn't tell which after photo you mean. Reload the page and try again.");
   }
   const [issue, job] = await Promise.all([getIssue(issueKey, PHOTO_FIELDS), getJob(issueKey).catch(() => null)]);
-  if (!issue) throw new UserError(`Work item ${issueKey} was not found.`);
+  if (!issue) throw new UserError(`Work item ${issueKey} wasn't found, or you don't have access to it.`);
   // A removed photo is never silently swapped for another one (photosForIssue would fall back to the newest).
   if (afterAttachmentId != null && !attachmentIdsOf(issue).includes(String(afterAttachmentId))) {
     throw new UserError('The after photo Ghostline checked is no longer attached. Capture a new after photo.');
@@ -641,7 +648,7 @@ export async function handleRequestVerify(req) {
   if (!before) throw new UserError('This work item has no before photo yet. Attach a photo of the problem first.');
   if (!after) throw new UserError('There is no after photo yet. Select Capture after photo first.');
   if (afterAttachmentId && String(after.id) !== String(afterAttachmentId)) {
-    throw new UserError('That attachment is not an image on this work item.');
+    throw new UserError("That file isn't a photo on this work item.");
   }
   if (jobInFlight(job) && job.kind === 'verify') return { queued: true, alreadyQueued: true };
   const state = await readState(issueKey);
@@ -657,22 +664,22 @@ export async function handleCloseAsVerified(req) {
   const issueKey = issueKeyFromContext(req);
   const state = await readState(issueKey);
   if (!state || !GATE_ALLOWED_STATUSES.includes(state.status)) {
-    return { ok: false, error: 'This fix has not been verified yet, so it cannot be closed as verified.' };
+    return { ok: false, error: "This fix hasn't been verified yet, so it can't be closed as verified." };
   }
   if (!(await userHasPermissions({ issueKey }, ['TRANSITION_ISSUES']))) {
-    return { ok: false, error: 'You do not have permission to transition this work item.' };
+    return { ok: false, error: "You don't have permission to move this work item to Done. It needs the Transition work items permission." };
   }
   // The verified after photo must still be attached, as the Done gate requires: never close on a pass
   // whose evidence was removed.
   const issue = await getIssue(issueKey, ['attachment', 'status']);
-  if (!issue) return { ok: false, error: `Work item ${issueKey} was not found.` };
+  if (!issue) return { ok: false, error: `Work item ${issueKey} wasn't found, or you don't have access to it.` };
   const decision = decideGate({ state, attachmentIds: attachmentIdsOf(issue) });
   if (!decision.result) return { ok: false, error: decision.errorMessage };
   // Someone already closed it (another panel, a second tab, Jira's own status menu): Done has no
   // transition to Done, so answer what the caller wanted instead of a transition error.
   if (issue.fields?.status?.statusCategory?.key === 'done') return { ok: true, alreadyDone: true };
   const result = await transitionToDone(issueKey);
-  return result?.ok ? { ok: true } : { ok: false, error: result?.error || 'No transition to a Done status is available.' };
+  return result?.ok ? { ok: true } : { ok: false, error: result?.error || "This work item can't move to Done from its current status. Move it in Jira." };
 }
 
 // @forge/resolver is CommonJS: native Node ESM sees `{ default: Resolver }`, bundlers see the class.

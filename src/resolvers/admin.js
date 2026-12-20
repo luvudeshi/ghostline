@@ -86,7 +86,7 @@ export const adminOnly = (name, fn) => async (req) => {
   } catch (err) {
     if (isConsentError(err)) throw err;
     console.error(`[ghostline] admin resolver ${name} failed:`, err);
-    const out = { error: err?.message ? String(err.message) : `${name} failed` };
+    const out = { error: err?.message ? String(err.message) : "Ghostline couldn't finish that. Try again in a moment." };
     if (err instanceof SettingsValidationError) {
       out.code = 'invalid';
       out.errors = err.errors;
@@ -147,11 +147,11 @@ export function summarizeValidatorRules(pages) {
 
 function friendlyAnthropicError(status, detail) {
   if (status === 401) return 'The API key was rejected (401). Set a valid key with `forge variables set --encrypt ANTHROPIC_API_KEY`.';
-  if (status === 403) return 'The API key is not allowed to use this model (403).';
-  if (status === 404) return 'This model is not available to the configured API key (404).';
-  if (status === 429) return 'Rate limited (429): the key works but is currently throttled.';
-  if (status >= 500) return `Anthropic API is having trouble (HTTP ${status}). Try again shortly.`;
-  return `Unexpected response (HTTP ${status})${detail ? `: ${detail}` : ''}.`;
+  if (status === 403) return "The API key isn't allowed to use this model (403). Use a key with access to it, or select another model.";
+  if (status === 404) return "This model isn't available to this API key (404). Select another model.";
+  if (status === 429) return 'Anthropic is limiting requests for this key right now (429). The key works. Try again in a minute.';
+  if (status >= 500) return `The Anthropic API is having trouble (HTTP ${status}). Try again shortly.`;
+  return `Anthropic gave an unexpected answer (HTTP ${status})${detail ? `: ${detail}` : ''}. Try again shortly.`;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -210,7 +210,7 @@ async function checkModel(model) {
       ok: false,
       status: null,
       latencyMs: Date.now() - started,
-      message: aborted ? `No answer within ${CONNECTION_TIMEOUT_MS / 1000}s.` : `Network error: ${e?.message || e}`,
+      message: aborted ? `No answer within ${CONNECTION_TIMEOUT_MS / 1000} seconds. Try again.` : `Ghostline couldn't reach Anthropic (${e?.message || e}). Try again.`,
     };
   } finally {
     if (timer) clearTimeout(timer);
@@ -229,7 +229,7 @@ export async function handleTestConnection() {
       keyConfigured: false,
       checkedAt,
       checks: [],
-      message: 'No ANTHROPIC_API_KEY Forge variable is set. Run `forge variables set --encrypt ANTHROPIC_API_KEY <key>` and redeploy. Until then Ghostline still runs photo forensics, and every verdict goes to human review.',
+      message: 'No ANTHROPIC_API_KEY Forge variable is set. Run `forge variables set --encrypt ANTHROPIC_API_KEY <key>` and redeploy. Until then Ghostline still runs its photo checks, and every result goes to a reviewer.',
     };
   }
   const settings = await getSettings({ fresh: true });
@@ -245,7 +245,7 @@ export async function handleTestConnection() {
     keyConfigured: true,
     checkedAt,
     checks: withRoles,
-    message: auth ? auth.message : primaryOk ? 'Connected to Claude.' : 'Some models are not reachable; see details.',
+    message: auth ? auth.message : primaryOk ? 'Connected to Claude.' : "Some models couldn't be reached. The rows below say which.",
   };
 }
 
@@ -263,7 +263,7 @@ export async function handleListProjects() {
     const res = await api.asUser().requestJira(route`/rest/api/3/project/search?${params}`, {
       headers: { Accept: 'application/json' },
     });
-    if (!res.ok) throw new AdminError(`Could not list projects (HTTP ${res.status}).`);
+    if (!res.ok) throw new AdminError(`Jira didn't return the project list (HTTP ${res.status}). Try again in a moment.`);
     const body = await res.json();
     const values = body?.values ?? [];
     projects.push(...values.map((p) => ({ key: p.key, name: p.name, style: p.style ?? null })));
@@ -293,7 +293,7 @@ export async function handleGetCalibrations(req) {
           const { exemplars, decisions, ...rest } = cal;
           return { projectKey, ...rest };
         } catch (e) {
-          return { projectKey, error: e?.message || 'Calibration unavailable' };
+          return { projectKey, error: e?.message || "Ghostline couldn't read this project's reviewer decisions. Try again in a moment." };
         }
       }),
     );
@@ -332,7 +332,7 @@ export async function handleGetSetupStatus() {
     const s = summarizeValidatorRules(pages);
     items.validator = { ok: s.added, draftOnly: s.draftOnly, workflows: s.workflows };
   } catch (e) {
-    items.validator = { ok: null, error: `Could not read workflow rules (${e?.message || e}).` };
+    items.validator = { ok: null, error: `Ghostline couldn't read the workflow rules (${e?.message || e}).` };
   }
 
   try {
@@ -350,7 +350,7 @@ export async function handleGetSetupStatus() {
     else if (failed) throw failed.reason;
     else items.sampleData = { ok: false, seeded: false, hasVerifications: false };
   } catch (e) {
-    items.sampleData = { ok: null, error: `Could not search work items (${e?.message || e}).` };
+    items.sampleData = { ok: null, error: `Ghostline couldn't search work items (${e?.message || e}).` };
   }
 
   // MCP tool enablement lives in Atlassian Administration; there is no API for apps to read it.

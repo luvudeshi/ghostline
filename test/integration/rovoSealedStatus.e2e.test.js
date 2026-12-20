@@ -258,7 +258,7 @@ describe('Rovo / MCP: a stored result is reported only when the seal backs it (#
         'Next: ask for the audit report to see which Done work items are still broken.',
       ]);
       const decided = await rovo('decide-review', { issueKey: open.key, decision: 'approve' });
-      expect(decided.error).toBe(`Ghostline could not check its own record of ${open.key} just now, so nothing was changed. Try again in a moment.`);
+      expect(decided.error).toBe(`Ghostline couldn't check its own record of ${open.key} just now, so nothing was changed. Try again in a moment.`);
     });
     expect(state(open.key)).toEqual(before);
     // The same question once the seal can be read again.
@@ -666,7 +666,7 @@ describe('Rovo / MCP: a stored result is reported only when the seal backs it (#
     expect((await rovo('list-review-queue', { projectKey: P })).count).toBe(3);
 
     // Jira can't be reached for the history: the record is not known to be changed. Refused for now, nothing written.
-    const tryAgain = `Ghostline could not check its own record of ${a.key} just now, so nothing was changed. Try again in a moment.`;
+    const tryAgain = `Ghostline couldn't check its own record of ${a.key} just now, so nothing was changed. Try again in a moment.`;
     await withHistoryReadsFailing(async () => {
       expect((await rovo('decide-review', { issueKey: a.key, decision: 'approve' })).error).toBe(tryAgain);
       expect((await audit('submitReview', { issueKey: a.key, decision: 'approve' })).error).toBe(tryAgain);

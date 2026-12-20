@@ -51,7 +51,7 @@ describe('review refusals', () => {
     // An override_pass here would open the gate on the photo taken before the reopen.
     for (const decision of ['approve', 'reject']) {
       const r = await audit('submitReview', { issueKey: issue.key, decision }, REVIEWER);
-      expect(r.error).toBe('This work item has no current Ghostline verdict to review.');
+      expect(r.error).toBe('Ghostline has no current result on this work item to review.');
     }
     expect(state(issue.key)).toEqual(reopened);
     expect(reviewRows(issue.key)).toHaveLength(0);
@@ -148,7 +148,7 @@ describe('panel: verify and close refusals', () => {
     const k = issue.key;
     expect(state(k).status).toBe('pass');
     world.jira.deny(TECH, 'TRANSITION_ISSUES');
-    expect(await panel('closeAsVerified', {}, k, TECH)).toEqual({ ok: false, error: 'You do not have permission to transition this work item.' });
+    expect(await panel('closeAsVerified', {}, k, TECH)).toEqual({ ok: false, error: "You don't have permission to move this work item to Done. It needs the Transition work items permission." });
     expect(statusCategory(k)).not.toBe('done');
     // Someone who may transition it closes it; a second click answers "already done".
     expect(await panel('closeAsVerified', {}, k, REVIEWER)).toEqual({ ok: true });

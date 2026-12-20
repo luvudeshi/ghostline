@@ -99,7 +99,7 @@ describe('Confluence Fix Quality Report e2e', () => {
     expect(listed.site).toBe(WIKI_BASE);
 
     const noSpace = await audit('publishReport', { projectKey: 'AUD' });
-    expect(noSpace.error).toMatch(/Choose the Confluence space/);
+    expect(noSpace.error).toMatch(/Select the Confluence space/);
     expect(world.confluence.pages.size).toBe(0);
 
     const first = await audit('publishReport', { projectKey: 'AUD', spaceKey: 'OPS', timeZone: 'UTC' });
@@ -152,11 +152,11 @@ describe('Confluence Fix Quality Report e2e', () => {
     await auditedProject('AUD', { fixed: 1, broken: 1, seedOffset: 10 });
     spaces();
     const ro = await audit('publishReport', { projectKey: 'AUD', spaceKey: 'RO' });
-    expect(ro.error).toMatch(/do not have permission to create pages in the Confluence space RO/);
+    expect(ro.error).toMatch(/don't have permission to create pages in the Confluence space RO/);
     const hidden = await audit('publishReport', { projectKey: 'AUD', spaceKey: 'HR' });
-    expect(hidden.error).toMatch(/space HR was not found/);
+    expect(hidden.error).toMatch(/space HR wasn't found/);
     const bogus = await audit('publishReport', { projectKey: 'AUD', spaceKey: 'not a key!' });
-    expect(bogus.error).toMatch(/not a valid Confluence space key/);
+    expect(bogus.error).toBe("That isn't a valid Confluence space key.");
     world.jira.addProject('NEW');
     const none = await audit('publishReport', { projectKey: 'NEW', spaceKey: 'OPS' });
     expect(none.error).toMatch(/No audit has been run for NEW yet/);
@@ -164,7 +164,7 @@ describe('Confluence Fix Quality Report e2e', () => {
     const denied = await audit('publishReport', { projectKey: 'AUD', spaceKey: 'OPS' });
     expect(denied.error).toMatch(/wasn't found, or you don't have access to it\./);
     const parent = await audit('publishReport', { projectKey: 'NEW', spaceKey: 'OPS', parentId: '12; DROP' });
-    expect(parent.error).toMatch(/parentId must be a numeric/);
+    expect(parent.error).toBe("The parent page isn't a Confluence page ID. Use the number from the page's address.");
     expect(world.confluence.pages.size).toBe(0);
   }, scaled(60000));
 
@@ -177,7 +177,7 @@ describe('Confluence Fix Quality Report e2e', () => {
       versions: [{ number: 4, message: '', authorId: 'someone-else', body: '<p>x</p>' }], restrictedFrom: new Set([REVIEWER]),
     });
     const blocked = await audit('publishReport', { projectKey: 'AUD', spaceKey: 'OPS', timeZone: 'UTC' });
-    expect(blocked.error).toMatch(/probably already exists there but you cannot see or edit it/);
+    expect(blocked.error).toMatch(/probably already exists there but you can't see or edit it/);
     expect(world.confluence.page('999').version).toBe(4);
     world.confluence.pages.delete('999');
 

@@ -62,7 +62,7 @@ export async function handleSampleUseAfterPhoto(req) {
     try {
       await handleSampleComment({ payload: { issueKey, text: comment }, context: req?.context });
     } catch (err) {
-      commentWarning = err?.message ? String(err.message) : 'The resolution comment was not posted.';
+      commentWarning = err?.message ? String(err.message) : "The resolution comment wasn't posted. Add it on the work item.";
     }
   }
 

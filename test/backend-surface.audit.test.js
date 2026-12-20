@@ -809,7 +809,7 @@ describe('audit resolver', () => {
       m.seals.set('seal:FAC-4', null);
       m.earlierSeal.mockResolvedValue({ seal: null, unread: true });
       const res = await call('submitReview', { issueKey: 'FAC-4', decision: 'approve', note: '' });
-      expect(res).toEqual({ error: 'Ghostline could not check its own record of FAC-4 just now, so nothing was changed. Try again in a moment.' });
+      expect(res).toEqual({ error: "Ghostline couldn't check its own record of FAC-4 just now, so nothing was changed. Try again in a moment." });
       expect(m.sql.recordReview).not.toHaveBeenCalled();
       expect(m.jira.setState).not.toHaveBeenCalled();
       expect(m.jira.addComment).not.toHaveBeenCalled();
@@ -841,7 +841,7 @@ describe('audit resolver', () => {
     const recent = new Date(Date.now() - 5000).toISOString();
     m.jira.getState.mockResolvedValue({ status: 'verifying', updatedAt: recent, verdict: { verdict: 'uncertain', confidence: 50 } });
     m.kvs.getJob.mockResolvedValue({ kind: 'verify', state: 'running', at: recent });
-    expect((await call('submitReview', { issueKey: 'FAC-4', decision: 'approve' })).error).toMatch(/still running/);
+    expect((await call('submitReview', { issueKey: 'FAC-4', decision: 'approve' })).error).toMatch(/still verifying this fix/);
     const old = new Date(Date.now() - 60 * 60e3).toISOString();
     m.jira.getState.mockResolvedValue({ status: 'verifying', updatedAt: old, verdict: { verdict: 'uncertain', confidence: 50 } });
     m.kvs.getJob.mockResolvedValue({ kind: 'verify', state: 'running', at: old });
@@ -849,9 +849,9 @@ describe('audit resolver', () => {
   });
 
   it('submitReview validates input and state', async () => {
-    expect((await call('submitReview', { issueKey: 'FAC-4', decision: 'maybe' })).error).toMatch(/decision/);
+    expect((await call('submitReview', { issueKey: 'FAC-4', decision: 'maybe' })).error).toBe('A review is either approve or reject. Nothing was changed.');
     m.jira.getState.mockResolvedValue({ status: 'none' });
-    expect((await call('submitReview', { issueKey: 'FAC-4', decision: 'approve' })).error).toMatch(/no Ghostline verdict/);
+    expect((await call('submitReview', { issueKey: 'FAC-4', decision: 'approve' })).error).toBe('Ghostline has no result on this work item to review yet.');
     m.requestJira.mockResolvedValue(jsonRes({ permissions: {} }));
     expect((await call('submitReview', { issueKey: 'FAC-4', decision: 'approve' })).error).toMatch(/permission/);
     expect(m.jira.setState).not.toHaveBeenCalled();

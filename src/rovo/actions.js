@@ -672,19 +672,19 @@ async function decideReview(payload, inv, context) {
   if (!decision) throw new ActionError("decision must be 'approve' or 'reject'.");
   const note = typeof payload?.note === 'string' ? payload.note.trim() : '';
   const reviewerAccountId = reviewerFrom(context);
-  if (!reviewerAccountId) throw new ActionError('Ghostline could not tell who is reviewing, so nothing was changed. Sign in as the reviewer and try again.');
+  if (!reviewerAccountId) throw new ActionError("Ghostline couldn't tell who is reviewing, so nothing was changed. Sign in as the reviewer and try again.");
   const issue = await authorizeIssue(issueKey, inv);
   // An audited Done work item from the review queue: the Done gate has nothing left to block.
   const closed = issue?.fields?.status?.statusCategory?.key === 'done';
   if (!(await canReview({ issueKey }))) {
-    throw new ActionError(`You do not have permission to review ${issueKey}: reviews need the Administer Projects permission.`);
+    throw new ActionError(`You don't have permission to review ${issueKey}: reviews need the Administer Projects permission.`);
   }
   const state = await getState(issueKey);
-  if (!state?.verdict) throw new ActionError(`There is no Ghostline verdict on ${issueKey} to review.`);
+  if (!state?.verdict) throw new ActionError(`Ghostline has no result on ${issueKey} to review yet.`);
   // The issue property is writable by anyone with Edit work items: only decide on a record the app wrote.
   const problem = await recordProblem(issueKey, state);
   if (problem === RECORD.UNCHECKED) {
-    throw new ActionError(`Ghostline could not check its own record of ${issueKey} just now, so nothing was changed. Try again in a moment.`);
+    throw new ActionError(`Ghostline couldn't check its own record of ${issueKey} just now, so nothing was changed. Try again in a moment.`);
   }
   if (problem) {
     throw new ActionError(`The Ghostline record on ${issueKey} was changed outside Ghostline, so it can't be reviewed. Verify the fix again from the Ghostline panel first.`);
@@ -833,6 +833,6 @@ export const rovoActions = async (payload, context) => {
     return { ...clean, untrustedFields };
   } catch (err) {
     console.error(`[ghostline] action ${key} failed:`, err);
-    return { error: err?.message ? String(err.message) : `${key} failed` };
+    return { error: err?.message ? String(err.message) : `Ghostline couldn't finish ${key}. Try again in a moment.` };
   }
 };
