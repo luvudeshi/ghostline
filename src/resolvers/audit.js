@@ -231,17 +231,20 @@ export async function visibleAuditView(items, links = [], cache = createAccessCa
   const kept = items
     .filter((i) => can(i.issueKey))
     .map((i) => ({ ...i, recurrenceOf: i.recurrenceOf && can(i.recurrenceOf) ? i.recurrenceOf : null }));
-  // The technician's quoted comment is free text too ("Same leak as SEC-12"): hidden keys in it are redacted like flag details.
+  // The technician's quoted comment is free text too ("Same leak as SEC-12"), and the reasons quote flag details
+  // ("The after photo is already attached to SEC-12."): hidden keys in them are redacted like flag details.
+  // The evidence object holds its own copy of the claim, reasons and flags, so it is redacted as a whole.
   const redacted = await redactInvisibleKeys(
-    kept.map((i) => ({ flags: i.flags ?? [], claim: i.claim ?? null, evidenceClaim: i.evidence?.claim ?? null })),
+    kept.map((i) => ({ flags: i.flags ?? [], reasons: i.reasons ?? [], claim: i.claim ?? null, evidence: i.evidence ?? null })),
     { cache },
   );
   return {
     items: kept.map((i, n) => {
       const r = redacted[n];
       const out = { ...i, flags: r.flags };
+      if ('reasons' in i) out.reasons = r.reasons;
       if ('claim' in i) out.claim = r.claim;
-      if (typeof i.evidence?.claim === 'string') out.evidence = { ...i.evidence, claim: r.evidenceClaim };
+      if (i.evidence) out.evidence = r.evidence;
       return out;
     }),
     links: (links || []).filter((l) => can(l?.issueKey) && can(l?.of)),
