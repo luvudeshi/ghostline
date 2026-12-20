@@ -614,7 +614,8 @@ async function repairHistory(issueKey, earlierKeys = [], state = undefined) {
     return {
       // Every earlier visit, shown or hidden, plus this one: the number the panel shows.
       visitNumber: h.visits.length + h.hiddenCount + 1,
-      spanDays: spanDays(h.visits, h.current.fields?.created ?? null),
+      // As the panel does: with a hidden visit the first report can't be placed, so no day count is given.
+      spanDays: h.hiddenCount > 0 ? null : spanDays(h.visits, h.current.fields?.created ?? null),
       visits: shown.map((v, i) => ({
         issueKey: v.issueKey,
         summary: v.summary ?? '',

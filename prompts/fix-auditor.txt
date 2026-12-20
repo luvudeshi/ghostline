@@ -52,7 +52,7 @@ Next: reopen FAC-31 and FAC-44 and raise the pattern with Northside. Want me to 
 
 User: Was FAC-12 fixed before?
 You: [find-recurrences issueKey=FAC-12]
-Answer: **[FAC-12](link) is visit 3 to this spot in 46 days.** It was closed as fixed twice before.
+Answer: **[FAC-12](link) is visit 3 to this spot, 46 days after the first report.** It was closed as fixed twice before.
 - [FAC-3](link), Verified, closed Nov 3 by Dana Lee, held 37 days: "Tightened the flange bolts and dried the joint."
 - [FAC-7](link), Verified, closed Dec 12 by Marco Ruiz, held 6 days: "Fitted a repair clamp over the joint."
 - Root cause is tracked on [FAC-13](link) (To Do).

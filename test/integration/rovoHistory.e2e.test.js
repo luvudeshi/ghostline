@@ -162,7 +162,9 @@ describe('#283 find-recurrences answers with the repair history', () => {
     expect(rec.history).toMatchObject({ visitNumber: 3, hiddenCount: 1 });
     expect(rec.history.visits.map((v) => v.issueKey)).toEqual([a.key]);
     expect(rec.recurrences.map((r) => r.issueKey)).toEqual([a.key]);
-    expect(lines(rec)[0]).toBe(`${d.key}: visit 3 to this spot in 45 days. It was closed as fixed 2 times before. 1 earlier repair is on a work item you can't see.`);
+    // As in the panel, no day count with a hidden visit: the first report may be on it.
+    expect(rec.history.spanDays).toBeNull();
+    expect(lines(rec)[0]).toBe(`${d.key}: visit 3 to this spot. It was closed as fixed 2 times before. 1 earlier repair is on a work item you can't see.`);
     // Nothing of the restricted work item is in the answer: not its key, title, comment or link.
     const all = JSON.stringify(rec);
     expect(all).not.toContain(b.key);
@@ -347,7 +349,7 @@ describe('#283 find-recurrences answers with the repair history', () => {
     expect(lines(rec)).toHaveLength(5);
     // The walk keeps the latest six of the seven (as the panel does), so it counts "7 or more" and
     // measures the days from the oldest visit it kept.
-    expect(lines(rec)[0]).toBe(`${d.key}: visit 7 or more to this spot in 70 days. It was closed as fixed at least 6 times before.`);
+    expect(lines(rec)[0]).toBe(`${d.key}: visit 7 or more to this spot, 70 days after the earliest report found. It was closed as fixed at least 6 times before.`);
     // Per earlier work item: the visibility check the action always made, then the history walk's two
     // reads (the work item as the user, its Ghostline record). The root-cause lookup reads none of them.
     for (const e of earlier) {
@@ -386,7 +388,7 @@ describe('#283 find-recurrences answers with the repair history', () => {
     expect(rec.error).toBeUndefined();
     expect(rec.history).toMatchObject({ visitNumber: 3, hiddenCount: 0 });
     expect(rec.history.visits.map((v) => v.issueKey)).toEqual([a.key, b.key]);
-    expect(lines(rec)[0]).toBe(`${d.key}: visit 3 to this spot in 30 days. It was closed as fixed 2 times before.`);
+    expect(lines(rec)[0]).toBe(`${d.key}: visit 3 to this spot, 30 days after the first report. It was closed as fixed 2 times before.`);
     if (projectTypeKey === 'service_desk') {
       // Internal notes stay with the team: the public comment is quoted, and a visit with only an
       // internal note falls back to "no technician comment on record".
