@@ -67,15 +67,22 @@ function RecurrenceText({ items, visits = null }) {
       </span>
       <p>
         <strong>Came back.{visits ? ` ${visits}` : ''}</strong> The before photo matches the spot on{' '}
-        {items.slice(0, 3).map((r, i) => (
-          <span key={r.issueKey}>
-            {i ? (i === Math.min(items.length, 3) - 1 && items.length <= 3 ? ' and ' : ', ') : ''}
+        {items.slice(0, 3).map((r, i) => {
+          const link = (
             <button type="button" className="gl-link" onClick={() => openIssue(r.issueKey)}>
               {r.issueKey}
             </button>
-          </span>
-        ))}
-        {items.length > 3 ? ` and ${items.length - 3} more` : ''}, which {items.length > 1 ? 'were' : 'was'} closed as
+          );
+          // The last key and its comma stay on one line, so no line starts with the comma (375px, #341).
+          const last = i === Math.min(items.length, 3) - 1 && items.length <= 3;
+          return (
+            <span key={r.issueKey}>
+              {i ? (last ? ' and ' : ', ') : ''}
+              {last ? <span className="gl-nowrap">{link},</span> : link}
+            </span>
+          );
+        })}
+        {items.length > 3 ? ` and ${items.length - 3} more,` : ''} which {items.length > 1 ? 'were' : 'was'} closed as
         fixed.
       </p>
     </div>

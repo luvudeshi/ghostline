@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { api } from '../api.js';
 import { CloseUp } from './Photo.jsx';
 import { handoffScope, recentlyVerified } from '../lib/handoff.js';
-import { fitCrop } from '../lib/closeups.js';
+import { fitCrop, wholeCrop } from '../lib/closeups.js';
 
 /**
  * One caption for the loading pair, the client close-ups standing in for the stored ones and the stored pair,
@@ -82,8 +82,9 @@ export function ComparedCrops({ afterId, verdictKey, vstate, expected = true, pa
   }
   if (!crops) return children ?? null;
   const aspect = pairAspect || crops.before.width / crops.before.height;
-  const before = fitCrop(crops.before, crops.reportedBox, aspect);
-  const after = fitCrop(crops.after, crops.remainingDefectBox, aspect);
+  // A malformed box (or crop) from the server: the uncropped crop, unmarked, rather than NaN geometry.
+  const before = fitCrop(crops.before, crops.reportedBox, aspect) || wholeCrop(crops.before);
+  const after = fitCrop(crops.after, crops.remainingDefectBox, aspect) || wholeCrop(crops.after);
   const stored = (
     <figure className={`gl-closeups gl-compared${showedFallback.current ? ' is-swapped' : ''}`}>
       <div className="gl-closeup-pair">
@@ -91,7 +92,7 @@ export function ComparedCrops({ afterId, verdictKey, vstate, expected = true, pa
           image={crops.before}
           crop={before}
           role="before"
-          mark={before.box ? { kind: 'reported' } : null}
+          mark={before?.box ? { kind: 'reported' } : null}
           alt="The before close-up Ghostline compared"
         />
         <CloseUp
@@ -99,11 +100,11 @@ export function ComparedCrops({ afterId, verdictKey, vstate, expected = true, pa
           crop={after}
           role="after"
           rule={vstate}
-          mark={after.box ? { kind: 'fail' } : null}
-          alt={after.box ? 'The after close-up Ghostline compared, with what is still wrong marked' : 'The after close-up Ghostline compared'}
+          mark={after?.box ? { kind: 'fail' } : null}
+          alt={after?.box ? 'The after close-up Ghostline compared, with what is still wrong marked' : 'The after close-up Ghostline compared'}
         />
       </div>
-      <figcaption className="gl-caption">{comparedCaption(Boolean(after.box))}</figcaption>
+      <figcaption className="gl-caption">{comparedCaption(Boolean(after?.box))}</figcaption>
     </figure>
   );
   // Once the client close-ups were shown, keep the same wrapper for good: switching the root element when the

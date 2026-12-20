@@ -66,12 +66,17 @@ export function roleTagHitsMark(role, box, crop, size) {
  * tiles of a pair are full-bleed at the same height. `frac` is an optional box in fractions (0..1) of the crop:
  * the trim is centred on it and never cuts it. Only a mark too big for the trimmed window widens the window,
  * and then just enough to keep it whole (x or y may then be negative: bands on the other axis).
+ * Null for a missing image (or one without a size) or a box without four finite coordinates (a malformed box
+ * from the server): the caller then shows the whole crop, unmarked (`wholeCrop`).
  */
 export function fitCrop(img, frac, aspect) {
+  if (!img) return null;
+  if (frac != null && !['x1', 'y1', 'x2', 'y2'].every((k) => Number.isFinite(frac[k]))) return null;
   const W = img.width;
   const H = img.height;
+  if (!(W > 0 && H > 0 && Number.isFinite(W) && Number.isFinite(H))) return null;
   const scale = (x, y) => (frac ? { x1: frac.x1 * W - x, y1: frac.y1 * H - y, x2: frac.x2 * W - x, y2: frac.y2 * H - y } : null);
-  if (!(aspect > 0 && W > 0 && H > 0)) return { x: 0, y: 0, w: W, h: H, box: scale(0, 0) };
+  if (!(aspect > 0)) return { x: 0, y: 0, w: W, h: H, box: scale(0, 0) };
   // Trim the width of a crop wider than the tile, the height of one taller than it.
   const wide = W / H > aspect;
   const full = wide ? W : H;
@@ -93,4 +98,11 @@ export function fitCrop(img, frac, aspect) {
   const w = wide ? span : otherSpan;
   const h = wide ? otherSpan : span;
   return { x, y, w, h, box: scale(x, y) };
+}
+
+/** The whole image as a crop with no mark: the fallback when `fitCrop` can't place one. Null without a size. */
+export function wholeCrop(img) {
+  const W = img?.width;
+  const H = img?.height;
+  return W > 0 && H > 0 && Number.isFinite(W) && Number.isFinite(H) ? { x: 0, y: 0, w: W, h: H, box: null } : null;
 }

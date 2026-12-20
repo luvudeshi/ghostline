@@ -236,6 +236,42 @@ export const INTERACTIONS = [
   },
   {
     app: 'panel',
+    name: 'result card opens under its button',
+    // Saatvik538's hunt, part 2: after #341 the card opened about 1,600px below the button on a phone.
+    url: 'scenario=fail',
+    async run(page, t) {
+      await page.setViewportSize({ width: 375, height: 812 });
+      await page.reload({ waitUntil: 'load' });
+      const show = page.getByRole('button', { name: 'Show result card' });
+      await show.waitFor({ state: 'visible', timeout: 8000 });
+      await show.scrollIntoViewIfNeeded();
+      await show.click();
+      const hide = page.getByRole('button', { name: 'Hide result card' });
+      await hide.waitFor({ timeout: 2000 });
+      if ((await hide.getAttribute('aria-expanded')) !== 'true') throw new Error('the button is not aria-expanded once the card is open');
+      const controls = await hide.getAttribute('aria-controls');
+      if (!controls) throw new Error('the open button has no aria-controls');
+      const card = page.locator(`[id="${controls}"]`);
+      await card.getByText('Result card, as attached to the work item').waitFor({ timeout: 4000 });
+      await page.waitForTimeout(400);
+      const b = await hide.boundingBox();
+      const c = await card.boundingBox();
+      const vh = page.viewportSize().height;
+      // The card starts right under the button: within one screen of it, and in view.
+      if (!(c.y >= b.y + b.height - 1)) throw new Error(`the card (top ${Math.round(c.y)}) is above the button (bottom ${Math.round(b.y + b.height)})`);
+      if (c.y - b.y > vh) throw new Error(`the card's top is ${Math.round(c.y - b.y)}px below the button, more than a screen (${vh}px)`);
+      if (c.y >= vh) throw new Error(`the card's top (${Math.round(c.y)}) is below the fold (${vh})`);
+      t.step(`375x812: button at ${Math.round(b.y)}, card at ${Math.round(c.y)} (${Math.round(c.y - b.y)}px below)`);
+      await t.a11y('result card open');
+      await hide.click();
+      await page.getByRole('button', { name: 'Show result card' }).waitFor({ timeout: 2000 });
+      if ((await card.count()) !== 0) throw new Error('the card stays after "Hide result card"');
+      if ((await page.getByRole('button', { name: 'Show result card' }).getAttribute('aria-controls')) != null) throw new Error('the closed button still points aria-controls at a card that is gone');
+      t.step('Hide result card removes it');
+    },
+  },
+  {
+    app: 'panel',
     name: 'capture with fake camera',
     url: 'scenario=baselined',
     async run(page, t) {

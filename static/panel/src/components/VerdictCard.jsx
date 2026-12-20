@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { router, view } from '@forge/bridge';
 import { RecurrenceNote } from './RecurrenceNote.jsx';
 import { GateNote } from './GateNote.jsx';
@@ -54,6 +54,18 @@ function answerSentence(q, verdict) {
 /** Screen 5: the verdict. The answers ink in, then the marks are drawn onto the evidence. */
 export function VerdictCard({ state, photos, gate = null, onCloseVerified, closing, alreadyDone, onRecapture, onRerun, rerunning }) {
   const [showEvidence, setShowEvidence] = useState(false);
+  const evidenceId = useId();
+  const evidenceRef = useRef(null);
+  // The result card opens right under its button; bring it into view (without moving focus off the button)
+  // where the button sits near the bottom of a phone's screen.
+  const evidenceOpen = showEvidence && Boolean(state?.verdict?.evidenceAttachmentId);
+  useEffect(() => {
+    if (!evidenceOpen) return;
+    const el = evidenceRef.current;
+    if (!el?.scrollIntoView) return;
+    const reduce = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    el.scrollIntoView({ block: 'nearest', behavior: reduce ? 'auto' : 'smooth' });
+  }, [evidenceOpen]);
   const verdict = state?.verdict || null;
   // If a re-run failed the stored status may still read `verifying`; show the last real verdict instead.
   const status = TERMINAL_STATUSES.includes(state?.status) ? state.status : verdict?.verdict || state?.status;
@@ -268,7 +280,12 @@ export function VerdictCard({ state, photos, gate = null, onCloseVerified, closi
                 </Button>
               ) : null}
               {verdict?.evidenceAttachmentId ? (
-                <Button appearance="link" aria-expanded={showEvidence} onClick={() => setShowEvidence((v) => !v)}>
+                <Button
+                  appearance="link"
+                  aria-expanded={showEvidence}
+                  aria-controls={showEvidence ? evidenceId : undefined}
+                  onClick={() => setShowEvidence((v) => !v)}
+                >
                   {showEvidence ? 'Hide result card' : 'Show result card'}
                 </Button>
               ) : null}
@@ -286,6 +303,20 @@ export function VerdictCard({ state, photos, gate = null, onCloseVerified, closi
               ) : null}
             </div>
           </div>
+
+          {/* The result card opens straight under the button that shows it (#341 had left it at the end of the
+              screen, about 1,600px below the button on a phone). */}
+          {evidenceOpen ? (
+            <div className="gl-evidence" id={evidenceId} ref={evidenceRef}>
+              <Photo
+                attachmentId={verdict.evidenceAttachmentId}
+                maxEdge={1568}
+                role="after"
+                rule={vstate}
+                caption="Result card, as attached to the work item"
+              />
+            </div>
+          ) : null}
         </div>
 
         <div className="gl-split-detail">
@@ -380,16 +411,6 @@ export function VerdictCard({ state, photos, gate = null, onCloseVerified, closi
 
       {/* Came back, with the spot's repair history: a full-width row under the split (two columns from 760px). */}
       <RecurrenceNote recurrenceOf={state?.recurrenceOf} beforeId={beforeId} />
-
-      {showEvidence && verdict?.evidenceAttachmentId ? (
-        <Photo
-          attachmentId={verdict.evidenceAttachmentId}
-          maxEdge={1568}
-          role="after"
-          rule={vstate}
-          caption="Result card, as attached to the work item"
-        />
-      ) : null}
 
       {verdict?.createdAt ? (
         <p className="gl-footnote">

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cropRect, fitCrop, roleTagHitsMark } from '../static/panel/src/lib/closeups.js';
+import { cropRect, fitCrop, roleTagHitsMark, wholeCrop } from '../static/panel/src/lib/closeups.js';
 
 describe('panel close-up geometry', () => {
   it('fitCrop fills the pair shape, trimming the crop around its box', () => {
@@ -61,5 +61,32 @@ describe('panel close-up geometry', () => {
     expect(roleTagHitsMark('after', { x1: 10, y1: 5, x2: 40, y2: 20 }, crop, size)).toBe(false);
     expect(roleTagHitsMark('after', null, crop, size)).toBe(false);
     expect(roleTagHitsMark('after', { x1: 10, y1: 5, x2: 90, y2: 20 }, crop, { width: 0, height: 0 })).toBe(false);
+  });
+  // Saatvik538's regression hunt (part 2): a malformed reportedBox from the server gave NaN geometry, and a
+  // missing crop image threw. Now there is no crop, and ComparedCrops shows the whole crop unmarked.
+  it('fitCrop gives null for a box without four finite coordinates or a missing image, never NaN', () => {
+    const img = { width: 300, height: 400 };
+    for (const box of [{}, { x1: 0.1, y1: 0.2 }, { x1: 0.1, y1: 0.2, x2: NaN, y2: 0.5 }, { x1: '0.1', y1: 0.2, x2: 0.4, y2: 0.5 }, { x1: 0, y1: 0, x2: Infinity, y2: 1 }]) {
+      expect(fitCrop(img, box, 1)).toBeNull();
+    }
+    expect(() => fitCrop(null, { x1: 0.1, y1: 0.1, x2: 0.5, y2: 0.5 }, 1)).not.toThrow();
+    expect(fitCrop(null, { x1: 0.1, y1: 0.1, x2: 0.5, y2: 0.5 }, 1)).toBeNull();
+    expect(fitCrop(undefined, null, 1)).toBeNull();
+    expect(fitCrop({ width: 0, height: 400 }, null, 1)).toBeNull();
+    expect(fitCrop({}, null, 1)).toBeNull();
+    // No box at all is still fine: a centred crop without a mark.
+    expect(fitCrop(img, null, 1)).toMatchObject({ w: 300, h: 300, box: null });
+    expect(fitCrop(img, undefined, 1)).toMatchObject({ w: 300, h: 300, box: null });
+  });
+
+  it('wholeCrop is the uncropped image without a mark, or null without a size', () => {
+    expect(wholeCrop({ width: 300, height: 400 })).toEqual({ x: 0, y: 0, w: 300, h: 400, box: null });
+    expect(wholeCrop(null)).toBeNull();
+    expect(wholeCrop({ width: NaN, height: 400 })).toBeNull();
+    // The fallback the close-up pair takes for a malformed box.
+    const img = { width: 300, height: 400 };
+    const crop = fitCrop(img, { x1: null, y1: 0.2, x2: 0.4, y2: 0.5 }, 1) || wholeCrop(img);
+    expect(crop).toEqual({ x: 0, y: 0, w: 300, h: 400, box: null });
+    for (const v of [crop.x, crop.y, crop.w, crop.h]) expect(Number.isFinite(v)).toBe(true);
   });
 });
