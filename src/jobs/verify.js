@@ -13,6 +13,7 @@ import { indexPhoto, listPhotoIndex, setJob, getJob, projectOf } from '../store/
 import { createStageTimer, queueWaitMs, jobSummaryLine } from './timing.js';
 import { isLivecheckIssue } from '../pipeline/livecheck.js';
 import { saveCrops } from '../store/crops.js';
+import { recordLiveVerdict } from '../store/guide.js';
 import { calibration, recentReviews } from '../store/sql.js';
 import { runBaseline, buildPhotoRef, mergePhotoRef, payloadOf, baselineNeedsAnalysis } from './baseline.js';
 import { applyVerdictEffects, statusForVerdict } from './effects.js';
@@ -416,6 +417,10 @@ async function verifyStages({ issueKey, afterAttachmentId, mode = 'live', auditR
       // gate reads the status, already final here). applyVerdictEffects never throws.
       latencyMs = Date.now() - startedAt;
       await job('done');
+      // The audit page's getting-started guide: "Verify a fix live" is done once a live check gave a verdict
+      // (not when an after photo is merely attached). Live-check work items (tools/live-check) don't count.
+      // Never throws.
+      if (!isLivecheckIssue(issue)) await recordLiveVerdict({ projectKey, issueKey, verdict: verdict.verdict, at: verdict.createdAt });
     }
     const liveStatus = settledStatus(state);
     const indexStatus = live || [STATUS.NONE, STATUS.BASELINED].includes(liveStatus) ? status : liveStatus;

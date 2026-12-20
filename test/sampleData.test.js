@@ -442,6 +442,22 @@ describe('sampleStatus', () => {
     expect(r.issues.map((i) => [i.caseId, i.done])).toEqual([['history-01', false], ['history-02', true]]);
   });
 
+  it('returns the newest live verdict for the guide, but not to an index-only check', async () => {
+    m.kv.set('guide:liveverdict:GHST', { items: [{ issueKey: 'GHST-17', verdict: 'pass', at: 't1' }, { issueKey: 'GHST-18', verdict: 'fail', at: 't2' }] });
+    m.user.mockResolvedValueOnce(res(200, { id: '1', key: 'GHST', name: 'Demo' }));
+    m.jira.searchJql.mockResolvedValueOnce([sampleIssue({})]);
+    const r = await sd.SAMPLE_RESOLVERS.sampleStatus({ payload: { projectKey: 'GHST' } });
+    expect(r.liveVerdict).toEqual({ issueKey: 'GHST-18', verdict: 'fail', at: 't2' });
+    m.user.mockResolvedValueOnce(res(200, { id: '1', key: 'GHST', name: 'Demo' }));
+    m.jira.searchJql.mockResolvedValueOnce([sampleIssue({})]);
+    const idx = await sd.SAMPLE_RESOLVERS.sampleStatus({ payload: { projectKey: 'GHST', indexOnly: true } });
+    expect(idx).not.toHaveProperty('liveVerdict');
+    m.kv.delete('guide:liveverdict:GHST');
+    m.user.mockResolvedValueOnce(res(200, { id: '1', key: 'GHST', name: 'Demo' }));
+    m.jira.searchJql.mockResolvedValueOnce([sampleIssue({})]);
+    expect((await sd.SAMPLE_RESOLVERS.sampleStatus({ payload: { projectKey: 'GHST' } })).liveVerdict).toBe(null);
+  });
+
   it('reports a missing project without throwing', async () => {
     m.user.mockResolvedValueOnce(res(404, {}));
     expect(await sd.SAMPLE_RESOLVERS.sampleStatus({ payload: { projectKey: 'GHST' } })).toEqual({ projectKey: 'GHST', exists: false, project: null, issues: [] });

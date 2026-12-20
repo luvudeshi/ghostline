@@ -182,6 +182,14 @@ setJob(issueKey, { kind, state: 'queued'|'running'|'done'|'error', error?, at, s
 ```
 - Live verify jobs write `stage` + `partial` (see `verifyFix` `onProgress`) as each step finishes, and `startedAt`; writes are chained and any stage update after `done`/`error` is dropped, so the final state is always last. `done` is written as soon as the verdict is stored (`setState`), before the visible effects (evidence card, comment, labels, Teamwork Graph), so the panel shows the verdict without waiting for them; usage `latencyMs` is time to the stored verdict. An inline baseline (`runBaseline({ ..., recordJob: false })`) keeps the job record `{ kind:'verify', stage:'baseline' }`.
 
+## src/store/guide.js (@forge/kvs): the audit guide's live verdicts
+```js
+recordLiveVerdict({ projectKey, issueKey, verdict, at }) -> entry | null   // key: guide:liveverdict:<project> -> { items: [{ issueKey, verdict, at }] } (newest last, 20 kept)
+latestLiveVerdict(projectKey) -> { issueKey, verdict: 'pass'|'fail'|'uncertain', at } | null
+forgetLiveVerdict(projectKey, issueKey) -> boolean
+```
+Only the live verify job records here, once the verdict is stored (not on its error path, not in audit mode, not for live-check work items). `sampleStatus` returns `liveVerdict` (the newest, or null; left out with `indexOnly`), and the audit page's getting-started guide marks "Verify a fix live" done only with one: an after photo alone is not a verification. A sample reset and `onIssueDeleted` forget the work item's entry. None of these throw.
+
 ## src/store/crops.js (@forge/kvs) — "what the AI saw"
 ```js
 saveCrops(issueKey, afterAttachmentId, { before, after }) -> stored value   // key: crops:<issueKey>:<afterAttachmentId>
@@ -232,7 +240,7 @@ reportPersonalData({ now?, force?, report? }) -> { accounts, reported, closed, u
                                          // settings:v1.updatedBy, calibrationReset:*.by; `closed` -> erased (set to null). Needs scope
                                          // report:personal-data. Skips a run inside the 7-day cycle (KVS privacy:report).
 ```
-`onIssueDeleted` (trigger `avi:jira:deleted:issue`, `src/triggers/issueDeleted.js`) removes the work item's KVS `hash:*`, `crops:*`, `job`, `seal`, `upload` keys and recurrence links, its `review_decisions` / `audit_items` / `audit_item_evidence` rows (its audit runs drop it from `total` / `eligible` and are recounted) and its Teamwork Graph object.
+`onIssueDeleted` (trigger `avi:jira:deleted:issue`, `src/triggers/issueDeleted.js`) removes the work item's KVS `hash:*`, `crops:*`, `job`, `seal`, `upload` keys, recurrence links and its entry in `guide:liveverdict:<project>`, its `review_decisions` / `audit_items` / `audit_item_evidence` rows (its audit runs drop it from `total` / `eligible` and are recounted) and its Teamwork Graph object.
 
 ## src/jobs/*.js (queue consumers; handler signature `async (event) => {}`; payload in `event.body`)
 ```js

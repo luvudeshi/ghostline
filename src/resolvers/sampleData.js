@@ -14,6 +14,7 @@ import { getIssue, getState, searchJql, addLabels, removeLabels, adfText } from 
 import { uploadAttachment, toMeta } from '../pipeline/attachments.js';
 import { safe, UserError, userHasPermissions, decodeUpload } from './panel.js';
 import { indexClosedIssueWithin } from '../jobs/recurrenceSweep.js';
+import { latestLiveVerdict } from '../store/guide.js';
 import { contractorLabel, SAMPLE_CONTRACTORS } from '../pipeline/contractor.js';
 import { handleSampleGateStatus, handleSampleEnableGate, handleSampleTryDone } from './sampleGate.js';
 
@@ -416,7 +417,7 @@ export async function handleSampleCreateProject(req) {
   throw new UserError(`Could not create project ${key}: ${errors.join(' | ') || 'timed out'}. ${PICK_EXISTING_HINT}`);
 }
 
-/** {projectKey} -> {projectKey, exists, project, issues:[summarizeSampleIssue]} */
+/** {projectKey, indexOnly?} -> {projectKey, exists, project, issues:[summarizeSampleIssue], liveVerdict?:{issueKey, verdict, at}|null} (liveVerdict unless indexOnly) */
 export async function handleSampleStatus(req) {
   const key = normalizeProjectKey(req?.payload?.projectKey);
   const project = await getProject(key).catch(() => null);
@@ -426,9 +427,11 @@ export async function handleSampleStatus(req) {
   }
   // indexOnly: what the search index (and so the audit) sees right now, without the KVS top-up.
   const indexOnly = req?.payload?.indexOnly === true;
-  const [found, mappings] = await Promise.all([
+  const [found, mappings, liveVerdict] = await Promise.all([
     searchJql(`project = "${key}" AND labels = ${SAMPLE_LABEL} ORDER BY created ASC`, ISSUE_FIELDS, 200),
     indexOnly ? [] : listMappings(key),
+    // The guide's "Verify a fix live": the newest verdict a live check gave in this project (src/store/guide.js).
+    indexOnly ? null : latestLiveVerdict(key),
   ]);
   // The search index lags: read every mapped (installer-created) issue directly, so a just-created
   // or just-closed sample is never re-planned as missing / still open.
@@ -439,7 +442,8 @@ export async function handleSampleStatus(req) {
   for (const it of found ?? []) if (it?.key) byKey.set(it.key, it);
   for (const it of fresh) if (it?.key) byKey.set(it.key, it);
   const issues = [...byKey.values()].sort((a, b) => Number(a.id ?? 0) - Number(b.id ?? 0) || String(a.key).localeCompare(String(b.key), undefined, { numeric: true }));
-  return { projectKey: key, exists: true, project, issues: issues.map(summarizeSampleIssue) };
+  const out = { projectKey: key, exists: true, project, issues: issues.map(summarizeSampleIssue) };
+  return indexOnly ? out : { ...out, liveVerdict: liveVerdict || null };
 }
 
 /** {projectKey, caseId, kind:'history'|'live', meta} -> {issueKey, created} */
