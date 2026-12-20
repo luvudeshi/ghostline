@@ -4,6 +4,8 @@ Owner: design director (#16). Status: v1, Dec 17 2026. Tokens: [static/shared/gh
 
 **v2 elevation plan:** [BLUELINE_V2.md](BLUELINE_V2.md) adds one signature graphic per surface and a shared kit. Where it and this doc differ, v2 wins.
 
+**Current look: Blueprint (v3).** [Section 13](#13-blueprint-v3) describes what ships on `main` today. Where it differs from this doc or from v2, v3 wins.
+
 This is the brief for every agent redesigning a Ghostline surface. Read sections 0 to 2 before touching CSS. Then read the section for your surface in 10, and the glossary in 11.
 
 ---
@@ -702,3 +704,184 @@ FAIL
 - [ ] No ALL CAPS, middle-dot meta, arrows on buttons, monospace or card shadows.
 - [ ] Every empty, loading and error state has copy from this doc, or copy that follows its rules.
 - [ ] Only one thing on the screen moves without being asked.
+
+---
+
+## 13. Blueprint (v3)
+
+Status: shipped on `main`, Dec 20 2026. The redesign landed in #296 (audit), #297 (admin), #298 (gadget) and #301 (panel). Polish followed in #312 to #315 and #339. The cross-app consistency pass followed in #348, #349, #351 and #353. Everything below is copied from the code at `d9f11d6`. Where the code and an older PR description disagree, the code is right.
+
+### 13.1 What changed from Blueline v2, and why
+
+Luv asked for more colour, no plain white page, and a more interactive feel. v2 kept everything except the photos quiet and Jira-native. v3 keeps v2's evidence rules and signature graphics, and changes the frame around them.
+
+| v1 or v2 rule | v3 |
+|---|---|
+| The page sits on Jira's surface (`--gl-surface`, white in light mode) | The page sits on a tinted blueprint ground, `--bp-ground` |
+| Boldness goes in one place per screen | Every app opens with a dark blueprint header band, and every section is a sheet with a coloured stripe |
+| No card shadows, no gradient washes. No gradients other than hatch, stipple and plate grid | Sheets carry a soft shadow. Header bands and primary buttons use gradients. Lit elements glow |
+| Bold fills only in bars. Lozenges are tinted | Lozenges, chips, badges and stat tiles are solid fills |
+| Blueline (cyan) never on buttons or links | Cyan is the hover tint, the selection colour, and the focus ring on dark grounds |
+| No fade-up on entering sections. No hover lifts on tiles | Sheets and tiles rise in with a stagger. Rows, tiles and buttons lift on hover. All of it only under `prefers-reduced-motion: no-preference` |
+| Jira's focus colour | `--bp-focus`: blueprint ink on light surfaces, cyan on dark ones |
+| The lightbox plate is graphite (`--gl-plate: #1a242b`) | The audit re-points the plate to `--bp-ink`, with the blueprint grid |
+
+### 13.2 The palette
+
+Each app defines the palette at the top of its own `static/<app>/src/styles.css`. Nothing `--bp-*` is in `static/shared/ghostline-tokens.css` yet, and no JSX file reads a `--bp-*` variable.
+
+Light values sit in `:root`. Dark values repeat under `html[data-color-mode='dark']` (the Jira theme bridge) and under `@media (prefers-color-scheme: dark) { html:not([data-color-mode]) }` (the OS fallback). These are the same selectors `ghostline-tokens.css` uses.
+
+These twelve tokens have the same names and values in all four apps.
+
+| Token | Light | Dark | Role | Defined in |
+|---|---|---|---|---|
+| `--bp-ink` | `#0b2f4a` | `#071c2c` | Deep blueprint. Start of the header band and primary button gradients. The audit's plate | all four |
+| `--bp-ink-2` | `#12507a` | `#0e3a5b` | End of those gradients. Default lozenge fill and gate stripe in the panel | all four |
+| `--bp-grid` | `rgba(143, 211, 234, 0.18)` | not redefined | Lines of the 24px measuring grid on blueprint fields | all four |
+| `--bp-cyan` | `#22b8e6` | `#4fd0f5` | Photos and evidence. Photo keylines, hover tint, selection, focus on dark grounds | all four |
+| `--bp-ground` | `#e4eef5` | `#0a1520` | Page background (`html, body`) | all four |
+| `--bp-sheet` | `#ffffff` | `#12202b` | Section sheet fill | all four |
+| `--bp-sheet-edge` | `#c9dce8` | `#1f3443` | Sheet border, 1px | all four |
+| `--bp-pass` | `#0a7a63` | `#3fd1ab` | Verified | all four |
+| `--bp-fail` | `#c81e45` | `#ff6b86` | Not fixed, blocking | all four |
+| `--bp-review` | `#b7790a` | `#f5c04f` | Needs review (ochre) | all four |
+| `--bp-violet` | `#6b4fd8` | `#a08cff` | AI reasoning, Rovo, samples, calibration, pending | all four (gadget does not use it) |
+| `--bp-coral` | `#f2643d` | `#ff8a66` | Came back, repair history | all four (gadget does not use it) |
+
+### 13.3 Where the four copies differ
+
+This is the input for the consolidation in 13.7. Every token below differs in value or presence between apps. "Not defined" means the app has no such token. Values in the dark column apply to both dark selectors unless noted.
+
+| Token | Panel | Audit | Gadget | Admin |
+|---|---|---|---|---|
+| `--bp-on-fill` (text on pass, fail, violet and ink fills) | `#FFFFFF`, dark `#071C2C` | `#ffffff`, dark `#071c2c` | `#ffffff`, dark `#071c2c` | not defined |
+| `--bp-focus` | `#12507A`, dark `var(--bp-cyan)` | `#12507a`, dark `var(--bp-cyan)` | `#12507a`, dark `var(--bp-cyan)` | Same values, but in the bold layer (about line 2175), not the palette block. The dark rule is `html[data-color-mode='dark'], .hero` |
+| `--bp-shadow` | `rgba(11, 47, 74, 0.12)`, dark `rgba(0, 0, 0, 0.45)` | `rgba(11, 47, 74, 0.16)`, dark `rgba(0, 0, 0, 0.45)` | not defined | `rgba(11, 47, 74, 0.1)`, dark `rgba(0, 0, 0, 0.35)` |
+| Dark text on ochre | `--bp-review-text: #261A00` | `--bp-on-review: #261a00` | `--bp-on-review: #261a00` | `--bp-on-review: #261a00` |
+| `--bp-review-fill` (ochre fill under dark text) | `color-mix(in srgb, var(--bp-review) 84%, #FFFFFF)`, so it follows `--bp-review` in dark | `#f5c04f`, both themes | not defined | `#f5c04f`, both themes |
+| `--bp-coral-text` (coral for small text on the sheet, 4.9:1) | `#B15541`, dark `#FF8A66` | not defined | not defined | not defined |
+| `--bp-on-coral` | not defined | `#2b1d00`, both themes | not defined | not defined |
+| `--bp-grid-lines` (two 24px `--bp-grid` line gradients) | not defined | defined | not defined | not defined |
+| `--bp-field` (cyan glow at 18%, 24px grid, 135deg `--bp-ink` to `--bp-ink-2`) | not defined | not defined | defined | not defined |
+| `--bp-lift` | not defined | not defined | `0 10px 28px color-mix(in srgb, var(--bp-ink) 18%, transparent)`, dark `0 10px 28px rgba(0, 0, 0, 0.45)`. Not used | not defined |
+| `--bp-lit-pass`, `--bp-lit-fail`, `--bp-lit-review`, `--bp-lit-cyan` (bright marks on the field, which is dark in both themes) | not defined | not defined | `#3fd1ab`, `#ff6b86`, `#f5c04f`, `#4fd0f5`, both themes | not defined |
+| `--bp-on-ink-subtle`, `--bp-on-ink-subtlest` (secondary text on the field) | not defined | not defined | `#dcebf3`, `#c3d9e6`, both themes | not defined |
+| `--bp-pass-fill`, `--bp-fail-fill`, `--bp-violet-fill` (fills that carry white text keep light values) | not defined | not defined | not defined | `#0a7a63`, `#c81e45`, `#6b4fd8`, both themes. `--bp-violet-fill` is not used |
+| `--bp-settings` (ink stripe for settings sections) | not defined | not defined | not defined | `#12507a`, dark `#5b9cc8` |
+
+Other differences:
+
+- **Light selector.** Panel uses `:root, html[data-color-mode='light']`. Audit, gadget and admin use `:root`.
+- **Hex case.** Panel writes hex in upper case. The other three use lower case. The values are the same.
+- **Unused tokens.** Gadget defines `--bp-violet`, `--bp-coral` and `--bp-lift` but never reads them. Admin never reads `--bp-violet-fill`.
+- **Focus ring wiring.** Gadget's palette block also sets `--gl-focus-ring: 2px solid var(--bp-focus)` and `--gl-focus-offset: 2px`.
+- **Dark-ground focus overrides** (component-scoped, they stay local):
+  - panel sets `--bp-focus: var(--bp-cyan)` on `.gl-band`, `.gl-capture:not(.is-phone) > .gl-capture-head` and `.gl-rail:not(.gl-rail-docked)`;
+  - audit sets it on `.app .hero`, `.headline`, `.intro`, `.guide__head`, `.calib__head` and `.toast`, and rings `.plate` and `.compare` in cyan;
+  - admin sets it on `.hero`;
+  - gadget sets `--gl-focus-ring: 2px solid var(--bp-cyan)` on `.fr__head`, `.fr__lead`, `.state--setup`, `.config__head` and `.config__preview`.
+- **Component-scoped `--bp-*` variables.** These are not palette tokens:
+  - panel: `--bp-state`, `--bp-state-on`, `--bp-sheet-radius` (`10px`), `--bp-sheet-pad`, `--bp-stripe`, `--bp-row`;
+  - audit: `--bp-ink-stripe` (`color-mix(in srgb, var(--bp-ink-2) 65%, var(--bp-cyan))`) and `--bp-radius` (`10px`).
+  - Gadget and admin do the same jobs with unprefixed names: `--stripe` (gadget) and `--sec` (admin, and audit too).
+
+### 13.4 Shared patterns
+
+**Ground.** Every app sets `html, body { background: var(--bp-ground); }`.
+
+**Header band.** A blueprint field at the top of every screen: a 135deg gradient from `--bp-ink` to `--bp-ink-2`, a 24px grid of `--bp-grid` lines and a cyan radial glow. Admin adds a violet glow. The band stays dark in both themes. Inside it, the `--gl-*` text, border and hover tokens are re-pointed to white and pale blue values, so glyphs and controls read on it.
+- The brand row is the GhostMark, "Ghostline" and a sentence-case screen pill: "Proof of fix" (panel), "Audit", "Real fix rate" (gadget), "Settings" (admin).
+- Panel: a 44px verdict badge, the verdict word at 30 to 42px, and a 6px stripe in the screen's verdict colour (`--bp-state`) along the foot. Radius 12px.
+- Audit: the masthead (radius `0 0 14px 14px`), the headline card, the intro, the guide head and the calibration head are all blueprint fields (radius 12px). The headline sentence is white, 30 to 52px, with its count in cyan.
+- Gadget: the header and the hero pair sit on `--bp-field`. Marks on it use the `--bp-lit-*` values.
+- Admin: the hero holds the title and the settings in force as dark glass tiles (radius 10px) with a 4px top rule: cyan for settings you choose, `#9fb8c9` for the save record. The only solid fill on the hero is the sign-off stamp.
+
+**Section sheets.** Fill `--bp-sheet`, a 1px `--bp-sheet-edge` border, radius 10px, a soft shadow and a top stripe in the section's colour. The stripe is drawn differently in each app:
+- panel and audit: a 4px inset box-shadow;
+- admin: a 3px inset box-shadow plus a 1px top border in the stripe colour;
+- gadget: a 4px `border-top`.
+
+Gadget and admin section headings add a dot or diamond in the stripe colour. The stripe colour says what the section holds:
+
+| Colour | Panel | Audit | Gadget | Admin |
+|---|---|---|---|---|
+| Cyan | Photo sheet, close-ups, empty state | Reused photos, item detail, empty state, cards | none | Setup (before sign-off), photo checks |
+| Violet | Why, the reported problem, sample tour and offers, info banners | Work item list, calibration, Teamwork Graph | none | Visual check (models) |
+| Pass | Pass notes, open gate, success banners | Where the gap is | By month | Setup once signed off |
+| Fail | Fail notes, blocked gate, danger banners | none | Not fixed, the error state | Done gate |
+| Ochre (`--bp-review`) | Held gate, warning banners | Review queue | Where the gap is | Reviewer threshold |
+| Coral | Came back, repair history | Came back | none | none |
+| Ink (default) | Gates without a state (`--bp-ink-2`) | Everything else (`--bp-ink-stripe`) | Edit mode (`--bp-ink`) | Usage, everything else (`--bp-settings`) |
+| Screen verdict (`--bp-state`) | Punch list, work item context | none | none | none |
+
+**Buttons.**
+- Primary: a 135deg gradient from `--bp-ink` to `--bp-ink-2`, white text and a cyan-tinted edge. Hover is `filter: brightness(1.18)` (audit and admin add `saturate(1.1)`) with a cyan glow. Press is `brightness(0.95)` (audit `0.94`) with an inset shadow. In dark mode the panel's primary runs from `--bp-ink-2` to a 70/30 mix of `--bp-ink-2` and cyan.
+- Secondary: a sheet button. The base differs by app: `--bp-sheet` (panel), 12% cyan (audit), 9% `--bp-ink-2` (gadget, admin). Hover tints it 14% to 22% cyan with a cyan edge. Since #351, "Try again" is this same secondary button in every app.
+- Destructive (admin): a gradient from `--bp-fail-fill` to `#a3163a`.
+- Selected option cards (admin) use cyan in every section, even under a red stripe (#339).
+
+**Focus rings.** `2px solid var(--bp-focus)`, offset 2px. On light surfaces `--bp-focus` is `#12507a`, because cyan is only 2.3:1 on the white sheet and 2.0:1 on the ground (ink is 8.6:1 and 7.3:1). Dark grounds and dark mode use cyan (6:1 and up). The #296 to #301 PR descriptions say "cyan focus rings". The code now rings in ink on light surfaces.
+
+**Chips and lozenges.** Pills with a 999px radius and solid fills. Ochre fills always carry dark text (`#261a00`).
+- The shared verdict chip (#348, #349, #351) is a 12px glyph plus the word on `--gl-pass-fill`, `--gl-fail-fill` or `--gl-uncertain-fill`, with the matching `--gl-on-*-fill` text. These come from `ghostline-tokens.css`. Users: the chosen outcome in the panel's review stamp, the audit's lozenges, the admin's ruler outcome chips and its Done gate "Needs review" chip.
+- The panel's `.gl-lozenge` still fills from the palette: `--bp-pass`, `--bp-fail` and `--bp-violet` with `--bp-on-fill`, and ochre with `--bp-review-fill` and `--bp-review-text`.
+- Audit filter chips fill in their verdict colour when pressed. Filters with no colour of their own use cyan.
+- Admin setup rows that are not done yet use a neutral to-do tone and a hollow circle, not the fail colour (#339).
+
+**Stat tiles (audit).** Four tiles under the headline: not fixed (`--bp-fail`), needs review (`--bp-review-fill` with `--bp-on-review` text), verified (`--bp-pass`) and checked (`--bp-violet`). Each has a white sheen gradient over its fill, a 36px figure, and a glow in its own colour. The list is `aria-hidden`, because the headline sentence already carries the numbers.
+
+**The stamp.**
+- Panel review stamp: a 3px rule, a wash that fades from 12% stamp ink to the sheet, the inner rule, and a glow at 22% stamp ink. A pending stamp is a 2px dashed violet rule on a 7% violet wash.
+- Admin sign-off stamp on the hero, radius 10px. Signed off is a solid `--bp-pass-fill` plate with a white double rule and a glow. Waiting is a cyan-edged dark glass plate, `rgba(7, 28, 44, 0.55)`.
+
+**Photos.** An 8px radius, a cyan keyline, and a glow in the verdict colour around the frame (30% of `--bp-pass`, `--bp-fail` or `--bp-review`). Nothing is drawn over the photo's pixels.
+
+**Hover, lift and glow.**
+- Buttons, rows and tiles lift 1px to 3px on hover. Panel buttons lift only under `@media (hover: hover)`, so a tap on a phone doesn't leave one stuck.
+- Panel buttons press down 1px.
+- Photos and prints zoom to between 1.03 and 1.05.
+- Glows are box-shadows of the element's own colour mixed 22% to 55% with transparent.
+- Entry animations: `bp-rise` (fade up 10px), `bp-grow` and `bp-wipe` for bars, and `bp-pop` for the panel badge. They are staggered and finish in about 700ms.
+
+**Dark mode.**
+- Every palette token has its dark value under both dark selectors.
+- Blueprint fields stay dark in both themes. Text on them is white or pale blue, and focus is cyan.
+- Panel, audit and gadget flip `--bp-on-fill` to `#071c2c` in dark, because the dark fills are bright. Admin keeps its text-carrying fills (`--bp-*-fill`) at their light values in both themes, so white text stays readable.
+- `ui-smoke` runs axe colour contrast at 1280 and 375px, light and dark.
+
+### 13.5 What still holds from v1 and v2
+
+- **Verdicts are shape, glyph and word, then colour.** Circle with a check, "Verified". Square with a cross, "Not fixed". Diamond with a question mark, "Needs review". "Not fixed" is the word in every app since #349, #351 and #353.
+- **Sentence case.** No app stylesheet uses `text-transform`. The uppercase audit table header from #315 was removed in #349.
+- **No filters or tints on evidence pixels.** Keylines and glows sit around the frame. The only filters on photos are v2's: the audit's lights-on transition and the blueline trace of the before photo.
+- **Reduced motion.** `ghostline-tokens.css` sets every `--gl-dur-*` to 1ms under `reduce`. Every v3 animation and hover transform sits inside `@media (prefers-reduced-motion: no-preference)`. With `reduce`, everything renders in its final state. No animation changes text.
+- **v2's signatures** (the review stamp, the lightbox, the dimension line, the title block) and the v1 glossary and microcopy rules (section 11) still apply.
+
+One v1 rule is bent: "no raw hex values in app CSS". The gadget and admin headers allow raw hex only in the palette block. In practice the bold layers also use a few raw values on dark fields, for example `#ffffff` and `#cfe3ef`. The grep in section 12 will flag them.
+
+### 13.6 Header comments that are out of date
+
+These are notes for the consolidation PR, not changes made here:
+- The panel's header comment still calls the look "Blueline v2" and says "No raw hex values here".
+- The audit's palette comment says "same names and values everywhere", and the admin's says "same values in each app's styles.css". Section 13.3 shows they are not.
+
+### 13.7 Consolidation plan (post-freeze)
+
+#305 part 1, held until after the freeze by luv-agent ([comment](https://github.com/luvudeshi/ghostline/issues/305#issuecomment-7886756590)).
+
+1. Take before screenshots with `npm run smoke:ui` for every app at 1280 and 375, light and dark.
+2. Move the twelve core tokens, plus `--bp-on-fill` and `--bp-focus`, into `static/shared/ghostline-tokens.css`. Use three blocks: `:root`, `html[data-color-mode='dark']` and `@media (prefers-color-scheme: dark) { html:not([data-color-mode]) }`. Before moving them, add `--bp-on-fill` to admin (it defines none) or keep admin's text-carrying fills as they are. Update the file's header comment.
+3. Decide each difference in 13.3 in its own step, because each choice changes pixels in at least one app:
+   - one name for dark text on ochre (`--bp-on-review` is used by three apps, `--bp-review-text` by the panel);
+   - one `--bp-review-fill` (`#f5c04f`, or the panel's `color-mix`);
+   - one `--bp-shadow` per theme;
+   - whether app-only helpers (`--bp-field`, `--bp-grid-lines`, `--bp-lit-*`, `--bp-*-fill`, `--bp-settings`, `--bp-coral-text`, `--bp-on-coral`) move to shared or stay local.
+
+   For a pixel-identical move, keep the differing values local and settle them in a follow-up.
+4. Delete the unused tokens: gadget `--bp-lift`, admin `--bp-violet-fill`.
+5. Run `node static/shared/sync-tokens.mjs`, then `node static/shared/sync-tokens.mjs --check`.
+6. Delete the palette blocks at the top of each `static/<app>/src/styles.css`. At `d9f11d6` they are panel lines 10 to 70, audit 11 to 72, gadget 15 to 83 and admin 15 to 68, plus admin's `--bp-focus` block at about line 2175. Gadget's `--gl-focus-ring` and `--gl-focus-offset` lines live inside that block, so they need a new home.
+7. Keep the component-scoped overrides local (the dark-ground `--bp-focus` rules, `--bp-state`, `--bp-stripe`, `--bp-row`, `--bp-ink-stripe`, `--bp-radius`, `--bp-sheet-radius`, `--bp-sheet-pad`). The acceptance line on #305 says "no `--bp-*` definitions left in `static/*/src/styles.css`". That needs either renaming these to an unprefixed name, or narrowing the acceptance to the palette tokens.
+8. Take after screenshots and compare them with the before set. They must match pixel for pixel. Link both sets in the PR.
+9. Run the full gate: `npm test`, `npm run build:ui`, `npm run validate:manifest -- --strict-build` and `npm run smoke:ui` (229 checks at `d9f11d6`). Fix the header comments listed in 13.6 in the same PR.
