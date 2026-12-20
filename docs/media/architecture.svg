@@ -228,7 +228,7 @@
   <rect class="box" x="1420" y="540" width="220" height="130" rx="6"/>
   <text class="bt" x="1438" y="574">Audit report</text>
   <line class="rule" x1="1438" y1="588" x2="1622" y2="588"/>
-  <text class="rs" x="1438" y="616">still-broken rate,</text>
+  <text class="rs" x="1438" y="616">not-fixed rate,</text>
   <text class="rs" x="1438" y="638">recurrences, review queue</text>
 
   <rect class="box" x="1420" y="850" width="220" height="120" rx="6"/>
