@@ -220,13 +220,18 @@ function fakeCameraFile() {
 function fontFace(family, weight) {
   const file = path.join(ROOT, `static/panel/node_modules/@fontsource/${family}/files/${family}-latin-${weight}-normal.woff2`);
   const b64 = fs.readFileSync(file).toString('base64');
-  const name = family === 'barlow' ? 'Barlow' : 'Barlow Condensed';
+  const name = family === 'barlow' ? 'Barlow' : family === 'anton' ? 'Anton' : 'Barlow Condensed';
   return `@font-face{font-family:'${name}';font-weight:${weight};src:url(data:font/woff2;base64,${b64}) format('woff2');}`;
 }
 
 const dataUrl = (file, type) => `data:${type};base64,${fs.readFileSync(file).toString('base64')}`;
 
+// The apps' brand (DESIGN_SYSTEM §14): the Anton gradient wordmark and the photo pills, from the shared CSS.
+const BRAND_CSS = () => fs.readFileSync(path.join(ROOT, 'static/shared/ghostline-brand.css'), 'utf8');
+const WORDMARK = '<span class="gl-wordmark"><span class="gl-wordmark__word">Ghostline</span></span>';
+
 const BASE_CSS = () => `
+${fontFace('anton', 400)}${BRAND_CSS()}
 ${fontFace('barlow-condensed', 500)}${fontFace('barlow-condensed', 600)}${fontFace('barlow-condensed', 700)}${fontFace('barlow', 400)}${fontFace('barlow', 500)}
 *{box-sizing:border-box;margin:0;padding:0}
 html,body{width:${W}px;height:${H}px;overflow:hidden}
@@ -248,6 +253,7 @@ function frameHtml(frame, shots, index, last) {
   return `<!DOCTYPE html><html><head><meta charset="utf-8"><style>${BASE_CSS()}
 .top{position:absolute;left:64px;right:64px;top:44px;height:40px;display:flex;align-items:center;justify-content:space-between}
 .top .mark{font-size:30px}
+.top .gl-wordmark{--gl-wordmark-size:34px}
 .count{font-family:'Barlow Condensed';font-weight:500;font-size:26px;letter-spacing:.12em;color:#8FD3EA}
 .stage{position:absolute;left:64px;right:64px;top:112px;bottom:164px;display:flex;align-items:center;justify-content:center;gap:40px}
 .stage.stack{flex-direction:column;gap:${STACK_GAP}px}
@@ -257,7 +263,7 @@ function frameHtml(frame, shots, index, last) {
 .cap .rule{width:6px;align-self:stretch;background:#22B8E6;border-radius:3px}
 .cap p{font-family:'Barlow Condensed';font-weight:600;font-size:50px;line-height:1.1;white-space:nowrap}
 </style></head><body>
-<div class="top"><div class="mark"><img src="${ICON}" width="40" height="40" alt="">Ghostline</div><div class="count">${String(index).padStart(2, '0')} / ${String(last).padStart(2, '0')}</div></div>
+<div class="top"><div class="mark"><img src="${ICON}" width="40" height="40" alt="">${WORDMARK}</div><div class="count">${String(index).padStart(2, '0')} / ${String(last).padStart(2, '0')}</div></div>
 <div class="stage${frame.stack ? ' stack' : ''}">${shots.length > 1 ? stageRow(shots, frame.stack) : `<img src="${dataUrl(shots[0], 'image/png')}" alt="">`}</div>
 <div class="cap"><div class="rule"></div><p>${frame.caption}</p></div>
 </body></html>`;
@@ -288,6 +294,7 @@ function coverHtml(before, after) {
 .wrap{position:absolute;inset:0;padding:96px 96px 88px;display:grid;grid-template-columns:820px 1fr;gap:72px;align-items:center}
 .mark{font-size:120px;gap:32px;line-height:1}
 .mark img{width:132px;height:132px}
+.mark .gl-wordmark{--gl-wordmark-size:136px}
 .kicker{margin-top:44px;font-family:'Barlow Condensed';font-weight:600;font-size:44px;letter-spacing:.14em;text-transform:uppercase;color:#22B8E6}
 .pitch{margin-top:20px;font-family:'Barlow Condensed';font-weight:600;font-size:74px;line-height:1.08}
 .pitch em{font-style:normal;color:#8FD3EA}
@@ -295,11 +302,14 @@ function coverHtml(before, after) {
 .pair{display:flex;flex-direction:column;gap:28px}
 .print{position:relative;border-radius:10px;overflow:hidden;box-shadow:0 0 0 1px rgba(143,211,234,.45),0 24px 60px rgba(0,0,0,.45)}
 .print img{display:block;width:100%;height:470px;object-fit:cover;object-position:50% 40%}
-.tag{position:absolute;left:16px;top:16px;font-family:'Barlow Condensed';font-weight:600;font-size:28px;padding:4px 14px;border-radius:4px;background:#0B2F4A;color:#fff}
-.tag.fail{background:#C81E45}
+.tag{position:absolute;left:18px;top:18px;display:inline-flex;align-items:center;gap:10px;font-family:'Barlow';font-weight:600;font-size:26px;padding:6px 18px 6px 14px;border-radius:999px;background:rgba(8,12,18,.86);color:#fff;box-shadow:inset 0 0 0 1.5px var(--pill)}
+.tag::before{content:'';width:12px;height:12px;border-radius:50%;background:var(--pill);box-shadow:0 0 10px var(--pill)}
+.tag{--pill:#8FDDF5}
+.tag.fail{--pill:#FF5C7A}
+.tag.fail::before{border-radius:2px}
 </style></head><body><div class="wrap">
 <div>
-  <div class="mark"><img src="${ICON}" alt="">Ghostline</div>
+  <div class="mark"><img src="${ICON}" alt="">${WORDMARK}</div>
   <div class="kicker">Proof of fix for Jira</div>
   <div class="pitch">“Done” should mean fixed,<br>not <em>“someone said it’s fixed.”</em></div>
   <div class="sub">Claude vision checks the after photo against the before photo, and Jira refuses Done until the fix shows.</div>
@@ -311,7 +321,8 @@ function coverHtml(before, after) {
 </div></body></html>`;
 }
 
-const ICON = dataUrl(path.join(ROOT, 'docs/design/brand/ghostline-icon-512.png'), 'image/png');
+// The app icon in the thumbnail palette (static/*/public/icon.svg, DESIGN_SYSTEM §14).
+const ICON = dataUrl(path.join(ROOT, 'static/panel/public/icon.svg'), 'image/svg+xml');
 
 const DARK_DS_TOKENS = {
   '--ds-surface': '#1f1f21',
