@@ -15,7 +15,7 @@ async function call(name, payload) {
   try {
     res = await invoke(name, payload);
   } catch (e) {
-    throw new Error(e?.message || 'Could not reach Ghostline. Try again in a moment.');
+    throw new Error(e?.message || "Couldn't reach Ghostline. Try again in a moment.");
   }
   if (res && typeof res === 'object' && typeof res.error === 'string' && res.error) throw new Error(res.error);
   return res;
@@ -117,7 +117,7 @@ export function SampleReset({ projectKey, toast }) {
     <div className="sample-reset" role="group" aria-label="Reset live samples">
       <div className="sample-reset__bar">
         <div className="sample-reset__lede">
-          <h3>Run the demo again</h3>
+          <h3>Run the sample again</h3>
           <p className="muted small">
             A live sample keeps its after photo and verdict after a run. Reset puts the used ones in {projectKey} back to their before photo,
             so you can verify them again.

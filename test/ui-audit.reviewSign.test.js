@@ -2,16 +2,19 @@ import { describe, it, expect } from 'vitest';
 import { countersign, decisionToast, holdMs, signWhen, skipsHold, SIGN_COLLAPSE_AT_MS, SIGN_HOLD_MS, SIGN_HOLD_REDUCED_MS } from '../static/audit/src/lib/reviewSign.js';
 
 describe('review queue countersignature (#106)', () => {
-  it('signs in the panel shape: "18 Dec 14:05", local time, two-digit clock', () => {
-    expect(signWhen(new Date(2026, 11, 18, 14, 5))).toBe('18 Dec 14:05');
-    expect(signWhen(new Date(2026, 0, 3, 9, 7))).toBe('3 Jan 09:07');
+  it('signs in the shared locale shape (short month, day, hour, minute), local time', () => {
+    const fmt = (d) => d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+    expect(signWhen(new Date(2026, 11, 18, 14, 5))).toBe(fmt(new Date(2026, 11, 18, 14, 5)));
+    expect(signWhen(new Date(2026, 0, 3, 9, 7))).toBe(fmt(new Date(2026, 0, 3, 9, 7)));
+    expect(signWhen(new Date(2026, 0, 3, 9, 7))).toMatch(/Jan/);
     expect(signWhen('not a date')).toBeNull();
   });
 
   it('approve stamps Verified in pass ink, reject stamps Not fixed in fail ink; the row says the decision', () => {
     const at = new Date(2026, 11, 18, 14, 5);
-    expect(countersign('approve', at)).toEqual({ state: 'pass', word: 'Verified', rowWord: 'Approved', sign: 'Reviewed by you, 18 Dec 14:05' });
-    expect(countersign('reject', at)).toEqual({ state: 'fail', word: 'Not fixed', rowWord: 'Rejected', sign: 'Reviewed by you, 18 Dec 14:05' });
+    const when = signWhen(at);
+    expect(countersign('approve', at)).toEqual({ state: 'pass', word: 'Verified', rowWord: 'Approved', sign: `Reviewed by you, ${when}` });
+    expect(countersign('reject', at)).toEqual({ state: 'fail', word: 'Not fixed', rowWord: 'Rejected', sign: `Reviewed by you, ${when}` });
     expect(countersign('approve', new Date(NaN)).sign).toBe('Reviewed by you');
   });
 
@@ -42,6 +45,6 @@ describe('review queue countersignature (#106)', () => {
     // A work item already closed as Done just gets its verdict settled.
     const closed = { issueKey: 'FAC-7', open: false };
     expect(decisionToast(closed, 'approve', { ok: true })).toBe('Fix approved. FAC-7 now counts as verified.');
-    expect(decisionToast(closed, 'reject', { ok: true, doneBlocked: false })).toBe('Fix rejected. FAC-7 now counts as still broken.');
+    expect(decisionToast(closed, 'reject', { ok: true, doneBlocked: false })).toBe('Fix rejected. FAC-7 now counts as not fixed.');
   });
 });

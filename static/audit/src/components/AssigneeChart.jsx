@@ -26,7 +26,7 @@ export function AssigneeChart({ rows, selected, onSelect, limit = 8 }) {
         </span>
         <span>
           <i className="key key--broken" aria-hidden="true" />
-          Still broken
+          Not fixed
         </span>
         <span>
           <i className="key key--reported" aria-hidden="true" />
@@ -68,15 +68,15 @@ export function AssigneeChart({ rows, selected, onSelect, limit = 8 }) {
                   )}
                 </span>
                 <span className="gap__value" data-gl-numeric>
-                  {share(r.pass, r.total)}
+                  {`${share(r.pass, r.total)} verified`}
                   <span className="gap__sub">
-                    {r.fail ? `${r.fail} still broken` : "none broken"}
+                    {`${r.fail} not fixed`}
                   </span>
                 </span>
               </button>
               {/* The row's name is its visible text (axe label-content-name-mismatch, #41); the counts are its description. */}
               <span id={`gap-desc-${i}`} className="gl-visually-hidden">
-                {`${r.pass} of ${r.total} verified, ${r.uncertain} need review, ${r.fail} still broken. ${isSel ? "Show everyone" : "Show only their work items"}`}
+                {`${r.pass} of ${r.total} verified, ${r.uncertain} need review, ${r.fail} not fixed. ${isSel ? "Show everyone" : "Show only their work items"}`}
               </span>
             </li>
           );

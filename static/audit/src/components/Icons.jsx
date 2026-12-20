@@ -3,7 +3,7 @@ import React from 'react';
 /*
  * Ghostline icon set for the audit page. 16px grid, 1.5px stroke, currentColor, square caps, miter joins.
  * Drafted, not friendly. Verdict glyphs are shape-coded so they still read in grayscale:
- *   Verified = circle with a check, Still broken / Not fixed = square with a cross,
+ *   Verified = circle with a check, Not fixed = square with a cross,
  *   Needs review = diamond with a question mark, pending = dotted circle, not checked = hollow circle with a dash.
  */
 

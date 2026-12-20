@@ -73,7 +73,7 @@ export function CalibrationTab({ projectKey, projectName, reloadToken }) {
     );
   }
   if (loading && !data) return <LoadingBlock label={`Loading calibration for ${projectKey}`} />;
-  if (error && !data) return <ErrorBanner error={error} onRetry={load} />;
+  if (error && !data) return <ErrorBanner error={error} onRetry={load} what="Calibration" />;
   if (!data) return null;
 
   const T = Math.round(threshold);
@@ -87,7 +87,7 @@ export function CalibrationTab({ projectKey, projectName, reloadToken }) {
 
   return (
     <div className="calib">
-      <ErrorBanner error={error} onRetry={load} />
+      <ErrorBanner error={error} onRetry={load} what="Calibration" />
       <section className="calib__head">
         <h2 className="title">How reviewers have corrected Ghostline in {label}</h2>
         {learning ? (
