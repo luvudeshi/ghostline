@@ -109,3 +109,16 @@ describe('Setup checklist: Rovo agent and MCP tools row', () => {
     expect(t).not.toMatch(/switch the tools on/);
   });
 });
+
+describe('Setup checklist: sample data labels', () => {
+  it('names each sample label in a code chip that does not break at its hyphen (375px read "ghostline-" / "sample")', () => {
+    const loaded = { ok: true, seeded: true, hasVerifications: false };
+    const row = rows(setupWith({ ...FRESH, sampleData: loaded })).find((x) => x.id === 'sampleData');
+    expect(row.text).toContain('Sample data is loaded (labels ghostline-sample or ghostline-seed).');
+    const chips = [];
+    walk(render(setupWith({ ...FRESH, sampleData: loaded })), (el) => {
+      if (el.type === 'code' && el.props.className === 'label-name') chips.push(text(el.props.children));
+    });
+    expect(chips).toEqual(['ghostline-sample', 'ghostline-seed']);
+  });
+});

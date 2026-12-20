@@ -181,7 +181,15 @@ export function SetupSection({ setup, setupError, checking, onReload, data, conn
       ok: items.sampleData?.ok ?? null,
       title: 'Work items with photos to check',
       body: items.sampleData?.ok ? (
-        <p>{items.sampleData.seeded ? 'Sample data is loaded (labels ghostline-sample or ghostline-seed).' : 'Ghostline has already checked work items on this site.'}</p>
+        <p>
+          {items.sampleData.seeded ? (
+            <>
+              Sample data is loaded (labels <code className="label-name">ghostline-sample</code> or <code className="label-name">ghostline-seed</code>).
+            </>
+          ) : (
+            'Ghostline has already checked work items on this site.'
+          )}
+        </p>
       ) : items.sampleData?.error ? (
         <p>{items.sampleData.error}</p>
       ) : (

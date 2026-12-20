@@ -1441,6 +1441,17 @@ body {
   font: var(--gl-weight-semibold) var(--gl-size-16) / 20px var(--gl-family-display);
   letter-spacing: 0.02em;
 }
+/* at a low Marked Done rate the reported-end extension line rises through this label: the words sit over it, with
+   an ink halo so the line does not show between them */
+.fr__lead .pair__row--verified > .pair__label {
+  position: relative;
+  z-index: 2;
+  text-shadow:
+    -2px 0 2px var(--bp-ink),
+    2px 0 2px var(--bp-ink),
+    0 0 3px var(--bp-ink),
+    0 0 3px var(--bp-ink);
+}
 /* bars with rounded ends and a sheen; the track is a faint groove so the 0 to 100 scale reads */
 .fr__lead .pair__track,
 .config__preview .pair__track,
@@ -1515,9 +1526,6 @@ body {
   transform: translateX(-50%);
   background: var(--bp-lit-cyan);
 }
-.fr__lead .pair--checked:has(> .dim--narrow) .ruler {
-  margin-top: calc(var(--gl-dim-offset) + 30px + var(--gl-space-2));
-}
 .pair--draft .dim__label {
   background: var(--bp-lit-cyan);
 }
@@ -1525,6 +1533,11 @@ body {
 .fr__lead .pair--unchecked .ruler,
 .pair--draft .ruler {
   margin-top: calc(var(--gl-dim-offset) + 12px + var(--gl-space-2));
+}
+/* a narrow gap's chip hangs under the dimension line, so the ruler drops further. After the rule above: same
+   specificity, so source order decides */
+.fr__lead .pair--checked:has(> .dim--narrow) .ruler {
+  margin-top: calc(var(--gl-dim-offset) + 30px + var(--gl-space-2));
 }
 .fr__lead .claim {
   color: var(--bp-on-ink-subtle);
