@@ -560,6 +560,26 @@ describe('runVerify', () => {
     getIssue.mockReset();
   });
 
+  it('#457 the re-check changes only the match list: the effects still describe this run\'s verdict when the record moved on meanwhile', async () => {
+    db.state.set('FAC-1', { status: 'baselined', baseline: baselineResult, recurrenceOf: [{ issueKey: 'FAC-0', distance: 6, unchecked: true }] });
+    // While the level is being read, a new check begins on the work item (another photo was uploaded).
+    getIssue.mockImplementation(async (key, fields) => {
+      if (key === 'FAC-0' && Array.isArray(fields) && fields.join() === 'security') {
+        db.state.set('FAC-1', { ...db.state.get('FAC-1'), status: 'verifying', priorStatus: 'pass', verifyingAfterId: '300' });
+      }
+      return mkIssue();
+    });
+    expect((await runVerify({ issueKey: 'FAC-1' })).ok).toBe(true);
+    // The new check's state is kept, with the settled list...
+    expect(db.state.get('FAC-1')).toMatchObject({ status: 'verifying', verifyingAfterId: '300', recurrenceOf: [{ issueKey: 'FAC-0', distance: 6 }] });
+    // ...and the card and comment of this run are written from this run's verdict, as before.
+    expect(applyVerdictEffects).toHaveBeenCalledTimes(1);
+    const [, used] = applyVerdictEffects.mock.calls[0];
+    expect(used).toMatchObject({ status: 'pass', confidence: 90, recurrenceOf: [{ issueKey: 'FAC-0', distance: 6 }] });
+    expect(used.verifyingAfterId).not.toBe('300');
+    getIssue.mockReset();
+  });
+
   it('#457 the re-check of unchecked matches never fails a verification, and an audit run makes none', async () => {
     getIssue.mockResolvedValue(mkIssue());
     db.state.set('FAC-1', { status: 'baselined', baseline: baselineResult, recurrenceOf: [{ issueKey: 'FAC-0', distance: 6, unchecked: true }] });

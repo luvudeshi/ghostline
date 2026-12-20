@@ -227,13 +227,18 @@ async function readQueuedJob(issueKey) {
 /**
  * #457: looks up again the earlier matches stored as `unchecked` (their security level could not be
  * read when they were stored), so the card and the graph text can name the ones that turn out to be
- * unrestricted. Returns the state to write effects from. Never throws, and makes no lookup when no
- * stored match is unchecked: a failure leaves the entries unchecked, and so unnamed.
+ * unrestricted. Returns the state to write effects from: `state` itself, with only its `recurrenceOf`
+ * replaced by the list as stored now. Whatever else changed on the record meanwhile (a new check that
+ * began, a reviewer's decision) is left out, so the effects still describe this run's verdict. Never
+ * throws, and makes no lookup when no stored match is unchecked: a failure leaves the entries
+ * unchecked, and so unnamed.
  */
 async function settleStoredMatches(issueKey, state) {
   try {
     const next = await settleUnchecked(issueKey, state?.recurrenceOf, async () => (await getState(issueKey))?.recurrenceOf);
-    return next ? await setState(issueKey, { recurrenceOf: next }) : state;
+    if (!next) return state;
+    const written = await setState(issueKey, { recurrenceOf: next });
+    return { ...state, recurrenceOf: written?.recurrenceOf ?? next };
   } catch (e) {
     console.warn(`[ghostline] verify ${issueKey}: the re-check of unchecked matches failed: ${errMsg(e)}`);
     return state;
