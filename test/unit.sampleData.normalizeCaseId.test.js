@@ -17,16 +17,16 @@ describe('normalizeCaseId', () => {
   });
 
   it('rejects ids over 41 characters', () => {
-    expect(() => normalizeCaseId('a' + 'b'.repeat(41))).toThrow('Invalid sample case id.');
+    expect(() => normalizeCaseId('a' + 'b'.repeat(41))).toThrow("That isn't one of Ghostline's samples.");
   });
 
   it('rejects an id that starts with a dash', () => {
-    expect(() => normalizeCaseId('-pipe')).toThrow('Invalid sample case id.');
+    expect(() => normalizeCaseId('-pipe')).toThrow("That isn't one of Ghostline's samples.");
   });
 
   it('rejects spaces, slashes and other symbols', () => {
     for (const bad of ['leaky pipe', '../etc', 'pipe_1', 'pipe.png']) {
-      expect(() => normalizeCaseId(bad)).toThrow('Invalid sample case id.');
+      expect(() => normalizeCaseId(bad)).toThrow("That isn't one of Ghostline's samples.");
     }
   });
 

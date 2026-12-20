@@ -276,9 +276,9 @@ async function readProjectWorkflows(projectKey) {
   const project = await getJson(route`/rest/api/3/project/${projectKey}`);
   const projectId = project?.id != null ? String(project.id) : null;
   const typeIds = (project?.issueTypes || []).map((t) => String(t?.id ?? '')).filter(Boolean).slice(0, MAX_ISSUE_TYPES);
-  if (!projectId || !typeIds.length) throw new Error(`Could not read the work types of ${projectKey}`);
+  if (!projectId || !typeIds.length) throw new Error(`Jira returned no work types for ${projectKey}`);
   const res = await postJson(route`/rest/api/3/workflows`, { projectAndIssueTypes: typeIds.map((issueTypeId) => ({ projectId, issueTypeId })) });
-  if (!res.ok) throw new Error(`Could not read the workflows of ${projectKey}: ${await errorText(res)}`);
+  if (!res.ok) throw new Error(`Jira didn't return its workflows: ${await errorText(res)}`);
   const body = (await readJson(res)) ?? {};
   const seen = new Set();
   const workflows = (body.workflows || []).filter((w) => w?.id && !seen.has(w.id) && seen.add(w.id));
@@ -411,7 +411,7 @@ export async function handleSampleGateStatus(req) {
   // updates the work item panel as well as this guide.
   if (g.on !== null) await kvs.delete(gateCacheKey(key)).catch(() => {});
   if (g.on) return gateView(key, g);
-  if (g.on === null) return manual(key, g, `Ghostline could not read the workflow of ${key} (${g.error}).`);
+  if (g.on === null) return manual(key, g, `Ghostline couldn't read the workflow of ${key} (${g.error}).`);
   if (g.rulesOn && !g.enforced) return manual(key, g, notEnforcedReason(key), 'enforce');
   return gateView(key, g);
 }
@@ -427,7 +427,7 @@ export async function handleSampleEnableGate(req) {
     throw new UserError(`Project ${key} wasn't found, or you don't have access to it.`);
   }
   let g = await readGate(key);
-  if (g.on === null) return manual(key, g, `Ghostline could not read the workflow of ${key} (${g.error}).`);
+  if (g.on === null) return manual(key, g, `Ghostline couldn't read the workflow of ${key} (${g.error}).`);
   if (g.rulesOn) {
     return g.enforced ? { ...gateView(key, g), added: 0 } : { ...manual(key, g, notEnforcedReason(key), 'enforce'), added: 0 };
   }
@@ -440,13 +440,13 @@ export async function handleSampleEnableGate(req) {
   for (;;) {
     const { read } = g;
     const refs = doneStatusRefs(read.body.statuses);
-    if (!read.workflows.length) return manual(key, g, `Jira did not return a workflow for ${key}.`);
+    if (!read.workflows.length) return manual(key, g, `Jira didn't return a workflow for ${key}.`);
     const todo = read.workflows.filter((w) => !workflowGate(w, refs, ident).on);
     for (const wf of todo) {
-      if (wf.isEditable === false) return manual(key, g, `${key} uses Jira's read-only default workflow, which Ghostline cannot change.`);
+      if (wf.isEditable === false) return manual(key, g, `${key} uses Jira's read-only default workflow, which Ghostline can't change.`);
       if (!transitionsIntoDone(wf, refs).length) return manual(key, g, `The workflow ${wf.name} has no transition into a Done status.`);
       if (await workflowShared(wf, read.projectId)) {
-        return manual(key, g, `The workflow ${wf.name} is also used by other projects, so Ghostline will not change it.`);
+        return manual(key, g, `The workflow ${wf.name} is also used by other projects, so Ghostline won't change it.`);
       }
     }
     // Global workflows need the Administer Jira permission; project-scoped ones (team-managed) only project admin.
@@ -465,7 +465,7 @@ export async function handleSampleEnableGate(req) {
         template = { ruleKey: offered.ruleKey };
       } else if (ident) ruleKey = extensionKey(ident);
     }
-    if (!ruleKey) return manual(key, g, 'Ghostline could not find its Done gate in the workflow rules Jira offers.');
+    if (!ruleKey) return manual(key, g, "Ghostline couldn't find its Done gate in the workflow rules Jira offers.");
 
     let added = 0;
     const changes = todo.map((workflow) => {
@@ -481,10 +481,10 @@ export async function handleSampleEnableGate(req) {
       const blocking = errors.filter((e) => String(e?.level ?? 'ERROR').toUpperCase() === 'ERROR');
       if (blocking.length) {
         const said = blocking.map((e) => String(e.message ?? '').trim().replace(/\.$/, '')).filter(Boolean).join('. ') || 'validation failed';
-        return manual(key, g, `Jira did not accept the change: ${said}.`);
+        return manual(key, g, `Jira didn't accept the change: ${said}.`);
       }
     } else if ([401, 403].includes(check.status)) {
-      return manual(key, g, `Jira did not let Ghostline change the workflow of ${key} (${await errorText(check)}).`);
+      return manual(key, g, `Jira didn't let Ghostline change the workflow of ${key} (${await errorText(check)}).`);
     }
     // Any other validation failure (e.g. the endpoint is unavailable) is left to the update itself.
 
@@ -493,11 +493,11 @@ export async function handleSampleEnableGate(req) {
       // Someone edited the workflow between our read and write: read it again, once.
       attempt += 1;
       g = await readGate(key);
-      if (g.on === null) return manual(key, g, `Ghostline could not read the workflow of ${key} (${g.error}).`);
+      if (g.on === null) return manual(key, g, `Ghostline couldn't read the workflow of ${key} (${g.error}).`);
       if (g.rulesOn) break;
       continue;
     }
-    if (!res.ok) return manual(key, g, `Jira did not accept the workflow change (${await errorText(res)}).`);
+    if (!res.ok) return manual(key, g, `Jira didn't accept the workflow change (${await errorText(res)}).`);
     const body = (await readJson(res)) ?? {};
     await kvs.delete(gateCacheKey(key)).catch(() => {});
     g = await readGate(key);
@@ -505,7 +505,7 @@ export async function handleSampleEnableGate(req) {
     if (g.rulesOn && !g.enforced) return { ...manual(key, g, notEnforcedReason(key), 'enforce'), added };
     // The update can finish in the background (taskId): Check again confirms it.
     if (body.taskId) return { ...manual(key, g, `Jira is still adding the Done gate to ${key}. Select Check again in a minute.`, 'pending'), added, pending: true };
-    return manual(key, g, 'Jira accepted the change, but the workflow does not show the Done gate yet. Select Check again in a minute.', 'pending');
+    return manual(key, g, "Jira accepted the change, but the workflow doesn't show the Done gate yet. Select Check again in a minute.", 'pending');
   }
   await kvs.delete(gateCacheKey(key)).catch(() => {});
   return { ...gateView(key, g), added: 0 };
@@ -582,6 +582,6 @@ export async function handleSampleTryDone(req) {
     ms,
     message: reopened
       ? `Jira moved ${key} to Done without asking Ghostline, so Ghostline moved it back to ${before?.name || 'its status'}. Select Check again on the Done gate step.`
-      : `Jira moved ${key} to Done without asking Ghostline, and Ghostline could not move it back. Move it back by hand.`,
+      : `Jira moved ${key} to Done without asking Ghostline, and Ghostline couldn't move it back. Move it back by hand.`,
   };
 }

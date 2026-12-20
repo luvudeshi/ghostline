@@ -233,12 +233,12 @@ describe('Reset live samples e2e (audit resolver -> Jira + KVS)', () => {
     const before = files(k);
     world.jira.deny(TECH, 'ADMINISTER_PROJECTS', 'GHST');
     let r = await audit('sampleResetLive', { issueKey: k }, TECH);
-    expect(r.error).toMatch(/Administer projects permission on GHST/);
+    expect(r.error).toMatch(/Administer Projects permission on GHST/);
     r = await audit('sampleResetAllLive', { projectKey: 'GHST', dryRun: true }, TECH);
-    expect(r.error).toMatch(/Administer projects/);
+    expect(r.error).toMatch(/Administer Projects/);
     world.jira.deny(ADMIN, 'EDIT_ISSUES', 'GHST');
     r = await audit('sampleResetLive', { issueKey: k }, ADMIN);
-    expect(r.error).toMatch(/Administer projects permission/);
+    expect(r.error).toMatch(/Administer Projects permission/);
     expect(files(k)).toEqual(before);
     expect(state(k).verdict).toBeTruthy();
   }, scaled(120000));
@@ -260,7 +260,7 @@ describe('Reset live samples e2e (audit resolver -> Jira + KVS)', () => {
     // Without it: refused, the verdict stays, nothing half-written to the state.
     world.jira.deny(ADMIN, 'DELETE_ALL_ATTACHMENTS', 'GHST');
     const r = await audit('sampleResetLive', { issueKey: k7 }, ADMIN);
-    expect(r.error).toMatch(/Could not delete after-live-07\.jpg/);
+    expect(r.error).toMatch(/Ghostline couldn't delete after-live-07\.jpg/);
     expect(r.error).toMatch(/Delete all attachments permission on GHST/);
     expect(state(k7).verdict).toBeTruthy();
     expect(files(k7)).toContain('after-live-07.jpg');

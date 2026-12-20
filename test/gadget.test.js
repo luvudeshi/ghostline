@@ -328,7 +328,7 @@ describe('worst items in the resolvers', () => {
 
   it('getWorstThumb refuses keys outside the project and returns no thumb for non-fails', async () => {
     perms();
-    expect((await call('getWorstThumb', { projectKey: 'FAC', issueKey: 'OPS-1' })).error).toMatch(/Invalid work item key/);
+    expect((await call('getWorstThumb', { projectKey: 'FAC', issueKey: 'OPS-1' })).error).toBe("That isn't a work item key.");
     m.sql.getLatestAuditRun.mockResolvedValue({ id: 'run-1' });
     m.sql.getAuditItem.mockResolvedValue({ ...failItem(1, 90), verdict: 'pass' });
     expect(await call('getWorstThumb', { projectKey: 'FAC', issueKey: 'FAC-1' })).toEqual({ thumb: null });

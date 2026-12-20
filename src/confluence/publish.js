@@ -39,15 +39,15 @@ export function explainStatus(status, what) {
   }
   if (status === 403) {
     return (
-      `Confluence refused to ${what} (HTTP 403): you do not have permission for this in that space. ` +
+      `Confluence refused to ${what} (HTTP 403): you don't have permission for this in that space. ` +
       'If nothing in Confluence works, Ghostline may not be connected to Confluence on this site yet.'
     );
   }
-  if (status === 400) return `Confluence rejected the request to ${what} (HTTP 400).`;
-  if (status === 404) return `Confluence could not ${what}: the space or page was not found, or you do not have access to it.`;
-  if (status === 409) return `Confluence could not ${what}: the page was changed at the same time. Publish again.`;
-  if (status === 429) return `Confluence is rate limiting requests. Try again in a minute.`;
-  return `Confluence could not ${what} (HTTP ${status}).`;
+  if (status === 400) return `Confluence rejected the request to ${what} (HTTP 400). Check the space and try again.`;
+  if (status === 404) return `Confluence couldn't ${what}: the space or page wasn't found, or you don't have access to it.`;
+  if (status === 409) return `Confluence couldn't ${what}: the page was changed at the same time. Publish again.`;
+  if (status === 429) return `Confluence is limiting requests right now. Try again in a minute.`;
+  return `Confluence couldn't ${what} (HTTP ${status}). Try again in a moment.`;
 }
 
 async function confluence(path, what, init = {}) {
@@ -61,7 +61,7 @@ async function confluence(path, what, init = {}) {
     // Forge throws (rather than returning 401) when the app lacks a scope or Confluence is not connected.
     console.warn(`[ghostline] confluence ${what} threw:`, err?.message);
     throw new ConfluenceError(
-      'Ghostline could not reach Confluence. Make sure Confluence is on this site and Ghostline is connected to it ' +
+      "Ghostline couldn't reach Confluence. Make sure Confluence is on this site and Ghostline is connected to it " +
         '(Atlassian Administration → Apps → Ghostline), then try again.',
       0,
     );
@@ -236,7 +236,7 @@ export async function listSpaces({ probe = true } = {}) {
 /** Thrown when no space key was given. Carries `code: 'SPACE_REQUIRED'` for callers that want to ask. */
 export function spaceRequiredError() {
   const err = new ConfluenceError(
-    'Choose the Confluence space to publish into. Everyone who can view that space will see the ticket summaries and assignee names in the report.',
+    'Select the Confluence space to publish into. Everyone who can view that space will see the work item summaries and assignee names in the report.',
     400,
   );
   err.code = 'SPACE_REQUIRED';
@@ -247,14 +247,14 @@ export function spaceRequiredError() {
 export async function resolveSpace(spaceKey) {
   const key = String(spaceKey ?? '').trim();
   if (!key) throw spaceRequiredError();
-  if (!SPACE_KEY_RE.test(key)) throw new ConfluenceError('That is not a valid Confluence space key.', 400);
+  if (!SPACE_KEY_RE.test(key)) throw new ConfluenceError("That isn't a valid Confluence space key.", 400);
   const params = new URLSearchParams({ keys: key, limit: '1' });
   const body = await confluence(route`/wiki/api/v2/spaces?${params}`, 'find the space');
   const found = (body?.results ?? [])[0];
-  if (!found) throw new ConfluenceError(`Confluence space ${key} was not found, or you do not have access to it.`, 404);
+  if (!found) throw new ConfluenceError(`Confluence space ${key} wasn't found, or you don't have access to it.`, 404);
   const space = toSpace(found);
   if ((await probeCreate(space)) === false) {
-    throw new ConfluenceError(`You do not have permission to create pages in the Confluence space ${space.key}.`, 403);
+    throw new ConfluenceError(`You don't have permission to create pages in the Confluence space ${space.key}.`, 403);
   }
   return { space, base: body?._links?.base ?? '' };
 }
@@ -309,7 +309,7 @@ async function updatePage(existing, { title, body, runId, spaceKey }) {
   } catch (err) {
     if (err instanceof ConfluenceError && err.status === 403) {
       throw new ConfluenceError(
-        `You cannot edit the existing report page "${title}" in ${spaceKey}. Ask its owner to remove its edit restrictions, ` +
+        `You can't edit the existing report page "${title}" in ${spaceKey}. Ask its owner to remove its edit restrictions, ` +
           'or publish to another space.',
         403,
       );
@@ -329,7 +329,7 @@ async function updatePage(existing, { title, body, runId, spaceKey }) {
 export async function publishReport({ projectKey, spaceKey, parentId, now, timeZone } = {}) {
   const key = await assertProjectAccess(projectKey);
   if (parentId != null && parentId !== '' && !PAGE_ID_RE.test(String(parentId))) {
-    throw new ConfluenceError('parentId must be a numeric Confluence page id.', 400);
+    throw new ConfluenceError("The parent page isn't a Confluence page ID. Use the number from the page's address.", 400);
   }
   if (!String(spaceKey ?? '').trim()) throw spaceRequiredError();
   const { run, items, summary } = await buildAuditReport(key);
@@ -361,8 +361,8 @@ export async function publishReport({ projectKey, spaceKey, parentId, now, timeZ
       existing = await findPageByTitle(space.id, title).catch(() => null);
       if (!existing) {
         throw new ConfluenceError(
-          `Confluence would not create "${title}" in ${space.name}. A page with that title probably already exists there but ` +
-            'you cannot see or edit it (restricted, a draft or in the trash). Ask a space admin, or publish to another space.',
+          `Confluence wouldn't create "${title}" in ${space.name}. A page with that title probably already exists there but ` +
+            "you can't see or edit it (restricted, a draft or in the trash). Ask a space admin, or publish to another space.",
           400,
         );
       }

@@ -273,7 +273,7 @@ describe('explain-verdict narrative', () => {
     );
   });
 
-  it('hard flags: says the visual check was skipped and names rule 1', () => {
+  it('hard flags: says the visual check was skipped, in plain words', () => {
     const e = f.explainVerdict(
       'FAC-12',
       state({ verdict: 'fail', confidence: 95, flags: [{ code: 'after_identical_to_before', hard: true, detail: 'distance 0' }] }),
@@ -281,7 +281,7 @@ describe('explain-verdict narrative', () => {
     expect(e.status).toBe('uncertain'); // status comes from the state, not the verdict
     expect(e.forensics[0].result).toBe('flagged');
     expect(e.narrative[1]).toBe('2. Because a photo check failed, the visual check was skipped: these photos cannot prove this fix.');
-    expect(e.decisionRule).toBe('A photo check failed, so the result is Not fixed without running the visual check (rule 1).');
+    expect(e.decisionRule).toBe('A photo check failed, so the result is Not fixed without running the visual check.');
     expect(e.questions.every((q) => q.asked === false)).toBe(true);
   });
 

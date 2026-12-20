@@ -385,9 +385,9 @@ export async function recordReviewOnAudit(projectKey, issueKey, status, review) 
  *   false where Jira does not block Done (gate off, project not enforced) or the work item is closed.
  */
 export async function applyReview({ issueKey, decision, note, reviewerAccountId, strictSeparation = false }) {
-  if (typeof issueKey !== 'string' || !ISSUE_KEY_RE.test(issueKey)) throw new UserError('A valid issueKey is required.');
-  if (strictSeparation && !reviewerAccountId) throw new UserError('Ghostline could not tell who is reviewing, so nothing was changed. Sign in as the reviewer and try again.');
-  if (decision !== 'approve' && decision !== 'reject') throw new UserError("decision must be 'approve' or 'reject'.");
+  if (typeof issueKey !== 'string' || !ISSUE_KEY_RE.test(issueKey)) throw new UserError("That isn't a work item key. Use one like FAC-123.");
+  if (strictSeparation && !reviewerAccountId) throw new UserError("Ghostline couldn't tell who is reviewing, so nothing was changed. Sign in as the reviewer and try again.");
+  if (decision !== 'approve' && decision !== 'reject') throw new UserError('A review is either approve or reject. Nothing was changed.');
   const cleanNote = typeof note === 'string' ? note.trim().slice(0, MAX_NOTE) : '';
   // Reviewer authority (security review): a project admin or Jira admin, never just an editor. The
   // assignee / technician typically holds EDIT_ISSUES and must not be able to approve their own work.
@@ -395,7 +395,7 @@ export async function applyReview({ issueKey, decision, note, reviewerAccountId,
   const perms = await userPermissions({ issueKey }, ['BROWSE_PROJECTS', REVIEWER_PERMISSION], access);
   const jiraAdmin = perms.BROWSE_PROJECTS ? await isJiraAdmin(access) : false;
   if (!perms.BROWSE_PROJECTS || !(perms[REVIEWER_PERMISSION] || jiraAdmin)) {
-    throw new UserError('You do not have permission to review this work item: reviews need the Administer Projects permission.');
+    throw new UserError("You don't have permission to review this work item: reviews need the Administer Projects permission.");
   }
   const [state, sealHere, job, issue] = await Promise.all([
     getState(issueKey),
@@ -405,14 +405,14 @@ export async function applyReview({ issueKey, decision, note, reviewerAccountId,
     // `issuetype`: which workflow's Done gate applies to a rejected fix (same read, no extra request).
     Promise.resolve().then(() => getIssue(issueKey, ['assignee', 'attachment', 'labels', 'status', 'project', 'issuetype'])).catch(() => null),
   ]);
-  if (!state?.verdict) throw new UserError('There is no Ghostline verdict on this work item to review.');
+  if (!state?.verdict) throw new UserError('Ghostline has no result on this work item to review yet.');
   // The seal is stored per key, so a work item that was moved to another project since has it under the
   // key it had: the lookup the Done gate and the Rovo answers use (#357). When that can't be read the
   // record is not known to be changed, so the review is refused for now, not sent back to the panel.
   let seal = sealHere;
   if (!seal) {
     const earlier = await sealUnderPreviousKeys(issueKey);
-    if (earlier.unread) throw new UserError(`Ghostline could not check its own record of ${issueKey} just now, so nothing was changed. Try again in a moment.`);
+    if (earlier.unread) throw new UserError(`Ghostline couldn't check its own record of ${issueKey} just now, so nothing was changed. Try again in a moment.`);
     seal = earlier.seal;
   }
   // The issue property is writable by anyone with Edit work items: only review a record the app wrote
@@ -422,14 +422,14 @@ export async function applyReview({ issueKey, decision, note, reviewerAccountId,
   }
   // A verification that died (consumer killed, push failed) must not lock the item out of review.
   if (state.status === STATUS.VERIFYING && !isStaleVerifying(state, job)) {
-    throw new UserError('A verification is still running; review it when it finishes.');
+    throw new UserError('Ghostline is still verifying this fix. Review it when the check finishes.');
   }
   const current = settledStatus(state);
   if (OVERRIDE_STATUSES.has(current)) {
     // One decision per AFTER photo: only a Jira admin may overturn an existing reviewer decision.
     if (!jiraAdmin) throw new UserError('A reviewer already decided on this after photo. Only a Jira admin can change that decision.');
   } else if (![STATUS.UNCERTAIN, STATUS.FAIL, STATUS.PASS].includes(current)) {
-    throw new UserError('This work item has no current Ghostline verdict to review.');
+    throw new UserError('Ghostline has no current result on this work item to review.');
   }
   // The work item decides who may not review it (below), whether it is closed and how the review
   // comment is posted. Without it none of that is known, so nothing is decided: a failed read must
@@ -538,7 +538,7 @@ export async function handleListProjects() {
     const res = await api.asUser().requestJira(route`/rest/api/3/project/search?${params}`, {
       headers: { Accept: 'application/json' },
     });
-    if (!res.ok) throw new Error(`Could not list projects (HTTP ${res.status}).`);
+    if (!res.ok) throw new Error(`Jira didn't return the project list (HTTP ${res.status}). Try again in a moment.`);
     const body = await res.json();
     const values = body?.values ?? [];
     projects.push(...values.map((p) => ({ key: p.key, name: p.name })));
@@ -667,7 +667,7 @@ export async function handleGetAuditItem(req) {
   const { projectKey, issueKey, runId } = req.payload ?? {};
   const key = await assertProjectAccess(projectKey);
   if (typeof issueKey !== 'string' || !ISSUE_KEY_RE.test(issueKey) || issueKey.split('-')[0].toUpperCase() !== key.toUpperCase()) {
-    throw new UserError('issueKey must be a work item of the selected project.');
+    throw new UserError("That work item isn't in the selected project.");
   }
   await ensureSchema();
   const run = runId ? await getAuditRun(String(runId)) : await getLatestAuditRun(key);

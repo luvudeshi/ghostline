@@ -232,7 +232,8 @@ describe('F7 uploadAfterPhoto when the queue push fails', () => {
     const res = await call('uploadAfterPhoto', { base64: Buffer.from('jpegbytes').toString('base64'), mimeType: 'image/jpeg', source: 'camera' });
     expect(res.error).toBeUndefined();
     expect(res).toMatchObject({ attachmentId: '55', queued: false });
-    expect(res.queueError).toMatch(/rate limited/);
+    // The raw failure stays in the log: the person reads a plain sentence, and the panel adds the next step.
+    expect(res.queueError).toBe("The photo is attached, but Ghostline couldn't start the check.");
     // The status was restored, and the capture record still names the attached photo.
     expect(m.db.get(KEY)).toMatchObject({ status: 'baselined', capture: { attachmentId: '55' } });
   });

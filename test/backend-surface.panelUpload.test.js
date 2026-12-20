@@ -115,7 +115,7 @@ describe('uploadAfterPhoto idempotency (uploadId)', () => {
   });
 
   it('rejects a malformed uploadId before uploading', async () => {
-    expect((await upload('../../x')).error).toMatch(/uploadId/);
+    expect((await upload('../../x')).error).toMatch(/couldn't tell which upload this is/);
     expect(m.att.uploadAttachment).not.toHaveBeenCalled();
   });
 
@@ -179,8 +179,8 @@ describe('uploadAfterPhoto idempotency (uploadId)', () => {
 
   it('a queue failure is remembered: the repeat reports queued:false and does not re-queue', async () => {
     m.enqueue.enqueueVerify.mockRejectedValueOnce(new Error('queue down'));
-    expect(await upload(ID_A)).toEqual({ attachmentId: '100', queued: false, queueError: 'queue down', uploadId: ID_A });
-    expect(await upload(ID_A)).toEqual({ attachmentId: '100', queued: false, queueError: 'queue down', uploadId: ID_A, duplicate: true });
+    expect(await upload(ID_A)).toEqual({ attachmentId: '100', queued: false, queueError: "The photo is attached, but Ghostline couldn't start the check.", uploadId: ID_A });
+    expect(await upload(ID_A)).toEqual({ attachmentId: '100', queued: false, queueError: "The photo is attached, but Ghostline couldn't start the check.", uploadId: ID_A, duplicate: true });
     expect(m.att.uploadAttachment).toHaveBeenCalledTimes(1);
     expect(m.enqueue.enqueueVerify).toHaveBeenCalledTimes(1);
   });

@@ -37,13 +37,13 @@ describe('Confluence publish wiring through src/index.js', () => {
     // With access but no space: nothing is published and the user is asked to choose.
     m.requestJira.mockResolvedValue(res({ permissions: { BROWSE_PROJECTS: { havePermission: true } } }));
     const noSpace = await call(auditResolver, 'publishReport', { projectKey: 'FAC' });
-    expect(noSpace.error).toMatch(/Choose the Confluence space/);
+    expect(noSpace.error).toMatch(/Select the Confluence space/);
     expect(m.requestConfluence).not.toHaveBeenCalled();
 
     // Confluence not connected: Forge throws -> a clear {error}, never an exception.
     m.requestConfluence.mockRejectedValue(new Error('Confluence is not connected'));
     const spaces = await call(auditResolver, 'listConfluenceSpaces', {});
-    expect(spaces.error).toMatch(/could not reach Confluence/);
+    expect(spaces.error).toMatch(/couldn't reach Confluence/);
   });
 });
 

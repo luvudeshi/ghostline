@@ -181,7 +181,7 @@ describe('panel resolver', () => {
 
   it('getState without issue context returns an error object, never throws', async () => {
     const res = await panelResolver({ call: { functionKey: 'getState' }, context: {} });
-    expect(res.error).toMatch(/not attached/);
+    expect(res.error).toBe("Ghostline isn't open on a Jira work item here. Open it from a work item.");
   });
 
   it('getImage checks user access, normalizes and returns a data URL', async () => {
@@ -203,8 +203,8 @@ describe('panel resolver', () => {
 
   it('getImage refuses attachments the user cannot see and bad ids', async () => {
     m.requestJira.mockResolvedValue(jsonRes({}, 403));
-    expect((await call('getImage', { attachmentId: '55' })).error).toMatch(/do not have access/);
-    expect((await call('getImage', { attachmentId: '../x' })).error).toMatch(/Invalid attachmentId/);
+    expect((await call('getImage', { attachmentId: '55' })).error).toBe("The photo wasn't found, or you don't have access to it.");
+    expect((await call('getImage', { attachmentId: '../x' })).error).toBe("Ghostline couldn't tell which photo to show. Reload the page and try again.");
     expect(m.att.downloadAttachment).not.toHaveBeenCalled();
   });
 
@@ -297,7 +297,7 @@ describe('panel resolver', () => {
     expect((await call('uploadAfterPhoto', { base64: 'AAAA', mimeType: 'application/pdf' })).error).toMatch(/image/);
     const big = Buffer.alloc(MAX_UPLOAD_BYTES + 10).toString('base64');
     expect((await call('uploadAfterPhoto', { base64: big, mimeType: 'image/jpeg' })).error).toMatch(/too large/);
-    expect((await call('uploadAfterPhoto', { base64: '@@@', mimeType: 'image/jpeg' })).error).toMatch(/base64/);
+    expect((await call('uploadAfterPhoto', { base64: '@@@', mimeType: 'image/jpeg' })).error).toBe('The photo arrived damaged. Try again.');
     expect(m.att.uploadAttachment).not.toHaveBeenCalled();
   });
 
@@ -330,7 +330,7 @@ describe('panel resolver', () => {
     m.jira.getIssue.mockResolvedValue(
       issueWith([att('1', 'leak.jpg', '2026-12-01T10:01:00Z'), att('2', 'fixed.jpg', '2026-12-04T10:00:00Z', 'tech'), pdf]),
     );
-    expect((await call('requestVerify', { afterAttachmentId: '3' })).error).toMatch(/not an image on this work item/);
+    expect((await call('requestVerify', { afterAttachmentId: '3' })).error).toBe("That file isn't a photo on this work item.");
     expect(m.enqueue.enqueueVerify).not.toHaveBeenCalled();
   });
 
@@ -461,10 +461,10 @@ describe('panel resolver', () => {
     it('refuses a key that is not in this work item\'s recurrenceOf, before reading anything about it', async () => {
       arrange();
       for (const earlierKey of ['GHST-5', 'FAC-7', 'HR-1']) {
-        expect((await call('getRecurrence', { earlierKey })).error).toMatch(/not recorded as an earlier fix/);
+        expect((await call('getRecurrence', { earlierKey })).error).toMatch(/isn't recorded as an earlier fix/);
       }
       for (const earlierKey of [undefined, '', '../x', 'GHST-4; DROP', 41]) {
-        expect((await call('getRecurrence', { earlierKey })).error).toMatch(/Invalid earlierKey/);
+        expect((await call('getRecurrence', { earlierKey })).error).toBe("That isn't a work item key.");
       }
       expect(m.jira.getIssueAsUser).not.toHaveBeenCalled();
       expect(m.jira.getIssue).not.toHaveBeenCalled();
@@ -628,7 +628,7 @@ describe('requestVerify refusals', () => {
 
   it('rejects a malformed afterAttachmentId before reading anything', async () => {
     for (const bad of ['../2', '2 OR 1=1', 'abc', '']) {
-      expect((await call('requestVerify', { afterAttachmentId: bad })).error, bad).toBe('Invalid afterAttachmentId.');
+      expect((await call('requestVerify', { afterAttachmentId: bad })).error, bad).toBe("Ghostline couldn't tell which after photo you mean. Reload the page and try again.");
     }
     expect(m.jira.getIssue).not.toHaveBeenCalled();
     expect(m.jira.setState).not.toHaveBeenCalled();
@@ -637,7 +637,7 @@ describe('requestVerify refusals', () => {
   it('someone who can browse but not edit the work item cannot start a check', async () => {
     m.jira.getIssue.mockResolvedValue(twoPhotos());
     grantOnly(['BROWSE_PROJECTS']);
-    expect((await call('requestVerify', {})).error).toBe('You do not have permission to verify this work item (Edit work items is required).');
+    expect((await call('requestVerify', {})).error).toBe("You don't have permission to verify this work item. It needs the Edit work items permission.");
     expect(m.enqueue.enqueueVerify).not.toHaveBeenCalled();
     expect(m.jira.setState).not.toHaveBeenCalled();
   });
@@ -691,10 +691,10 @@ describe('requestVerify refusals', () => {
     m.jira.getState.mockResolvedValue({ status: 'pass', verdict: { verdict: 'pass', after: { attachmentId: '2' } } });
     m.jira.getIssue.mockResolvedValue(twoPhotos());
     grantOnly(['BROWSE_PROJECTS', 'EDIT_ISSUES']);
-    expect(await call('closeAsVerified')).toEqual({ ok: false, error: 'You do not have permission to transition this work item.' });
+    expect(await call('closeAsVerified')).toEqual({ ok: false, error: "You don't have permission to move this work item to Done. It needs the Transition work items permission." });
     grantOnly(['TRANSITION_ISSUES']);
     m.jira.getIssue.mockResolvedValue(null);
-    expect(await call('closeAsVerified')).toEqual({ ok: false, error: 'Work item FAC-7 was not found.' });
+    expect(await call('closeAsVerified')).toEqual({ ok: false, error: "Work item FAC-7 wasn't found, or you don't have access to it." });
     expect(m.jira.transitionToDone).not.toHaveBeenCalled();
   });
 });

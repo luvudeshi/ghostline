@@ -63,7 +63,7 @@ export async function searchWithState(jql, max = BACKFILL_MAX, deadline = Infini
       } catch {
         /* ignore */
       }
-      throw new Error(`JQL search failed (${res.status})${detail ? `: ${detail}` : ''}`);
+      throw new Error(`Jira's search didn't answer (HTTP ${res.status})${detail ? `: ${detail}` : ''}`);
     }
     const json = (await res.json()) ?? {};
     issues.push(...(json.issues ?? []));

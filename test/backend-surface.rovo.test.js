@@ -748,7 +748,7 @@ describe('decide-review (separation of duties enforced server-side)', () => {
     expect((await rovoActions({ issueKey: 'FAC-12', decision: 'yes please' }, ctx())).error).toBe("decision must be 'approve' or 'reject'.");
     // The reviewer comes from the invocation context only: never from inputs, never the app.
     const anon = await rovoActions({ issueKey: 'FAC-12', decision: 'approve', accountId: 'rev', context: { accountId: 'rev' } }, { moduleKey: 'decide-review' });
-    expect(anon.error).toMatch(/could not tell who is reviewing/);
+    expect(anon.error).toBe("Ghostline couldn't tell who is reviewing, so nothing was changed. Sign in as the reviewer and try again.");
     expect(m.jira.getIssueAsUser).not.toHaveBeenCalled();
     expect(m.jira.setState).not.toHaveBeenCalled();
   });
@@ -759,7 +759,7 @@ describe('decide-review (separation of duties enforced server-side)', () => {
       return jsonRes({ permissions: Object.fromEntries(perms.map((p) => [p, { havePermission: p === 'BROWSE_PROJECTS' }])) });
     });
     const res = await rovoActions({ issueKey: 'FAC-12', decision: 'approve' }, ctx());
-    expect(res.error).toBe('You do not have permission to review FAC-12: reviews need the Administer Projects permission.');
+    expect(res.error).toBe("You don't have permission to review FAC-12: reviews need the Administer Projects permission.");
     expect(m.jira.setState).not.toHaveBeenCalled();
   });
 
@@ -830,7 +830,7 @@ describe('decide-review (separation of duties enforced server-side)', () => {
     m.seal.readStateSeal.mockImplementation(async () => sealOf(current));
     m.kvs.getJob.mockResolvedValue({ kind: 'verify', state: 'running', at: new Date().toISOString() });
     const res = await rovoActions({ issueKey: 'FAC-12', decision: 'reject' }, ctx());
-    expect(res).toEqual({ error: 'A verification is still running; review it when it finishes.' });
+    expect(res).toEqual({ error: 'Ghostline is still verifying this fix. Review it when the check finishes.' });
   });
 
   it('is idempotent for the same decision and never overturns a reviewer', async () => {

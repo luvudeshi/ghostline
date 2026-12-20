@@ -283,7 +283,7 @@ export async function sendObjects(objects, connectionId, { deadline = Infinity, 
     try {
       const res = await withTimeout(graph.setObjects(request), Math.min(PUBLISH_TIMEOUT_MS, remaining), 'setObjects');
       if (!res?.success) {
-        out.errors.push(res?.error ? String(res.error) : 'setObjects failed');
+        out.errors.push(res?.error ? String(res.error) : 'the Teamwork Graph gave no reason');
         continue;
       }
       const rejected = res.results?.rejected ?? [];
@@ -343,7 +343,7 @@ async function publishOne(issueKey, state, opts = {}) {
     const current = state ?? (await getState(issueKey));
     if (!current?.verdict || !OUTCOMES[current.status]) return { skipped: 'nothing-to-publish' };
     const issue = opts.issue ?? (await getIssue(issueKey, ISSUE_FIELDS));
-    if (!issue) return { error: `work item ${issueKey} not found` };
+    if (!issue) return { error: `work item ${issueKey} wasn't found` };
     if (isSecurityRestricted(issue)) {
       // Never publish restricted work items; remove evidence published before the level was set.
       await removeEvidence(issue, connection.connectionId);
@@ -355,7 +355,7 @@ async function publishOne(issueKey, state, opts = {}) {
       return { skipped: 'livecheck' };
     }
     const baseUrl = await resolveBaseUrl(issue, { siteUrl: opts.siteUrl });
-    if (!baseUrl) return { error: 'could not determine the Jira site URL' };
+    if (!baseUrl) return { error: "Ghostline couldn't tell this site's address" };
     const obj = buildEvidenceObject({ issue, state: current, baseUrl, now: opts.now ?? Date.now() });
     if (!obj) return { skipped: 'nothing-to-publish' };
 
