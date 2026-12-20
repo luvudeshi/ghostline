@@ -10,7 +10,8 @@ export const APPS = {
     port: 6174,
     // `&gate=manual`: Ghostline cannot add the Done gate (shared workflow), so the guide shows the four clicks.
     // `&live=checked`: a live check already gave a verdict, so the guide's "Verify a fix live" step is done.
-    scenarios: ['empty', 'running', 'done', 'review', 'fresh', 'fresh-loaded', 'fresh-audited', 'fresh-loaded&gate=manual', 'fresh-loaded&live=checked', 'done&truncated=812'],
+    // `stalled`: a run whose queue consumer died; `&last=10` recorded a work item 10 minutes ago, so it still counts as running.
+    scenarios: ['empty', 'running', 'done', 'review', 'stalled', 'stalled&last=10', 'fresh', 'fresh-loaded', 'fresh-audited', 'fresh-loaded&gate=manual', 'fresh-loaded&live=checked', 'done&truncated=812'],
   },
   gadget: {
     port: 6175,
@@ -37,6 +38,9 @@ export const EXPECT_TEXT = {
   // The top bar is "Marked Done" (not "Reported fixed"), and one line under the pair says how both rates are worked out.
   'gadget:demo': [/Marked Done/, /Marked Done: \d+ of \d+ work items? opened or resolved in the last \d+ days\. Verified fixed: that rate times the share of checked Done work items that passed\./],
   'gadget:auditing': [/An audit of FAC is running\./],
+  // Nothing recorded for 30 minutes: the page says so and offers Run again. Ten minutes: it is still running.
+  'audit:stalled': [/This audit appears stalled: nothing has moved for over 20 minutes\./, /Run audit/],
+  'audit:stalled&last=10': [/Running audit/, /Checked \d+ of \d+ work items/],
   'gadget:audit-error': [/The audit of FAC stopped early\./],
   // Forge SQL unreadable: each calibration row shows the resolver's error instead of a bar.
   'admin:sqldown': [/Reviewer history is unavailable right now/],
@@ -406,6 +410,48 @@ export const INTERACTIONS = [
       await card.getByRole('button', { name: 'Close' }).click();
       await card.waitFor({ state: 'detached', timeout: 5000 });
       t.step('sample data card opens and closes');
+    },
+  },
+  {
+    app: 'audit',
+    name: 'stalled audit: Run audit starts a new run, a run still recording keeps it off',
+    url: 'scenario=stalled',
+    async run(page, t) {
+      // The page rewrites its URL to its route (project, scenario), so each mock option is set from scratch.
+      const at = (query) => Object.assign(new URL(page.url()), { search: `?${query}` }).toString();
+      const banner = page.getByText(/This audit appears stalled: nothing has moved for over 20 minutes\./);
+      await banner.waitFor({ timeout: 8000 });
+      const start = page.getByRole('button', { name: 'Run audit', exact: true });
+      if (await start.isDisabled()) throw new Error('Run audit is off on a stalled run');
+      await start.click();
+      await page.getByText(/Running audit of FAC for the last 180 days\./).first().waitFor({ timeout: 5000 });
+      await banner.waitFor({ state: 'detached', timeout: 5000 });
+      await page.getByRole('button', { name: 'Running audit' }).waitFor({ timeout: 5000 });
+      t.step('nothing recorded for 30 minutes: stalled banner, Run audit starts a new run');
+      // Ten minutes since the last work item: the resolver would answer with the same run, so Run stays off.
+      await page.goto(at('scenario=stalled&last=10'), { waitUntil: 'load', timeout: 15000 });
+      const running = page.getByRole('button', { name: 'Running audit' });
+      await running.waitFor({ timeout: 8000 });
+      await page.getByText(/So far, \d+ of \d+ checked work items still show the problem\./).first().waitFor({ timeout: 5000 });
+      if (!(await running.isDisabled())) throw new Error('Run audit is on while the run still counts as running');
+      if (await page.getByText(/appears stalled/).count()) throw new Error('stalled banner on a run that recorded a work item 10 minutes ago');
+      t.step('recorded 10 minutes ago: shown as running, no banner, Run audit off, partial results stay');
+      await t.a11y('still-recording');
+      await t.shot('still-recording');
+      // The page and the resolver disagree (a browser clock that runs ahead): the page offers Run, the
+      // resolver answers with the run on screen. Its results stay and the toast does not claim a new run.
+      await page.goto(at('scenario=stalled&last=10&clock=ahead'), { waitUntil: 'load', timeout: 15000 });
+      await banner.waitFor({ timeout: 8000 });
+      const rows = page.locator('#panel-audit tbody tr');
+      await rows.first().waitFor({ timeout: 8000 });
+      const shown = await rows.count();
+      await start.click();
+      await page.getByText("The audit of FAC is still running, so a new one wasn't started.").first().waitFor({ timeout: 5000 });
+      await page.waitForTimeout(300);
+      if (await page.getByText(/Running audit of FAC for/).count()) throw new Error('the toast claims a new run although the same run was answered');
+      const kept = await rows.count();
+      if (kept !== shown) throw new Error(`the partial results changed after Run audit answered with the same run (${shown} -> ${kept} rows)`);
+      t.step(`same run answered: ${kept} rows stay, the toast says it is still running`);
     },
   },
   {

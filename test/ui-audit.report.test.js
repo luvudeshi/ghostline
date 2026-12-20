@@ -14,6 +14,7 @@ import {
   decisionAgrees,
   decisionOutcome,
   isRunStalled,
+  reportAfterStart,
   isRunActive as isRunActiveFn,
   thresholdFor,
   toPercent,
@@ -199,5 +200,37 @@ describe('stalled audit runs', () => {
   it('fresh and finished runs are never stalled', () => {
     expect(isRunStalled({ state: 'queued', startedAt: ago(1) }, 0, now)).toBe(false);
     expect(isRunStalled({ state: 'done', startedAt: ago(600) }, 0, now)).toBe(false);
+  });
+  // #356: a page opened on a long run has not seen it move yet (lastChangeAt 0), and the backend keeps
+  // answering "Run audit" with a run that recorded a work item in the last 20 minutes.
+  it('#356 a long run that recorded a work item in the last 20 minutes is not stalled, however long ago it started', () => {
+    const run = { id: 'r', state: 'running', startedAt: ago(60), processed: 40, eligible: 150 };
+    expect(isRunStalled({ ...run, lastItemAt: ago(10) }, 0, now)).toBe(false);
+    expect(isRunActiveFn({ ...run, lastItemAt: ago(10) }, { lastChangeAt: 0, now })).toBe(true);
+    // Nothing recorded for over 20 minutes: stalled, so the banner's "nothing has moved for over 20 minutes" is true.
+    expect(isRunStalled({ ...run, lastItemAt: ago(21) }, 0, now)).toBe(true);
+    // No time sent (a young run, or an older backend), or one that can't be read: the start time and this page decide.
+    expect(isRunStalled(run, 0, now)).toBe(true);
+    expect(isRunStalled({ ...run, lastItemAt: 'not a date' }, 0, now)).toBe(true);
+    expect(isRunStalled({ ...run, lastItemAt: null }, now - 60e3, now)).toBe(false);
+  });
+});
+
+describe('#356 the report after "Run audit" answers', () => {
+  const shown = { run: { id: 'r1', state: 'running', processed: 40 }, items: [{ issueKey: 'FAC-1' }, { issueKey: 'FAC-2' }], summary: { recurrences: [{ issueKey: 'FAC-2' }] } };
+  it('keeps the results on screen when the answer is the run already shown (the backend did not start a second one)', () => {
+    const answer = { id: 'r1', state: 'running', processed: 41, lastItemAt: '2026-12-17T11:50:00.000Z' };
+    const next = reportAfterStart(shown, answer);
+    expect(next.items).toBe(shown.items);
+    expect(next.summary).toBe(shown.summary);
+    expect(next.run).toBe(answer);
+  });
+  it('starts from an empty report for a new run, or when nothing was shown', () => {
+    const fresh = { id: 'r2', state: 'queued' };
+    expect(reportAfterStart(shown, fresh)).toEqual({ run: fresh, items: [], summary: {} });
+    expect(reportAfterStart(null, fresh)).toEqual({ run: fresh, items: [], summary: {} });
+    expect(reportAfterStart({ run: null, items: [], summary: {} }, fresh)).toEqual({ run: fresh, items: [], summary: {} });
+    // An answer with no id is never taken for the run on screen.
+    expect(reportAfterStart({ run: {}, items: [1], summary: {} }, {})).toEqual({ run: {}, items: [], summary: {} });
   });
 });
