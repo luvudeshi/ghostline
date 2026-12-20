@@ -326,7 +326,7 @@ export function SampleDataInstaller({ projects = [], currentProjectKey, onClose,
       );
       if (row.case.meta.resolutionComment) await call('sampleComment', { issueKey: row.issueKey, text: row.case.meta.resolutionComment });
       setAfterBusy((b) => ({ ...b, [row.id]: 'done' }));
-      toast?.('success', `${row.issueKey}: after photo attached. Open it and press Verify in the Ghostline panel.`);
+      toast?.('success', `${row.issueKey}: after photo attached. Open it and select Verify attached photo in the Ghostline panel.`);
     } catch (e) {
       setAfterBusy((b) => ({ ...b, [row.id]: null }));
       toast?.('error', `${row.issueKey}: ${e.message}`);
@@ -515,8 +515,8 @@ export function SampleDataInstaller({ projects = [], currentProjectKey, onClose,
             <div className="sample-live">
               <h3>Try a live verification</h3>
               <p className="muted small">
-                Open a work item, then in the <strong>Ghostline</strong> panel capture an after photo (or attach the sample after photo here) and
-                select Verify fix.{' '}
+                Open a work item, then in the <strong>Ghostline</strong> panel select Capture after photo, or attach the sample after photo here
+                and select Verify attached photo.{' '}
                 {gate?.on
                   ? `Then try moving it to Done: the Done gate on ${projectKey} blocks work items that aren’t really fixed.`
                   : 'Moving it to Done is only blocked once the Done gate is on the workflow. Getting started shows how to add it.'}

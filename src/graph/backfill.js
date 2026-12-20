@@ -207,8 +207,9 @@ export async function graphStatus() {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Resolver handlers (wrap with `safe()` where they are defined). Permission: the caller must be able
-// to browse the project they publish; the admin already opted in by creating the connection.
+// Resolver handlers (wrap with `safe()` where they are defined). Permission: publishing is for Jira
+// admins who can browse the project. Published objects are workspace-scoped (ATLASSIAN_WORKSPACE, see
+// buildEvidenceObject), so whoever publishes decides what everyone who can see Teamwork Graph objects reads.
 // ---------------------------------------------------------------------------------------------
 
 const projectOf = (issueKey) => (typeof issueKey === 'string' && issueKey.includes('-') ? issueKey.split('-')[0].toUpperCase() : null);
@@ -249,8 +250,26 @@ export async function redactStatusForUser(status, hasPermission) {
  * @param {(scope:{issueKey?:string, projectKey?:string}, perms:string[]) => Promise<boolean>} [hasPermission]
  */
 export async function handleGetGraphStatus(_req, hasPermission) {
-  return redactStatusForUser(await graphStatus(), hasPermission);
+  const status = await graphStatus();
+  if (!hasPermission || !status) return status;
+  // One Jira call per distinct check: the admin check is shared by the redaction and `canPublish`.
+  const memo = new Map();
+  const has = (scope, perms) => {
+    const k = JSON.stringify([scope, perms]);
+    if (!memo.has(k)) memo.set(k, Promise.resolve().then(() => hasPermission(scope, perms)));
+    return memo.get(k);
+  };
+  const [out, admin] = await Promise.all([redactStatusForUser(status, has), isAdmin(has)]);
+  // Whether the caller may use `publishEvidenceToGraph` (the audit page hides the button otherwise).
+  return { ...out, canPublish: admin };
 }
+
+const GLOBAL_ADMIN = 'ADMINISTER';
+/** Jira admin: the global ADMINISTER permission, the same check the admin page's resolvers make. Never throws. */
+const isAdmin = (hasPermission) =>
+  hasPermission ? Promise.resolve().then(() => hasPermission({}, [GLOBAL_ADMIN])).then(Boolean, () => false) : Promise.resolve(false);
+export const PUBLISH_ADMIN_ONLY =
+  'Only a Jira admin can publish verdicts to the Teamwork Graph: published verdicts can be read by everyone in this workspace who can see Teamwork Graph objects.';
 
 /**
  * `publishEvidenceToGraph` resolver: payload { projectKey }.
@@ -263,7 +282,13 @@ export async function handlePublishEvidenceToGraph(req, hasPermission) {
     return { error: 'A valid Jira project key is required (e.g. FAC).' };
   }
   const key = projectKey.toUpperCase();
-  if (hasPermission && !(await hasPermission({ projectKey: key }, ['BROWSE_PROJECTS']).catch(() => false))) {
+  // Fails closed: no permission checker, or one that errors, means no admin.
+  const [admin, browse] = await Promise.all([
+    isAdmin(hasPermission),
+    hasPermission ? Promise.resolve().then(() => hasPermission({ projectKey: key }, ['BROWSE_PROJECTS'])).then(Boolean, () => false) : false,
+  ]);
+  if (!admin) return { error: PUBLISH_ADMIN_ONLY, code: 'forbidden' };
+  if (!browse) {
     return { error: `Project ${key} was not found or you do not have access to it.` };
   }
   // Resolvers have 25s; the whole backfill (search + setObjects) stays inside this budget and reports
