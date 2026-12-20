@@ -10,7 +10,8 @@ import { getJob } from '../store/kvs.js';
 import { ensureSchema, getLatestAuditRun, getAuditItem } from '../store/sql.js';
 import { pickResolutionComment, verdictUnfinished } from '../jobs/verify.js';
 import { findRecurrenceCandidates } from '../pipeline/recurrence.js';
-import { recurrenceMaxDistance } from '../settings.js';
+import { recurrenceMaxDistance, getSettings, applyGatePolicy, forensicThresholds } from '../settings.js';
+import { decideGate, EXEMPT_LABEL } from '../validator/doneGate.js';
 import { normalizeDays } from '../jobs/audit.js';
 import { photosForIssue, queueVerify, jobInFlight, reviewerDecided, assertMayVerify, userHasPermissions } from '../resolvers/panel.js';
 import { redactInvisibleKeys, canReview } from '../security/access.js';
@@ -104,6 +105,8 @@ async function authorizeIssue(issueKey, inv) {
 }
 
 export const REOPENED_MESSAGE = 'This work item was reopened after Done, so the earlier result no longer counts. A new after photo of the repair is needed.';
+/** A check is running: there is no result for the new after photo yet. */
+const VERIFYING_MESSAGE = 'Verifying fix. The check is still running; ask for the result again in a minute.';
 
 /**
  * True when the stored verdict is older than the last reopen (src/triggers/issueUpdated.js). Reopening
@@ -135,13 +138,16 @@ export function compactState(issueKey, stored, problem = null) {
   if (!state || state.status === STATUS.NONE) {
     return { issueKey, status: STATUS.NONE, message: 'Ghostline has not read any photos on this work item yet.' };
   }
-  const v = state.verdict ?? null;
+  // While a check runs, the record still holds the previous photo's verdict (queueVerify keeps it):
+  // none of it describes the new photo, so nothing of it is reported until the check finishes.
+  const running = state.status === STATUS.VERIFYING;
+  const v = running ? null : (state.verdict ?? null);
   return {
     issueKey,
     status: state.status,
     gateOpen: GATE_ALLOWED_STATUSES.includes(state.status),
     verdict: v?.verdict ?? null,
-    confidence: v?.confidence ?? state.confidence ?? null,
+    confidence: v?.confidence ?? (running ? null : state.confidence) ?? null,
     samePlace: v?.samePlace ?? null,
     defectResolved: v?.defectResolved ?? null,
     claimSupported: v?.claimSupported ?? null,
@@ -158,7 +164,7 @@ export function compactState(issueKey, stored, problem = null) {
     afterAttachmentId: v?.after?.attachmentId ?? null,
     evidenceAttachmentId: v?.evidenceAttachmentId ?? null,
     resolutionComment: v?.resolutionComment ? String(v.resolutionComment).slice(0, 300) : null,
-    review: state.review
+    review: !running && state.review
       ? { decision: state.review.decision, note: state.review.note ?? '', at: state.review.at }
       : null,
     recurrenceOf: state.recurrenceOf.map((r) => r.issueKey),
@@ -166,6 +172,7 @@ export function compactState(issueKey, stored, problem = null) {
     verifiedAt: v?.createdAt ?? null,
     updatedAt: state.updatedAt ?? null,
     ...(reopened ? { message: REOPENED_MESSAGE } : {}),
+    ...(running ? { message: VERIFYING_MESSAGE } : {}),
   };
 }
 
@@ -237,7 +244,7 @@ async function verifyFix(payload, inv) {
     // The stored result is the answer only when it is Ghostline's own; otherwise say why there is none.
     if (problem) return { ...compactState(issueKey, current, problem), pending: false };
     return {
-      ...compactState(issueKey, current),
+      ...(await withDoneGate(compactState(issueKey, current), issueKey, current)),
       pending: false,
       message: OVERRIDE_STATUSES.has(current?.status)
         ? 'A reviewer already decided on this after photo; their decision stands. A new after photo is needed to verify the fix again.'
@@ -254,7 +261,7 @@ async function verifyFix(payload, inv) {
     await assertMayVerify(issueKey, { state: current, after, newestAfterId: after.id });
   } catch (err) {
     const why = String(err?.message ?? err);
-    return { ...compactState(issueKey, current, problem), pending: false, message: problem ? `${recordMessage(issueKey, problem)} ${why}` : why };
+    return { ...(await withDoneGate(compactState(issueKey, current, problem), issueKey, current)), pending: false, message: problem ? `${recordMessage(issueKey, problem)} ${why}` : why };
   }
   const since = Date.now();
   const alreadyRunning = current?.status === STATUS.VERIFYING && jobInFlight(job) && job.kind === 'verify';
@@ -269,10 +276,10 @@ async function verifyFix(payload, inv) {
       issueKey,
       status: STATUS.VERIFYING,
       pending: true,
-      message: 'Verifying fix. The check is still running; ask for the result again in a minute.',
+      message: VERIFYING_MESSAGE,
     };
   }
-  return { ...compactState(issueKey, state), pending: false };
+  return { ...(await withDoneGate(compactState(issueKey, state), issueKey, state)), pending: false };
 }
 
 /**
@@ -361,6 +368,40 @@ async function liveOrAudited(issueKey, live) {
   return { state: problem ? null : storedState(live), problem, audited: false };
 }
 
+/**
+ * `gateOpen` by the Done gate's own rules (src/validator/doneGate.js checkGate): the verdict on its
+ * merits (decideGate: a pass needs its verified after photo still attached), then the admin settings
+ * (applyGatePolicy: projects outside the enforced list, Needs review under "allow"). An exempt label is
+ * left out, as the gate does before its own self-exempt check, which this answer does not make.
+ * `state` is the live record already checked against the seal (liveOrAudited). One issue read as the
+ * app (labels, attachments); `settings` as getSettings returns them. False when the work item can't be
+ * read, so a failed read never claims Done is allowed.
+ */
+async function doneGateOpen(issueKey, state, settings) {
+  try {
+    const issue = await getIssue(issueKey, ['labels', 'attachment']);
+    if (!issue) return false;
+    const exempt = new Set([EXEMPT_LABEL, settings?.enforcement?.exemptLabel].filter(Boolean));
+    const labels = (issue.fields?.labels ?? []).filter((l) => !exempt.has(l));
+    const attachmentIds = (issue.fields?.attachment ?? []).map((a) => String(a.id));
+    const decision = decideGate({ state, labels, attachmentIds });
+    return applyGatePolicy(decision, { settings, issueKey: issue.key || issueKey, labels, state })?.result === true;
+  } catch (err) {
+    console.warn(`[ghostline] could not work out the Done gate for ${issueKey}:`, err?.message ?? err);
+    return false;
+  }
+}
+
+/**
+ * `result` (compactState of `state`, a record the seal backs) with `gateOpen` worked out by the Done
+ * gate's rules (doneGateOpen), so every action reports the same `gateOpen` for the same work item. A
+ * result without `gateOpen`, or one whose record failed the seal, is returned as it is.
+ */
+async function withDoneGate(result, issueKey, state) {
+  if (!result || !('gateOpen' in result) || result.recordChanged || result.recordUnchecked) return result;
+  return { ...result, gateOpen: await doneGateOpen(issueKey, state, await getSettings().catch(() => null)) };
+}
+
 /** Fields marking an answer that came from the audit, not from a live check on the work item. */
 const auditMarks = (state) => (state?.source === 'audit' ? { source: 'audit', auditRunId: state.audit.runId, auditDays: state.audit.days, gateOpen: null } : {});
 
@@ -369,7 +410,9 @@ async function getFixEvidence(payload, inv) {
   await authorizeIssue(issueKey, inv);
   const [live, job] = await Promise.all([getState(issueKey), getJob(issueKey)]);
   const { state, problem, audited } = await liveOrAudited(issueKey, live);
-  return { ...compactState(issueKey, state, problem), ...(audited ? auditMarks(state) : {}), job: job ? { kind: job.kind, state: job.state, at: job.at } : null };
+  const result = { ...compactState(issueKey, state, problem), ...(audited ? auditMarks(state) : {}), job: job ? { kind: job.kind, state: job.state, at: job.at } : null };
+  if (!problem && !audited && 'gateOpen' in result) result.gateOpen = await doneGateOpen(issueKey, state, await getSettings().catch(() => null));
+  return result;
 }
 
 async function runFixAudit(payload) {
@@ -655,8 +698,11 @@ async function explainVerdict(payload, inv) {
     const c = compactState(issueKey, null, problem);
     return { ...c, title: cleanUserText(issue.fields?.summary, 200) || null, verdict: null, narrative: [c.message, nextStep(c)], decisionRule: 'No result is reported.', forensics: [], questions: [], compared: null, reviewerChecklist: [] };
   }
-  const view = explainVerdictView(issueKey, cleanStateText(withoutStaleVerdict(state)), { title: issue.fields?.summary ?? null });
+  // The admin's settings: the photo-check limits the verdict used, and the Done gate's policy.
+  const settings = await getSettings().catch(() => null);
+  const view = explainVerdictView(issueKey, cleanStateText(withoutStaleVerdict(state)), { title: issue.fields?.summary ?? null, thresholds: forensicThresholds(settings) });
   if (verdictBeforeReopen(state)) view.narrative = [REOPENED_MESSAGE, ...view.narrative];
+  if (!audited && 'gateOpen' in view) view.gateOpen = await doneGateOpen(issueKey, state, settings);
   return { ...view, ...(audited ? auditMarks(state) : {}) };
 }
 
@@ -721,7 +767,7 @@ async function decideReview(payload, inv, context) {
   if (OVERRIDE_STATUSES.has(current)) {
     const decided = current === STATUS.OVERRIDDEN_PASS ? 'approve' : 'reject';
     if (decided === decision) {
-      return { ...compactState(issueKey, state), decision, alreadyDecided: true, closed, message: `A reviewer already ${decided === 'approve' ? 'approved' : 'rejected'} this fix; nothing changed.` };
+      return { ...(await withDoneGate(compactState(issueKey, state), issueKey, state)), decision, alreadyDecided: true, closed, message: `A reviewer already ${decided === 'approve' ? 'approved' : 'rejected'} this fix; nothing changed.` };
     }
     throw new ActionError(
       `A reviewer already ${decided === 'approve' ? 'approved' : 'rejected'} the fix on ${issueKey}. An agent can't overturn a reviewer's decision; a Jira admin can change it in Ghostline Audit.`,
@@ -740,7 +786,7 @@ async function decideReview(payload, inv, context) {
   const written = await getState(issueKey).catch(() => null);
   const after = written && !(await recordProblem(issueKey, written)) ? written : { ...state, status };
   return {
-    ...compactState(issueKey, after),
+    ...(await withDoneGate(compactState(issueKey, after), issueKey, after)),
     decision,
     alreadyDecided: false,
     ...before,
@@ -769,7 +815,10 @@ async function decorate(key, result, payload, inv) {
       case 'verify-fix':
       case 'get-fix-evidence': {
         const base = await resolveSiteBase(payload, inv.issue);
-        const lines = issueSummary(result, { title }).split('\n');
+        // Already Done (status category): the next step is "nothing to do", never "can be closed".
+        // Only a known Done is passed, so an unknown status keeps the audit fallback in nextStep.
+        const done = inv.issue?.fields?.status?.statusCategory?.key === 'done';
+        const lines = issueSummary(done ? { ...result, closed: true } : result, { title }).split('\n');
         if (result.source === 'audit') lines.splice(1, 0, auditLine(result));
         return { ...result, title, summary: lines.slice(0, 5).join('\n'), links: linksFor(base, referencedKeys(result)) };
       }

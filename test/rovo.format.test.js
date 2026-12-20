@@ -156,6 +156,21 @@ describe('audit views', () => {
     expect(text.split('\n')[0]).toBe('FAC, last 180 days: Audit running, no work items judged yet (0 of 10 processed).');
   });
 
+  it('a finished audit that judged nothing says so and what to do, never "ask again in a few minutes"', () => {
+    const run = { state: 'done', days: 180, total: 12, eligible: 0, processed: 0 };
+    const text = f.auditSummaryText({ projectKey: 'FAC', run, summary: { judged: 0, counts: {} }, ranked: [], worst: [], clusters: [], chains: [] });
+    expect(text.split('\n')).toEqual([
+      'FAC, last 180 days: The audit finished: none of the 12 Done work items in the last 180 days had a before and an after photo to judge.',
+      'Next: capture before and after photos in the Ghostline panel on work items, or run-fix-audit with a longer days window (force=true).',
+    ]);
+    expect(text).not.toMatch(/few minutes|No audited work items yet/);
+    // Every work item with photos was skipped.
+    const skipped = f.auditHeadline('FAC', { ...run, eligible: 3, processed: 3 }, { judged: 0, counts: { skipped: 3 } });
+    expect(skipped).toBe('The audit finished but judged nothing: all 3 work items with photos were skipped (the reasons are on each row).');
+    // Still running: ask again later, as before.
+    expect(f.auditSummaryText({ projectKey: 'FAC', run: { ...run, state: 'running' }, summary: { judged: 0 }, ranked: [], worst: [], clusters: [], chains: [] })).toMatch(/Next: ask for the report again in a few minutes\.$/);
+  });
+
   it('"Unassigned" is never the worst contractor: ranked last and left out of the headline', () => {
     const r = f.rankAssignees([{ name: 'Unassigned', total: 3, fail: 3, uncertain: 0 }, ...byAssignee]);
     expect(r.at(-1)).toMatchObject({ name: 'Unassigned', unassigned: true, realFixRatePercent: 0 });
