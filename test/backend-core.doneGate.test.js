@@ -3,6 +3,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 vi.mock('../src/pipeline/jira.js', () => ({
   getIssue: vi.fn(),
   getState: vi.fn(),
+  requestJiraRaw: vi.fn(),
+  route: (strings, ...values) => strings.reduce((out, str, i) => out + str + (i < values.length ? values[i] : ''), ''),
 }));
 vi.mock('../src/store/kvs.js', () => ({
   getJob: vi.fn(),
@@ -10,7 +12,7 @@ vi.mock('../src/store/kvs.js', () => ({
 vi.mock('../src/security/stateSeal.js', async (importOriginal) => ({ ...(await importOriginal()), readStateSeal: vi.fn() }));
 
 import { decideGate, doneGate, lozengeFor, statusLozenge, issueRefOf, EXEMPT_LABEL } from '../src/validator/doneGate.js';
-import { getIssue, getState } from '../src/pipeline/jira.js';
+import { getIssue, getState, requestJiraRaw } from '../src/pipeline/jira.js';
 import { getJob } from '../src/store/kvs.js';
 import { readStateSeal } from '../src/security/stateSeal.js';
 import { STATUS } from '../src/contracts.js';
@@ -174,7 +176,9 @@ describe('doneGate handler', () => {
     readStateSeal.mockResolvedValue({ status: STATUS.FAIL, afterId: '200' });
     let r = await doneGate({ issue: { key: 'FAC-1' } });
     expect(r.result).toBe(false);
-    expect(r.errorMessage).toMatch(/changed outside Ghostline/);
+    expect(r.errorMessage).toBe(
+      "Ghostline: Done is blocked because Ghostline couldn't confirm this work item's verification record. Open the Ghostline panel and verify the fix again.",
+    );
     getState.mockResolvedValue({ status: STATUS.PASS, verdict: verdict() });
     readStateSeal.mockResolvedValue(null);
     r = await doneGate({ issue: { key: 'FAC-1' } });
@@ -194,6 +198,62 @@ describe('doneGate handler', () => {
 
   it('rejects a payload without an issue', async () => {
     expect((await doneGate({})).result).toBe(false);
+  });
+});
+
+describe('doneGate handler: who added the exempt label', () => {
+  const TECH = 'acc-tech';
+  const OTHER = 'acc-other';
+  const MANAGER = 'acc-manager';
+  const REVIEWER = 'acc-reviewer';
+  const assign = (author, from, to) => ({ author: { accountId: author }, items: [{ field: 'assignee', fieldId: 'assignee', from, to }] });
+  const addExempt = (author) => ({ author: { accountId: author }, items: [{ field: 'labels', fieldId: 'labels', fromString: '', toString: EXEMPT_LABEL }] });
+  /** Issue history, oldest first, as GET /rest/api/3/issue/{key}/changelog returns it. */
+  const history = (...values) => requestJiraRaw.mockResolvedValue({ ok: true, json: async () => ({ startAt: 0, total: values.length, values }) });
+  const exemptIssue = (assignee) => ({ key: 'FAC-1', fields: { labels: [EXEMPT_LABEL], attachment: [{ id: '100' }], assignee: assignee ? { accountId: assignee } : null } });
+  const SELF_EXEMPT = /added by the person whose fix is being checked/;
+
+  beforeEach(() => {
+    vi.resetAllMocks();
+    getState.mockResolvedValue({ status: STATUS.BASELINED });
+    getJob.mockResolvedValue(null);
+  });
+
+  it('blocks the assignee who added the label themselves', async () => {
+    getIssue.mockResolvedValue(exemptIssue(TECH));
+    history(assign(MANAGER, null, TECH), addExempt(TECH));
+    const r = await doneGate({ issue: { key: 'FAC-1' } });
+    expect(r.result).toBe(false);
+    expect(r.errorMessage).toMatch(SELF_EXEMPT);
+  });
+
+  it('security: unassigning yourself, then adding the label, is still blocked', async () => {
+    getIssue.mockResolvedValue(exemptIssue(null));
+    history(assign(MANAGER, null, TECH), assign(TECH, TECH, null), addExempt(TECH));
+    const r = await doneGate({ issue: { key: 'FAC-1' } });
+    expect(r.result).toBe(false);
+    expect(r.errorMessage).toMatch(SELF_EXEMPT);
+    expect(requestJiraRaw).toHaveBeenCalledTimes(1); // one history read
+    expect(requestJiraRaw.mock.calls[0][0]).toBe('/rest/api/3/issue/FAC-1/changelog?startAt=0&maxResults=100');
+  });
+
+  it('security: reassigning to someone else, then adding the label, is still blocked', async () => {
+    getIssue.mockResolvedValue(exemptIssue(OTHER));
+    history(assign(MANAGER, null, TECH), assign(TECH, TECH, OTHER), addExempt(TECH));
+    const r = await doneGate({ issue: { key: 'FAC-1' } });
+    expect(r.result).toBe(false);
+    expect(r.errorMessage).toMatch(SELF_EXEMPT);
+    expect(requestJiraRaw).toHaveBeenCalledTimes(1);
+  });
+
+  it('a third person adding the label still lets the work item through', async () => {
+    getIssue.mockResolvedValue(exemptIssue(OTHER));
+    history(assign(MANAGER, null, TECH), assign(TECH, TECH, OTHER), addExempt(REVIEWER));
+    expect(await doneGate({ issue: { key: 'FAC-1' } })).toEqual({ result: true });
+    // Never assigned: the label works on an unassigned work item too.
+    getIssue.mockResolvedValue(exemptIssue(null));
+    history(addExempt(REVIEWER));
+    expect(await doneGate({ issue: { key: 'FAC-1' } })).toEqual({ result: true });
   });
 });
 

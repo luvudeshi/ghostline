@@ -194,11 +194,12 @@ export default function App() {
 
   return (
     <div className="app">
+      <div className="hero">
       <header className="masthead">
         <h1 className="wordmark">
           <GhostMark />
           Ghostline
-          <span className="gl-visually-hidden"> audit</span>
+          <span className="wordmark__screen"> audit</span>
         </h1>
         <div className="project-picker">
           <label htmlFor="project">Project</label>
@@ -274,6 +275,7 @@ export default function App() {
           </button>
         ))}
       </nav>
+      </div>
 
       <ErrorBanner error={projectsError} onRetry={loadProjects} />
 

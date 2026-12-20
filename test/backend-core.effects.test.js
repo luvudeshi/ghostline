@@ -9,11 +9,13 @@ vi.mock('../src/pipeline/jira.js', () => ({
 }));
 vi.mock('../src/pipeline/attachments.js', () => ({
   downloadAttachment: vi.fn(async (id) => Buffer.from(`img-${id}`)),
+  downloadAttachmentThumbnail: vi.fn(async (id) => ({ buffer: Buffer.from(`thumb-${id}`), mimeType: 'image/jpeg' })),
   getAttachmentMediaId: vi.fn(async () => '12345678-1234-4234-8234-123456789abc'),
   uploadAttachment: vi.fn(async (key, filename) => ({ id: '999', filename })),
 }));
 vi.mock('../src/pipeline/image.js', () => ({
   sideBySide: vi.fn(async () => Buffer.from('png')),
+  normalize: vi.fn(async (buf) => ({ buffer: buf, width: 800, height: 600, mimeType: 'image/jpeg' })),
 }));
 // The Done gate is in force unless a test says otherwise (src/pipeline/gateStatus.js, src/settings.js).
 vi.mock('../src/pipeline/gateStatus.js', () => ({ gateOn: vi.fn(async () => true) }));
@@ -36,12 +38,13 @@ import {
   statusForVerdict,
   doneNoteFor,
   readGate,
+  uploadEvidence,
 } from '../src/jobs/effects.js';
 import { gateOn } from '../src/pipeline/gateStatus.js';
 import { getSettings, isEnforcedFor } from '../src/settings.js';
 import { addComment, addLabels, getIssue, removeLabels, setState } from '../src/pipeline/jira.js';
-import { getAttachmentMediaId, uploadAttachment } from '../src/pipeline/attachments.js';
-import { sideBySide } from '../src/pipeline/image.js';
+import { getAttachmentMediaId, uploadAttachment, downloadAttachmentThumbnail } from '../src/pipeline/attachments.js';
+import { sideBySide, normalize } from '../src/pipeline/image.js';
 
 const baseline = {
   before: { attachmentId: '100', analysedSize: { width: 1000, height: 750 } },
@@ -363,6 +366,36 @@ describe('applyVerdictEffects', () => {
     vi.clearAllMocks();
     await applyVerdictEffects('FAC-1', mkState());
     expect(sideBySide).toHaveBeenCalledWith(expect.objectContaining({ recurrenceOf: [] }));
+  });
+
+  it('the evidence card uses the original photos when they decode', async () => {
+    await uploadEvidence('FAC-1', mkState());
+    expect(normalize).toHaveBeenCalledTimes(2);
+    expect(downloadAttachmentThumbnail).not.toHaveBeenCalled();
+    const { before, after } = sideBySide.mock.calls[0][0];
+    expect(String(before)).toBe('img-100');
+    expect(String(after)).toBe('img-200');
+  });
+
+  it('the evidence card falls back to the thumbnail when an original cannot be decoded, as the analysis does', async () => {
+    // The after photo's original is damaged: the decoder rejects it, Jira's rendered thumbnail decodes.
+    const decodes = normalize.getMockImplementation();
+    normalize.mockImplementation(async (buf) => {
+      if (String(buf) === 'img-200') throw new Error('Could not find MIME for Buffer');
+      return decodes(buf);
+    });
+    let r;
+    try {
+      r = await uploadEvidence('FAC-1', mkState());
+    } finally {
+      normalize.mockImplementation(decodes);
+    }
+    expect(r.id).toBe('999');
+    expect(downloadAttachmentThumbnail).toHaveBeenCalledTimes(1);
+    expect(downloadAttachmentThumbnail).toHaveBeenCalledWith('200', expect.any(Object));
+    const { before, after } = sideBySide.mock.calls[0][0];
+    expect(String(before)).toBe('img-100');
+    expect(String(after)).toBe('thumb-200');
   });
 
   it('FAIL labels ghostline-fail and still comments if the image step fails', async () => {

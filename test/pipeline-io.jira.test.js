@@ -9,6 +9,9 @@ vi.mock('@forge/api', async (importOriginal) => {
   return { ...real, default: api, route: real.route };
 });
 
+const seal = vi.hoisted(() => ({ writeStateSeal: vi.fn(async () => {}) }));
+vi.mock('../src/security/stateSeal.js', () => seal);
+
 const jira = await import('../src/pipeline/jira.js');
 
 /** Minimal fetch-like Response. */
@@ -29,6 +32,8 @@ const pathOf = (call) => (typeof call[0] === 'string' ? call[0] : call[0].value)
 beforeEach(() => {
   appRequest.mockReset();
   userRequest.mockReset();
+  seal.writeStateSeal.mockReset();
+  seal.writeStateSeal.mockResolvedValue(undefined);
 });
 
 describe('getIssue / getIssueAsUser', () => {
@@ -78,6 +83,36 @@ describe('getState / setState', () => {
     const [, init] = appRequest.mock.calls[1];
     expect(init.method).toBe('PUT');
     expect(JSON.parse(init.body)).toEqual(next);
+  });
+
+  it('seals every state it writes', async () => {
+    appRequest.mockResolvedValueOnce(res(404)).mockResolvedValueOnce(res(200));
+    const next = await jira.setState('FAC-3', { status: 'pass' });
+    expect(seal.writeStateSeal).toHaveBeenCalledTimes(1);
+    expect(seal.writeStateSeal).toHaveBeenCalledWith('FAC-3', next);
+  });
+
+  it('retries a failed seal write once, so a passing fix is not left blocked at Done', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      seal.writeStateSeal.mockRejectedValueOnce(new Error('kvs blip'));
+      appRequest.mockResolvedValueOnce(res(404)).mockResolvedValueOnce(res(200));
+      const next = await jira.setState('FAC-3', { status: 'pass' });
+      expect(seal.writeStateSeal).toHaveBeenCalledTimes(2);
+      expect(seal.writeStateSeal).toHaveBeenLastCalledWith('FAC-3', next);
+      expect(warn).not.toHaveBeenCalled();
+
+      // Both attempts fail: the write still succeeds (the gate fails closed) and the failure is logged once.
+      seal.writeStateSeal.mockReset();
+      seal.writeStateSeal.mockRejectedValue(new Error('kvs down'));
+      appRequest.mockResolvedValueOnce(res(404)).mockResolvedValueOnce(res(200));
+      await expect(jira.setState('FAC-3', { status: 'pass' })).resolves.toMatchObject({ status: 'pass' });
+      expect(seal.writeStateSeal).toHaveBeenCalledTimes(2);
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn.mock.calls[0][0]).toMatch(/could not seal the state of FAC-3/);
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it('starts from an empty state and refuses values over 32 KB', async () => {
