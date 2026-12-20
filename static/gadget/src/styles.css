@@ -1518,10 +1518,8 @@ body {
 .fr__lead .pair--checked:has(> .dim--narrow) .ruler {
   margin-top: calc(var(--gl-dim-offset) + 30px + var(--gl-space-2));
 }
-@container draft (max-width: 419px) {
-  .pair--draft .dim__label {
-    background: var(--bp-lit-cyan);
-  }
+.pair--draft .dim__label {
+  background: var(--bp-lit-cyan);
 }
 .fr__lead .pair:has(> .dim) .ruler,
 .fr__lead .pair--unchecked .ruler,
@@ -2132,18 +2130,24 @@ html[data-color-mode='dark'] .off__bar {
   letter-spacing: 0.02em;
 }
 
-/* a narrow draft: the "? points" chip hangs centred under the dimension line (as the loaded pair does) instead of
- * running into the value column; the ruler steps down to make room */
-@container draft (max-width: 419px) {
-  .state--setup .pair--draft .dim__label,
-  .config__preview .pair--draft .dim__label {
-    top: calc(var(--y) + 6px);
-    left: calc((var(--v) + var(--r)) * 50%);
-    transform: translateX(-50%);
-  }
-  .state--setup .pair--draft:has(> .dim) .ruler,
-  .config__preview .pair--draft:has(> .dim) .ruler {
-    margin-top: calc(var(--gl-dim-offset) + 30px + var(--gl-space-2));
+/* the draft's "? points not verified" chip hangs centred under the dimension line at every width (as the loaded pair
+ * does for a narrow gap): set in the line it is wider than the illustrative gap and covers the line and both ticks.
+ * The ruler steps down to make room. */
+.state--setup .pair--draft .dim__label,
+.config__preview .pair--draft .dim__label {
+  top: calc(var(--y) + 6px);
+  left: calc((var(--v) + var(--r)) * 50%);
+  transform: translateX(-50%);
+}
+.state--setup .pair--draft:has(> .dim) .ruler,
+.config__preview .pair--draft:has(> .dim) .ruler {
+  margin-top: calc(var(--gl-dim-offset) + 30px + var(--gl-space-2));
+}
+/* edit mode at the gadget's narrowest (300px): the three periods fit the form with tighter segments ("180 days" was
+ * cut at the card's right edge) */
+@container gadget (max-width: 359px) {
+  .seg-ctl__opt {
+    padding: 0 var(--gl-space-2);
   }
 }
 

@@ -63,10 +63,55 @@ export function gapChipFit(page) {
 }
 const chipFits = (fit) => !fit || (fit.left >= 0 && fit.right >= 0);
 
+/**
+ * The draft pair's "? points not verified" chip (setup and edit-mode preview) against its dimension line and ticks,
+ * and the edit form's period segments against the form's clipping edge, in px; null parts when absent. The chip is
+ * wider than the illustrative gap, so set in the line it covers both ticks (Saatvik's hunt 3); "180 days" was cut
+ * at the card's edge at 300px.
+ */
+export function draftFit(page) {
+  return page.evaluate(() => {
+    const ov = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+    const out = { chip: null, seg: null };
+    const dim = document.querySelector('.pair--draft .dim');
+    if (dim) {
+      const l = dim.querySelector('.dim__label').getBoundingClientRect();
+      const hits = ['dim__line', 'dim__tick--from', 'dim__tick--to'].filter((c) => ov(l, dim.querySelector(`.${c}`).getBoundingClientRect()));
+      out.chip = { hits };
+    }
+    const seg = document.querySelector('form.config .seg-ctl');
+    if (seg) {
+      // The form clips (overflow: hidden): past its edge a segment is cut. (In the two-column layout from 568px the
+      // segments may run into the form's padding; that is not a cut.)
+      const right = document.querySelector('form.config').getBoundingClientRect().right;
+      const opts = [...seg.querySelectorAll('.seg-ctl__opt')];
+      out.seg = {
+        over: Math.round(seg.getBoundingClientRect().right - right),
+        cut: opts.filter((o) => o.scrollWidth > o.clientWidth + 1).map((o) => o.textContent.trim()),
+      };
+    }
+    return out;
+  });
+}
+async function draftChipClear(page) {
+  const { chip } = await draftFit(page);
+  return !chip || !chip.hits.length ? [] : [`draft chip "? points not verified" covers ${chip.hits.join(', ')}`];
+}
+async function periodsFit(page) {
+  const { seg } = await draftFit(page);
+  if (!seg) return [];
+  const bad = [];
+  if (seg.over > 0) bad.push(`period segments run ${seg.over}px past the form's edge (cut)`);
+  if (seg.cut.length) bad.push(`period labels cut: ${seg.cut.join(', ')}`);
+  return bad;
+}
+
 /** Layout checks run on a scenario's settled page (every width and theme); each returns problem details. */
 export const PAGE_CHECKS = {
   'gadget:demo': [gapChipInTrack],
   'gadget:lowrate': [gapChipInTrack],
+  'gadget:noconfig': [draftChipClear],
+  'gadget:edit': [draftChipClear, periodsFit],
   'audit:done': [auditGapLabelFits, auditGapBarsReadable],
   'audit:running': [auditZeroNotFixedNeutral],
 };
@@ -754,6 +799,38 @@ export const INTERACTIONS = [
       if (n < 30) throw new Error(`only ${n} of ${4 * rates.length} loads drew the gap chip`);
       if (bad.length) throw new Error(`gap chip leaves the track: ${bad.join('; ')}`);
       t.step(`${n} chips inside the track at 300-1280px, rates 3-100%`);
+    },
+  },
+  {
+    app: 'gadget',
+    name: 'draft chip and periods fit at every width',
+    url: 'mode=edit',
+    async run(page, t) {
+      // Setup (noconfig) and the edit-mode preview from the gadget's narrowest (300px) to desktop: the draft's
+      // "? points not verified" chip hangs under the dimension line, clear of it and both ticks, and the three
+      // period segments stay inside the form.
+      const bad = [];
+      let chips = 0;
+      for (const query of ['mode=edit', 'scenario=noconfig']) {
+        for (const width of [300, 420, 480, 640, 1280]) {
+          await page.setViewportSize({ width, height: 900 });
+          const url = new URL(page.url());
+          url.search = query;
+          await page.goto(url.toString(), { waitUntil: 'load' });
+          await page.locator('.pair--draft .dim').waitFor({ timeout: 8000 });
+          if (query === 'mode=edit') await page.locator('form.config .seg-ctl').waitFor({ timeout: 8000 });
+          await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+          const { chip, seg } = await draftFit(page);
+          if (chip) chips++;
+          if (chip?.hits.length) bad.push(`${query} ${width}px: chip covers ${chip.hits.join(', ')}`);
+          if (seg && seg.over > 0) bad.push(`${query} ${width}px: periods cut ${seg.over}px at the form's edge`);
+          if (seg?.cut.length) bad.push(`${query} ${width}px: period labels cut (${seg.cut.join(', ')})`);
+          if (width === 300 && query === 'mode=edit') await t.shot('edit-300');
+        }
+      }
+      if (chips < 10) throw new Error(`the draft chip drew at only ${chips} of 10 loads`);
+      if (bad.length) throw new Error(bad.join('; '));
+      t.step('draft chip clear of the line and ticks, periods inside the form, at 300-1280px');
     },
   },
 ];

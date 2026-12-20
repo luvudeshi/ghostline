@@ -14,7 +14,7 @@
  *     Audit headline's gap label, its gap bars' length and a neutral "0 not fixed")
  *   - axe-core violations of serious/critical impact
  * and runs key interactions (wipe slider keyboard, fake-camera capture, photo upload, audit tabs + review approve,
- * audit gap label and bars at 320-1280px, admin invalid save, gadget edit-mode save).
+ * audit gap label and bars at 320-1280px, admin invalid save, gadget edit-mode save, gadget draft chip and periods at 300-1280px).
  *
  * Usage (from the repo root):  npm run smoke:ui -- [--app panel,audit] [--scenario pass] [--quick] [--no-build]
  *                              [--no-axe] [--no-interactions] [--out <dir>] [--concurrency 6] [--verbose]

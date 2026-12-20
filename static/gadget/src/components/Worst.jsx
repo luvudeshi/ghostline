@@ -102,30 +102,45 @@ function Tile({ item, thumb }) {
 }
 
 /**
- * Callout tag for reasons the brackets can't show (BLUELINE_V2 2.2): a reused photo or a photo taken before the
- * report. Top-left, never over the bottom 12% where cameras burn in their timestamp. "Problem still visible" has no
- * tag: the brackets already say it. Hidden on tiles under 160px.
+ * Callout tags for reasons the brackets can't show (BLUELINE_V2 2.2): a reused photo, the before photo sent again,
+ * or a photo taken before the report. The words are the shared photo-check labels (the audit page's, see
+ * test/flag-labels.consistency.test.js). Top-left, never over the bottom 12% where cameras burn in their timestamp.
+ * "Problem still visible" has no tag: the brackets already say it. Hidden on tiles under 160px.
  */
+const REASON_TAGS = [
+  { kind: 'reused', test: /reused/i, label: 'Reused photo' },
+  { kind: 'same', test: /^same photo\b/i, label: 'Same photo' },
+  { kind: 'time', test: /before the report|capture time|clock/i, label: 'Taken before the report' },
+];
+
 function ReasonTag({ reason }) {
-  const text = String(reason || '');
-  const kind = /reused/i.test(text) ? 'reused' : /before the report|capture time|clock/i.test(text) ? 'time' : null;
-  if (!kind) return null;
+  const text = String(reason || '').trim();
+  const tag = REASON_TAGS.find((t) => t.test.test(text));
+  if (!tag) return null;
   return (
     <span className="tag">
       <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="square" strokeLinejoin="miter" aria-hidden="true">
-        {kind === 'reused' ? (
+        {tag.kind === 'reused' && (
           <>
             <rect x="4.25" y="1.75" width="10" height="8" />
             <path d="M1.75 5.25v9h10" />
           </>
-        ) : (
+        )}
+        {tag.kind === 'same' && (
+          <>
+            <rect x="1.75" y="3.75" width="5" height="8.5" />
+            <rect x="9.25" y="3.75" width="5" height="8.5" />
+            <path d="M1.75 9.5l2.5-2 2.5 2M9.25 9.5l2.5-2 2.5 2" />
+          </>
+        )}
+        {tag.kind === 'time' && (
           <>
             <circle cx="8" cy="8" r="6.25" />
             <path d="M8 4.5V8l2.5 1.5" />
           </>
         )}
       </svg>
-      {kind === 'reused' ? 'Reused photo' : 'Taken before the report'}
+      {tag.label}
     </span>
   );
 }
