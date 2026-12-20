@@ -8,7 +8,8 @@
  *   empty   no audit yet, empty review queue, no calibration decisions (Run audit still works)
  *   running an audit of FAC is in progress and finishes while you watch
  *   done    (default) a finished 180-day audit of FAC, 4 items waiting for review, 14 calibration decisions
- *   review  same data as done, opened on the Review queue tab
+ *   review  same data as done, opened on the Review queue tab. Only FAC-187 was closed with a repair comment, so
+ *           only its review has the "Matches the comment?" row; the queue opens on FAC-161, which has none
  *   stalled an audit of FAC whose queue consumer died 40% through: started 50 minutes ago, last recorded a work
  *           item 30 minutes ago, so the page says it stalled and "Run audit" starts a new run. &last=10 (minutes
  *           since the last work item): inside the 20 minutes the resolver still counts as active (activeRun), so
@@ -18,7 +19,9 @@
  *   fresh          a brand-new Jira site (one empty project, no audits, no sample data): the getting-started guide;
  *                  "Load sample data" really runs the installer against the mock (creates GHST)
  *   fresh-loaded   the sample data is in GHST, no audit yet (guide on step 2)
- *   fresh-audited  the sample data is in GHST and audited (guide as one line, pointing at the live work items)
+ *   fresh-audited  the sample data is in GHST and audited (guide as one line, pointing at the live work items).
+ *                  &project=KAN: another project after the sample audit shows its own dashboard with Run audit.
+ *                  &project=KAN&guide=open: the guide opened there, its audit step offering "Open the audit of GHST"
  *
  * &truncated=812 (any scenario with a run): the run was capped at the admin's "most work items per audit" and
  *                left out the rest, like src/jobs/audit.js records it (run.truncatedFrom = eligible before the cap).
@@ -950,7 +953,10 @@ const handlers = {
         // The three answers, like a real uncertain verdict: the place is in doubt when a photo check says so.
         samePlace: (i.flags || []).some((f) => ['gps_mismatch', 'low_alignment'].includes(f.code)) ? 'uncertain' : 'yes',
         defectResolved: 'uncertain',
-        claimSupported: i.n === 187 ? 'yes' : null,
+        // Only FAC-187 was closed with a repair comment. The others carry what a real verdict stores when there was
+        // none: the 'uncertain' placeholder of a question that was never asked (src/pipeline/analyze.js), so the
+        // review has no "Matches the comment?" row for them.
+        claimSupported: i.n === 187 ? 'yes' : 'uncertain',
         resolutionComment: i.n === 187 ? 'Replaced the joint and gasket with a new coupling.' : null,
         // Region boxes in the analysed image space (the 1024x768 sample photos), so the review compare can draw marks.
         defectBox: i.evidence.before.defectBox,

@@ -34,8 +34,9 @@ before/after photos.
 |---|---|
 | `done` (default) | Finished audit, 4 items in the review queue, 14 calibration decisions |
 | `running` | An audit already in progress; it finishes after about 15 s, and partial results fill in on each poll |
-| `review` | Same data as `done`, opened on the Review queue tab. Approve/Reject updates the audit and the calibration |
+| `review` | Same data as `done`, opened on the Review queue tab. Approve/Reject updates the audit and the calibration. Only FAC-187 was closed with a repair comment, so only its review has the **Matches the comment?** row |
 | `empty` | No audit, review items or calibration decisions yet. **Run audit** simulates an 8 s run |
+| `fresh-audited&project=KAN` | A new site after the sample audit, looking at another project: its own dashboard with **Run audit**. Add `&guide=open` for the guide opened there, whose audit step offers **Open the audit of GHST** |
 
 **Run new audit** works in every scenario and for every project in the picker. The window (30/90/180/365 days)
 filters the tickets. The mock lives in `src/dev/mockBridge.js`. It is aliased in only for `--mode mock` and never

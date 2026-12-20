@@ -4,14 +4,14 @@
 export const APPS = {
   panel: {
     port: 6173,
-    scenarios: ['empty', 'needs-baseline', 'baselined', 'verifying', 'pass', 'fail', 'fail&gate=off', 'fail&gate=unenforced', 'uncertain', 'uncertain&unsure=allow', 'uncertain&closed=1', 'override_pass', 'cameback', 'cameback&visits=4', 'cameback&rootcause=open', 'copied', 'nokey', 'context', 'sample', 'sample-review', 'after-removed', 'already-queued', 'fail&crops=badbox'],
+    scenarios: ['empty', 'needs-baseline', 'baselined', 'verifying', 'pass', 'fail', 'fail&gate=off', 'fail&gate=unenforced', 'uncertain', 'uncertain&unsure=allow', 'uncertain&closed=1', 'override_pass', 'cameback', 'cameback&visits=4', 'cameback&rootcause=open', 'copied', 'nokey', 'context', 'sample', 'sample-review', 'after-removed', 'after-removed&ctx=1', 'already-queued', 'fail&crops=badbox'],
   },
   audit: {
     port: 6174,
     // `&gate=manual`: Ghostline cannot add the Done gate (shared workflow), so the guide shows the four clicks.
     // `&live=checked`: a live check already gave a verdict, so the guide's "Verify a fix live" step is done.
     // `stalled`: a run whose queue consumer died; `&last=10` recorded a work item 10 minutes ago, so it still counts as running.
-    scenarios: ['empty', 'running', 'done', 'review', 'stalled', 'stalled&last=10', 'fresh', 'fresh-loaded', 'fresh-audited', 'fresh-loaded&gate=manual', 'fresh-loaded&live=checked', 'done&truncated=812'],
+    scenarios: ['empty', 'running', 'done', 'review', 'stalled', 'stalled&last=10', 'fresh', 'fresh-loaded', 'fresh-audited', 'fresh-loaded&gate=manual', 'fresh-loaded&live=checked', 'fresh-audited&project=KAN', 'fresh-audited&project=KAN&guide=open', 'done&truncated=812'],
   },
   gadget: {
     port: 6175,
@@ -40,12 +40,18 @@ export const EXPECT_TEXT = {
   'panel:after-removed': [/The after photo Ghostline checked was removed from this work item\./, /Capture after photo again/, /Before photo\. The after photo was removed from this work item\./],
   // requestVerify answered alreadyQueued with nothing in flight: a note, not the checking screen.
   'panel:already-queued': [/No new check was started/, /A check of this photo was just finishing\./],
+  // The same removed photo in the issue-context view (`&ctx=1`): the status reads as Jira's collapsed lozenge does (#423).
+  'panel:after-removed&ctx=1': [/After photo removed/, /After photo goes here/, /Open the Ghostline panel to capture a new after photo\./],
   // The top bar is "Marked Done" (not "Reported fixed"), and one line under the pair says how both rates are worked out.
   'gadget:demo': [/Marked Done/, /Marked Done: \d+ of \d+ work items? opened or resolved in the last \d+ days\. Verified fixed: that rate times the share of checked Done work items that passed\./],
   'gadget:auditing': [/An audit of FAC is running\./],
   // Nothing recorded for 30 minutes: the page says so and offers Run again. Ten minutes: it is still running.
   'audit:stalled': [/This audit appears stalled: nothing has moved for over 20 minutes\./, /Run audit/],
   'audit:stalled&last=10': [/Running audit/, /Checked \d+ of \d+ work items/],
+  // Another project once the sample was audited: its own dashboard, not the sample's guide (#409).
+  'audit:fresh-audited&project=KAN': [/No audit for My Kanban Project yet\./, /Run audit/, /Getting started/],
+  // The guide opened there: its audit step names the sample project and leads to it (#413).
+  'audit:fresh-audited&project=KAN&guide=open': [/Open the audit of GHST to see the closed work items whose after photo still shows the problem/],
   'gadget:audit-error': [/The audit of FAC stopped early\./],
   // Forge SQL unreadable: each calibration row shows the resolver's error instead of a bar.
   'admin:sqldown': [/Reviewer history is unavailable right now/],
@@ -113,6 +119,7 @@ async function periodsFit(page) {
 /** Layout checks run on a scenario's settled page (every width and theme); each returns problem details. */
 export const PAGE_CHECKS = {
   'panel:after-removed': [afterRemovedOffersCapture],
+  'panel:after-removed&ctx=1': [contextSaysAfterRemoved],
   'panel:fail&crops=badbox': [badBoxShowsWholeCrop],
   'gadget:demo': [gapChipInTrack],
   'gadget:lowrate': [gapChipInTrack],
@@ -120,6 +127,9 @@ export const PAGE_CHECKS = {
   'gadget:edit': [draftChipClear, periodsFit],
   'audit:done': [auditGapLabelFits, auditGapBarsReadable],
   'audit:running': [auditZeroNotFixedNeutral],
+  'audit:review': [noCommentNoClaimRow],
+  'audit:fresh-audited&project=KAN': [otherProjectHasOwnDashboard],
+  'audit:fresh-audited&project=KAN&guide=open': [guideElsewhereLeadsToSample],
 };
 /** A pass whose after photo was removed must not offer "Close as verified" or a re-check of the missing photo. */
 async function afterRemovedOffersCapture(page) {
@@ -129,6 +139,36 @@ async function afterRemovedOffersCapture(page) {
   if (names.filter((n) => n === 'Capture after photo again').length !== 1) bad.push('expected exactly one "Capture after photo again" button');
   // The stage shows the before photo, so it must not offer After photo / Wipe / Ghost for a pair it can't compare.
   for (const mode of ['After photo', 'Wipe', 'Ghost']) if (names.includes(mode)) bad.push(`the "${mode}" view is offered although the after photo is gone`);
+  return bad;
+}
+
+/**
+ * The issue-context view of that pass (#423): the lozenge is "After photo removed" in the fail colour, the after
+ * frame is empty, and nothing of the old verdict (its answers, its certainty) still stands beside it.
+ */
+async function contextSaysAfterRemoved(page) {
+  const seen = await page.evaluate(() => {
+    const root = document.querySelector('.gl-context');
+    const lozenge = root?.querySelector('.gl-context-head .gl-lozenge');
+    return root
+      ? {
+          lozenge: (lozenge?.textContent || '').trim(),
+          state: lozenge?.className || '',
+          photos: root.querySelectorAll('.gl-context-thumbs img').length,
+          slot: (root.querySelector('.gl-after-slot')?.textContent || '').trim(),
+          answers: root.querySelectorAll('.gl-punch').length,
+          text: root.innerText,
+        }
+      : null;
+  });
+  if (!seen) return ['the issue-context view did not render'];
+  const bad = [];
+  if (seen.lozenge !== 'After photo removed') bad.push(`the status reads "${seen.lozenge}", not "After photo removed"`);
+  if (!/\bgl-state-fail\b/.test(seen.state)) bad.push(`the status is not in the fail colour (${seen.state})`);
+  if (seen.slot !== 'After photo goes here') bad.push('the after frame is not the empty "After photo goes here" slot');
+  if (seen.photos !== 1) bad.push(`expected the before photo alone, found ${seen.photos} photos`);
+  if (seen.answers) bad.push("the removed photo's answers are still listed");
+  for (const stale of [/\bVerified\b/, /Same place\?/, /sure, \d+%/]) if (stale.test(seen.text)) bad.push(`the view still shows ${stale} from the verdict on the removed photo`);
   return bad;
 }
 
@@ -225,6 +265,68 @@ async function auditZeroNotFixedNeutral(page) {
     return zero.filter((s) => getComputedStyle(s).color === fail).length;
   });
   return red ? [`${red} "0 not fixed" rows are in the fail colour`] : [];
+}
+
+/**
+ * The review of a work item closed with no repair comment has no "Matches the comment?" row: the question was
+ * never asked, and its stored 'uncertain' is a placeholder (#418). The two questions that were asked stay.
+ */
+async function noCommentNoClaimRow(page) {
+  await page.locator('#panel-review dl.punch').waitFor({ timeout: 5000 }).catch(() => {});
+  const seen = await page.evaluate(() => ({
+    key: (document.querySelector('#panel-review .queue-row[aria-current="true"] .queue-row__key')?.textContent || '').trim(),
+    rows: [...document.querySelectorAll('#panel-review dl.punch dt')].map((d) => d.textContent.trim()),
+  }));
+  // The queue opens on its least certain item, FAC-161, which the mock closes without a comment.
+  if (seen.key !== 'FAC-161') return [`the review opened on "${seen.key}", not FAC-161 (the item with no repair comment)`];
+  const bad = [];
+  if (seen.rows.includes('Matches the comment?')) bad.push('"Matches the comment?" is shown for a work item closed with no repair comment');
+  for (const asked of ['Same place?', 'Fixed?']) if (!seen.rows.includes(asked)) bad.push(`the "${asked}" row is missing`);
+  return bad;
+}
+
+const auditButtons = (page) =>
+  page.evaluate(() => [...document.querySelectorAll('#root button')].map((b) => ({ name: (b.textContent || '').trim(), off: b.disabled })));
+
+/**
+ * A project other than the sample, after the sample audit, is real use and not a first run: it shows its own
+ * dashboard with Run audit, not the sample's guide (#409). "Getting started" still brings the guide back.
+ */
+async function otherProjectHasOwnDashboard(page) {
+  const buttons = await auditButtons(page);
+  const seen = await page.evaluate(() => ({ project: document.querySelector('#project')?.value, steps: document.querySelectorAll('.guide-step').length }));
+  const bad = [];
+  if (seen.project !== 'KAN') bad.push(`the Project picker is on "${seen.project}", not KAN`);
+  if (seen.steps) bad.push(`the guide (${seen.steps} steps) is shown in place of KAN's own audit dashboard`);
+  const run = buttons.filter((b) => b.name === 'Run audit');
+  if (run.length !== 1 || run[0].off) bad.push(`expected one enabled "Run audit" button for KAN, found ${run.length}${run[0]?.off ? ' (disabled)' : ''}`);
+  if (!buttons.some((b) => b.name === 'Getting started')) bad.push('"Getting started" is not offered');
+  return bad;
+}
+
+/**
+ * The guide opened on that project: its audit step is done, does not claim "The audit of GHST is below", and has
+ * the one button that leads to the sample project's audit (#413).
+ */
+async function guideElsewhereLeadsToSample(page) {
+  const seen = await page.evaluate(() => {
+    const step = [...document.querySelectorAll('.guide-step')].find((s) => s.querySelector('.guide-step__title')?.textContent.trim() === 'Run the audit');
+    return step
+      ? {
+          project: document.querySelector('#project')?.value,
+          done: step.classList.contains('guide-step--done'),
+          text: step.querySelector('.guide-step__text')?.textContent || '',
+          buttons: [...step.querySelectorAll('button')].map((b) => b.textContent.trim()),
+        }
+      : null;
+  });
+  if (!seen) return ['the guide\'s "Run the audit" step is not shown'];
+  const bad = [];
+  if (seen.project !== 'KAN') bad.push(`the Project picker is on "${seen.project}", not KAN`);
+  if (!seen.done) bad.push('the "Run the audit" step is not done although the sample project was audited');
+  if (/is below/.test(seen.text)) bad.push(`the step says the sample audit is below while KAN is shown: "${seen.text}"`);
+  if (seen.buttons.join('|') !== 'Open the audit of GHST') bad.push(`the step's buttons are [${seen.buttons.join(', ')}], not the one "Open the audit of GHST"`);
+  return bad;
 }
 
 /**
@@ -689,6 +791,59 @@ export const INTERACTIONS = [
       if (!(n(after) < n(before))) throw new Error(`queue count did not drop (${before.trim()} -> ${after.trim()})`);
       t.step(`approved; queue ${n(before)} -> ${n(after)}`);
       await t.shot('review-approved');
+    },
+  },
+  {
+    app: 'audit',
+    name: 'review: "Matches the comment?" only where a repair comment was left',
+    url: 'scenario=review',
+    async run(page, t) {
+      const rows = () => page.locator('#panel-review dl.punch dt').allInnerTexts();
+      const current = page.locator('#panel-review .queue-row[aria-current="true"] .queue-row__key');
+      await page.locator('#panel-review dl.punch').waitFor({ timeout: 8000 });
+      // The queue opens on FAC-161, closed with no repair comment: the claim was never checked, so no row.
+      if ((await current.innerText()).trim() !== 'FAC-161') throw new Error(`the review opened on ${await current.innerText()}, not FAC-161`);
+      if ((await rows()).includes('Matches the comment?')) throw new Error('"Matches the comment?" is shown for FAC-161, which has no repair comment');
+      t.step('FAC-161 (no repair comment): Same place? and Fixed? only');
+      // FAC-187 was closed with one: the row is back, with the technician's words beside the answer.
+      await page.locator('#panel-review .queue-row').filter({ hasText: 'FAC-187' }).click();
+      const row = page.locator('#panel-review dl.punch .punch__row').filter({ has: page.locator('dt', { hasText: 'Matches the comment?' }) });
+      await row.waitFor({ timeout: 5000 });
+      const said = (await row.locator('dd').innerText()).replace(/\s+/g, ' ').trim();
+      if (!/Replaced the joint and gasket with a new coupling\./.test(said)) throw new Error(`the row does not quote the repair comment: "${said}"`);
+      t.step(`FAC-187 (with a comment): ${said}`);
+      // Both photos in before the screenshot: the stage is two placeholders until they load.
+      await page.locator('#panel-review .review-plate img.compare__img').nth(1).waitFor({ timeout: 8000 });
+      await t.a11y('review-with-comment');
+      await t.shot('review-with-comment');
+    },
+  },
+  {
+    app: 'audit',
+    name: 'guide on another project: Getting started opens it, its audit step leads to the sample audit',
+    url: 'scenario=fresh-audited&project=KAN',
+    async run(page, t) {
+      const picker = page.locator('#project');
+      const step = page.locator('.guide-step').filter({ has: page.getByRole('heading', { name: 'Run the audit' }) });
+      // KAN's own dashboard first: the guide is not in its place (#409).
+      await page.getByRole('button', { name: 'Run audit', exact: true }).waitFor({ state: 'visible', timeout: 8000 });
+      if (await step.count()) throw new Error("the guide is shown in place of KAN's dashboard");
+      await page.getByRole('button', { name: 'Getting started' }).click();
+      await step.waitFor({ state: 'visible', timeout: 5000 });
+      const open = step.getByRole('button', { name: 'Open the audit of GHST' });
+      await open.waitFor({ state: 'visible', timeout: 5000 });
+      if ((await picker.inputValue()) !== 'KAN') throw new Error(`opening the guide moved the Project picker to ${await picker.inputValue()}`);
+      t.step('on KAN: Run audit, then Getting started opens the guide with "Open the audit of GHST"');
+      await open.click();
+      // The picker moves to the sample project, and the step now speaks of the audit under it (#413).
+      await step.getByText(/The audit of GHST is below/).waitFor({ timeout: 8000 });
+      if ((await picker.inputValue()) !== 'GHST') throw new Error(`the Project picker is on ${await picker.inputValue()}, not GHST`);
+      if ((await page.getByRole('tab', { selected: true }).innerText()).trim() !== 'Audit') throw new Error('the Audit tab is not the one shown');
+      await page.locator('#panel-audit tbody tr').first().waitFor({ timeout: 8000 });
+      if (await open.count()) throw new Error('"Open the audit of GHST" is still offered on GHST itself');
+      t.step(`Open the audit of GHST: picker on GHST, ${await page.locator('#panel-audit tbody tr').count()} audited work items listed under the guide`);
+      await t.a11y('guide-sample-audit');
+      await t.shot('guide-sample-audit');
     },
   },
   {
