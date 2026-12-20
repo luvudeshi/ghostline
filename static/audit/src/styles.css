@@ -2424,6 +2424,7 @@ kbd {
 .worklist__summary {
   display: block;
   font: var(--gl-font-body-strong);
+  text-wrap: pretty;
 }
 
 .worklist__reason {
@@ -2478,7 +2479,9 @@ kbd {
   gap: var(--gl-space-3);
 }
 
-@container app (max-width: 759px) {
+/* Below 900px the five columns don't fit (a Jira page with the sidebar open): Closed by and Certainty drop out of the
+   table, and Certainty still shows in the opened row. */
+@container app (max-width: 899px) {
   .worklist .col-who,
   .worklist .col-cert {
     display: none;
@@ -3346,7 +3349,10 @@ kbd {
   color: var(--gl-text-subtle);
   font: var(--gl-font-body);
 }
+/* The repair comment sits on its own line under the answer, so a long comment wraps inside its own box. */
 .answer__quote {
+  display: block;
+  margin-top: var(--gl-space-1);
   color: var(--gl-text-subtle);
 }
 

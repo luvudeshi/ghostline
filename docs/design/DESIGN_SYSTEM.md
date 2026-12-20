@@ -575,7 +575,7 @@ FAIL
 │ The gate needs the Ghostline proof-of-fix rule on your Done transition.          │
 │   1. Open the project's workflow and select the transition to Done.              │
 │   2. Under Rules, in Validate details, select Add validate details rule.         │
-│   3. Choose Ghostline proof-of-fix, select Select and Add, then Update workflow. │
+│   3. Choose Ghostline proof-of-fix, select Select, then Add. Update workflow.    │
 │ ──────────────────────────────────────────────────────────────────────────────── │
 │ When to ask a reviewer                                                           │
 │ Review threshold  |····|····|····|··▲·|····|  0.72                               │

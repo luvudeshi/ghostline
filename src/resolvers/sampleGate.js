@@ -232,7 +232,7 @@ export function manualSteps(projectKey, style = null) {
       ? `${manualLinkText(projectKey, style)}, pick a work type and select Edit workflow.`
       : `${manualLinkText(projectKey, style)} and select Edit on the workflow.`,
     'Select the transition into Done (for example the arrow named Done).',
-    'Under Rules, in Validate details, select Add validate details rule, choose Ghostline proof-of-fix, then select Select and Add.',
+    'Under Rules, in Validate details, select Add validate details rule, choose Ghostline proof-of-fix, select Select, then select Add.',
     'Select Update workflow so the change is published.',
   ];
 }

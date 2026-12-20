@@ -238,7 +238,10 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview, filter 
   // wall don't jump up the page at the moment the verdict lands.
   const watchedRef = useRef(null);
   if (run?.id && active) watchedRef.current = run.id;
-  const showProgress = active || (run?.state === 'done' && watchedRef.current === run.id);
+  // A stalled or stopped run keeps its "Checked N of M" line, so its partial results don't read as a finished audit.
+  const partial = stalled || run?.state === 'error';
+  const showProgress =
+    active || (partial && (Number(run?.eligible) || Number(run?.total)) > 0) || (run?.state === 'done' && watchedRef.current === run.id);
   const drawRef = useRef({ id: null, draw: false });
   if (run?.id && run.id !== drawRef.current.id && run.state === 'done') {
     drawRef.current = { id: run.id, draw: !drawnRuns.has(run.id) };
@@ -391,7 +394,7 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview, filter 
   const wallDetail = openKey && openWhere === 'wall' ? itemsByKey.get(openKey) : null;
 
   let sentence;
-  if (audited > 0 && active) sentence = `So far, ${counts.fail} of ${audited} checked work items still show the problem.`;
+  if (audited > 0 && (active || partial)) sentence = `So far, ${counts.fail} of ${audited} checked work items still show the problem.`;
   else if (audited > 0 && counts.fail > 0) sentence = `${counts.fail} of ${audited} work items closed as Done still show the problem.`;
   else if (audited > 0 && counts.uncertain === 0)
     sentence = audited === 1 ? 'The checked work item shows the fix.' : `All ${audited} checked work items show the fix.`;
@@ -429,16 +432,18 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview, filter 
         {showProgress && (
           <div className="headline__progress">
             <p className="headline__progress-text">
-              <VerdictGlyph verdict={active ? 'pending' : counts.skipped > 0 ? 'uncertain' : 'pass'} />
+              <VerdictGlyph verdict={active ? 'pending' : partial || counts.skipped > 0 ? 'uncertain' : 'pass'} />
               {!active
-                ? counts.skipped > 0
-                  ? `Checked ${audited} of ${denom || run.processed || 0} work items`
-                  : `Checked all ${denom || run.processed || 0} work items`
+                ? partial
+                  ? `Checked ${run.processed ?? audited} of ${denom} work items`
+                  : counts.skipped > 0
+                    ? `Checked ${audited} of ${denom || run.processed || 0} work items`
+                    : `Checked all ${denom || run.processed || 0} work items`
                 : run.state === 'queued' || !denom
                   ? 'Finding work items closed as Done'
                   : `Checked ${run.processed ?? 0} of ${denom} work items`}
             </p>
-            <ProgressBar value={active ? progress : 100} indeterminate={active && (run.state === 'queued' || !denom)} label="Audit progress" />
+            <ProgressBar value={active || partial ? progress : 100} indeterminate={active && (run.state === 'queued' || !denom)} label="Audit progress" />
           </div>
         )}
         <div className={`headline__grid ${audited > 0 ? 'headline__grid--pair' : ''}`}>
