@@ -100,39 +100,43 @@ export function TeamworkGraphStatus({ projectKey, toast }) {
   const last = ago(status.lastPublishedAt);
   const bf = status.lastBackfill;
   const bfAgo = bf ? ago(bf.at) : null;
+  const lastError = status.lastError && Date.parse(status.lastErrorAt || 0) > Date.parse(status.lastPublishedAt || 0) ? status.lastError : null;
+  // "More verdicts remain" only when the truncated bulk publish was this project's: another project's is in the details.
+  const moreHere = Boolean(bf?.truncated && canPublish && (!bf.projectKey || bf.projectKey === projectKey));
   return (
-    <div className="twg twg--on" role="status">
+    <div className="twg twg--on">
       <span className="twg__dot" aria-hidden="true" />
-      <span>
+      <span className="twg__line" role="status">
         <strong>Teamwork Graph: connected</strong>
-        {status.connectionName ? ` (${status.connectionName})` : ''}. Every verdict is published as proof-of-fix evidence on its work item
-        {last ? `; last published ${last}${status.lastIssueKey ? ` (${status.lastIssueKey})` : ''}` : ''}.
-        {status.lastError && Date.parse(status.lastErrorAt || 0) > Date.parse(status.lastPublishedAt || 0) && (
-          <span className="twg__err"> Last error: {status.lastError}</span>
-        )}
-        {bf && (
-          <span className="twg__backfill">
-            {' '}
-            Last bulk publish{bf.projectKey ? ` of ${bf.projectKey}` : ''}
-            {bfAgo ? ` (${bfAgo})` : ''}: {bf.published ?? 0} of {bf.total ?? 0} verdicts
-            {bf.failed ? `, ${bf.failed} rejected` : ''}
-            {bf.restricted ? `, ${bf.restricted} under issue security kept private` : ''}.
-            {bf.truncated && canPublish && (
-              <strong className="twg__more" role="note">
-                {' '}
-                {moreRemainText(bf.projectKey, projectKey)}
-              </strong>
-            )}
-          </span>
-        )}
-        <span className="twg__scope"> {WORKSPACE_READERS_NOTE}</span>
-        {!canPublish && <span className="twg__scope"> {ADMIN_ONLY_NOTE}</span>}
+        {last ? ` · last published ${last}` : ''}
+        {lastError && <span className="twg__err"> · Last error: {lastError}</span>}
+        {moreHere && <span className="twg__more"> · {moreRemainText(bf.projectKey, projectKey)}</span>}
       </span>
       {canPublish && (
         <button type="button" className="btn btn--sm" onClick={publish} disabled={!projectKey || busy} title="Publish every existing Ghostline verdict in this project">
           {busy ? 'Publishing…' : `Publish ${projectKey || ''} verdicts`}
         </button>
       )}
+      <details className="twg__about">
+        <summary>About publishing</summary>
+        <p>
+          Every verdict is published as proof-of-fix evidence on its work item
+          {status.connectionName ? ` (connection: ${status.connectionName})` : ''}
+          {status.lastIssueKey ? `; the last one was ${status.lastIssueKey}` : ''}, so Rovo Search, Chat and agents can find it.
+          {bf && (
+            <span className="twg__backfill">
+              {' '}
+              Last bulk publish{bf.projectKey ? ` of ${bf.projectKey}` : ''}
+              {bfAgo ? ` (${bfAgo})` : ''}: {bf.published ?? 0} of {bf.total ?? 0} verdicts
+              {bf.failed ? `, ${bf.failed} rejected` : ''}
+              {bf.restricted ? `, ${bf.restricted} under issue security kept private` : ''}.
+              {bf.truncated && canPublish && !moreHere && ` ${moreRemainText(bf.projectKey, projectKey)}`}
+            </span>
+          )}
+          <span className="twg__scope"> {WORKSPACE_READERS_NOTE}</span>
+          {!canPublish && <span className="twg__scope"> {ADMIN_ONLY_NOTE}</span>}
+        </p>
+      </details>
     </div>
   );
 }

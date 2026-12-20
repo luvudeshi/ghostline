@@ -920,6 +920,10 @@ input[type='radio'] {
   color: var(--gl-idle);
   --tint: transparent;
 }
+.glyph--todo {
+  color: var(--gl-text-subtle);
+  --tint: transparent;
+}
 .glyph--pending {
   color: var(--gl-pending);
 }
@@ -2847,6 +2851,10 @@ html[data-color-mode='dark'] input[type='radio'] {
   background: var(--bp-fail-fill);
   color: #ffffff;
 }
+.punch__state--todo {
+  background: color-mix(in srgb, var(--gl-text) 10%, var(--bp-sheet));
+  color: var(--gl-text);
+}
 .punch__state--review {
   background: var(--bp-review-fill);
   color: var(--bp-on-review);
@@ -2933,19 +2941,21 @@ label.scope__row:has(input:checked) {
     border-color var(--gl-dur-state) var(--gl-ease-out),
     transform var(--gl-dur-state) var(--gl-ease-out);
 }
+/* The chosen card is lit in the selection cyan in every section, never the section accent: in the Done gate
+   section that accent is red, and a red-bordered card reads as a validation error. */
 .policy__opt:hover,
 .models__opt:hover {
-  background: color-mix(in srgb, var(--sec) 6%, var(--bp-sheet));
-  border-color: color-mix(in srgb, var(--sec) 55%, var(--bp-sheet-edge));
-  box-shadow: 0 8px 20px color-mix(in srgb, var(--sec) 20%, transparent);
+  background: color-mix(in srgb, var(--bp-cyan) 6%, var(--bp-sheet));
+  border-color: color-mix(in srgb, var(--bp-cyan) 55%, var(--bp-sheet-edge));
+  box-shadow: 0 8px 20px color-mix(in srgb, var(--bp-cyan) 20%, transparent);
 }
 .policy__opt.is-on,
 .models__opt.is-on {
-  background: color-mix(in srgb, var(--sec) 11%, var(--bp-sheet));
-  border-color: var(--sec);
+  background: color-mix(in srgb, var(--bp-cyan) 11%, var(--bp-sheet));
+  border-color: var(--bp-cyan);
   box-shadow:
-    inset 0 0 0 1px var(--sec),
-    0 6px 18px color-mix(in srgb, var(--sec) 22%, transparent);
+    inset 0 0 0 1px var(--bp-cyan),
+    0 6px 18px color-mix(in srgb, var(--bp-cyan) 22%, transparent);
 }
 .policy__opt:has(input:focus-visible),
 .models__opt:has(input:focus-visible) {

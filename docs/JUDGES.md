@@ -2,6 +2,21 @@
 
 Ghostline checks that a repair closed as Done really is fixed, by comparing the before and after photos on the Jira work item.
 
+## Fast path: 2 minutes after install
+
+**Check first.** On **Get started**, the **Claude API key** row should show as done; select **Test connection** to confirm. If every verdict says **Needs review**, the AI connection is down, and that row shows it.
+
+| Do this | Expect |
+| --- | --- |
+| 1. **Apps → Manage apps → Ghostline → Get started**, then select **Load sample data**. | The Ghostline Audit page opens with the **Sample data** card. |
+| 2. In the **Sample data** card, select **Load sample data**. | A `GHST` project with 24 work items, and the Done gate turned on for GHST. |
+| 3. Open the GHST work item **Crack in wall next to meeting room 3.02 door**. In its **Ghostline proof of fix** panel, select **Use the sample after photo**, then **Verify with this photo**. | **Verifying fix**, then the verdict **Not fixed**, with the close-ups that show the crack is still there. |
+| 4. Change the same work item's status to **Done**. | Jira refuses. The message starts `Ghostline: Done is blocked because the after photo doesn't show the fix yet.` Reload: the work item is still open. |
+
+<!-- TODO(Luv): add the measured times for loading the sample data, a live verify and the audit (#37). -->
+
+The full tour, with the audit, the review queue and a verdict of each kind, is in section 2.
+
 ## 1. Install
 
 **Install link: `<INSTALL_LINK>` (placeholder, added when the production link is ready)**

@@ -2,6 +2,8 @@
 
 > **Update:** [#309](https://github.com/luvudeshi/ghostline/pull/309) has since changed the audit's "uncertain" wording (audit results that the photos can't settle are no longer described as waiting in the review queue) and the identical-photo flag text, closing [#306](https://github.com/luvudeshi/ghostline/issues/306) and [#307](https://github.com/luvudeshi/ghostline/issues/307). The excerpts below show the answers from before that change.
 
+> **About the numbers:** this run used demo data from before the sample contractor labels, with no API key set, so most audit rows were uncertain and only one assignee is ranked. The counts show the agent answering live from stored data. They are not a measure of Ghostline's accuracy. <!-- TODO(Luv): re-run the four starters after a fresh sample run with the API key set. -->
+
 Recorded by @swettimu on December 20, 2026 · Ghostline development 4.3.0 · Jira demo site, GHST sample project. Four separate Rovo chats were opened with the deployed Fix Auditor agent. These are sanitized excerpts from the visible live responses. The tool traces below are limited to the invocations observed in Rovo while it was responding; arguments are described only where the prompt supplied them. Account names and identifiers are omitted.
 
 | Conversation starter | Observed tool trace | Result |
