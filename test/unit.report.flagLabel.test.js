@@ -5,7 +5,7 @@ import { FLAGS } from '../src/contracts.js';
 describe('flagLabel', () => {
   it('gives the short label for known flag codes', () => {
     expect(flagLabel('after_reused_from_other_issue')).toBe('Reused photo');
-    expect(flagLabel('gps_mismatch')).toBe('Taken somewhere else');
+    expect(flagLabel('gps_mismatch')).toBe('GPS far from the before photo');
     expect(flagLabel('low_alignment')).toBe('Different angle');
     expect(flagLabel('no_exif')).toBe('No capture time');
   });
