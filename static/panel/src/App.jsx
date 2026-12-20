@@ -518,6 +518,7 @@ export default function App() {
     body = (
       <PendingBaseline
         beforeId={data.photos?.before?.id}
+        beforeCreated={data.photos?.before?.created}
         running={(screen === 'baselining' && !baselineTimedOut) || busy.baseline}
         failed={data.job?.kind === 'baseline' && data.job?.state === 'error'}
         error={data.job?.kind === 'baseline' && data.job?.state === 'error' ? data.job.error : null}

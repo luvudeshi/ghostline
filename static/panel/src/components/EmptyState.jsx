@@ -1,6 +1,6 @@
 import { router } from '@forge/bridge';
 import { Photo } from './Photo.jsx';
-import { Button, PunchList, PunchRow } from './ui.jsx';
+import { Button, PunchList, PunchRow, photoCaption } from './ui.jsx';
 import './sample.css';
 
 /** The Ghostline Audit page (manifest jira:globalPage key), opened on its getting-started guide with the sample data loader. */
@@ -45,17 +45,32 @@ export function EmptyState() {
   );
 }
 
-/** Before photo exists but has not been read yet (or reading is running / failed). */
-export function PendingBaseline({ beforeId, running, failed, error = null, timedOut = false, onAnalyse, busy }) {
+/**
+ * Before photo exists but has not been read yet (or reading is running / failed). The photo sits on the same
+ * sheet, at the same size and with the same dated caption, as on the screen that follows (BaselineView).
+ */
+export function PendingBaseline({
+  beforeId,
+  beforeCreated = null,
+  running,
+  failed,
+  error = null,
+  timedOut = false,
+  onAnalyse,
+  busy,
+}) {
   return (
     <section className="gl-stack">
-      <Photo
-        attachmentId={beforeId}
-        role="before"
-        caption="Before"
-        marks={running ? [{ box: { x1: 22, y1: 24, x2: 78, y2: 76 }, kind: 'pending' }] : []}
-        space={running ? { width: 100, height: 100 } : null}
-      />
+      <div className="gl-sheet gl-sheet-hero">
+        <Photo
+          attachmentId={beforeId}
+          role="before"
+          maxHeight={520}
+          caption={photoCaption('Before', null, beforeCreated)}
+          marks={running ? [{ box: { x1: 22, y1: 24, x2: 78, y2: 76 }, kind: 'pending' }] : []}
+          space={running ? { width: 100, height: 100 } : null}
+        />
+      </div>
       <PunchList label="Reading the before photo">
         <PunchRow state={running ? 'pending' : failed ? 'fail' : 'idle'} label="Reported problem">
           {running
