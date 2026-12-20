@@ -748,7 +748,7 @@ function gateView(key) {
   if (!on && gateParam === 'manual') {
     view.manual = {
       kind: 'workflow',
-      reason: `The workflow ${wf.name} is also used by other projects, so Ghostline will not change it.`,
+      reason: `The workflow ${wf.name} is also used by other projects, so Ghostline won't change it.`,
       steps: MANUAL_STEPS(key),
       path: view.path,
       linkText: `Open the workflows of ${key}`,
@@ -987,20 +987,20 @@ const handlers = {
   async getImage({ attachmentId, maxEdge = 1024 }) {
     await delay(120 + (Number(attachmentId) % 5) * 60);
     const spec = ATTACHMENTS.get(String(attachmentId));
-    if (!spec) return { error: 'Attachment not found or you do not have access to it.' };
+    if (!spec) return { error: "The photo wasn't found, or you don't have access to it." };
     try {
       return await photo(spec, maxEdge);
     } catch (err) {
       return { error: `Could not download the photo: ${err.message}` };
     }
   },
-  // Confluence "Fix Quality Report" (src/resolvers/confluence.js). The real manifest ships Jira-only, so
+  // Confluence "Fix quality report" (src/resolvers/confluence.js). The real manifest ships Jira-only, so
   // the real getConfluenceStatus answers enabled:false and the button is hidden; ?confluence=on shows it.
   async getConfluenceStatus() {
     await delay(200);
     return confluenceScenario === 'on'
       ? { enabled: true }
-      : { enabled: false, reason: 'Ghostline could not reach Confluence. Make sure Confluence is on this site and Ghostline is connected to it.' };
+      : { enabled: false, reason: "Ghostline couldn't reach Confluence. Make sure Confluence is on this site and Ghostline is connected to it (Atlassian Administration → Apps → Ghostline), then try again." };
   },
   async listConfluenceSpaces() {
     await delay(400);
@@ -1016,7 +1016,7 @@ const handlers = {
   },
   async publishReport({ projectKey, spaceKey = 'OPS' }) {
     await delay(900);
-    const title = `Ghostline Fix Quality Report — ${projectKey} — ${new Date().toISOString().slice(0, 10)}`;
+    const title = `Ghostline fix quality report: ${projectKey}, ${new Date().toISOString().slice(0, 10)}`;
     return { url: `https://example.atlassian.net/wiki/spaces/${spaceKey}/pages/424242`, pageId: '424242', title, spaceKey, spaceName: spaceKey, created: true, version: 1 };
   },
 };

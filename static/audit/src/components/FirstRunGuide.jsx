@@ -326,7 +326,7 @@ export function FirstRunGuide({ mode, info, derived, suggestions, gate = null, p
               <p className="guide-step__text">
                 {step.sample.done
                   ? `${derived.history} closed and ${derived.live} open work items with photos are in ${where}.`
-                  : 'Creates the project GHST with 24 facilities work items, each with before and after photos: 16 closed as Done, 8 still open. You can pick an existing project instead.'}
+                  : 'Creates the project GHST with 24 facilities work items, each with before and after photos: 16 closed as Done, 8 still open. You can select an existing project instead.'}
               </p>
             </div>
             <div className="guide-step__side">

@@ -1,5 +1,5 @@
 /**
- * E2E: publishing the audit as a Confluence "Fix Quality Report" — through the audit page resolver
+ * E2E: publishing the audit as a Confluence "Fix quality report", through the audit page resolver
  * (listConfluenceSpaces / publishReport, src/resolvers/confluence.js) and the Rovo action
  * `publish-audit-report` (src/rovo/publishReport.js) — onto an in-memory Confluence v2 site
  * (fakes/confluence.js) after a real retroactive audit on the fake Jira.
@@ -21,7 +21,7 @@ h.installLifecycle();
 
 const SITE = 'https://fake-site.atlassian.net';
 const today = () => new Date().toISOString().slice(0, 10);
-const TITLE = (key) => `Ghostline Fix Quality Report — ${key} — ${today()}`;
+const TITLE = (key) => `Ghostline fix quality report: ${key}, ${today()}`;
 
 /**
  * Closed historical tickets with before/after photos: `fixed` genuinely repaired, `broken` still
@@ -85,7 +85,7 @@ const storageOf = (spaceKey) => {
   return pages[0];
 };
 
-describe('Confluence Fix Quality Report e2e', () => {
+describe('Confluence fix quality report e2e', () => {
   it('C1. audit page: list spaces (writable + own personal only), publish creates the report, re-publish updates it in place', async () => {
     const { keys, report } = await auditedProject('AUD', { fixed: 3, broken: 2 });
     expect(report.summary.counts).toMatchObject({ pass: 3, fail: 2 });
@@ -203,7 +203,7 @@ describe('Confluence Fix Quality Report e2e', () => {
     expect(created.error).toBeUndefined();
     expect(created).toMatchObject({ published: true, action: 'created', version: 1, spaceKey: 'OPS', title: TITLE('AUD') });
     expect(created.links).toEqual({ 'Confluence report': created.url });
-    expect(created.summary).toMatch(/^Published "Ghostline Fix Quality Report — AUD — .*" in Confluence space Operations: https:\/\//);
+    expect(created.summary).toMatch(/^Published "Ghostline fix quality report: AUD, .*" in Confluence space Operations: https:\/\//);
     const body = storageOf('OPS').body;
     expect(body).toContain('<ac:parameter ac:name="title">33.3% of Done work items still show the problem</ac:parameter>');
     expect(body).toContain(`<a href="${SITE}/browse/${keys.broken[0]}">${keys.broken[0]}</a>`);

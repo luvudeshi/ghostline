@@ -312,7 +312,7 @@ Audit page (`auditResolver`):
 | `getConfluenceStatus` | – | `{ enabled: boolean, reason? }`: `false` when Forge cannot reach Confluence (status 0) or it answers 401/403, i.e. the Jira-only install; the audit page renders no "Publish to Confluence" then |
 | `getImage` | (same as panel) | |
 | `listConfluenceSpaces` | – | `{ spaces:[{id, key, name, type, canCreatePage}], defaultSpaceKey, site }` (src/resolvers/confluence.js; spaces the user can create pages in) |
-| `publishReport` | `{ projectKey, spaceKey?, parentId? }` | `{ url, pageId, title, spaceKey, spaceName, created, version }`: creates (or updates in place, version+1) today's "Ghostline Fix Quality Report — KEY — YYYY-MM-DD" page via Confluence REST v2 as the user (src/confluence/publish.js; body from the pure src/confluence/report.js `buildReportStorage`) |
+| `publishReport` | `{ projectKey, spaceKey?, parentId? }` | `{ url, pageId, title, spaceKey, spaceName, created, version }`: creates (or updates in place, version+1) today's "Ghostline fix quality report: KEY, YYYY-MM-DD" page via Confluence REST v2 as the user (src/confluence/publish.js; body from the pure src/confluence/report.js `buildReportStorage`) |
 
 `submitReview` sets `override_pass` or `override_fail`, records the review, and adds a comment.
 `summary.recurrences` entries with `source:'sweep'` (links the recurrence sweep recorded, usually to OPEN work items that are not audit items) carry `issue` (the newer key) and/or `ofIssue` (the older key) when that key is not an audit item: `{ issueKey, summary, beforeId, afterId, status, open }` (at most `MAX_RECURRENCE_STUBS` = 20 lookups). The sweep runs after a run is marked `done`, so the audit page reloads quietly 6 s and 20 s after a watched run finishes.

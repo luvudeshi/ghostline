@@ -355,7 +355,7 @@ describe('Sample-data installer e2e (UI plan -> audit resolver -> Jira -> trigge
   it('S3. no admin rights: creating a project is refused with guidance; an existing project works for a non-admin', async () => {
     const res = await audit('sampleCreateProject', { projectKey: 'NEWP', name: 'New sample project' }, TECH);
     expect(res.error).toMatch(/administrator/i);
-    expect(res.error).toMatch(/Pick an existing project/);
+    expect(res.error).toMatch(/Select an existing project/);
     expect(world.jira.projects.has('NEWP')).toBe(false);
 
     world.jira.addProject('FAC', 'Facilities');

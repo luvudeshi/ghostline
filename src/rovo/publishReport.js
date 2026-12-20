@@ -1,5 +1,5 @@
 // Rovo / MCP action `publish-audit-report`: publishes the latest Ghostline audit of a project as a
-// Confluence "Fix Quality Report" page (created, or updated in place if today's page exists).
+// Confluence "Fix quality report" page (created, or updated in place if today's page exists).
 import { confluenceStatus, listSpaces, publishReport } from '../confluence/publish.js';
 
 const MAX_SPACE_CHOICES = 20;

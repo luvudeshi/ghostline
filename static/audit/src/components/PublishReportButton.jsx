@@ -154,7 +154,7 @@ export function PublishReportButton({ projectKey, disabled = false, toast }) {
       const r = await call('publishReport', { projectKey, spaceKey, timeZone: browserTimeZone() });
       setResult(r);
       if (r?.spaceKey) writeLastSpace(r.spaceKey);
-      toast?.('success', `${r?.created ? 'Published' : 'Updated'} the Fix Quality Report in ${r?.spaceName || r?.spaceKey || 'Confluence'}.`);
+      toast?.('success', `${r?.created ? 'Published' : 'Updated'} the fix quality report in ${r?.spaceName || r?.spaceKey || 'Confluence'}.`);
     } catch (e) {
       setError(e.message);
     } finally {
@@ -190,9 +190,9 @@ export function PublishReportButton({ projectKey, disabled = false, toast }) {
       </button>
 
       {open && (
-        <div className="publish__pop card" role="dialog" aria-label="Publish Fix Quality Report">
+        <div className="publish__pop card" role="dialog" aria-label="Publish fix quality report">
           <div className="publish__head">
-            <strong>Fix Quality Report</strong>
+            <strong>Fix quality report</strong>
             <span className="muted small">A Confluence page with the headline, real fix rate by assignee, work items not fixed and method.</span>
           </div>
 
