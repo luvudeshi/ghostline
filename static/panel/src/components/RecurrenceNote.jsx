@@ -68,7 +68,10 @@ function RecurrenceText({ items, visits = null }) {
       <p>
         <strong>Came back.{visits ? ` ${visits}` : ''}</strong> The before photo matches the spot on{' '}
         {items.slice(0, 3).map((r, i) => {
-          const link = (
+          // A work item the user can't see (#448) is named in words only: there is nothing to open.
+          const link = r.hidden ? (
+            <span>{r.issueKey}</span>
+          ) : (
             <button type="button" className="gl-link" onClick={() => openIssue(r.issueKey)}>
               {r.issueKey}
             </button>
