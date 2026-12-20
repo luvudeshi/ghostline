@@ -123,7 +123,8 @@ export function ThresholdControl({ id, value, limits, onChange, savedValue, desc
             step={1}
             value={t}
             onChange={(e) => onChange(String(Math.min(max, Number(e.target.value))))}
-            aria-valuetext={`${t} percent. ${passing.length} of ${EXAMPLE_FIXES.length} example fixes pass on their own.`}
+            // The live consequence line already says how many examples pass: keep the value short so each step is said once.
+            aria-valuetext={`${t} percent`}
             aria-describedby={[hintId, describedBy].filter(Boolean).join(' ')}
           />
           <span className={`thr__index ${valid ? '' : 'is-invalid'}`} style={{ left: `${pct(t)}%` }} aria-hidden="true">

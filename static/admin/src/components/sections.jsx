@@ -214,7 +214,7 @@ export function SetupSection({ setup, setupError, checking, onReload, data, conn
       {setupError && (
         <p className="field__error field__error--block">
           <Glyph tone="fail" />
-          <span>Setup status didn’t load. {setupError.message}</span>
+          <span>Setup status didn’t load. {setupError.message} Choose Check again to retry.</span>
         </p>
       )}
       {/* The rows render from the first paint (pending until the first result), so the list doesn't grow from a
@@ -456,6 +456,7 @@ export function EnforcementSection({ draft, setDraft, data, projects, projectsEr
         label="Exemption label"
         htmlFor="exemptLabel"
         error={errors.exemptLabel}
+        errorId="exemptLabel-error"
         hint={
           <>
             Work items with this label skip the gate, for emergencies or work that can’t be photographed. Find them with{' '}
@@ -476,6 +477,7 @@ export function EnforcementSection({ draft, setDraft, data, projects, projectsEr
           maxLength={255}
           spellCheck={false}
           aria-invalid={errors.exemptLabel ? true : undefined}
+          aria-describedby={errors.exemptLabel ? 'exemptLabel-error' : undefined}
         />
       </Field>
     </Section>
@@ -489,7 +491,7 @@ export function EnforcementSection({ draft, setDraft, data, projects, projectsEr
 function NumberField({ id, label, hint, value, onChange, limits, unit, error }) {
   const [min, max] = limits || [0, 100];
   return (
-    <Field label={label} htmlFor={id} hint={hint} error={error}>
+    <Field label={label} htmlFor={id} hint={hint} error={error} errorId={`${id}-error`}>
       <span className="num-input">
         <input
           id={id}
@@ -502,7 +504,7 @@ function NumberField({ id, label, hint, value, onChange, limits, unit, error }) 
           value={value}
           onChange={(e) => onChange(e.target.value)}
           aria-invalid={error ? true : undefined}
-          aria-describedby={`${id}-range`}
+          aria-describedby={error ? `${id}-error ${id}-range` : `${id}-range`}
         />
         {unit && <span className="num-input__unit">{unit}</span>}
         <span className="num-input__range" id={`${id}-range`}>
@@ -609,6 +611,13 @@ export function ThresholdsSection({ draft, setDraft, data, projects, savedPassMi
     if (cals !== null && candidateKeys.length) load();
   }, [savedPassMin]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // The inline confirm replaces the row's Reset button: put focus back on it when the confirm closes,
+  // so keyboard users don't land at the top of the page.
+  const focusReset = (key) => requestAnimationFrame(() => document.getElementById(`calib-reset-${key}`)?.focus());
+  const cancelReset = (key) => {
+    setConfirmKey(null);
+    focusReset(key);
+  };
   const reset = async (key) => {
     setBusyKey(key);
     setConfirmKey(null);
@@ -617,9 +626,10 @@ export function ThresholdsSection({ draft, setDraft, data, projects, savedPassMi
       setCals((list) => (list || []).map((c) => (c.projectKey === key ? { projectKey: key, ...(r.calibration || {}), resetAt: r.resetAt } : c)));
       toast('success', `Calibration for ${key} reset`);
     } catch (e) {
-      toast('error', e.message);
+      toast('error', `Calibration for ${key} not reset. ${e.message}`);
     } finally {
       setBusyKey(null);
+      focusReset(key);
     }
   };
 
@@ -649,7 +659,7 @@ export function ThresholdsSection({ draft, setDraft, data, projects, savedPassMi
               value={t.passMinConfidence}
               onChange={(e) => set('passMinConfidence', e.target.value)}
               aria-invalid={errors.passMinConfidence ? true : undefined}
-              aria-describedby="passMin-help"
+              aria-describedby={errors.passMinConfidence ? 'passMin-error passMin-help' : 'passMin-help'}
             />
             <span className="num-input__unit">%</span>
           </span>
@@ -663,7 +673,7 @@ export function ThresholdsSection({ draft, setDraft, data, projects, savedPassMi
           describedBy="passMin-help"
         />
         {errors.passMinConfidence && (
-          <p className="field__error">
+          <p className="field__error" id="passMin-error">
             <Glyph tone="fail" />
             <span>{errors.passMinConfidence}</span>
           </p>
@@ -713,7 +723,7 @@ export function ThresholdsSection({ draft, setDraft, data, projects, savedPassMi
         {calError && (
           <p className="field__error field__error--block">
             <Glyph tone="fail" />
-            <span>Calibration didn’t load. {calError.message}</span>
+            <span>Calibration didn’t load. {calError.message} Choose Refresh to try again.</span>
           </p>
         )}
         {!cals ? (
@@ -754,17 +764,28 @@ export function ThresholdsSection({ draft, setDraft, data, projects, savedPassMi
                   <p className="calib__story">{calibrationStory(c, saved)}</p>
                   <span className="calib__action">
                     {confirmKey === c.projectKey ? (
-                      <span className="confirm-inline" role="group" aria-label={`Reset calibration for ${c.projectKey}`}>
+                      <span
+                        className="confirm-inline"
+                        role="group"
+                        aria-label={`Reset calibration for ${c.projectKey}`}
+                        onKeyDown={(ev) => {
+                          if (ev.key === 'Escape') {
+                            ev.stopPropagation();
+                            cancelReset(c.projectKey);
+                          }
+                        }}
+                      >
                         <span>Ignore past decisions?</span>
                         <button type="button" className="btn btn--sm btn--danger" onClick={() => reset(c.projectKey)}>
                           Reset
                         </button>
-                        <button type="button" className="btn btn--sm btn--subtle" onClick={() => setConfirmKey(null)}>
+                        <button type="button" className="btn btn--sm btn--subtle" onClick={() => cancelReset(c.projectKey)} autoFocus>
                           Cancel
                         </button>
                       </span>
                     ) : (
                       <button
+                        id={`calib-reset-${c.projectKey}`}
                         type="button"
                         className="btn btn--sm btn--subtle"
                         disabled={busyKey === c.projectKey || (!c.total && !c.resetAt)}
@@ -1034,7 +1055,7 @@ export function UsageSection({ usage, usageError, loading = false, onReload, mod
         <>
           <p className="field__error field__error--block">
             <Glyph tone="fail" />
-            <span>Usage didn’t load. {usageError.message}</span>
+            <span>Usage didn’t load. {usageError.message} Choose Refresh to try again.</span>
           </p>
           {spendLimits}
         </>

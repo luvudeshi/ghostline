@@ -2165,12 +2165,27 @@ label.scope__row:hover {
  * what it is. Motion only under prefers-reduced-motion: no-preference; with reduce everything is static.
  * ============================================================================================= */
 
+/* Focus ring. Cyan is under 3:1 on the light sheet (2.3:1) and ground (2.0:1), so light pages ring in blueprint
+   ink (8.6:1). The dark hero and dark mode keep cyan (6:1 and up). */
+:root {
+  --bp-focus: #12507a;
+}
+html[data-color-mode='dark'],
+.hero {
+  --bp-focus: var(--bp-cyan);
+}
+@media (prefers-color-scheme: dark) {
+  html:not([data-color-mode]) {
+    --bp-focus: var(--bp-cyan);
+  }
+}
+
 html,
 body {
   background: var(--bp-ground);
 }
 :focus-visible {
-  outline: 2px solid var(--bp-cyan);
+  outline: 2px solid var(--bp-focus);
   outline-offset: 2px;
 }
 
@@ -2720,7 +2735,7 @@ html[data-color-mode='dark'] .btn--primary {
   border-color: var(--bp-cyan);
 }
 .input:focus-visible {
-  outline: 2px solid var(--bp-cyan);
+  outline: 2px solid var(--bp-focus);
   outline-offset: 2px;
   border-color: var(--bp-cyan);
   box-shadow: 0 0 0 4px color-mix(in srgb, var(--bp-cyan) 18%, transparent);
@@ -2886,7 +2901,7 @@ html[data-color-mode='dark'] .seg__opt.is-on {
   box-shadow: inset 0 0 0 1px var(--bp-cyan);
 }
 .seg__opt:has(input:focus-visible) {
-  outline: 2px solid var(--bp-cyan);
+  outline: 2px solid var(--bp-focus);
   outline-offset: 2px;
 }
 .scope__list {
@@ -2934,7 +2949,7 @@ label.scope__row:has(input:checked) {
 }
 .policy__opt:has(input:focus-visible),
 .models__opt:has(input:focus-visible) {
-  outline: 2px solid var(--bp-cyan);
+  outline: 2px solid var(--bp-focus);
   outline-offset: 2px;
 }
 .policy__verdict {
