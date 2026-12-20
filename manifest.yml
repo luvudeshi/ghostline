@@ -160,7 +160,7 @@ modules:
       actionVerb: GET
       description: >
         Read the stored verdict for ONE work item, no re-run: verdict, confidence, same place / defect gone / claim
-        answers, forensic flags, summary, links. First choice for "is FAC-12 really fixed?".
+        answers, forensic flags, summary, links. First choice for "is FAC-12 really fixed?" about one work item.
       inputs:
         issueKey:
           title: Work item key
@@ -196,9 +196,9 @@ modules:
       function: rovo-actions
       actionVerb: GET
       description: >
-        Read a PROJECT's latest audit: headline still-broken rate, contractors ranked by real fix rate, worst work
-        items with reasons, reused-photo clusters, recurrence chains, summary, links. Use for "which contractor is
-        worst".
+        Read a PROJECT's latest audit: share of Done work still broken, contractors by real fix rate, worst work
+        items, reused photos, recurrences, summary, links. Use for "how much Done work is really fixed?" and
+        "which contractor is worst".
       inputs:
         projectKey:
           title: Project key
@@ -210,8 +210,8 @@ modules:
       function: rovo-actions
       actionVerb: GET
       description: >
-        List uncertain verifications waiting for a human reviewer ("what's waiting for review?"), quickest decisions
-        first, with confidence, main reason, flags, summary and links. Optional project filter.
+        List uncertain verifications waiting for a human reviewer ("what's waiting for review?"), quickest first,
+        with confidence, main reason, flags, summary, links. The only source for what is in the review queue.
       inputs:
         projectKey:
           title: Project key
@@ -254,9 +254,9 @@ modules:
       function: rovo-actions
       actionVerb: GET
       description: >
-        Explain HOW the verdict on ONE work item was reached: each forensic check, the three questions with
-        confidence, what was compared, the decision rule and what a reviewer should check. Use for "why did FAC-12
-        fail?".
+        Explain HOW the verdict on ONE work item was reached: photo checks, the three questions with confidence,
+        what was compared, the decision rule, a reviewer checklist. Use for "why did FAC-12 fail?" or "what should a
+        reviewer check?".
       inputs:
         issueKey:
           title: Work item key
@@ -268,8 +268,8 @@ modules:
       function: rovo-actions
       actionVerb: UPDATE
       description: >
-        Approve or reject ONE Needs review work item for a reviewer. Call only when the user explicitly asks to
-        approve or reject that work item. Needs Administer Projects; nobody can decide on a fix they are assigned
+        Approve or reject ONE Needs review work item, only when the user explicitly names it and the decision. Never
+        for bulk requests ("approve everything"). Needs Administer Projects; nobody decides a fix they are assigned
         to or took the after photo for.
       inputs:
         issueKey:
