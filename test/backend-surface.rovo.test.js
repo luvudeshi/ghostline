@@ -64,7 +64,7 @@ vi.mock('../src/security/stateSeal.js', async () => ({ ...(await vi.importActual
 vi.mock('../src/security/capturer.js', async () => ({ ...(await vi.importActual('../src/security/capturer.js')), wasCapturedBy: m.capturer.wasCapturedBy }));
 vi.mock('../src/graph/publish.js', async () => ({ ...(await vi.importActual('../src/graph/publish.js')), publishEvidence: vi.fn(async () => ({ skipped: true })) }));
 
-const { rovoActions, resolveActionKey, compactState } = await import('../src/rovo/actions.js');
+const { rovoActions, resolveActionKey, compactState, REOPENED_MESSAGE } = await import('../src/rovo/actions.js');
 
 const jsonRes = (body, status = 200) => ({ ok: status < 300, status, json: async () => body });
 const att = (id, filename, created, author) => ({ id, filename, mimeType: 'image/jpeg', size: 1, created, author: { accountId: author } });
@@ -406,6 +406,36 @@ describe('audit, review queue and recurrence actions', () => {
     expect(links).toEqual({});
   });
 
+  it('list-review-queue ignores the project of the Jira page Rovo was opened from', async () => {
+    m.jira.searchJql.mockResolvedValue([{ key: 'GHST-4', fields: { summary: 'Light', project: { key: 'GHST' } } }]);
+    m.jira.getState.mockResolvedValue({
+      status: 'uncertain',
+      verdict: { verdict: 'uncertain', confidence: 50, reasons: ['angle changed'], flags: [] },
+      updatedAt: '2026-12-02T10:00:00.000Z',
+    });
+    const res = await rovoActions({ context: { jira: { projectKey: 'KAN', issueKey: 'KAN-1' } } }, { moduleKey: 'list-review-queue' });
+    expect(res.projectKey).toBeNull();
+    expect(m.jira.searchJql.mock.calls[0][0]).not.toMatch(/project =/);
+    expect(res.items.map((i) => i.issueKey)).toEqual(['GHST-4']);
+    // A project the user named still filters the queue; a blank one does not.
+    expect((await rovoActions({ projectKey: 'ghst', context: { jira: { projectKey: 'KAN' } } }, { moduleKey: 'list-review-queue' })).projectKey).toBe('GHST');
+    expect((await rovoActions({ projectKey: '  ', context: { jira: { projectKey: 'KAN' } } }, { moduleKey: 'list-review-queue' })).projectKey).toBeNull();
+  });
+
+  it('find-recurrences without a before photo says nothing was searched, not "first occurrence"', async () => {
+    const st = verdictState('x');
+    st.baseline = { defectLabel: 'water leak', before: { attachmentId: '1' } };
+    m.jira.getState.mockResolvedValue(st);
+    const res = await rovoActions({ issueKey: 'FAC-12' }, { moduleKey: 'find-recurrences' });
+    expect(m.recurrence.findRecurrenceCandidates).not.toHaveBeenCalled();
+    expect(res).toMatchObject({ issueKey: 'FAC-12', recurrences: [], searched: false });
+    expect(res.summary).toBe(
+      'FAC-12: Ghostline has not read the before photo on this work item yet, so it cannot look for earlier work items with a matching photo.\n' +
+        'Next: attach a before photo to FAC-12, or wait for Ghostline to read it, then ask again.',
+    );
+    expect(res.summary).not.toMatch(/first occurrence/);
+  });
+
   it('find-recurrences merges known + candidate issues the user can see', async () => {
     m.jira.getState.mockResolvedValue({ ...verdictState('x'), recurrenceOf: [{ issueKey: 'FAC-3', distance: 6 }] });
     m.recurrence.findRecurrenceCandidates.mockResolvedValue([
@@ -639,6 +669,45 @@ describe('human summaries, links and explain-verdict', () => {
     m.jira.getState.mockClear();
     expect((await rovoActions({ issueKey: 'SEC-1' }, { moduleKey: 'explain-verdict' })).error).toMatch(/not found or you do not have permission/);
     expect(m.jira.getState).not.toHaveBeenCalled();
+  });
+});
+
+describe('a work item reopened after Done', () => {
+  // Reopening resets the status to baselined but keeps the old verdict in the record (src/triggers/issueUpdated.js).
+  const reopenedState = (reopenedAt) => ({
+    ...verdictState('2026-12-02T10:05:00.000Z'),
+    status: 'baselined',
+    confidence: 92,
+    verdict: { ...verdictState('2026-12-02T10:05:00.000Z').verdict, verdict: 'pass', confidence: 92, defectResolved: 'yes', claimSupported: 'yes', flags: [], reasons: ['The damage is gone.'] },
+    review: { decision: 'approve', note: '', at: '2026-12-02T11:00:00.000Z' },
+    reopenedAt,
+  });
+
+  it('get-fix-evidence drops the result from before the reopen', async () => {
+    m.jira.getState.mockResolvedValue(reopenedState('2026-12-03T09:00:00.000Z'));
+    const res = await rovoActions({ issueKey: 'FAC-12' }, { moduleKey: 'get-fix-evidence' });
+    expect(res).toMatchObject({ status: 'baselined', verdict: null, confidence: null, review: null, reasons: [], message: REOPENED_MESSAGE });
+    expect(res.summary.split('\n')).toEqual([
+      'FAC-12 "Leak": Ready for after photo. Reported problem: water leak.',
+      REOPENED_MESSAGE,
+      'Next: the technician captures an after photo from the Ghostline panel on the work item.',
+    ]);
+  });
+
+  it('explain-verdict does not walk through the old verdict', async () => {
+    m.jira.getState.mockResolvedValue(reopenedState('2026-12-03T09:00:00.000Z'));
+    const res = await rovoActions({ issueKey: 'FAC-12' }, { moduleKey: 'explain-verdict' });
+    expect(res).toMatchObject({ status: 'baselined', verdict: null });
+    expect(res.narrative[0]).toBe(REOPENED_MESSAGE);
+    expect(res.summary).not.toMatch(/Final:|92%/);
+  });
+
+  it('a verdict from a check after the reopen is reported as usual', async () => {
+    const st = { ...reopenedState('2026-12-01T09:00:00.000Z'), status: 'pass' };
+    m.jira.getState.mockResolvedValue(st);
+    const res = await rovoActions({ issueKey: 'FAC-12' }, { moduleKey: 'get-fix-evidence' });
+    expect(res).toMatchObject({ status: 'pass', verdict: 'pass', confidence: 92 });
+    expect(res.message).toBeUndefined();
   });
 });
 

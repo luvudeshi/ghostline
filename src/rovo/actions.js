@@ -40,6 +40,7 @@ import {
   reviewQueueSummary,
   nextStep,
   recurrenceSummary,
+  hasRepairHistory,
   decideReviewSummary,
   reviewOutcome,
   explainVerdict as explainVerdictView,
@@ -101,6 +102,23 @@ async function authorizeIssue(issueKey, inv) {
   return issue;
 }
 
+export const REOPENED_MESSAGE = 'This work item was reopened after Done, so the earlier result no longer counts. A new after photo of the repair is needed.';
+
+/**
+ * True when the stored verdict is older than the last reopen (src/triggers/issueUpdated.js). Reopening
+ * resets the status but keeps the old verdict in the record, so that verdict is no longer the current
+ * result. A verdict from a check after the reopen is current and is kept.
+ */
+function verdictBeforeReopen(state) {
+  if (!state?.verdict || typeof state.reopenedAt !== 'string') return false;
+  const reopened = Date.parse(state.reopenedAt);
+  const judged = Date.parse(state.verdict.createdAt ?? '');
+  return Number.isFinite(reopened) && !(Number.isFinite(judged) && judged > reopened);
+}
+
+/** The state with a verdict from before the last reopen left out (verdictBeforeReopen). */
+const withoutStaleVerdict = (state) => (verdictBeforeReopen(state) ? { ...state, verdict: null, review: null, confidence: null } : state);
+
 /**
  * Compact, model-friendly view of the Ghostline state of one issue.
  * `problem` (RECORD, src/rovo/trust.js) says the stored record failed Ghostline's seal: nothing of it is
@@ -110,7 +128,9 @@ async function authorizeIssue(issueKey, inv) {
  */
 export function compactState(issueKey, stored, problem = null) {
   if (problem) return { issueKey, status: STATUS.NONE, gateOpen: false, ...recordMarks(problem), message: recordMessage(issueKey, problem) };
-  const state = storedState(stored);
+  const read = storedState(stored);
+  const reopened = verdictBeforeReopen(read);
+  const state = withoutStaleVerdict(read);
   if (!state || state.status === STATUS.NONE) {
     return { issueKey, status: STATUS.NONE, message: 'Ghostline has not read any photos on this work item yet.' };
   }
@@ -144,6 +164,7 @@ export function compactState(issueKey, stored, problem = null) {
     model: v?.model ?? null,
     verifiedAt: v?.createdAt ?? null,
     updatedAt: state.updatedAt ?? null,
+    ...(reopened ? { message: REOPENED_MESSAGE } : {}),
   };
 }
 
@@ -451,7 +472,9 @@ async function getAuditReport(payload) {
 export const REVIEW_QUEUE_MAX = 20;
 
 async function listReviewQueue(payload) {
-  const projectKey = projectKeyFrom(payload, { required: false });
+  // Only a project the user named filters the queue. Rovo also sends the project of the Jira page the
+  // chat was opened from (payload.context.jira); that is not a filter the user asked for.
+  const projectKey = projectKeyFrom({ projectKey: payload?.projectKey }, { required: false });
   // Quickest decisions first (one clear soft flag or a claim mismatch), then by recency (stable sort).
   const queue = [...(await fetchReviewQueue(projectKey))].sort((a, b) => reviewEase(a) - reviewEase(b));
   // Each row is read from a work item's stored record, which is user-writable. A row counts as waiting
@@ -597,6 +620,8 @@ async function findRecurrences(payload, inv) {
       // browse was returned unchecked on this path before #283.
       recurrences: await visibleOnly(known.slice(0, 10)),
       ...(history ? { history } : {}),
+      // No search ran: an empty list here does not mean the problem is new.
+      searched: false,
       message: 'Ghostline has not read the before photo on this work item yet, so it cannot look for earlier work items with a matching photo.',
     };
   }
@@ -630,7 +655,9 @@ async function explainVerdict(payload, inv) {
     const c = compactState(issueKey, null, problem);
     return { ...c, title: cleanUserText(issue.fields?.summary, 200) || null, verdict: null, narrative: [c.message, nextStep(c)], decisionRule: 'No result is reported.', forensics: [], questions: [], compared: null, reviewerChecklist: [] };
   }
-  return { ...explainVerdictView(issueKey, cleanStateText(state), { title: issue.fields?.summary ?? null }), ...(audited ? auditMarks(state) : {}) };
+  const view = explainVerdictView(issueKey, cleanStateText(withoutStaleVerdict(state)), { title: issue.fields?.summary ?? null });
+  if (verdictBeforeReopen(state)) view.narrative = [REOPENED_MESSAGE, ...view.narrative];
+  return { ...view, ...(audited ? auditMarks(state) : {}) };
 }
 
 /** "Checked by the 30-day audit after it was closed as Done; there was no live check." */
@@ -765,10 +792,14 @@ async function decorate(key, result, payload, inv) {
         const base = await resolveSiteBase(payload, inv.issue);
         // The repair history names its own work items (each already checked as the user) and the root cause.
         const historyKeys = [...(result.history?.visits ?? []).map((v) => v.issueKey), result.history?.rootCause?.issueKey].filter(Boolean);
+        // Nothing was searched and nothing is on record: say so, never "treat it as a first occurrence".
+        const notSearched = result.searched === false && !result.recurrences?.length && !hasRepairHistory(result.history);
         return {
           ...result,
           title,
-          summary: recurrenceSummary(result.issueKey, result.recurrences ?? [], result.history ?? null),
+          summary: notSearched
+            ? `${result.issueKey}: ${result.message}\nNext: attach a before photo to ${result.issueKey}, or wait for Ghostline to read it, then ask again.`
+            : recurrenceSummary(result.issueKey, result.recurrences ?? [], result.history ?? null),
           links: linksFor(base, [...referencedKeys(result), ...historyKeys]),
         };
       }
