@@ -39,7 +39,7 @@ function rows(setup) {
   return out;
 }
 
-const LEAD = 'Load sample data adds this rule to the GHST demo project for you. To gate your own project:';
+const LEAD = 'Load sample data adds this rule to the GHST sample project for you. To gate your own project:';
 
 describe('Setup checklist: next step', () => {
   it('fresh install: the next step is loading sample data, not editing a workflow by hand', () => {

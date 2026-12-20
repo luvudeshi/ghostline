@@ -1,17 +1,21 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import { pct } from '../api.js';
 import { openAudit } from '../nav.js';
-import { GhostMark } from './GhostMark.jsx';
+import { Brand, GhostMark } from './GhostMark.jsx';
 import { Trend } from './Trend.jsx';
 import { Offenders } from './Offenders.jsx';
 import { Worst } from './Worst.jsx';
 import { DraftPair } from './DraftPair.jsx';
 import { estimateRepeatVisits, repeatVisitsCopy } from '../lib/impact.js';
 
+/** A date-only label in the user's locale ("Dec 18"); the year only when it is not this year. */
 function fmtDate(iso) {
   if (!iso) return null;
   const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? null : d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+  if (Number.isNaN(d.getTime())) return null;
+  const opts = { month: 'short', day: 'numeric' };
+  if (d.getFullYear() !== new Date().getFullYear()) opts.year = 'numeric';
+  return d.toLocaleString(undefined, opts);
 }
 
 const plural = (n, one, many) => (n === 1 ? one : many);
@@ -30,7 +34,7 @@ export function FixRateView({ data, refreshing, onRefresh }) {
   const showTrend = hasEvidence && trend?.length > 1;
   const showOffenders = hasEvidence && offenders?.length > 0;
   const showWorst = hasEvidence && data.worst?.length > 0;
-  // #77: the audit headline's estimate, same rule (still broken only, never Needs review), as one caption.
+  // #77: the audit headline's estimate, same rule (Not fixed only, never Needs review), as one caption.
   const impact = hasEvidence ? repeatVisitsCopy(estimateRepeatVisits({ stillBroken: broken })) : null;
 
   return (
@@ -121,6 +125,7 @@ export function FixRateView({ data, refreshing, onRefresh }) {
 function FrHead({ projectKey, days, refreshing, onRefresh }) {
   return (
     <header className="fr__head">
+      <Brand />
       <h2 className="fr__scope">
         {projectKey}, last {days} days
       </h2>
@@ -179,7 +184,7 @@ export function FixRateError({ projectKey, days, message, refreshing, onRetry })
 
 /**
  * The signature (BLUELINE_V2 4c): Jira's reported rate as a solid graphite bar and the verified rate on the same
- * ruler. The verified bar runs good to bad (Verified, Needs review, Still broken) and ends where Jira's does, so the
+ * ruler. The verified bar runs good to bad (Verified, Needs review, Not fixed) and ends where Jira's does, so the
  * gap sits at its right end. A drafted dimension line under it measures the gap in points.
  * On load the verified fill starts level with the reported bar, then drops to its true length and uncovers the gap
  * ("the drop"); the dimension line draws once it lands. CSS only, so a refresh does not replay it.
@@ -190,7 +195,7 @@ function PairedBars({ reported, verified, gapPts, breakdown, hasEvidence }) {
   const gap = Math.max(0, gapPts ?? 0);
   const review = breakdown?.review || 0;
   const broken = breakdown?.broken || 0;
-  // Split the gap between Needs review and Still broken by their counts (all Still broken if the split is unknown).
+  // Split the gap between Needs review and Not fixed by their counts (all Not fixed if the split is unknown).
   const span = Math.max(0, r - v);
   const rv = review + broken > 0 ? (span * review) / (review + broken) : 0;
   const showGap = hasEvidence && span > 0;
@@ -284,13 +289,13 @@ function Dimension({ points, span }) {
       <span className="dim__tick dim__tick--from" />
       <span className="dim__tick dim__tick--to" />
       <span ref={labelRef} className="dim__label" data-gl-numeric>
-        {points} {plural(points, 'point', 'points')}
+        {points} {plural(points, 'point', 'points')} not verified
       </span>
     </div>
   );
 }
 
-/** The shared ruler (BLUELINE_V2 3.4): minor ticks every 10, major ticks at 0, 50 and 100, labels at those three. */
+/** The shared ruler (BLUELINE_V2 3.4): minor ticks every 10, major ticks at 0, 50 and 100, labels at those three (the end one "100%", as the audit's). */
 function Ruler() {
   return (
     <div className="ruler" aria-hidden="true">
@@ -302,7 +307,7 @@ function Ruler() {
         50
       </span>
       <span className="ruler__lbl ruler__lbl--end" style={{ left: '100%' }}>
-        100
+        100%
       </span>
     </div>
   );

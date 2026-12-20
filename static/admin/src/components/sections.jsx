@@ -70,7 +70,7 @@ function ConnectionResult({ result, label }) {
 
 /**
  * The checklist row marked "Next step" (it gets the ink rule and says so). Until sample data is loaded
- * that is the sample data row: loading it also puts the Done gate rule on the GHST demo project's
+ * that is the sample data row: loading it also puts the Done gate rule on the GHST sample project's
  * workflow, so editing a workflow by hand isn't the first thing to do. Otherwise it's the first open row.
  * When the sample data check itself failed (error), the first open row keeps the mark.
  */
@@ -136,7 +136,7 @@ export function SetupSection({ setup, setupError, checking, onReload, data, conn
           </p>
         ) : (
           <>
-            {sampleOk !== true && <p>Load sample data adds this rule to the GHST demo project for you. To gate your own project:</p>}
+            {sampleOk !== true && <p>Load sample data adds this rule to the GHST sample project for you. To gate your own project:</p>}
             <p>
               {v.error ? `${v.error} ` : v.draftOnly ? 'Found only in a draft workflow. Publish it to switch the gate on. ' : ''}
               Add the rule to the transition that moves work items to Done:
@@ -144,7 +144,7 @@ export function SetupSection({ setup, setupError, checking, onReload, data, conn
             <ol className="steps">
               <li>Open the project’s workflow and select the transition to Done.</li>
               <li>
-                Choose <strong>Rules</strong>, then <strong>Add rule</strong>, then <strong>Validate details</strong>.
+                Select <strong>Rules</strong>, then <strong>Add rule</strong>, then <strong>Validate details</strong>.
               </li>
               <li>
                 Pick <strong>Ghostline proof-of-fix</strong>, then publish the workflow.
@@ -183,8 +183,8 @@ export function SetupSection({ setup, setupError, checking, onReload, data, conn
         <p>{items.sampleData.error}</p>
       ) : (
         <p>
-          Attach a before photo to a work item, then capture the after photo in the Ghostline panel. Or open <strong>Ghostline Audit</strong> and choose{' '}
-          <strong>Load sample data</strong> for a ready-made demo project.
+          Attach a before photo to a work item, then capture the after photo in the Ghostline panel. Or open <strong>Ghostline Audit</strong> and select{' '}
+          <strong>Load sample data</strong> for a ready-made sample project.
         </p>
       ),
     },
@@ -214,10 +214,15 @@ export function SetupSection({ setup, setupError, checking, onReload, data, conn
       }
     >
       {setupError && (
-        <p className="field__error field__error--block">
-          <Glyph tone="fail" />
-          <span>Setup status didn’t load. {setupError.message} Choose Check again to retry.</span>
-        </p>
+        <div className="scope__error">
+          <p className="field__error">
+            <Glyph tone="fail" />
+            <span>Setup status didn’t load. {setupError.message}</span>
+          </p>
+          <button type="button" className="btn btn--sm" onClick={onReload} disabled={checking}>
+            Try again
+          </button>
+        </div>
       )}
       {/* The rows render from the first paint (pending until the first result), so the list doesn't grow from a
           one-line placeholder to its full height and push every section below it down. */}
@@ -337,16 +342,16 @@ export function EnforcementSection({ draft, setDraft, data, projects, projectsEr
           <div className="scope__error">
             <p className="field__error">
               <Glyph tone="fail" />
-              <span>Projects didn’t load. {projectsError.message} Try again, or reload the page.</span>
+              <span>Projects didn’t load. {projectsError.message}</span>
             </p>
             {onReloadProjects && (
-              <button type="button" className="btn btn--subtle btn--sm" onClick={onReloadProjects}>
+              <button type="button" className="btn btn--sm" onClick={onReloadProjects}>
                 Try again
               </button>
             )}
           </div>
         ) : (
-          <ul className="scope__list" aria-label={e.allProjects ? 'Projects' : 'Choose projects'}>
+          <ul className="scope__list" aria-label={e.allProjects ? 'Projects' : 'Select projects'}>
             {(e.allProjects ? projects : filtered).map((p) => {
               const on = e.allProjects || selected.has(p.key);
               const gate = projectGate({ on, ruleOn, allProjects: e.allProjects });
@@ -723,16 +728,21 @@ export function ThresholdsSection({ draft, setDraft, data, projects, savedPassMi
         {calQ.trim() && !matchingKeys.length && <p className="field__hint">No gated project matches “{calQ}”.</p>}
         {passMin !== saved && cals && cals.length > 0 && <p className="field__hint">These bars use the saved minimum of {saved}%. Save to recalculate.</p>}
         {calError && (
-          <p className="field__error field__error--block">
-            <Glyph tone="fail" />
-            <span>Calibration didn’t load. {calError.message} Choose Refresh to try again.</span>
-          </p>
+          <div className="scope__error">
+            <p className="field__error">
+              <Glyph tone="fail" />
+              <span>Calibration didn’t load. {calError.message}</span>
+            </p>
+            <button type="button" className="btn btn--sm" onClick={load} disabled={calLoading}>
+              Try again
+            </button>
+          </div>
         )}
         {!cals ? (
           calLoading ? (
             <LoadingBlock label="Reading reviewer decisions" />
           ) : (
-            <p className="field__hint">{candidateKeys.length ? 'Load calibration to see each project’s bar.' : 'Choose at least one project for the Done gate to see its calibration.'}</p>
+            <p className="field__hint">{candidateKeys.length ? 'Load calibration to see each project’s bar.' : 'Select at least one project for the Done gate to see its calibration.'}</p>
           )
         ) : cals.length === 0 ? (
           !calError && <p className="field__hint">No projects to show.</p>
@@ -932,7 +942,7 @@ export function ModelsSection({ draft, setDraft, data, aside = null }) {
             {env[mode] && (
               <p className="field__hint">
                 Forge variable <code>{variable}</code> is <code>{env[mode]}</code>.
-                {chosen === null ? ' It is in use.' : ' The model picked here overrides it. Choose “Use the Forge variable” to follow it again.'}
+                {chosen === null ? ' It is in use.' : ' The model picked here overrides it. Select “Use the Forge variable” to follow it again.'}
               </p>
             )}
             {eff && (
@@ -1055,10 +1065,15 @@ export function UsageSection({ usage, usageError, loading = false, onReload, mod
     >
       {usageError ? (
         <>
-          <p className="field__error field__error--block">
-            <Glyph tone="fail" />
-            <span>Usage didn’t load. {usageError.message} Choose Refresh to try again.</span>
-          </p>
+          <div className="scope__error">
+            <p className="field__error">
+              <Glyph tone="fail" />
+              <span>Usage didn’t load. {usageError.message}</span>
+            </p>
+            <button type="button" className="btn btn--sm" onClick={onReload} disabled={loading}>
+              Try again
+            </button>
+          </div>
           {spendLimits}
         </>
       ) : !usage ? (

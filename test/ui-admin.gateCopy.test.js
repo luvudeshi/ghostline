@@ -50,7 +50,7 @@ describe('rule on a workflow', () => {
     expect(projectGate({ on: true, ruleOn: null, allProjects: false }).text).toBe('Done blocked until verified');
   });
   it('asks for a project when none is chosen, whatever the rule', () => {
-    expect(scopeCell({ ...some, projects: [] }, false, listKeys).sub).toBe('Choose at least one project');
+    expect(scopeCell({ ...some, projects: [] }, false, listKeys).sub).toBe('Select at least one project');
   });
   it('the sign-off never claims a project is blocked regardless of its workflow', () => {
     expect(signoffLine(some, listKeys)).toBe('Done waits for an after photo that shows the fix in FAC and FLEET, on workflows that have the rule.');
