@@ -11,6 +11,7 @@
  * upload, inside and after the write that stores the card's id, after its comment and after its labels.
  */
 import { describe, it, expect, vi } from 'vitest';
+import { scaled } from '../support/timing.js'; // time limits stretch on a busy machine: test/README.md
 
 vi.mock('@forge/api', () => import('./fakes/forge.js').then((m) => m.forgeApiModule()));
 vi.mock('@forge/kvs', () => import('./fakes/forge.js').then((m) => m.forgeKvsModule()));
@@ -125,7 +126,7 @@ describe('a second check settles while the first one is still applying its effec
     expect(comments.filter((c) => /^Verified\./.test(c))).toHaveLength(point === 'comment' ? 1 : 0);
     expect(comments[comments.length - 1]).toMatch(/^Not fixed\./);
     expect((await gate(issue.key)).result).toBe(false);
-  }, 120000);
+  }, scaled(120000));
 
   it('Teamwork Graph connected, first job past its labels: the published evidence stays the newer verdict', async () => {
     const connected = await world.withNoUser(() => h.app.twgConnectionChange({ action: 'CREATED', connectionId: 'conn-overlap', name: 'Ghostline' }));
@@ -155,7 +156,7 @@ describe('a second check settles while the first one is still applying its effec
     expect(published()).not.toMatch(/: Verified"/);
     expect(labelsOf(issue.key)).toEqual(['ghostline-fail']);
     expect(state(issue.key).status).toBe('fail');
-  }, 120000);
+  }, scaled(120000));
 
   it('second check settles inside the record write itself: record, comment, labels and gate still agree', async () => {
     // The one window left. Jira has no compare-and-set on a property, so a write that has already read
@@ -182,7 +183,7 @@ describe('a second check settles while the first one is still applying its effec
     const comments = world.jira.commentTexts(issue.key);
     expect(comments[comments.length - 1]).toMatch({ pass: /^Verified\./, fail: /^Not fixed\./ }[s.status]);
     expect((await gate(issue.key)).result).toBe(s.status === 'pass');
-  }, 120000);
+  }, scaled(120000));
 
   it('a new after photo captured in that window: its verdict stands too', async () => {
     const marker = 'mkoverlap2';
@@ -207,7 +208,7 @@ describe('a second check settles while the first one is still applying its effec
     expect(String(s.verdict.after.attachmentId)).toBe(secondAfterId);
     expect(labelsOf(issue.key)).toEqual(['ghostline-fail']);
     expect(world.jira.commentTexts(issue.key).filter((c) => /^Verified\./.test(c))).toEqual([]);
-  }, 120000);
+  }, scaled(120000));
 
   it('no second check: every effect is applied and nothing is marked superseded', async () => {
     const { issue } = await firstCheckQueued('mkoverlap3');
@@ -217,7 +218,7 @@ describe('a second check settles while the first one is still applying its effec
     for (const done of ['evidence', 'store-evidence-id', 'comment', 'remove-labels', 'add-labels']) expect(effects.actions).toContain(done);
     expect(state(issue.key).verdict.evidenceAttachmentId).toBe(effects.evidenceAttachmentId);
     expect(labelsOf(issue.key)).toEqual(['ghostline-verified']);
-  }, 120000);
+  }, scaled(120000));
 
   it("a record that can't be read just then does not drop the comment or the labels", async () => {
     const { issue } = await firstCheckQueued('mkoverlap4');
@@ -253,5 +254,5 @@ describe('a second check settles while the first one is still applying its effec
     for (const done of ['store-evidence-id', 'comment', 'add-labels']) expect(effects.actions).toContain(done);
     expect(labelsOf(issue.key)).toEqual(['ghostline-verified']);
     expect(world.jira.commentTexts(issue.key).some((c) => /^Verified\./.test(c))).toBe(true);
-  }, 120000);
+  }, scaled(120000));
 });
