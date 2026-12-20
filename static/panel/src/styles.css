@@ -3156,6 +3156,12 @@ html[data-color-mode='dark'] .gl-btn-primary:not(:disabled) {
   outline-offset: 2px;
 }
 
+/* The capture screen's title takes focus from script when the screen opens, so a screen reader starts
+   there. It is not a control and can't be tabbed to, so it shows no ring; every control keeps its own. */
+#gl-capture-title[tabindex='-1']:focus {
+  outline: none;
+}
+
 /* Dark grounds keep the cyan ring: the hero band, the capture screen's header band and the rail over a
    photo (not the docked rail beside it). */
 .gl-band,

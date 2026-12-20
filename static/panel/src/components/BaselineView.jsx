@@ -4,6 +4,7 @@ import { Button, photoCaption } from './ui.jsx';
 import { CameraIcon, UploadIcon } from './Icons.jsx';
 import { RecurrenceNote } from './RecurrenceNote.jsx';
 import { GateNote } from './GateNote.jsx';
+import { SampleAfterOffer } from './SampleAfterOffer.jsx';
 import { sentenceCase } from './format.js';
 import { verifiableAttachedAfter } from '../lib/status.js';
 
@@ -12,8 +13,10 @@ import { verifiableAttachedAfter } from '../lib/status.js';
  * The blueline brackets already mark exactly what will be checked, so the technician knows the target
  * before leaving the office. The waiting stamp under the reported problem shows the three outcomes the
  * check can end in, before any of them is inked.
+ * On an open sample work item, `onUseSample` offers the sample's own after photo right under the capture
+ * buttons, as the other way to get one.
  */
-export function BaselineView({ state, photos, gate = null, onCapture, onVerifyAttached, verifyBusy }) {
+export function BaselineView({ state, photos, gate = null, onCapture, onVerifyAttached, verifyBusy, onUseSample = null, sampleBusy = false }) {
   const baseline = state?.baseline;
   const before = baseline?.before;
   const beforeId = before?.attachmentId || photos?.before?.id;
@@ -44,6 +47,8 @@ export function BaselineView({ state, photos, gate = null, onCapture, onVerifyAt
               Upload a photo instead
             </Button>
           </div>
+
+          {onUseSample ? <SampleAfterOffer onUse={onUseSample} busy={sampleBusy} /> : null}
 
           {attachedAfter ? (
             <p className="gl-attached">

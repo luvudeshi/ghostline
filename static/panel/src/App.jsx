@@ -21,7 +21,6 @@ import { BaselineView } from './components/BaselineView.jsx';
 import { VerifyingView } from './components/VerifyingView.jsx';
 import { VerdictCard } from './components/VerdictCard.jsx';
 import { ContextView } from './components/ContextView.jsx';
-import { SampleAfterOffer } from './components/SampleAfterOffer.jsx';
 import { SampleTour } from './components/SampleTour.jsx';
 import { hasSampleAfter, loadSampleAfter } from './lib/sampleAfter.js';
 import { samplePreset, sendPreset } from './lib/samplePreset.js';
@@ -519,21 +518,20 @@ export default function App() {
     const hasAfter = Boolean(data.photos?.after) && String(data.photos.after.id) !== String(beforeId);
     const offerSample = Boolean(data.sampleCase) && !hasAfter && hasSampleAfter(data.sampleCase);
     body = (
-      <>
-        <BaselineView
-          state={data.state}
-          photos={data.photos}
-          gate={data.gate}
-          onCapture={(how) => {
-            setCapturePreset(null);
-            setCaptureStart(how === 'file' ? 'file' : 'camera');
-            setMode('capture');
-          }}
-          onVerifyAttached={onVerify}
-          verifyBusy={busy.verify}
-        />
-        {offerSample ? <SampleAfterOffer onUse={onUseSampleAfter} busy={busy.sample} /> : null}
-      </>
+      <BaselineView
+        state={data.state}
+        photos={data.photos}
+        gate={data.gate}
+        onCapture={(how) => {
+          setCapturePreset(null);
+          setCaptureStart(how === 'file' ? 'file' : 'camera');
+          setMode('capture');
+        }}
+        onVerifyAttached={onVerify}
+        verifyBusy={busy.verify}
+        onUseSample={offerSample ? onUseSampleAfter : null}
+        sampleBusy={busy.sample}
+      />
     );
   } else {
     body = (
