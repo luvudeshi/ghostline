@@ -76,6 +76,16 @@
   font: var(--gl-font-body-strong);
 }
 
+.gl-tour-live {
+  margin: 0;
+  color: var(--gl-text-subtle);
+}
+
+.gl-tour-live strong {
+  font: var(--gl-font-body-strong);
+  color: var(--gl-text);
+}
+
 .gl-tour-nav {
   grid-area: nav;
   display: flex;

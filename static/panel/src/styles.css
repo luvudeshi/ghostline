@@ -229,6 +229,7 @@ body {
 .gl-glyph-uncertain .gl-glyph-dot { fill: var(--gl-uncertain); }
 .gl-glyph-pending .gl-glyph-shape { stroke: var(--gl-pending); opacity: 0.55; }
 .gl-glyph-pending .gl-glyph-trace { stroke: var(--gl-pending); fill: none; }
+.gl-glyph-pending .gl-glyph-dot { fill: var(--gl-pending); }
 
 /* The pending indicator: a dotted circle being traced. Not a spinner. */
 .gl-glyph-trace,
@@ -1380,6 +1381,15 @@ body {
 
 .gl-verdict-split .gl-split-detail {
   gap: var(--gl-space-4);
+}
+
+/* Under the stamp: what the verdict means for Done, then the next move. */
+.gl-hero-next {
+  display: grid;
+  gap: var(--gl-space-3);
+  align-content: start;
+  margin-top: var(--gl-space-2);
+  min-width: 0;
 }
 
 .gl-why ul {
@@ -3246,10 +3256,13 @@ html[data-color-mode='dark'] .gl-btn-primary:not(:disabled) {
   .gl-notes > *,
   .gl-baseline-split > .gl-split-detail,
   .gl-hero > .gl-sheet,
-  .gl-hero > .gl-compare {
+  .gl-hero > .gl-compare,
+  .gl-hero > .gl-hero-next {
     animation: bp-rise 480ms var(--gl-ease-out) both;
     animation-delay: 60ms;
   }
+
+  .gl-hero > .gl-hero-next { animation-delay: 140ms; }
 
   .gl-split-detail > .gl-punch { animation-delay: 120ms; }
   .gl-split-detail > .gl-why { animation-delay: 170ms; }

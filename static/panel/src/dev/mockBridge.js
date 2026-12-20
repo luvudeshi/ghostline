@@ -202,6 +202,8 @@ function verdictFor(kind, afterId = { fail: '1003', uncertain: '1005' }[kind] ||
   if (kind === 'fail') {
     return {
       ...base,
+      // Flagged no_exif below: like a real one, the after photo carries no capture time.
+      after: { ...after, capturedAt: null },
       verdict: 'fail',
       confidence: 88,
       samePlace: 'yes',

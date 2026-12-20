@@ -7,7 +7,7 @@ import { ComparedCrops, comparedCaption } from './ComparedCrops.jsx';
 import { CloseUp, Photo, cropRect, usePhoto } from './Photo.jsx';
 import { splitReasons } from '../lib/reasons.js';
 import { ReviewStamp } from './ReviewStamp.jsx';
-import { Button, PunchList, PunchRow, certaintyWord, printCaption, toneState } from './ui.jsx';
+import { Button, PunchList, PunchRow, certaintyWord, photoCaption, toneState } from './ui.jsx';
 import { CameraIcon, OpenIcon, RefreshIcon, VerdictGlyph } from './Icons.jsx';
 import { formatWhen } from './format.js';
 import { QUESTIONS, STATUS, TERMINAL_STATUSES, currentReview, flagText, hardFlagsOf, statusMeta, verdictAnswer } from '../lib/status.js';
@@ -218,7 +218,7 @@ export function VerdictCard({ state, photos, gate = null, onCloseVerified, closi
               animate={animate}
               rule={afterPhoto.image ? vstate : 'before'}
               maxHeight={520}
-              caption={printCaption('After', verdict?.after?.capturedAt || verdict?.after?.created)}
+              caption={photoCaption('After', verdict?.after?.capturedAt, verdict?.after?.created)}
               stamp={stamp}
             />
           ) : (
@@ -228,11 +228,61 @@ export function VerdictCard({ state, photos, gate = null, onCloseVerified, closi
                 role="after"
                 rule={vstate}
                 maxHeight={520}
-                caption={printCaption('After', verdict?.after?.capturedAt || verdict?.after?.created)}
+                caption={photoCaption('After', verdict?.after?.capturedAt, verdict?.after?.created)}
               />
               <div className="gl-title-strip">{stamp}</div>
             </div>
           )}
+
+          {/* What the verdict means for Done, then what to do: straight under the stamp, so the verdict and the
+              next move read together (on a phone too, before the close-ups). */}
+          <div className="gl-hero-next">
+            {/* Only promise a block Jira will enforce (lib/gateNote.js): blocked, checked but never blocked,
+                not blocking yet, or allowed on an unsure check, in the settings page's words. */}
+            <GateNote gate={gate} outcome={isPass && !afterGone ? 'pass' : isUncertain ? 'uncertain' : 'fail'} alreadyDone={alreadyDone} />
+            {afterGone ? (
+              <div className="gl-note gl-note-fail" role="status">
+                <span className="gl-note-icon">
+                  <CameraIcon />
+                </span>
+                <p>The after photo Ghostline checked was removed from this work item. Capture a new after photo to close it as verified.</p>
+              </div>
+            ) : null}
+            <div className="gl-actions">
+              {isPass && !alreadyDone && !afterGone ? (
+                <Button appearance="primary" className="gl-btn-lg" icon={<VerdictGlyph state="pass" />} onClick={onCloseVerified} loading={closing}>
+                  Close as verified
+                </Button>
+              ) : null}
+              {!isPass || afterGone ? (
+                <Button appearance={isFail || afterGone ? 'primary' : 'default'} className="gl-btn-lg" icon={<CameraIcon />} onClick={onRecapture}>
+                  Capture after photo again
+                </Button>
+              ) : null}
+              {isUncertain ? (
+                <Button appearance="link" icon={<OpenIcon />} onClick={openQueue}>
+                  Open review queue
+                </Button>
+              ) : null}
+              {verdict?.evidenceAttachmentId ? (
+                <Button appearance="link" aria-expanded={showEvidence} onClick={() => setShowEvidence((v) => !v)}>
+                  {showEvidence ? 'Hide result card' : 'Show result card'}
+                </Button>
+              ) : null}
+              {/* A reviewer's decision on this after photo stands (the resolver refuses to re-run it): a new
+                  after photo is the way forward, offered above. */}
+              {isOverride || afterGone ? null : (
+                <Button appearance="link" icon={<RefreshIcon />} onClick={() => onRerun(afterId)} loading={rerunning} disabled={!afterId}>
+                  Verify fix again
+                </Button>
+              )}
+              {isPass && !afterGone ? (
+                <Button appearance="link" icon={<CameraIcon />} onClick={onRecapture}>
+                  Capture after photo again
+                </Button>
+              ) : null}
+            </div>
+          </div>
         </div>
 
         <div className="gl-split-detail">
@@ -322,54 +372,8 @@ export function VerdictCard({ state, photos, gate = null, onCloseVerified, closi
               </div>
             ) : null}
             <RecurrenceNote recurrenceOf={state?.recurrenceOf} beforeId={beforeId} />
-            {/* Only promise a block Jira will enforce (lib/gateNote.js): blocked, checked but never blocked,
-                not blocking yet, or allowed on an unsure check, in the settings page's words. */}
-            <GateNote gate={gate} outcome={isPass && !afterGone ? 'pass' : isUncertain ? 'uncertain' : 'fail'} alreadyDone={alreadyDone} />
-            {afterGone ? (
-              <div className="gl-note gl-note-fail" role="status">
-                <span className="gl-note-icon">
-                  <CameraIcon />
-                </span>
-                <p>The after photo Ghostline checked was removed from this work item. Capture a new after photo to close it as verified.</p>
-              </div>
-            ) : null}
           </div>
         </div>
-      </div>
-
-      <div className="gl-actions">
-        {isPass && !alreadyDone && !afterGone ? (
-          <Button appearance="primary" className="gl-btn-lg" icon={<VerdictGlyph state="pass" />} onClick={onCloseVerified} loading={closing}>
-            Close as verified
-          </Button>
-        ) : null}
-        {!isPass || afterGone ? (
-          <Button appearance={isFail || afterGone ? 'primary' : 'default'} className="gl-btn-lg" icon={<CameraIcon />} onClick={onRecapture}>
-            Capture after photo again
-          </Button>
-        ) : null}
-        {isUncertain ? (
-          <Button appearance="link" icon={<OpenIcon />} onClick={openQueue}>
-            Open review queue
-          </Button>
-        ) : null}
-        {verdict?.evidenceAttachmentId ? (
-          <Button appearance="link" aria-expanded={showEvidence} onClick={() => setShowEvidence((v) => !v)}>
-            {showEvidence ? 'Hide result card' : 'Show result card'}
-          </Button>
-        ) : null}
-        {/* A reviewer's decision on this after photo stands (the resolver refuses to re-run it): a new
-            after photo is the way forward, offered above. */}
-        {isOverride || afterGone ? null : (
-          <Button appearance="link" icon={<RefreshIcon />} onClick={() => onRerun(afterId)} loading={rerunning} disabled={!afterId}>
-            Verify fix again
-          </Button>
-        )}
-        {isPass && !afterGone ? (
-          <Button appearance="link" icon={<CameraIcon />} onClick={onRecapture}>
-            Capture after photo again
-          </Button>
-        ) : null}
       </div>
 
       {showEvidence && verdict?.evidenceAttachmentId ? (
