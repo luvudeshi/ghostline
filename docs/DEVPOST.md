@@ -47,6 +47,8 @@ Ghostline is a Forge app for Jira. It turns the reporter's photo into a baseline
 
 ## How we built it
 
+![How Ghostline works](media/architecture.png)
+
 - **Forge, Jira and Rovo.** Modules: `jira:issuePanel`, `jira:issueContext`, `jira:workflowValidator`, `jira:entityProperty`, `jira:globalPage`, `jira:dashboardGadget`, `jira:adminPage`, `rovo:agent`, `rovo:skill`, `rovo:mcp`, nine `action` modules, `graph:connector`, triggers, a scheduled trigger and three queue consumers. Backend on the Node.js 24 runtime.
 - **Four Custom UI apps** (React and Vite): the issue panel, the audit page, the dashboard gadget and the admin page. Each one runs on its own against mock data, so the UI can be developed and tested without Jira.
 - **Vision on the Anthropic API.** Forge's built-in LLMs take text only, so photos go to `api.anthropic.com`, the app's only external host. `claude-opus-5-5` runs live checks and `claude-sonnet-5-5` runs bulk audits. Every call uses structured output, and the API key is an encrypted Forge variable that never reaches the browser.

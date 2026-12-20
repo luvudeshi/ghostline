@@ -1,8 +1,8 @@
 # Devpost gallery
 
-Ten 1800x1200 (3:2) images for the Devpost image gallery, in story order. Upload them in this order and paste each caption into the image's caption field. `00-cover.jpg` is the project thumbnail.
+Eleven 1800x1200 (3:2) images for the Devpost image gallery, in story order. Upload them in this order and paste each caption into the image's caption field. `00-cover.jpg` is the project thumbnail.
 
-All screens are the Custom UI apps in mock mode with Ghostline's sample data (made-up projects, people and contractors). No real site, account or email appears.
+All screens (00 to 09) are the Custom UI apps in mock mode with Ghostline's sample data (made-up projects, people and contractors). No real site, account or email appears.
 
 | # | File | Caption |
 |---|---|---|
@@ -16,6 +16,7 @@ All screens are the Custom UI apps in mock mode with Ghostline's sample data (ma
 | 07 | [`07-came-back-repair-history.jpg`](07-came-back-repair-history.jpg) | Came back: every earlier visit to this spot, in the technician's words, and how long it held |
 | 08 | [`08-dashboard-gadget.jpg`](08-dashboard-gadget.jpg) | Dashboard gadget: the real fix rate, from marked Done to verified fixed |
 | 09 | [`09-admin-get-started.jpg`](09-admin-get-started.jpg) | Get started: a setup checklist and one button that loads a sample project |
+| 10 | [`10-architecture.jpg`](10-architecture.jpg) | How it works: photo checks first, then Claude compares close-ups in Forge queues; the Done gate only reads the sealed result, and agents use the same nine actions |
 
 ## Re-make them
 
@@ -23,8 +24,10 @@ After a UI change, from the repo root:
 
 ```bash
 npm run build:ui                                    # installs static/<app>/node_modules (fonts, vite)
-node tools/gallery/compose.mjs                      # all ten images into docs/media/gallery/
+node tools/gallery/compose.mjs                      # images 00 to 09 into docs/media/gallery/
 node tools/gallery/compose.mjs --only 00,03         # just some of them
 ```
 
 [`tools/gallery/compose.mjs`](../../../tools/gallery/compose.mjs) builds each app in mock mode (or reuses `--build-dir <smoke out>/.build` from `npm run smoke:ui`), screenshots each scenario at 2x with Playwright, and lays it on the Blueprint ink background with its caption in Barlow Condensed. The capture frame uses Chromium's fake camera fed with the sample after photo. Frame regions and captions are in the `FRAMES` list at the top of the script. Each JPEG should stay under 600 KB; the script prints the sizes.
+
+`10-architecture.jpg` is not a screenshot: it is the hand-written diagram [`docs/media/architecture.svg`](../architecture.svg) rendered with Playwright at 1800x1200 (JPEG quality 88). The 2400x1500 Devpost version is [`docs/media/architecture.png`](../architecture.png). Re-render both after editing the SVG.
