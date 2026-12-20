@@ -151,6 +151,9 @@ export function useFirstRun({ projectKey, projects, reloadToken, forced = false 
     [info, gateStatus, blocked],
   );
   const suggestions = useMemo(() => liveSuggestions(info.issues, cases), [info.issues, cases]);
+  // "Move to Done" picks from every open sample, not just the three suggested: one may already pass.
+  const openSamples = useMemo(() => liveSuggestions(info.issues, cases, 99), [info.issues, cases]);
+  const candidate = useMemo(() => blockCandidate(openSamples), [openSamples]);
   // 'pending' only until the first answer; after that a reload (another project, a finished install) keeps
   // showing the last answer until the new one arrives, so the dashboard never blinks.
   const mode = !info.loaded
@@ -176,8 +179,17 @@ export function useFirstRun({ projectKey, projects, reloadToken, forced = false 
   }, []);
 
   const gate = useMemo(
-    () => ({ status: gateStatus, busy: gateBusy, blocked, check: () => gateAction('check'), enable: () => gateAction('enable'), tryDone }),
-    [gateStatus, gateBusy, blocked, gateAction, tryDone],
+    () => ({
+      status: gateStatus,
+      busy: gateBusy,
+      blocked,
+      candidate,
+      openCount: openSamples.length,
+      check: () => gateAction('check'),
+      enable: () => gateAction('enable'),
+      tryDone,
+    }),
+    [gateStatus, gateBusy, blocked, candidate, openSamples, gateAction, tryDone],
   );
 
   return { info, derived, suggestions, mode, hide, unhide, gate };
@@ -380,7 +392,7 @@ export function FirstRunGuide({ mode, info, derived, suggestions, gate = null, p
           </li>
 
           <GateStep step={step.gate} sampleKey={sampleKey} gate={gate} toast={toast} />
-          <BlockStep step={step.block} sampleKey={sampleKey} gate={gate} candidate={blockCandidate(suggestions)} toast={toast} />
+          <BlockStep step={step.block} sampleKey={sampleKey} gate={gate} candidate={gate?.candidate ?? blockCandidate(suggestions)} toast={toast} />
         </ol>
       </div>
 
@@ -501,6 +513,8 @@ function BlockStep({ step, sampleKey, gate, candidate, toast }) {
   let text;
   if (shown?.blocked) text = null;
   else if (!gateOn) text = 'Once the Done gate is on, Ghostline tries to move an open sample work item to Done as you, and Jira refuses it.';
+  else if (!candidate && gate?.openCount > 0)
+    text = `Every open sample work item in ${sampleKey} already passed, so Jira would let it through. Reset the live samples to try again.`;
   else if (!candidate) text = `There is no open sample work item in ${sampleKey} to try. Load the sample data again.`;
   else
     text = `Ghostline tries to move ${candidate.issueKey} to Done as you. ${
