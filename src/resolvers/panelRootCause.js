@@ -94,6 +94,7 @@ export function rootCauseSummary(summary, { restricted = false } = {}) {
 const text = (t, marks) => ({ type: 'text', text: t, ...(marks ? { marks } : {}) });
 const para = (...content) => ({ type: 'paragraph', content });
 const cell = (type, ...content) => ({ type, content: [para(...content)] });
+/** A calendar day in UTC: the table labels it so, since readers in other zones see the same description. */
 const day = (iso) => {
   const t = time(iso);
   return t == null ? null : new Date(t).toLocaleDateString('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric', year: 'numeric' });
@@ -117,7 +118,7 @@ export function rootCauseDescription({ visits = [], current, base = null }) {
   const site = typeof base === 'string' && /^https:\/\//.test(base) ? base.replace(/\/+$/, '') : null;
   const ref = (k) => (site ? { type: 'inlineCard', attrs: { url: `${site}/browse/${encodeURIComponent(k)}` } } : text(k, [{ type: 'strong' }]));
   const plain = (t) => text(t || '–');
-  const header = ['Visit', 'Work item', 'Closed as fixed', 'Repair held', 'What the technician wrote'].map((h) => cell('tableHeader', text(h, [{ type: 'strong' }])));
+  const header = ['Visit', 'Work item', 'Closed as fixed (UTC)', 'Repair held', 'What the technician wrote'].map((h) => cell('tableHeader', text(h, [{ type: 'strong' }])));
   const rows = visits.map((v, i) => ({
     type: 'tableRow',
     content: [
@@ -133,7 +134,7 @@ export function rootCauseDescription({ visits = [], current, base = null }) {
     content: [
       cell('tableCell', plain(String(visits.length + 1))),
       cell('tableCell', current.restricted ? plain(RESTRICTED_ITEM) : ref(current.issueKey)),
-      cell('tableCell', plain(!current.restricted && day(current.reportedAt) ? `Reported ${day(current.reportedAt)}` : 'Reported again')),
+      cell('tableCell', plain(!current.restricted && day(current.reportedAt) ? `Reported ${day(current.reportedAt)} (UTC)` : 'Reported again')),
       cell('tableCell', plain(null)),
       cell('tableCell', plain(null)),
     ],

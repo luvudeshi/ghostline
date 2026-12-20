@@ -117,7 +117,7 @@ export function FixRateView({ data, refreshing, onRefresh }) {
       <FrFoot>
         {hasEvidence
           ? `${verified.judged} of ${reported.done} Done work items checked${auditDate ? `, last audit ${auditDate}` : ''}${auditBusy ? ', audit running' : ''}`
-          : `${reported.done} Done work items, none checked yet`}
+          : `${reported.done} Done work ${plural(reported.done, 'item', 'items')}, none checked yet`}
       </FrFoot>
     </article>
   );

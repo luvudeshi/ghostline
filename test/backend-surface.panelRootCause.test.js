@@ -77,11 +77,11 @@ describe('the root-cause work item', () => {
     expect(doc).toMatchObject({ type: 'doc', version: 1 });
     const table = doc.content.find((n) => n.type === 'table');
     expect(table.content).toHaveLength(4);
-    expect(texts(table.content[0])).toEqual(['Visit', 'Work item', 'Closed as fixed', 'Repair held', 'What the technician wrote']);
+    expect(texts(table.content[0])).toEqual(['Visit', 'Work item', 'Closed as fixed (UTC)', 'Repair held', 'What the technician wrote']);
     expect(texts(table.content[1])).toEqual(['1', 'Dec 2, 2026', '6 days', '"Tightened the joint."']);
     // No comment on record: a dash, never an empty text node (Jira rejects those).
     expect(texts(table.content[2])).toEqual(['2', 'Dec 11, 2026', '6 days', '–']);
-    expect(texts(table.content[3])).toEqual(['3', 'Reported Dec 17, 2026', '–', '–']);
+    expect(texts(table.content[3])).toEqual(['3', 'Reported Dec 17, 2026 (UTC)', '–', '–']);
     const urls = JSON.stringify(doc).match(/https:[^"]+/g);
     expect(urls).toEqual(['https://example.atlassian.net/browse/FAC-3', 'https://example.atlassian.net/browse/FAC-7', 'https://example.atlassian.net/browse/FAC-18']);
     expect(texts(doc.content[0])[0]).toMatch(/^Ghostline matched the photos on these work items to the same spot\. 2 of them were closed as fixed/);

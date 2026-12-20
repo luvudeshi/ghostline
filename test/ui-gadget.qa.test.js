@@ -103,6 +103,11 @@ describe('gadget: copy', () => {
     expect(every).toBeGreaterThan(claim.indexOf('No checked work item closed as Done still shows the problem.'));
   });
 
+  it('the footer says "1 Done work item" for one item, not "items"', () => {
+    expect(view).toMatch(/`\$\{reported\.done\} Done work \$\{plural\(reported\.done, 'item', 'items'\)\}, none checked yet`/);
+    expect(view).not.toMatch(/Done work items, none checked yet/);
+  });
+
   it('by month: no "0 Done" readouts', () => {
     const trend = read('static/gadget/src/components/Trend.jsx');
     expect(trend).toMatch(/t\.unverified > 0 \? `, \$\{t\.unverified\} of \$\{t\.done\} Done not checked` : ''/);

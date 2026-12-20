@@ -232,6 +232,9 @@ function cleanReason(text) {
     .trim();
 }
 
+/** The note a reviewer's rejection puts first in an item's reasons (liveWorstItem, audit.js recordReviewOnAudit). */
+const REVIEWER_REJECTED = /^Reviewer rejected this fix/;
+
 /**
  * A few words (it sits under a ~120px tile, the photo is the after photo) saying what is wrong with a still-broken item, in the order the verdict rules decide a fail:
  * hard photo checks, then a different place, then the problem still visible; otherwise the first stored reason.
@@ -247,6 +250,8 @@ export function worstReason(item) {
     }
     if (HARD_FLAG_SHORT[hard.code]) return HARD_FLAG_SHORT[hard.code];
   }
+  // A reviewer's rejection outranks the model's reason, which may be uncertain or even say the fix is shown.
+  if (REVIEWER_REJECTED.test(String(item?.reasons?.[0] ?? ''))) return 'Rejected by a reviewer';
   if (ev?.answers?.samePlace === 'no') return 'Photo shows a different place';
   if (ev?.answers?.defectResolved === 'no') return 'Problem still visible';
   const first = worstDetail(item);
@@ -255,9 +260,11 @@ export function worstReason(item) {
   return first || 'Fix not shown in the photo';
 }
 
-/** The item's first stored reason, without the certainty suffix (the tile's accessible description). */
+/** The item's first stored reason (a reviewer's rejection note first), without the certainty suffix (the tile's accessible description). */
 export function worstDetail(item) {
-  return cleanReason((item?.evidence?.reasons ?? [])[0] ?? (item?.reasons ?? [])[0]);
+  const r0 = (item?.reasons ?? [])[0];
+  if (REVIEWER_REJECTED.test(String(r0 ?? ''))) return cleanReason(r0);
+  return cleanReason((item?.evidence?.reasons ?? [])[0] ?? r0);
 }
 
 const DAY_MS = 86400000;
