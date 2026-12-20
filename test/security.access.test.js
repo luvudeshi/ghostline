@@ -72,7 +72,13 @@ describe('security/access', () => {
     jira({ projects: ['FAC', 'SEC'] });
     const text = {
       summary: 'Leak on condensate pipe above AHU-2',
-      reasons: ['Same chilled water pipe, valve and asset tag CHW-PR-112.', 'Crack below asset tag WAL-3-302.', 'Replaced the RTU-12 belt, as on FAC-2 and SEC-12.'],
+      // The sample set's own tags (static/audit/public/sample/manifest.json): AHU-2-CND, WAL-1-004, CHW-PR-112.
+      reasons: [
+        'Same chilled water pipe, valve and asset tag CHW-PR-112.',
+        'Crack below asset tag WAL-1-004.',
+        'The condensate joint tagged AHU-2-CND is dry.',
+        'Replaced the RTU-12 belt, as on FAC-2 and SEC-12.',
+      ],
       sources: ['FAC-2', 'AHU-2', 'FAC-1'],
     };
     const cache = createAccessCache();
@@ -80,7 +86,8 @@ describe('security/access', () => {
       summary: 'Leak on condensate pipe above AHU-2',
       reasons: [
         'Same chilled water pipe, valve and asset tag CHW-PR-112.',
-        'Crack below asset tag WAL-3-302.',
+        'Crack below asset tag WAL-1-004.',
+        'The condensate joint tagged AHU-2-CND is dry.',
         // FAC-2 is hidden from this caller, and so is SEC-12 in another real project.
         'Replaced the RTU-12 belt, as on another work item and another work item.',
       ],
@@ -93,6 +100,18 @@ describe('security/access', () => {
     // The same invocation asks about a prefix once.
     await redactInvisibleKeys({ note: 'RTU-12 again, and FAC-2' }, { cache });
     expect(m.requestJira.mock.calls.filter(([r]) => r.value.startsWith('/rest/api/3/project/search'))).toHaveLength(1);
+  });
+
+  it('redactInvisibleKeys keeps the asset tag of every sample case as written (#450)', async () => {
+    jira({ projects: ['FAC', 'GHST'] });
+    const { readFileSync } = await import('node:fs');
+    const manifest = JSON.parse(readFileSync(new URL('../static/audit/public/sample/manifest.json', import.meta.url), 'utf8'));
+    const tags = [...new Set(manifest.cases.map((c) => c.meta.assetTag))];
+    expect(tags).toEqual(expect.arrayContaining(['AHU-2-CND', 'WAL-1-004', 'CHW-PR-112']));
+    const lines = [...tags.map((t) => `Asset tag ${t} is visible in both photos.`), ...manifest.cases.map((c) => c.meta.summary)];
+    expect(lines).toContain('Leak on condensate pipe above AHU-2');
+    // A real hidden key next to them is still not named.
+    expect(await redactInvisibleKeys({ lines, note: 'Same photo as FAC-2.' })).toEqual({ lines, note: 'Same photo as another work item.' });
   });
 
   it('redactInvisibleKeys asks nothing about projects when the caller can see every key', async () => {

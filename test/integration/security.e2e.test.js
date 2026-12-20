@@ -164,9 +164,14 @@ describe('security: issue-level visibility (issue security levels)', () => {
       verdict: {
         verdict: 'uncertain',
         confidence: 60,
-        reasons: ['Same chilled water pipe, valve and asset tag CHW-PR-112.', `The after photo closely resembles a photo on ${secret.key}.`],
+        // The sample set's own tags: CHW-PR-112, WAL-1-004, AHU-2-CND (and AHU-2 in the title above).
+        reasons: [
+          'Same chilled water pipe, valve and asset tag CHW-PR-112.',
+          'The wall panel tagged WAL-1-004 is behind the pipe in both photos.',
+          `The after photo closely resembles a photo on ${secret.key}.`,
+        ],
         flags: [{ code: 'after_similar_to_other_issue', hard: false, detail: `Looks like the photo on ${secret.key}`, sources: [secret.key] }],
-        resolutionComment: 'Replaced the joint above AHU-2 and the RTU-12 drain.',
+        resolutionComment: 'Replaced the joint tagged AHU-2-CND above AHU-2.',
       },
     });
     world.jira.reindex?.();
@@ -174,20 +179,28 @@ describe('security: issue-level visibility (issue security levels)', () => {
     expect(row).toMatchObject({
       issueKey: pub.key,
       summary: 'Leak on condensate pipe above AHU-2',
-      reasons: ['Same chilled water pipe, valve and asset tag CHW-PR-112.', 'The after photo closely resembles a photo on another work item.'],
+      reasons: [
+        'Same chilled water pipe, valve and asset tag CHW-PR-112.',
+        'The wall panel tagged WAL-1-004 is behind the pipe in both photos.',
+        'The after photo closely resembles a photo on another work item.',
+      ],
       flags: [{ detail: 'Looks like the photo on another work item', sources: [] }],
-      resolutionComment: 'Replaced the joint above AHU-2 and the RTU-12 drain.',
+      resolutionComment: 'Replaced the joint tagged AHU-2-CND above AHU-2.',
     });
     expect(JSON.stringify(row)).not.toContain(secret.key);
-    // Rovo: the tags reach the answer, the hidden work item does not.
+    // Rovo (the Fix Auditor's answers): the tags reach the answer, the hidden work item does not.
     for (const action of ['get-fix-evidence', 'explain-verdict']) {
       const res = await h.rovo(action, { issueKey: pub.key }, TECH);
       expect(res.error, action).toBeUndefined();
       const text = JSON.stringify(res);
-      expect(text, action).toContain('CHW-PR-112');
-      expect(text, action).toContain('AHU-2');
+      for (const tag of ['CHW-PR-112', 'WAL-1-004', 'AHU-2-CND', 'above AHU-2']) expect(text, `${action}: ${tag}`).toContain(tag);
+      expect(text, action).not.toContain('another work item-');
       expect(text, action).not.toContain(secret.key);
     }
+    // Someone inside the security level reads the same tags, and the real key.
+    const [full] = (await audit('listReviewQueue', { projectKey: 'SECT' }, REVIEWER)).filter((r) => r.issueKey === pub.key);
+    expect(full.reasons[2]).toBe(`The after photo closely resembles a photo on ${secret.key}.`);
+    expect(full.summary).toBe('Leak on condensate pipe above AHU-2');
     await drain();
   }, scaled(60000));
 });
