@@ -2,21 +2,42 @@ import { describe, expect, it } from 'vitest';
 import { cropRect, fitCrop, roleTagHitsMark } from '../static/panel/src/lib/closeups.js';
 
 describe('panel close-up geometry', () => {
-  it('fitCrop letterboxes a stored crop into the pair shape and moves its box with it', () => {
+  it('fitCrop fills the pair shape, trimming the crop around its box', () => {
     const img = { width: 300, height: 400 };
+    // A portrait crop in a square tile: the height is trimmed, the box is kept whole and moves with the trim.
     const c = fitCrop(img, { x1: 0.5, y1: 0.25, x2: 1, y2: 0.5 }, 1);
-    expect(c).toMatchObject({ w: 400, h: 400, x: -50, y: 0 });
-    expect(c.box).toEqual({ x1: 200, y1: 100, x2: 350, y2: 200 });
-    // Two crops of different shapes get the same tile shape, so the pair is the same height.
+    expect(c).toMatchObject({ w: 300, h: 300, x: 0, y: 0 });
+    expect(c.box).toEqual({ x1: 150, y1: 100, x2: 300, y2: 200 });
+    // A box low in the crop: the window slides down to it (and stops at the crop's edge).
+    const low = fitCrop(img, { x1: 0.2, y1: 0.8, x2: 0.4, y2: 0.95 }, 1);
+    expect(low).toMatchObject({ w: 300, h: 300, x: 0, y: 100 });
+    expect(low.box.y2).toBeLessThanOrEqual(low.h);
+    // A box in the middle of a wide crop: the trim is centred on it.
+    const mid = fitCrop({ width: 800, height: 400 }, { x1: 0.3, y1: 0.2, x2: 0.4, y2: 0.6 }, 1);
+    expect(mid).toMatchObject({ w: 400, h: 400, x: 80, y: 0 });
+    // Two crops of different shapes get the same tile shape and neither shows anything outside the photo.
     const a = fitCrop({ width: 384, height: 200 }, null, 0.75);
     const b = fitCrop({ width: 300, height: 384 }, null, 0.75);
-    expect(a.w / a.h).toBeCloseTo(0.75);
-    expect(b.w / b.h).toBeCloseTo(0.75);
+    for (const [r, src] of [[a, { width: 384, height: 200 }], [b, { width: 300, height: 384 }]]) {
+      expect(r.w / r.h).toBeCloseTo(0.75);
+      expect(r.x).toBeGreaterThanOrEqual(0);
+      expect(r.y).toBeGreaterThanOrEqual(0);
+      expect(r.x + r.w).toBeLessThanOrEqual(src.width + 1e-9);
+      expect(r.y + r.h).toBeLessThanOrEqual(src.height + 1e-9);
+    }
     expect(a.box).toBeNull();
   });
 
-  it('fitCrop without an aspect shows the crop as it is', () => {
-    expect(fitCrop({ width: 200, height: 100 }, null, null)).toEqual({ x: 0, y: 0, w: 200, h: 100, box: null });
+  it('fitCrop widens the window only as far as a mark too big for the trim needs', () => {
+    // The box spans 90% of a wide crop's width: trimmed to a square it would be cut, so the window keeps the
+    // whole box and letterboxes the height instead.
+    const img = { width: 800, height: 400 };
+    const c = fitCrop(img, { x1: 0.05, y1: 0.1, x2: 0.95, y2: 0.9 }, 1);
+    expect(c.w / c.h).toBeCloseTo(1);
+    expect(c.box.x1).toBeGreaterThanOrEqual(0);
+    expect(c.box.x2).toBeLessThanOrEqual(c.w);
+    expect(c.y).toBeLessThan(0);
+    expect(c.w).toBeLessThanOrEqual(img.width);
   });
 
   it('cropRect keeps a forced shape even where the photo edge cuts the crop', () => {

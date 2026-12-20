@@ -371,10 +371,12 @@ export function VerdictCard({ state, photos, gate = null, onCloseVerified, closi
                 </p>
               </div>
             ) : null}
-            <RecurrenceNote recurrenceOf={state?.recurrenceOf} beforeId={beforeId} />
           </div>
         </div>
       </div>
+
+      {/* Came back, with the spot's repair history: a full-width row under the split (two columns from 760px). */}
+      <RecurrenceNote recurrenceOf={state?.recurrenceOf} beforeId={beforeId} />
 
       {showEvidence && verdict?.evidenceAttachmentId ? (
         <Photo

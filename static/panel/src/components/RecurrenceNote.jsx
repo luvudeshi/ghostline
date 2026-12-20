@@ -170,8 +170,8 @@ function CameBackStrip({ earlier, beforeId }) {
  * "Came back": this work item repeats an earlier one that was closed as fixed (state.recurrenceOf).
  * The sentence names every match; under it, the closest match is shown as a two-print strip (the earlier
  * after photo next to this item's before photo). If the earlier work item is hidden from this user, has no
- * photo, or the lookup fails, only the sentence shows: never an error. Under the strip, the repair history
- * of the spot (components/RepairHistory.jsx).
+ * photo, or the lookup fails, only the sentence shows: never an error. Under the strip (beside it in a wide
+ * panel), the repair history of the spot (components/RepairHistory.jsx).
  */
 export function RecurrenceNote({ recurrenceOf, beforeId = null }) {
   const items = closestFirst(recurrenceOf);
@@ -182,11 +182,16 @@ export function RecurrenceNote({ recurrenceOf, beforeId = null }) {
   if (!items.length) return null;
   return (
     <div className="gl-cameback">
-      <RecurrenceText items={items} visits={hasHistory(history) ? headline(history) : null} />
-      {closest && pending ? <CameBackStripLoading issueKey={closest} beforeId={beforeId} /> : null}
-      {closest && !pending && canShowStrip(info) ? <CameBackStrip earlier={info} beforeId={beforeId} /> : null}
-      {/* Every earlier visit to the spot, in the technicians' words, with how long each repair held. */}
-      <RepairHistory items={items} />
+      {/* The chain (before, came back, reported again) and the ledger: stacked, or side by side from 760px. */}
+      <div className="gl-cameback-chain">
+        <RecurrenceText items={items} visits={hasHistory(history) ? headline(history) : null} />
+        {closest && pending ? <CameBackStripLoading issueKey={closest} beforeId={beforeId} /> : null}
+        {closest && !pending && canShowStrip(info) ? <CameBackStrip earlier={info} beforeId={beforeId} /> : null}
+      </div>
+      <div className="gl-cameback-ledger">
+        {/* Every earlier visit to the spot, in the technicians' words, with how long each repair held. */}
+        <RepairHistory items={items} />
+      </div>
     </div>
   );
 }
