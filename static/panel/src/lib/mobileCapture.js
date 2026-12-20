@@ -85,8 +85,11 @@ export function isPhone({ coarse, shortSide }) {
 /** Room the browser chrome, Jira's header and the capture title take from the screen height. */
 const CHROME_PORTRAIT = 150;
 const CHROME_LANDSCAPE = 92;
-/** Below the stage on a portrait phone: meter, shutter and the secondary row. */
-const BELOW_STAGE_PORTRAIT = 220;
+/**
+ * Below the stage on a portrait phone: the ghost controls (docked under the stage on a phone, so they never
+ * cover the bottom of the ghost frame), the meter, the shutter and the secondary row.
+ */
+const BELOW_STAGE_PORTRAIT = 276;
 /** Desktop: the stage keeps the old 520px ceiling. */
 export const DESKTOP_STAGE_MAX_H = 520;
 
