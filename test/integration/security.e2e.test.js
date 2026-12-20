@@ -72,7 +72,7 @@ describe('security: the ghostline issue property is not trusted on its own', () 
     world.jira.issue(issue.key).properties.ghostline = { ...state(issue.key), status: 'override_pass' };
     let g = await gate(issue.key);
     expect(g.result).toBe(false);
-    expect(g.errorMessage).toMatch(/changed outside Ghostline/);
+    expect(g.errorMessage).toMatch(/couldn't confirm this work item's verification record/);
     world.jira.issue(issue.key).properties.ghostline = { status: 'pass', verdict: { after: { attachmentId: afterId } } };
     expect((await gate(issue.key)).result).toBe(false);
     const t = await world.jira.transitionAs(TECH, issue.key, 'done');

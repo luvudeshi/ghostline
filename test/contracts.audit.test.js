@@ -75,6 +75,12 @@ vi.mock('../src/jobs/verify.js', () => ({ runVerify: m.runVerify }));
 vi.mock('../src/pipeline/recurrence.js', () => ({ findRecurrenceCandidates: vi.fn(async () => []) }));
 vi.mock('../src/jobs/recurrenceSweep.js', () => ({ sweepRecurrences: vi.fn(async () => ({})) }));
 vi.mock('../src/graph/publish.js', () => ({ publishEvidence: vi.fn(async () => null) }));
+// The app's seal of its own writes (src/security/stateSeal.js): every state in m.db was written through
+// the setState above, which is the app's write path, so it is sealed for what the store holds.
+vi.mock('../src/security/stateSeal.js', async (orig) => {
+  const real = await orig();
+  return { ...real, readStateSeal: vi.fn(async (k) => (m.db.has(k) ? real.sealOf(m.db.get(k)) : null)) };
+});
 vi.mock('../src/pipeline/image.js', () => ({ normalize: vi.fn(), toDataUrl: vi.fn() }));
 
 const { auditOne } = await import('../src/jobs/audit.js');

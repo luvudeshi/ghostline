@@ -149,6 +149,25 @@ describe('sampleUseAfterPhoto', () => {
     expect(m.upload).not.toHaveBeenCalled();
   });
 
+  it('attaches the photo but does not start the check for someone who cannot edit the work item', async () => {
+    // Create attachments (the installer's attach) yes, Edit work items no.
+    m.perm.mockImplementation(async (_ref, perms) => !perms.includes('EDIT_ISSUES'));
+    const r = await call({ base64: small, mimeType: 'image/jpeg' });
+    // An error, so the panel says it plainly instead of waiting for a verdict that never comes.
+    expect(r.error).toBe('Photo attached. Someone who can edit this work item needs to run the check.');
+    expect(m.upload).toHaveBeenCalledTimes(1);
+    expect(m.perm).toHaveBeenCalledWith({ issueKey: 'GHST-20' }, ['EDIT_ISSUES']);
+    expect(m.enqueue.enqueueVerify).not.toHaveBeenCalled();
+    expect(m.jira.setState).not.toHaveBeenCalled();
+  });
+
+  it('still queues the check when the job record cannot be read', async () => {
+    m.store.getJob.mockRejectedValue(new Error('KVS down'));
+    const r = await call({ base64: small, mimeType: 'image/jpeg' });
+    expect(r).toMatchObject({ attachmentId: '900', queued: true });
+    expect(m.enqueue.enqueueVerify).toHaveBeenCalledWith('GHST-20', expect.objectContaining({ afterAttachmentId: '900' }));
+  });
+
   it('refuses non-image types', async () => {
     const r = await call({ base64: small, mimeType: 'text/html' });
     expect(r.error).toMatch(/JPEG, PNG or WebP/);

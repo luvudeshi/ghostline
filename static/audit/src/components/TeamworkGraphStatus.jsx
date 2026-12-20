@@ -13,6 +13,20 @@ async function call(name, payload) {
   return res;
 }
 
+/**
+ * The "more verdicts remain" note for a truncated bulk publish. Publishing again continues only in the
+ * project it ran for, so when the page shows another project the note names the one to switch to.
+ */
+export function moreRemainText(backfillProjectKey, projectKey) {
+  if (!backfillProjectKey || backfillProjectKey === projectKey) return 'More verdicts remain: publish again.';
+  return `More ${backfillProjectKey} verdicts remain: switch to ${backfillProjectKey} to continue.`;
+}
+
+/** Who can read what is published: the objects are scoped to the whole workspace (src/graph/publish.js). */
+export const WORKSPACE_READERS_NOTE =
+  'Published verdicts can be read by everyone in this workspace who can see Teamwork Graph objects. Work items under issue security are never published.';
+export const ADMIN_ONLY_NOTE = "Only a Jira admin can publish a project's existing verdicts.";
+
 function ago(iso) {
   const t = Date.parse(iso || '');
   if (!Number.isFinite(t)) return null;
@@ -51,7 +65,7 @@ export function TeamworkGraphStatus({ projectKey, toast }) {
     setBusy(true);
     try {
       const r = await call('publishEvidenceToGraph', { projectKey });
-      const more = r?.truncated ? ' More verdicts remain: publish again.' : '';
+      const more = r?.truncated ? ` ${moreRemainText(projectKey, projectKey)}` : '';
       const failed = r?.failed ? ` ${r.failed} rejected.` : '';
       const restricted = r?.restricted ? ` ${r.restricted} under issue security kept out of the graph.` : '';
       const resumed = r?.resumedFrom ? ` (continued after the ${r.resumedFrom} newest)` : '';
@@ -81,6 +95,8 @@ export function TeamworkGraphStatus({ projectKey, toast }) {
     );
   }
 
+  // Publishing is for Jira admins (src/graph/backfill.js); an older backend without the flag keeps the button.
+  const canPublish = status.canPublish !== false;
   const last = ago(status.lastPublishedAt);
   const bf = status.lastBackfill;
   const bfAgo = bf ? ago(bf.at) : null;
@@ -101,18 +117,22 @@ export function TeamworkGraphStatus({ projectKey, toast }) {
             {bfAgo ? ` (${bfAgo})` : ''}: {bf.published ?? 0} of {bf.total ?? 0} verdicts
             {bf.failed ? `, ${bf.failed} rejected` : ''}
             {bf.restricted ? `, ${bf.restricted} under issue security kept private` : ''}.
-            {bf.truncated && (
+            {bf.truncated && canPublish && (
               <strong className="twg__more" role="note">
                 {' '}
-                More verdicts remain: publish again.
+                {moreRemainText(bf.projectKey, projectKey)}
               </strong>
             )}
           </span>
         )}
+        <span className="twg__scope"> {WORKSPACE_READERS_NOTE}</span>
+        {!canPublish && <span className="twg__scope"> {ADMIN_ONLY_NOTE}</span>}
       </span>
-      <button type="button" className="btn btn--sm" onClick={publish} disabled={!projectKey || busy} title="Publish every existing Ghostline verdict in this project">
-        {busy ? 'Publishing…' : `Publish ${projectKey || ''} verdicts`}
-      </button>
+      {canPublish && (
+        <button type="button" className="btn btn--sm" onClick={publish} disabled={!projectKey || busy} title="Publish every existing Ghostline verdict in this project">
+          {busy ? 'Publishing…' : `Publish ${projectKey || ''} verdicts`}
+        </button>
+      )}
     </div>
   );
 }

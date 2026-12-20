@@ -9,7 +9,8 @@
 //      for emergencies or work that cannot be photographed (visible on the issue and in JQL:
 //      `labels = ghostline-exempt`).
 // Anything else is blocked with a message that tells the technician what to do next.
-// The gate is read-only and fast: one issue fetch, one property read and one KVS read, in parallel.
+// The gate is read-only and fast: one issue fetch, one property read and one KVS read, in parallel
+// (plus one issue-history read when the exempt label is used).
 // On any internal error it fails CLOSED with a clear message.
 import { STATUS, GATE_ALLOWED_STATUSES } from '../contracts.js';
 import { getIssue, getState, requestJiraRaw, route } from '../pipeline/jira.js';
@@ -25,7 +26,7 @@ const STALE_VERIFY_MESSAGE =
   "Ghostline: Done is blocked because the last verification didn't finish. Open the Ghostline panel and select Verify fix to try again.";
 
 const UNSEALED_MESSAGE =
-  "Ghostline: Done is blocked because this work item's verification record was changed outside Ghostline. Open the Ghostline panel and verify the fix again.";
+  "Ghostline: Done is blocked because Ghostline couldn't confirm this work item's verification record. Open the Ghostline panel and verify the fix again.";
 
 /** Job freshness and stuck-'verifying' detection are shared with the panel and the review queue. */
 const jobInFlight = (job, now) => jobIsInFlight(job, now, JOB_STALE_MS);
@@ -123,8 +124,14 @@ export function issueRefOf(payload) {
 const selfExemptMessage = (label) =>
   clip(`Ghostline: Done is blocked because the "${label}" label was added by the person whose fix is being checked. Ask a project admin or reviewer to add it, or capture an after photo in the Ghostline panel.`);
 
-/** Account id of whoever last added `label` to the work item (issue history), or null. */
-export async function exemptLabelAddedBy(issueKey, label) {
+/**
+ * The work item's latest 100 history entries, read once for the self-exempt check:
+ * `addedBy` is the account id of whoever last added `label` (or null), and `assignees` holds every
+ * account id that was assigned or unassigned in those changes, so stepping off the work item before
+ * adding the label does not hide whose fix it is. Null when the history can't be read.
+ * @returns {Promise<{addedBy:string|null, assignees:Set<string>}|null>}
+ */
+export async function exemptLabelHistory(issueKey, label) {
   const page = async (startAt) => {
     const res = await requestJiraRaw(route`/rest/api/3/issue/${issueKey}/changelog?startAt=${String(startAt)}&maxResults=${'100'}`, {
       headers: { Accept: 'application/json' },
@@ -137,13 +144,25 @@ export async function exemptLabelAddedBy(issueKey, label) {
   const total = Number(body.total);
   if (Number.isFinite(total) && total > (body.values?.length ?? 0)) body = (await page(Math.max(0, total - 100))) ?? body;
   const words = (s) => String(s ?? '').split(/\s+/).filter(Boolean);
+  const isField = (i, name) => i?.field === name || i?.fieldId === name;
+  let addedBy = null;
+  const assignees = new Set();
   for (const h of [...(body.values ?? [])].reverse()) {
-    const added = (h?.items ?? []).some(
-      (i) => (i?.field === 'labels' || i?.fieldId === 'labels') && words(i.toString).includes(label) && !words(i.fromString).includes(label),
-    );
-    if (added) return h?.author?.accountId ?? null;
+    const items = h?.items ?? [];
+    for (const i of items) {
+      if (!isField(i, 'assignee')) continue;
+      for (const id of [i.from, i.to]) if (id) assignees.add(String(id));
+    }
+    if (addedBy == null && items.some((i) => isField(i, 'labels') && words(i.toString).includes(label) && !words(i.fromString).includes(label))) {
+      addedBy = h?.author?.accountId ?? null;
+    }
   }
-  return null;
+  return { addedBy, assignees };
+}
+
+/** Account id of whoever last added `label` to the work item (issue history), or null. */
+export async function exemptLabelAddedBy(issueKey, label) {
+  return (await exemptLabelHistory(issueKey, label))?.addedBy ?? null;
 }
 
 /** Workflow validator handler. Returns {result, errorMessage}. Fails closed. */
@@ -178,12 +197,16 @@ export async function doneGate(payload) {
     }
     if (decision.result || !usedExempt) return applyGatePolicy(decision, { settings, issueKey: key, labels: plainLabels, state });
     // Escape hatch (security review): honoured unless the person whose work is being judged (the
-    // assignee, or the author of the after photo) added the exempt label themselves.
+    // assignee, anyone assigned or unassigned in the recent history, or the author of the after
+    // photo) added the exempt label themselves. The history is always read: unassigning yourself
+    // first must not skip the check.
     const afterId = String(state?.verdict?.after?.attachmentId ?? '');
     const judged = new Set(
       [issue.fields?.assignee?.accountId, afterId ? attachments.find((a) => String(a.id) === afterId)?.author?.accountId : null].filter(Boolean),
     );
-    const addedBy = judged.size ? await exemptLabelAddedBy(key, usedExempt).catch(() => null) : null;
+    const history = await exemptLabelHistory(key, usedExempt).catch(() => null);
+    for (const id of history?.assignees ?? []) judged.add(id);
+    const addedBy = history?.addedBy ?? null;
     if (addedBy && judged.has(addedBy)) {
       return applyGatePolicy({ result: false, errorMessage: selfExemptMessage(usedExempt) }, { settings, issueKey: key, labels: plainLabels, state });
     }

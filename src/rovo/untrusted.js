@@ -101,6 +101,13 @@ export const UNTRUSTED_PATHS = Object.freeze({
     ['title', 200],
     ['recurrences[].summary', 200],
     ['recurrences[].status', 60],
+    // The repair history (#283): titles, technician names and what each technician wrote. `claim`
+    // arrives already cleaned and quoted (panelHistory.js quotedClaim); the cap is the one reasons get.
+    ['history.visits[].summary', 200],
+    ['history.visits[].assignee', NAMES],
+    ['history.visits[].claim', 300],
+    ['history.rootCause.summary', 200],
+    ['history.rootCause.statusName', 60],
   ],
   'get-audit-report': [
     ['headline', 600],

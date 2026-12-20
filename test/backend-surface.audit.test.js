@@ -39,6 +39,9 @@ const m = vi.hoisted(() => ({
   // The Done gate is in force unless a test says otherwise (src/pipeline/gateStatus.js, src/settings.js).
   gate: { gateOn: vi.fn(async () => true) },
   settings: { getSettings: vi.fn(async () => null) },
+  // App-only seals (src/security/stateSeal.js), keyed like KVS: seal:<KEY>. A key with no entry is
+  // sealed for whatever getState returns (the app wrote it); tests seed a mismatch or null to forge.
+  seals: new Map(),
 }));
 
 vi.mock('@forge/api', () => {
@@ -68,6 +71,16 @@ vi.mock('../src/jobs/recurrenceSweep.js', () => m.sweep);
 vi.mock('../src/pipeline/image.js', () => ({ normalize: vi.fn(), toDataUrl: vi.fn() }));
 vi.mock('../src/pipeline/gateStatus.js', () => m.gate);
 vi.mock('../src/settings.js', async (importOriginal) => ({ ...(await importOriginal()), getSettings: m.settings.getSettings }));
+vi.mock('../src/security/stateSeal.js', async (importOriginal) => {
+  const real = await importOriginal();
+  return {
+    ...real,
+    readStateSeal: vi.fn(async (issueKey) => {
+      const k = `seal:${String(issueKey).toUpperCase()}`;
+      return m.seals.has(k) ? m.seals.get(k) : real.sealOf(await m.jira.getState(issueKey));
+    }),
+  };
+});
 
 const auditJobs = await import('../src/jobs/audit.js');
 const { startAudit, auditJob, auditJql, deriveProgress } = auditJobs;
@@ -103,6 +116,7 @@ const item = (o) => ({ issueKey: 'FAC-1', summary: 's', assignee: 'Ann', verdict
 
 beforeEach(() => {
   vi.clearAllMocks();
+  m.seals.clear();
   m.gate.gateOn.mockResolvedValue(true);
   m.settings.getSettings.mockResolvedValue(null);
   m.kvs.claimOnce.mockResolvedValue(true);
@@ -741,6 +755,33 @@ describe('audit resolver', () => {
     });
   });
 
+  describe('a record changed outside Ghostline cannot be reviewed (state seal, as in the Rovo action)', () => {
+    const forgedPass = { status: 'uncertain', verdict: { verdict: 'uncertain', confidence: 61, after: { attachmentId: '402' } } };
+
+    it.each([
+      ['a status edited by hand', { status: 'fail', afterId: '402' }],
+      ['a swapped after photo', { status: 'uncertain', afterId: '999' }],
+      ['no seal at all', null],
+    ])('%s: refused, nothing written and nothing re-sealed', async (_label, seal) => {
+      m.jira.getState.mockResolvedValue(forgedPass);
+      m.seals.set('seal:FAC-4', seal);
+      const res = await call('submitReview', { issueKey: 'FAC-4', decision: 'approve', note: '' });
+      expect(res.error).toBe(
+        "The Ghostline record on this work item was changed outside Ghostline, so it can't be reviewed. Verify the fix again from the Ghostline panel first.",
+      );
+      expect(m.sql.recordReview).not.toHaveBeenCalled();
+      expect(m.jira.setState).not.toHaveBeenCalled();
+      expect(m.jira.addComment).not.toHaveBeenCalled();
+      expect(m.kvs.updateIssuePhotoStatus).not.toHaveBeenCalled();
+    });
+
+    it('a record the app wrote is reviewed as usual', async () => {
+      m.jira.getState.mockResolvedValue(forgedPass);
+      m.seals.set('seal:FAC-4', { status: 'uncertain', afterId: '402', at: '2026-12-01T00:00:00.000Z' });
+      expect(await call('submitReview', { issueKey: 'FAC-4', decision: 'approve', note: '' })).toEqual({ ok: true, status: 'override_pass' });
+    });
+  });
+
   it('submitReview leaves the issue untouched when the calibration row cannot be stored', async () => {
     m.jira.getState.mockResolvedValue({ status: 'uncertain', verdict: { verdict: 'uncertain', confidence: 50 } });
     m.sql.recordReview.mockRejectedValueOnce(new Error('SQL timeout'));
@@ -784,5 +825,31 @@ describe('audit resolver', () => {
       recent: [{ issueKey: 'FAC-1', decision: 'approve' }],
     });
     expect(m.sql.recentReviews).toHaveBeenCalledWith('FAC', 6);
+  });
+
+  it('getCalibration leaves out decisions on work items the caller cannot browse and never sends who reviewed', async () => {
+    m.sql.recentReviews.mockResolvedValue([
+      { issueKey: 'FAC-1', decision: 'approve', reviewerAccountId: 'acc-1', note: 'Same leak as FAC-9' },
+      { issueKey: 'FAC-2', decision: 'reject', reviewerAccountId: 'acc-2', note: 'Secret wing' },
+      { issueKey: 'FAC-3', decision: 'approve', reviewerAccountId: null, note: '' },
+    ]);
+    // Issue security: FAC-2 and FAC-9 are restricted for this caller; the project itself is browsable.
+    m.requestJira.mockImplementation(async (r) => {
+      if (r.value.startsWith('/rest/api/3/mypermissions')) {
+        const restricted = /issueKey=FAC-(2|9)(&|$)/.test(r.value);
+        const perms = new URLSearchParams(r.value.split('?')[1]).get('permissions').split(',');
+        return jsonRes({ permissions: Object.fromEntries(perms.map((p) => [p, { havePermission: !restricted }])) });
+      }
+      return jsonRes({}, 404);
+    });
+    const res = await call('getCalibration', { projectKey: 'FAC' });
+    expect(res.error).toBeUndefined();
+    expect(res.recent).toEqual([
+      { issueKey: 'FAC-1', decision: 'approve', note: 'Same leak as another work item' },
+      { issueKey: 'FAC-3', decision: 'approve', note: '' },
+    ]);
+    expect(JSON.stringify(res)).not.toMatch(/acc-|FAC-2|FAC-9|Secret wing/);
+    // The aggregate numbers are unchanged: they name no work item.
+    expect(res.total).toBe(9);
   });
 });

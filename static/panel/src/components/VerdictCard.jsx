@@ -68,6 +68,12 @@ export function VerdictCard({ state, photos, gate = null, onCloseVerified, closi
   const isPass = status === STATUS.PASS || status === STATUS.OVERRIDDEN_PASS;
   const isFail = status === STATUS.FAIL || status === STATUS.OVERRIDDEN_FAIL;
   const isUncertain = status === STATUS.UNCERTAIN;
+  // A pass whose verified after photo was removed (getState classifies the photos with the verified one
+  // preferred, so it is missing exactly when it is no longer attached): the Done gate blocks, and so does
+  // "Close as verified" (src/resolvers/panel.js handleCloseAsVerified). Same rule as getState's afterMissing.
+  const verifiedAfterId = verdict?.after?.attachmentId;
+  const afterGone =
+    isPass && !alreadyDone && verifiedAfterId != null && photos != null && String(photos.after?.id ?? '') !== String(verifiedAfterId);
   const confidence = state?.confidence ?? verdict?.confidence;
   const animate = isFresh(review?.at || verdict?.createdAt);
 
@@ -318,19 +324,27 @@ export function VerdictCard({ state, photos, gate = null, onCloseVerified, closi
             <RecurrenceNote recurrenceOf={state?.recurrenceOf} beforeId={beforeId} />
             {/* Only promise a block Jira will enforce (lib/gateNote.js): blocked, checked but never blocked,
                 not blocking yet, or allowed on an unsure check, in the settings page's words. */}
-            <GateNote gate={gate} outcome={isPass ? 'pass' : isUncertain ? 'uncertain' : 'fail'} alreadyDone={alreadyDone} />
+            <GateNote gate={gate} outcome={isPass && !afterGone ? 'pass' : isUncertain ? 'uncertain' : 'fail'} alreadyDone={alreadyDone} />
+            {afterGone ? (
+              <div className="gl-note gl-note-fail" role="status">
+                <span className="gl-note-icon">
+                  <CameraIcon />
+                </span>
+                <p>The after photo Ghostline checked was removed from this work item. Capture a new after photo to close it as verified.</p>
+              </div>
+            ) : null}
           </div>
         </div>
       </div>
 
       <div className="gl-actions">
-        {isPass && !alreadyDone ? (
+        {isPass && !alreadyDone && !afterGone ? (
           <Button appearance="primary" className="gl-btn-lg" icon={<VerdictGlyph state="pass" />} onClick={onCloseVerified} loading={closing}>
             Close as verified
           </Button>
         ) : null}
-        {!isPass ? (
-          <Button appearance={isFail ? 'primary' : 'default'} className="gl-btn-lg" icon={<CameraIcon />} onClick={onRecapture}>
+        {!isPass || afterGone ? (
+          <Button appearance={isFail || afterGone ? 'primary' : 'default'} className="gl-btn-lg" icon={<CameraIcon />} onClick={onRecapture}>
             Capture after photo again
           </Button>
         ) : null}
@@ -346,12 +360,12 @@ export function VerdictCard({ state, photos, gate = null, onCloseVerified, closi
         ) : null}
         {/* A reviewer's decision on this after photo stands (the resolver refuses to re-run it): a new
             after photo is the way forward, offered above. */}
-        {isOverride ? null : (
+        {isOverride || afterGone ? null : (
           <Button appearance="link" icon={<RefreshIcon />} onClick={() => onRerun(afterId)} loading={rerunning} disabled={!afterId}>
             Verify fix again
           </Button>
         )}
-        {isPass ? (
+        {isPass && !afterGone ? (
           <Button appearance="link" icon={<CameraIcon />} onClick={onRecapture}>
             Capture after photo again
           </Button>

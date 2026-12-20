@@ -42,6 +42,7 @@ import { SAMPLE_RESOLVERS } from './sampleData.js';
 import { registerConfluence } from './confluence.js';
 import { excludeLivecheck, isLivecheckIssue } from '../pipeline/livecheck.js';
 import { readGate, gateOffReason } from '../jobs/effects.js';
+import { readStateSeal, sealMatches } from '../security/stateSeal.js';
 
 export const REVIEW_QUEUE_LIMIT = 50;
 export const REVIEW_LABEL = 'ghostline-review';
@@ -393,14 +394,20 @@ export async function applyReview({ issueKey, decision, note, reviewerAccountId,
   if (!perms.BROWSE_PROJECTS || !(perms[REVIEWER_PERMISSION] || jiraAdmin)) {
     throw new UserError('You do not have permission to review this work item: reviews need the Administer Projects permission.');
   }
-  const [state, job, issue] = await Promise.all([
+  const [state, seal, job, issue] = await Promise.all([
     getState(issueKey),
+    readStateSeal(issueKey),
     Promise.resolve().then(() => getJob(issueKey)).catch(() => null),
     // `project`: its type decides whether the review comment is an internal note (pipeline/teamComment.js).
     // `issuetype`: which workflow's Done gate applies to a rejected fix (same read, no extra request).
     Promise.resolve().then(() => getIssue(issueKey, ['assignee', 'attachment', 'labels', 'status', 'project', 'issuetype'])).catch(() => null),
   ]);
   if (!state?.verdict) throw new UserError('There is no Ghostline verdict on this work item to review.');
+  // The issue property is writable by anyone with Edit work items: only review a record the app wrote
+  // (same check as the Rovo decide-review action), and never re-seal a forged one below.
+  if (!sealMatches(state, seal)) {
+    throw new UserError("The Ghostline record on this work item was changed outside Ghostline, so it can't be reviewed. Verify the fix again from the Ghostline panel first.");
+  }
   // A verification that died (consumer killed, push failed) must not lock the item out of review.
   if (state.status === STATUS.VERIFYING && !isStaleVerifying(state, job)) {
     throw new UserError('A verification is still running; review it when it finishes.');
@@ -652,6 +659,17 @@ export async function handleGetCalibration(req) {
   const [cal, recent] = await Promise.all([effectiveCalibration(key).catch(() => calibration(key)), recentReviews(key, 6)]);
   if (cal?.unavailable) throw new Error(cal.error);
   const resetAt = cal?.resetAt ?? null;
+  // Issue security (as in buildAuditReport): the project check above does not cover restricted work
+  // items, so decisions on work items the caller cannot browse are left out. The page never shows who
+  // reviewed, so the reviewer's account id is not sent either.
+  const counted = decisionsSince(recent ?? [], resetAt);
+  const cache = createAccessCache();
+  const visible = await visibleIssueKeys(counted.map((r) => r?.issueKey), cache);
+  const shown = counted
+    .filter((r) => visible.has(String(r?.issueKey ?? '').toUpperCase()))
+    .map(({ reviewerAccountId, ...r }) => r);
+  // Notes can mention other work items: hide the ones the caller cannot browse.
+  const recentVisible = await redactInvisibleKeys(shown, { cache, allow: [...visible] });
   return {
     threshold: cal?.threshold ?? THRESHOLDS.PASS_MIN_CONFIDENCE,
     agreementRate: cal?.agreementRate ?? null,
@@ -664,8 +682,8 @@ export async function handleGetCalibration(req) {
     passMinConfidence: cal?.passMinConfidence ?? THRESHOLDS.PASS_MIN_CONFIDENCE,
     calibrated: Boolean(cal?.calibrated),
     resetAt,
-    // Only decisions that still count (made after a reset).
-    recent: decisionsSince(recent ?? [], resetAt),
+    // Only decisions that still count (made after a reset) on work items the caller can browse.
+    recent: recentVisible,
   };
 }
 

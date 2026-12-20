@@ -16,7 +16,7 @@ A single `rovo:mcp` module (`ghostline-mcp`) publishes the same Forge `action` m
 | `run-fix-audit` | `projectKey`, `days?`, `force?` | Starts a retroactive audit of resolved work items that have photos, over the last 180 days unless `days` is given (rounded up to 30, 90, 180 or 365). Needs Administer Projects on the project. It runs in background queues for up to 900s per batch. If an audit is already running, it returns that run. If one covering the window finished in the last hour, it returns that run instead (`reused: true`) unless `force` is set. |
 | `get-audit-report` | `projectKey` | Headline **still-broken rate**, counts, results by assignee or vendor, reused-photo clusters and recurrence chains. |
 | `list-review-queue` | `projectKey?` | Uncertain verifications waiting for a human. |
-| `find-recurrences` | `issueKey` | Earlier "fixed" work items for the same asset, found by perceptual-hash similarity. |
+| `find-recurrences` | `issueKey` | Earlier "fixed" work items for the same asset, found by perceptual-hash similarity, with the repair history of the spot: which visit this is, what each technician wrote, how long each repair held, and the root-cause work item if one is linked. |
 | `explain-verdict` | `issueKey` | How the verdict was reached, in plain language: the photo checks, the three questions with certainty, what was compared, the decision rule and a reviewer checklist. Read-only. |
 | `decide-review` | `issueKey`, `decision`, `note?` | A reviewer approves or rejects one Needs review work item. Ghostline enforces who may decide (Administer Projects, never on your own fix, only records the app wrote); Rovo asks the user to confirm first. |
 | `publish-audit-report` | `projectKey`, `spaceKey?` | Publishes the latest audit as a Confluence page. **Off on the Jira-only install (Confluence disabled):** it returns an error there. |
@@ -39,7 +39,7 @@ Jira already holds the facts: who closed what, when, and with which photos. What
 ## Setup for a third-party agent (Claude Code)
 
 1. Install Ghostline on the Jira site with the install link (see [JUDGES.md](JUDGES.md)).
-2. A **site admin enables the tools**: admin.atlassian.com → **Apps → Sites →** *site* **→ Connected apps → Ghostline → Tools**, then turn on all of them.
+2. A **site admin enables the tools**: admin.atlassian.com → **Apps → Sites →** *site* **→ Connected apps → Ghostline → View app details → Details**. Scroll down to **Tools**, select **Enable tools**, confirm **Enable**, and check that **Expose tools to MCP-compatible apps** says **Enabled**.
 3. Add the server:
    ```bash
    claude mcp add --transport http ghostline https://mcp.atlassian.com/forge/48cba205-2753-4edb-90e6-8dad3a7321b4
@@ -49,6 +49,8 @@ Jira already holds the facts: who closed what, when, and with which photos. What
    ```bash
    mkdir -p ~/.claude/skills/ghostline-mcp && cp mcp/SKILL.md ~/.claude/skills/ghostline-mcp/
    ```
+
+Development connection verified with the TypeScript MCP SDK 2.6.0: OAuth succeeded and `tools/list` returned all nine actions with a `_development` suffix. Use the names returned by the live server (for example, `get-audit-report_development`). For custom OAuth clients, [Atlassian requires identity and refresh scopes](https://support.atlassian.com/rovo/kb/mcp-v2-oauth-required-base-scopes-for-custom-clients/) in addition to the relevant product scopes. The direct audit and verdict calls and Claude Code session are tracked in [#15](https://github.com/luvudeshi/ghostline/issues/15).
 
 ## Example prompts and expected outputs
 

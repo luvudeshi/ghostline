@@ -162,8 +162,11 @@ export async function setState(issueKey, patch = {}) {
   );
   await ensureOk(res, `PUT ghostline state of ${issueKey}`);
   // App-only seal (src/security/stateSeal.js): the Done gate trusts a passing status only when the
-  // user-writable property still matches it. A failed seal write fails the gate closed, never open.
-  await writeStateSeal(issueKey, next).catch((e) => console.warn(`[ghostline] could not seal the state of ${issueKey}:`, e?.message ?? e));
+  // user-writable property still matches it. A failed seal write fails the gate closed, never open,
+  // so one transient KVS error is retried before a verified fix is left blocked at Done.
+  await writeStateSeal(issueKey, next)
+    .catch(() => writeStateSeal(issueKey, next))
+    .catch((e) => console.warn(`[ghostline] could not seal the state of ${issueKey}:`, e?.message ?? e));
   return next;
 }
 

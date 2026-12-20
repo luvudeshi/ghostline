@@ -222,10 +222,11 @@ async function keptRoots(issueKeys) {
  * The root-cause item linked to this work item: `{ issueKey, summary, statusName, done }`, `{ hidden: true }`
  * when one exists that this user can't browse, or null. Read from the links (not from search, which can
  * miss a work item created seconds ago), then from the key kept when a link or the labels were refused.
+ * `current` is the work item with its `issuelinks`. Read-only; also used by the Rovo find-recurrences action.
  * `earlierKeys`: earlier visits to the same spot that this user can read. When nothing is linked to this
  * work item, the root-cause item linked to one of them (or kept for one of them) is the spot's root cause.
  */
-async function findRootCause(issueKey, current, earlierKeys = []) {
+export async function findRootCause(issueKey, current, earlierKeys = []) {
   const self = String(issueKey).toUpperCase();
   const own = linkedKeys(current).slice(0, MAX_LINKS);
   let roots = await labelledRoots(own);

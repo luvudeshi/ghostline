@@ -148,8 +148,9 @@ async function walkChain(issueKey, state) {
  * The chain behind one work item, read once: `{ state, current, visits, hiddenCount, truncated }`.
  * `current` is the work item itself with `fields` (null when it repeats nothing: nothing is read then).
  */
-export async function loadHistory(issueKey, fields = CURRENT_FIELDS) {
-  const state = await readState(issueKey);
+export async function loadHistory(issueKey, fields = CURRENT_FIELDS, { state: known } = {}) {
+  // A caller that has just read this work item's Ghostline record passes it in (`state`), so it is not read twice.
+  const state = known !== undefined ? known : await readState(issueKey);
   if (!recurrenceKeys(state).length) return { state, current: null, visits: [], hiddenCount: 0, truncated: false };
   const [current, chain] = await Promise.all([getIssue(issueKey, fields), walkChain(issueKey, state)]);
   const ordered = orderVisits(chain.visits, current?.fields?.created ?? null);
