@@ -100,6 +100,29 @@ describe('Done gate steps', () => {
     expect(blockCandidate([])).toBeNull();
   });
 
+  it('skips an open sample Ghostline already passed or a reviewer approved: the gate would let it through', () => {
+    const fail = { issueKey: 'GHST-18', scenario: 'fail', ghostStatus: 'override_pass' };
+    const reused = { issueKey: 'GHST-20', scenario: 'reused', ghostStatus: null };
+    expect(blockCandidate([fail, reused])?.issueKey).toBe('GHST-20');
+    expect(blockCandidate([{ ...fail, ghostStatus: 'pass' }, { issueKey: 'GHST-17', scenario: 'pass', ghostStatus: 'fail' }])?.issueKey).toBe('GHST-17');
+    expect(blockCandidate([{ ...fail, ghostStatus: 'pass' }])).toBeNull();
+    // A sample that failed or awaits review is still a fake fix to try.
+    expect(blockCandidate([{ ...fail, ghostStatus: 'fail' }, reused])?.issueKey).toBe('GHST-18');
+    expect(blockCandidate([{ ...fail, ghostStatus: 'pending_review' }, reused])?.issueKey).toBe('GHST-18');
+  });
+
+  it('finds a fake fix past the three suggested when the first ones already pass', () => {
+    const cases = [
+      { id: 'live-01', scenario: 'fail' },
+      { id: 'live-02', scenario: 'reused' },
+      { id: 'live-03', scenario: 'wrong-place' },
+      { id: 'live-04', scenario: 'reused' },
+    ];
+    const issues = [live(1, { ghostStatus: 'override_pass' }), live(2, { ghostStatus: 'pass' }), live(3), live(4)];
+    expect(liveSuggestions(issues, cases)[0]).toMatchObject({ issueKey: 'GHST-17', ghostStatus: 'override_pass' });
+    expect(blockCandidate(liveSuggestions(issues, cases, 99))?.issueKey).toBe('GHST-20');
+  });
+
   it('remembers the block per sample project and survives bad storage', () => {
     const store = new Map();
     const storage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) };
@@ -131,6 +154,16 @@ describe('guideMode', () => {
     expect(guideMode({ projectKey: 'FAC', sampleKey: 'GHST', currentRun: { id: 'r' } })).toBe('hidden');
     expect(guideMode({ projectKey: 'KAN', hiddenByUser: true })).toBe('hidden');
     expect(guideMode({ loaded: false })).toBe('hidden');
+  });
+
+  it('shows your own project its audit dashboard (Run audit) once the sample project was audited', () => {
+    expect(guideMode({ projectKey: 'KAN', sampleKey: 'GHST', sampleRun: { id: 'r' } })).toBe('hidden');
+    // Before the sample audit, the guide still greets a new project.
+    expect(guideMode({ projectKey: 'KAN', sampleKey: 'GHST' })).toBe('landing');
+    // On the sample project itself, the strip stays.
+    expect(guideMode({ projectKey: 'GHST', sampleKey: 'GHST', sampleRun: { id: 'r' } })).toBe('strip');
+    // Getting started still opens it.
+    expect(guideMode({ projectKey: 'KAN', sampleKey: 'GHST', sampleRun: { id: 'r' }, forced: true })).toBe('landing');
   });
 
   it('opens in full when asked for (Getting started, or the panel link), above an existing audit', () => {

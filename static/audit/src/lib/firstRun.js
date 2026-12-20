@@ -7,6 +7,8 @@
  * Pure (no React, no bridge): unit-tested from test/ui-audit.firstRun.test.js.
  */
 
+import { GATE_ALLOWED_STATUSES } from '../../../../src/contracts.js';
+
 /** The project "Load sample data" creates by default (SampleDataInstaller.jsx DEFAULT_KEY). */
 export const DEFAULT_SAMPLE_KEY = 'GHST';
 /** Same window as the installer's "Run audit on GHST now": the sample work items were closed minutes ago. */
@@ -62,7 +64,14 @@ export function liveSuggestions(issues = [], cases = [], limit = 3) {
     .filter((it) => it?.issueKey && isLive(it) && !it.done)
     .map((it) => {
       const c = byId.get(it.caseId);
-      return { issueKey: it.issueKey, caseId: it.caseId, summary: it.summary || c?.meta?.summary || '', scenario: c?.scenario || null, verified: hasAfterPhoto(it) };
+      return {
+        issueKey: it.issueKey,
+        caseId: it.caseId,
+        summary: it.summary || c?.meta?.summary || '',
+        scenario: c?.scenario || null,
+        verified: hasAfterPhoto(it),
+        ghostStatus: it.ghostStatus ?? null,
+      };
     })
     .sort((a, b) => rank(a.scenario) - rank(b.scenario) || String(a.caseId).localeCompare(String(b.caseId)))
     .slice(0, limit);
@@ -70,10 +79,11 @@ export function liveSuggestions(issues = [], cases = [], limit = 3) {
 
 /**
  * The open sample to try "Move to Done" on: a fix that isn't (still broken, reused photo), else the first open one.
+ * Skips one Ghostline already passed or a reviewer approved: the gate would let it through.
  * @param suggestions liveSuggestions(...) output
  */
 export function blockCandidate(suggestions = []) {
-  const open = (suggestions || []).filter((s) => s?.issueKey);
+  const open = (suggestions || []).filter((s) => s?.issueKey && !GATE_ALLOWED_STATUSES.includes(s.ghostStatus));
   for (const scenario of BLOCK_SCENARIOS) {
     const hit = open.find((s) => s.scenario === scenario);
     if (hit) return hit;
@@ -140,7 +150,8 @@ export function guideMode({ loaded = true, projectKey = null, sampleKey = null, 
   const run = sampleKey && sampleKey === projectKey ? sampleRun : currentRun;
   if (forced) return run ? 'open' : 'landing';
   if (!loaded || hiddenByUser || allDone) return 'hidden';
-  // Looking at a project that has its own audit: that is real use, not a first run.
-  if (currentRun && sampleKey !== projectKey) return 'hidden';
+  // Looking at a project that has its own audit, or any other project once the sample was audited: that is
+  // real use, not a first run, so its own audit dashboard (Period, Run audit) shows.
+  if (sampleKey !== projectKey && (currentRun || (sampleKey && sampleRun))) return 'hidden';
   return run ? (sampleKey ? 'strip' : 'hidden') : 'landing';
 }

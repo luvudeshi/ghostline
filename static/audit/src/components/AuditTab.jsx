@@ -234,7 +234,7 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview, filter 
   // The wall redlines itself once, on the first render of a finished audit. A run watched live has already shown its
   // tiles lit, so it does not replay when it finishes (that blink was right on the verifying-to-verdict moment).
   if (run?.id && active) drawnRuns.add(run.id);
-  // The progress line of a run watched live stays (as "Checked all N") when it finishes, so the headline and the
+  // The progress line of a run watched live stays (as "Checked all N", or "Checked N of M" when some could not be checked) when it finishes, so the headline and the
   // wall don't jump up the page at the moment the verdict lands.
   const watchedRef = useRef(null);
   if (run?.id && active) watchedRef.current = run.id;
@@ -428,9 +428,11 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview, filter 
         {showProgress && (
           <div className="headline__progress">
             <p className="headline__progress-text">
-              <VerdictGlyph verdict={active ? 'pending' : 'pass'} />
+              <VerdictGlyph verdict={active ? 'pending' : counts.skipped > 0 ? 'uncertain' : 'pass'} />
               {!active
-                ? `Checked all ${denom || run.processed || 0} work items`
+                ? counts.skipped > 0
+                  ? `Checked ${audited} of ${denom || run.processed || 0} work items`
+                  : `Checked all ${denom || run.processed || 0} work items`
                 : run.state === 'queued' || !denom
                   ? 'Finding work items closed as Done'
                   : `Checked ${run.processed ?? 0} of ${denom} work items`}

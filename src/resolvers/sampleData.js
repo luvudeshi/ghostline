@@ -457,7 +457,19 @@ export async function handleSampleStatus(req) {
   for (const k of [...byKey.keys()]) if (!visible.has(String(k).toUpperCase())) byKey.delete(k);
   const shownVerdict = liveVerdict?.issueKey && visible.has(String(liveVerdict.issueKey).toUpperCase()) ? liveVerdict : null;
   const issues = [...byKey.values()].sort((a, b) => Number(a.id ?? 0) - Number(b.id ?? 0) || String(a.key).localeCompare(String(b.key), undefined, { numeric: true }));
-  const out = { projectKey: key, exists: true, project, issues: issues.map(summarizeSampleIssue) };
+  const summaries = issues.map(summarizeSampleIssue);
+  if (!indexOnly) {
+    // The guide's "See the gate block a fake fix" skips an open sample Ghostline already passed (or a reviewer approved).
+    await Promise.all(
+      summaries
+        .filter((s) => String(s.caseId || '').startsWith('live-') && !s.done && s.issueKey)
+        .map(async (s) => {
+          const ghost = await Promise.resolve().then(() => getState(s.issueKey)).catch(() => null);
+          s.ghostStatus = ghost?.status ?? null;
+        }),
+    );
+  }
+  const out = { projectKey: key, exists: true, project, issues: summaries };
   return indexOnly ? out : { ...out, liveVerdict: shownVerdict };
 }
 

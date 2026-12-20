@@ -530,6 +530,28 @@ describe('sampleStatus', () => {
     expect((await sd.SAMPLE_RESOLVERS.sampleStatus({ payload: { projectKey: 'GHST' } })).liveVerdict).toBe(null);
   });
 
+  it("adds Ghostline's status to open live samples, so the guide can skip one that already passes", async () => {
+    m.user.mockResolvedValueOnce(res(200, { id: '1', key: 'GHST', name: 'Demo' }));
+    const open = (key, caseId) => sampleIssue({ labels: ['ghostline-sample', `ghostline-sample-${caseId}`] });
+    m.jira.searchJql.mockResolvedValueOnce([
+      { ...open('GHST-1', 'history-01'), key: 'GHST-1' },
+      { ...open('GHST-18', 'live-02'), key: 'GHST-18' },
+      { ...open('GHST-20', 'live-04'), key: 'GHST-20' },
+    ]);
+    m.jira.getState = vi.fn(async (k) => (k === 'GHST-18' ? { status: 'override_pass' } : null));
+    try {
+      const r = await sd.SAMPLE_RESOLVERS.sampleStatus({ payload: { projectKey: 'GHST' } });
+      expect(r.issues.map((i) => [i.issueKey, i.ghostStatus])).toEqual([
+        ['GHST-1', undefined],
+        ['GHST-18', 'override_pass'],
+        ['GHST-20', null],
+      ]);
+      expect(m.jira.getState.mock.calls.map((c) => c[0]).sort()).toEqual(['GHST-18', 'GHST-20']);
+    } finally {
+      delete m.jira.getState;
+    }
+  });
+
   it('#361 refuses a project the user can read but not browse, in the shared words', async () => {
     m.user.mockResolvedValueOnce(res(200, { id: '1', key: 'GHST', name: 'Demo' }));
     m.perm.mockResolvedValueOnce(false);

@@ -151,6 +151,8 @@ export function useFirstRun({ projectKey, projects, reloadToken, forced = false 
     [info, gateStatus, blocked],
   );
   const suggestions = useMemo(() => liveSuggestions(info.issues, cases), [info.issues, cases]);
+  // "Move to Done" picks from every open sample, not just the three suggested: one may already pass.
+  const candidate = useMemo(() => blockCandidate(liveSuggestions(info.issues, cases, 99)), [info.issues, cases]);
   // 'pending' only until the first answer; after that a reload (another project, a finished install) keeps
   // showing the last answer until the new one arrives, so the dashboard never blinks.
   const mode = !info.loaded
@@ -176,8 +178,8 @@ export function useFirstRun({ projectKey, projects, reloadToken, forced = false 
   }, []);
 
   const gate = useMemo(
-    () => ({ status: gateStatus, busy: gateBusy, blocked, check: () => gateAction('check'), enable: () => gateAction('enable'), tryDone }),
-    [gateStatus, gateBusy, blocked, gateAction, tryDone],
+    () => ({ status: gateStatus, busy: gateBusy, blocked, candidate, check: () => gateAction('check'), enable: () => gateAction('enable'), tryDone }),
+    [gateStatus, gateBusy, blocked, candidate, gateAction, tryDone],
   );
 
   return { info, derived, suggestions, mode, hide, unhide, gate };
@@ -380,7 +382,7 @@ export function FirstRunGuide({ mode, info, derived, suggestions, gate = null, p
           </li>
 
           <GateStep step={step.gate} sampleKey={sampleKey} gate={gate} toast={toast} />
-          <BlockStep step={step.block} sampleKey={sampleKey} gate={gate} candidate={blockCandidate(suggestions)} toast={toast} />
+          <BlockStep step={step.block} sampleKey={sampleKey} gate={gate} candidate={gate?.candidate ?? blockCandidate(suggestions)} toast={toast} />
         </ol>
       </div>
 
