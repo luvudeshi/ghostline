@@ -18,7 +18,7 @@ export default function App() {
     view
       .getContext()
       .then(setCtx)
-      .catch((e) => setCtxError(e?.message || 'Could not read the gadget context.'));
+      .catch((e) => setCtxError(e?.message || "Jira didn't send this gadget's settings."));
   }, []);
 
   if (ctxError) {
@@ -67,7 +67,7 @@ function ViewMode({ projectKey, days }) {
       setData(d);
       setError(null);
     } catch (e) {
-      setError(e?.message || 'Could not load the fix rate.');
+      setError(e?.message || 'Check your connection, then try again.');
     } finally {
       setLoading(false);
     }
@@ -123,9 +123,11 @@ function ViewMode({ projectKey, days }) {
 
 function Skeleton() {
   return (
-    <div className="fr" aria-busy="true" aria-label="Loading fix rate">
+    <div className="fr" aria-busy="true">
       <header className="fr__head">
-        <span className="fr__scope fr__scope--loading">Loading the fix rate</span>
+        <span className="fr__scope fr__scope--loading" role="status">
+          Loading the fix rate
+        </span>
         <span className="icon-btn icon-btn--outline" aria-hidden="true" />
       </header>
       <div className="fr__body">

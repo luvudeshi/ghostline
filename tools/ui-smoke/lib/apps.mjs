@@ -35,7 +35,7 @@ export const EXPECT_TEXT = {
   // The after photo is the before photo again: a hard photo-check fail, so the questions are never asked.
   'panel:copied': [/Same photo\./, /Stopped before the visual check: a photo check failed\./],
   // The top bar is "Marked Done" (not "Reported fixed"), and one line under the pair says how both rates are worked out.
-  'gadget:demo': [/Marked Done/, /Marked Done: \d+ of \d+ work items? opened or resolved in the last \d+ days\. Verified fixed: that rate times the share of checked Done items that passed\./],
+  'gadget:demo': [/Marked Done/, /Marked Done: \d+ of \d+ work items? opened or resolved in the last \d+ days\. Verified fixed: that rate times the share of checked Done work items that passed\./],
   'gadget:auditing': [/An audit of FAC is running\./],
   'gadget:audit-error': [/The audit of FAC stopped early\./],
   // Forge SQL unreadable: each calibration row shows the resolver's error instead of a bar.
