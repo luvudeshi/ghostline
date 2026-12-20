@@ -4,7 +4,7 @@
 export const APPS = {
   panel: {
     port: 6173,
-    scenarios: ['empty', 'needs-baseline', 'baselined', 'verifying', 'pass', 'fail', 'fail&gate=off', 'fail&gate=unenforced', 'uncertain', 'uncertain&unsure=allow', 'uncertain&closed=1', 'override_pass', 'cameback', 'cameback&visits=4', 'cameback&rootcause=open', 'copied', 'nokey', 'context', 'sample', 'sample-review'],
+    scenarios: ['empty', 'needs-baseline', 'baselined', 'verifying', 'pass', 'fail', 'fail&gate=off', 'fail&gate=unenforced', 'uncertain', 'uncertain&unsure=allow', 'uncertain&closed=1', 'override_pass', 'cameback', 'cameback&visits=4', 'cameback&rootcause=open', 'copied', 'nokey', 'context', 'sample', 'sample-review', 'after-removed', 'already-queued', 'fail&crops=badbox'],
   },
   audit: {
     port: 6174,
@@ -27,7 +27,7 @@ export const APPS = {
 };
 
 /** Extra settle time (ms) for scenarios whose mock deliberately answers slowly. */
-export const SETTLE = { 'gadget:slow': 3200, 'admin:slow': 2400, 'panel:sample-review': 3000, default: 900 };
+export const SETTLE = { 'gadget:slow': 3200, 'admin:slow': 2400, 'panel:sample-review': 3000, 'panel:already-queued': 2500, default: 900 };
 
 /**
  * Text a scenario's page must show (matched against #root's visible text, waited for up to 5 s since some of it
@@ -36,6 +36,10 @@ export const SETTLE = { 'gadget:slow': 3200, 'admin:slow': 2400, 'panel:sample-r
 export const EXPECT_TEXT = {
   // The after photo is the before photo again: a hard photo-check fail, so the questions are never asked.
   'panel:copied': [/Same photo\./, /Stopped before the visual check: a photo check failed\./],
+  // The verified after photo is gone from the work item: the panel says so and offers a new capture.
+  'panel:after-removed': [/The after photo Ghostline checked was removed from this work item\./, /Capture after photo again/],
+  // requestVerify answered alreadyQueued with nothing in flight: a note, not the checking screen.
+  'panel:already-queued': [/No new check was started/, /A check of this photo was just finishing\./],
   // The top bar is "Marked Done" (not "Reported fixed"), and one line under the pair says how both rates are worked out.
   'gadget:demo': [/Marked Done/, /Marked Done: \d+ of \d+ work items? opened or resolved in the last \d+ days\. Verified fixed: that rate times the share of checked Done work items that passed\./],
   'gadget:auditing': [/An audit of FAC is running\./],
@@ -108,6 +112,8 @@ async function periodsFit(page) {
 
 /** Layout checks run on a scenario's settled page (every width and theme); each returns problem details. */
 export const PAGE_CHECKS = {
+  'panel:after-removed': [afterRemovedOffersCapture],
+  'panel:fail&crops=badbox': [badBoxShowsWholeCrop],
   'gadget:demo': [gapChipInTrack],
   'gadget:lowrate': [gapChipInTrack],
   'gadget:noconfig': [draftChipClear],
@@ -115,6 +121,50 @@ export const PAGE_CHECKS = {
   'audit:done': [auditGapLabelFits, auditGapBarsReadable],
   'audit:running': [auditZeroNotFixedNeutral],
 };
+/** A pass whose after photo was removed must not offer "Close as verified" or a re-check of the missing photo. */
+async function afterRemovedOffersCapture(page) {
+  const names = await page.evaluate(() => [...document.querySelectorAll('#root button')].map((b) => (b.textContent || '').trim()));
+  const bad = [];
+  for (const gone of ['Close as verified', 'Verify fix again']) if (names.includes(gone)) bad.push(`"${gone}" is offered although the verified after photo was removed`);
+  if (names.filter((n) => n === 'Capture after photo again').length !== 1) bad.push('expected exactly one "Capture after photo again" button');
+  return bad;
+}
+
+/**
+ * A malformed `reportedBox` (&crops=badbox): the before close-up is the whole stored crop with no mark and no NaN
+ * in its geometry, and the after close-up keeps its "still wrong" mark. The two tiles are not compared in height:
+ * the whole crop keeps its own shape, so the before tile comes out shorter than the after tile.
+ */
+async function badBoxShowsWholeCrop(page) {
+  await page.locator('.gl-compared .gl-closeup-frame img').nth(1).waitFor({ timeout: 5000 }).catch(() => {});
+  const tiles = await page.evaluate(() =>
+    [...document.querySelectorAll('.gl-compared .gl-closeup-frame')].map((f) => {
+      const img = f.querySelector('img');
+      const r = f.getBoundingClientRect();
+      const i = img?.getBoundingClientRect();
+      return {
+        marks: f.querySelectorAll('.gl-mark').length,
+        style: `${f.getAttribute('style') || ''} ${img?.getAttribute('style') || ''}`,
+        w: Math.round(r.width),
+        h: Math.round(r.height),
+        // How far the photo falls short of covering its frame, in px (0 = the frame is filled).
+        gap: i ? Math.round(Math.max(i.left - r.left, i.top - r.top, r.right - i.right, r.bottom - i.bottom, 0)) : null,
+      };
+    }),
+  );
+  if (tiles.length !== 2) return [`expected the stored close-up pair, found ${tiles.length} tile(s)`];
+  const [before, after] = tiles;
+  const bad = [];
+  if (before.marks) bad.push('the before close-up shows a mark although its box is malformed');
+  if (!after.marks) bad.push('the after close-up lost its "still wrong" mark');
+  for (const [name, t] of [['before', before], ['after', after]]) {
+    if (/NaN|Infinity/.test(t.style)) bad.push(`the ${name} close-up has broken geometry: ${t.style.trim()}`);
+    if (!(t.w > 40 && t.h > 40)) bad.push(`the ${name} close-up is ${t.w}x${t.h}px`);
+    if (t.gap == null || t.gap > 1) bad.push(`the ${name} photo leaves ${t.gap}px of its frame empty`);
+  }
+  return bad;
+}
+
 async function gapChipInTrack(page) {
   const fit = await gapChipFit(page);
   return chipFits(fit) ? [] : [`gap chip "${fit.text}" sticks out of the ${fit.trackWidth}px track (left ${fit.left}, right ${fit.right})`];
