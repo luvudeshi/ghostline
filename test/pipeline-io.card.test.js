@@ -237,6 +237,24 @@ describe('evidence card', { timeout: scaled(30000) }, () => {
     expect(countNear(img, L.slots[1], hexRgb(VERDICT_STYLE.fail.mark), 30)).toBeGreaterThan(150);
     expect(countNear(img, L.slots[1], hexRgb(VERDICT_STYLE.uncertain.mark), 30)).toBe(0);
   });
+  it('a question that was never asked is a grey row, not an amber Unsure (panel rule)', async () => {
+    const GREY = 0x888888ff;
+    const L = cardLayout();
+    const C1 = L.columns.checks;
+    const amberIn = (img) => countNear(img, { x: C1.x, y: L.infoTop, w: C1.w, h: L.stamp.h }, hexRgb(VERDICT_STYLE.uncertain.text), 20);
+    const render = async (verdict, answers = null) => {
+      const beforeImg = new Jimp({ width: 1000, height: 750, color: GREY });
+      const afterImg = new Jimp({ width: 1000, height: 750, color: GREY });
+      return Jimp.fromBuffer(await renderEvidenceCard({ beforeImg, afterImg, kind: 'pass', verdict, answers, createdAt: '2026-12-17T10:42:00Z' }));
+    };
+    const pass = { verdict: 'pass', confidence: 91, samePlace: 'yes', defectResolved: 'yes', claimSupported: 'uncertain', flags: [], model: 'claude-opus-5-5' };
+    // A real "Unsure" from the model stays amber.
+    expect(amberIn(await render(pass))).toBeGreaterThan(50);
+    // No resolution comment: never asked, from the verdict or from the answers effects.js passes.
+    expect(amberIn(await render({ ...pass, analysis: { unanswered: { claimSupported: 'no-comment' } } }))).toBe(0);
+    expect(amberIn(await render(pass, { samePlace: 'yes', defectResolved: 'yes', claimSupported: 'uncertain', unanswered: { claimSupported: 'no-comment' } }))).toBe(0);
+  });
+
   describe('a photo check that stopped the run (#104)', () => {
     const stopped = (flag) => ({
       issueKey: 'FAC-134',

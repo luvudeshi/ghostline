@@ -226,10 +226,67 @@ describe('buildVerdictComment', () => {
       'Photo checks',
       ['Failed The after photo is the same picture as the before photo.'],
       'Next step: finish the repair, then capture a new after photo in the Ghostline panel, lined up with the ghost.',
-      'Sure, 95%. Checked by Ghostline with photo checks, 17 Dec 2026, 10:42 UTC.',
+      // A hard photo flag decided it before the visual check: no certainty, as the panel and the card.
+      'Checked by Ghostline with photo checks, 17 Dec 2026, 10:42 UTC.',
     ]);
     expect(nodesOfType(doc, 'status').map((n) => n.attrs)).toEqual([{ text: 'Failed', color: 'red' }]);
     expect(allText(doc)).not.toMatch(/still visible|doesn't show .* fixed/);
+  });
+});
+
+describe('buildVerdictComment: a question that was never asked reads as not asked, not Unsure (panel rule)', () => {
+  const answerLozenges = (doc) => nodesOfType(doc, 'status').map((n) => n.attrs);
+  it('PASS with no resolution comment: the comment question says No comment, in grey', () => {
+    const doc = buildVerdictComment(
+      mkState({ claimSupported: 'uncertain', analysis: { unanswered: { claimSupported: 'no-comment' } } }).verdict,
+      { baseline },
+    );
+    expect(answerLozenges(doc)).toEqual([
+      { text: 'Yes', color: 'green' },
+      { text: 'Yes', color: 'green' },
+      { text: 'No comment', color: 'neutral' },
+    ]);
+    expect(allText(doc)).not.toMatch(/Unsure/);
+  });
+  it('FAIL on a different place: Fixed and Matches the comment say Not needed', () => {
+    const doc = buildVerdictComment(
+      mkState({
+        verdict: 'fail',
+        samePlace: 'no',
+        defectResolved: 'uncertain',
+        claimSupported: 'uncertain',
+        analysis: { unanswered: { defectResolved: 'different-place', claimSupported: 'different-place' } },
+      }).verdict,
+      { baseline },
+    );
+    expect(answerLozenges(doc)).toEqual([
+      { text: 'No', color: 'red' },
+      { text: 'Not needed', color: 'neutral' },
+      { text: 'Not needed', color: 'neutral' },
+    ]);
+  });
+  it('a check that did not finish says Not checked; a real Unsure stays Unsure', () => {
+    const doc = buildVerdictComment(
+      mkState({
+        verdict: 'uncertain',
+        defectResolved: 'uncertain',
+        claimSupported: 'uncertain',
+        analysis: { unanswered: { claimSupported: 'check-failed' } },
+      }).verdict,
+      { baseline },
+    );
+    expect(answerLozenges(doc)).toEqual([
+      { text: 'Yes', color: 'green' },
+      { text: 'Unsure', color: 'yellow' },
+      { text: 'Not checked', color: 'neutral' },
+    ]);
+  });
+  it('passes which questions were never asked to the evidence card', async () => {
+    vi.clearAllMocks();
+    getIssue.mockResolvedValue(inProject('software'));
+    const unanswered = { claimSupported: 'no-comment' };
+    await applyVerdictEffects('FAC-1', mkState({ claimSupported: 'uncertain', analysis: { unanswered } }));
+    expect(sideBySide).toHaveBeenCalledWith(expect.objectContaining({ answers: expect.objectContaining({ claimSupported: 'uncertain', unanswered }) }));
   });
 });
 
@@ -372,7 +429,7 @@ describe('applyVerdictEffects', () => {
       expect.objectContaining({
         issueKey: 'FAC-1',
         summary: 'Oil leak under pump 3, plant room',
-        answers: { samePlace: 'yes', defectResolved: 'yes', claimSupported: 'yes' },
+        answers: { samePlace: 'yes', defectResolved: 'yes', claimSupported: 'yes', unanswered: null },
         reasons: ['Pump base is dry'],
         flags: [],
       }),

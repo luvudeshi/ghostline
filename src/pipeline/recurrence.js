@@ -24,6 +24,7 @@ import { pairPrompt } from './prompts.js';
 import { callClaude, hasApiKey, resolveModel } from './claude.js';
 import { getIssue } from './jira.js';
 import { isLivecheckIssue } from './livecheck.js';
+import { modelForMode } from '../settings.js';
 
 /** KVS photo-index status of a photo indexed when its work item was closed as Done (no verdict). */
 export const INDEX_STATUS_CLOSED = 'closed';
@@ -185,12 +186,14 @@ export async function confirmRecurrences(candidates = [], confirm, { deadline = 
  */
 export function modelSamePlaceConfirmer({ issue, baseline, beforeImage, mode = 'live' }) {
   if (!hasApiKey() || !beforeImage?.buffer) return undefined;
-  const model = resolveModel(mode);
+  // The admin's model for this mode first, as every other model call (admin setting > Forge variable > default).
+  let modelP = null;
   const beforeB64 = toBase64(beforeImage.buffer);
   return async (candidate) => {
     const earlier = (await downloadAttachmentDecodable(candidate.attachmentId, { decode: (buf) => normalize(buf) })).decoded;
+    modelP ??= modelForMode(mode, resolveModel);
     const out = await callClaude({
-      model,
+      model: await modelP,
       label: 'recurrence',
       ...pairPrompt({
         beforeB64,

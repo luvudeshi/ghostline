@@ -20,6 +20,7 @@ import { cleanUserText } from '../rovo/untrusted.js';
 import { getAttachmentMediaId, uploadAttachment } from '../pipeline/attachments.js';
 import { downloadAttachmentDecodable } from '../pipeline/photoSource.js';
 import { sideBySide, normalize } from '../pipeline/image.js';
+import { NOT_ASKED_WORD } from '../pipeline/card.js';
 import { publishEvidence } from '../graph/publish.js';
 import { describeFlag, certaintyText } from '../pipeline/verdict.js';
 import { gateOn } from '../pipeline/gateStatus.js';
@@ -59,15 +60,25 @@ const bulletNodes = (items) => ({
 });
 const bullets = (items) => bulletNodes(items.map((item) => [text(item)]));
 
+/**
+ * One answer's lozenge. A question that was never put to the model (`analysis.unanswered`) reads as
+ * not asked, in the panel's words (static/panel/src/lib/status.js NOT_ASKED_TEXT), never as "Unsure".
+ */
+const answerStatus = (v, key) => {
+  const reason = v.analysis?.unanswered?.[key];
+  if (!reason) return status(v[key]);
+  return { type: 'status', attrs: { text: NOT_ASKED_WORD[reason] || 'Not checked', color: 'neutral' } };
+};
+
 /** The three answers on one physical line (design system 10e). */
 function answersRow(v) {
   return para(
     text('Same place? '),
-    status(v.samePlace),
+    answerStatus(v, 'samePlace'),
     text('  Fixed? '),
-    status(v.defectResolved),
+    answerStatus(v, 'defectResolved'),
     text('  Matches the comment? '),
-    status(v.claimSupported),
+    answerStatus(v, 'claimSupported'),
   );
 }
 
@@ -204,7 +215,8 @@ export function buildVerdictComment(verdict, { baseline, evidenceFilename, evide
   }
   const visualCheckRan = !stoppedEarly && v.model !== null && v.model !== 'none';
   const checkedBy = visualCheckRan ? 'Checked by Ghostline with photo checks and Claude vision' : 'Checked by Ghostline with photo checks';
-  const certainty = pct === null ? null : certaintyText(pct).replace(/^./, (c) => c.toUpperCase());
+  // A hard photo flag decides the verdict before the visual check: no certainty (panel and card rule).
+  const certainty = pct === null || hardFlags.length ? null : certaintyText(pct).replace(/^./, (c) => c.toUpperCase());
   const createdAt = formatWhen(v.createdAt);
   const checkFooter = [checkedBy, createdAt].filter(Boolean).join(', ');
   content.push(para(text(`${certainty ? `${certainty}. ` : ''}${checkFooter}.`)));
@@ -308,7 +320,12 @@ export async function uploadEvidence(issueKey, state, { summary = null, gate = n
     afterSize: verdict?.after?.analysedSize || null,
     issueKey,
     summary: summary || baseline?.defectLabel || null,
-    answers: { samePlace: verdict?.samePlace, defectResolved: verdict?.defectResolved, claimSupported: verdict?.claimSupported },
+    answers: {
+      samePlace: verdict?.samePlace,
+      defectResolved: verdict?.defectResolved,
+      claimSupported: verdict?.claimSupported,
+      unanswered: verdict?.analysis?.unanswered ?? null,
+    },
     reasons: verdict?.reasons ?? null,
     flags: verdict?.flags ?? null,
     createdAt: verdict?.createdAt || null,
