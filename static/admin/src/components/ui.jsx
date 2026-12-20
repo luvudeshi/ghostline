@@ -60,7 +60,7 @@ export function Section({ id, title, description, aside, children }) {
 
 /** ok: true (done) | false (to do) | null (manual / unknown) | 'warn' | 'pending' */
 export function StatusDot({ ok, label, className = '', style }) {
-  const tone = ok === true ? 'pass' : ok === false ? 'fail' : ok === 'warn' ? 'review' : ok === 'pending' ? 'pending' : 'idle';
+  const tone = ok === true ? 'pass' : ok === false ? 'fail' : ok === 'warn' ? 'review' : ok === 'pending' ? 'pending' : ok === 'todo' ? 'todo' : 'idle';
   return (
     <span className={`status-glyph ${className}`} role="img" aria-label={label || tone} style={style}>
       <Glyph tone={tone} />
