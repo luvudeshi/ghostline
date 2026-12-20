@@ -17,6 +17,9 @@
 - Demo video: `<YOUTUBE_LINK>`
 - Installation link: `<INSTALL_LINK>` (judge setup: [JUDGES.md](JUDGES.md))
 - Source code: https://github.com/luvudeshi/ghostline
+- Image gallery: upload [`media/gallery/`](media/gallery/README.md) in order (`00-cover.jpg` is the thumbnail); the captions to paste are in that README.
+
+![Ghostline cover](media/gallery/00-cover.jpg)
 
 ---
 
