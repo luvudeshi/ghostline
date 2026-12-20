@@ -52,13 +52,15 @@ export function FixRateView({ data, refreshing, onRefresh }) {
                 <span className="claim__lead">
                   {broken} work {plural(broken, 'item', 'items')} closed as Done still {plural(broken, 'shows', 'show')} the problem.
                 </span>
+              ) : review > 0 ? (
+                <span className="claim__lead">No checked work item closed as Done still shows the problem.</span>
               ) : (
                 <span className="claim__lead">Every checked work item closed as Done shows the fix.</span>
               )}{' '}
               {review > 0 && (
                 <>
                   <span className="claim__more">
-                    {review} more {plural(review, 'needs', 'need')} review.
+                    {review} {broken > 0 ? 'more ' : ''}{plural(review, 'needs', 'need')} review.
                   </span>{' '}
                 </>
               )}

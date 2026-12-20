@@ -177,7 +177,8 @@ export function aggregateFixRate({ doneIssues = [], doneCount, activeCount, live
   const rawReported = active > 0 ? done / active : null;
   const rawVerified = rawReported != null && judged > 0 ? rawReported * (counts.verified / judged) : null;
   const verifiedRate = rawVerified != null ? round(rawVerified) : null;
-  const gapPts = rawVerified != null ? Math.round((rawReported - rawVerified) * 100) : null;
+  // Taken from the two rounded percentages the bars print, so the chip always equals their difference.
+  const gapPts = verifiedRate != null && reportedRate != null ? Math.round(reportedRate * 100) - Math.round(verifiedRate * 100) : null;
 
   const trend = [...months.entries()].map(([month, c]) => {
     const j = judgedOf(c);
