@@ -3,6 +3,7 @@
 // import cycle and the real assertProjectAccess / UserError copy), plus Forge schema validation of
 // manifest.yml (the same FullValidationProcessor `forge lint` runs). Only the network is mocked.
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { scaled } from './support/timing.js'; // time limits stretch on a busy machine: test/README.md
 
 const m = vi.hoisted(() => ({ requestJira: vi.fn(), requestConfluence: vi.fn() }));
 
@@ -74,5 +75,5 @@ describe('manifest.yml against the Forge schema', () => {
     // Multi-product (Confluence optional) is intentionally disabled — see manifest.yml comment / issue #23.
     expect(app.compatibility).toBeUndefined();
     // CPU-bound, no network (~2-7s alone); timed out at 30s twice while 8 agents + 2 gates ran (load avg ~40).
-  }, 120000);
+  }, scaled(120000));
 });

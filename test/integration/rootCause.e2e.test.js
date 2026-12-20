@@ -14,6 +14,7 @@
  *  - no "Repair held" is written that would date a restricted visit.
  */
 import { describe, it, expect, vi } from 'vitest';
+import { scaled } from '../support/timing.js'; // time limits stretch on a busy machine: test/README.md
 
 vi.mock('@forge/api', () => import('./fakes/forge.js').then((m) => m.forgeApiModule()));
 vi.mock('@forge/kvs', () => import('./fakes/forge.js').then((m) => m.forgeKvsModule()));
@@ -125,7 +126,7 @@ describe('#157 the root-cause work item', () => {
     // No lock and no kept key are left behind: the links are the record.
     expect(await world.kvs.get(`lock:rootcause:${second.key}`)).toBeUndefined();
     expect(await world.kvs.get(`rootcause:${second.key}`)).toBeUndefined();
-  }, 90000);
+  }, scaled(90000));
 
   it('only a permitted user may open it, and a visit the project cannot see is linked, not quoted', async () => {
     const a = closedVisit('CHN', { summary: 'Chilled water return dripping', reported: 45, closed: 40, comment: 'Tightened the joint.' });
@@ -170,7 +171,7 @@ describe('#157 the root-cause work item', () => {
     expect(hidden).toEqual({ rootCause: { hidden: true }, canCreate: false });
     expect(JSON.stringify(hidden)).not.toContain(opened.issueKey);
     await drain();
-  }, 60000);
+  }, scaled(60000));
 
   it('two tabs at once: the one that looked before the other linked still makes no second work item', async () => {
     const a = closedVisit('RACE', { summary: 'Sump pump tripping', reported: 20, closed: 19, comment: 'Reset the float switch.' });
@@ -212,7 +213,7 @@ describe('#157 the root-cause work item', () => {
       spy.mockRestore();
     }
     await drain();
-  }, 60000);
+  }, scaled(60000));
 
   it('a lock left by a crashed run, then two clicks at once: exactly one work item, and the lock is never deleted for being old', async () => {
     const a = closedVisit('STL', { summary: 'Boiler pressure dropping', reported: 20, closed: 19, comment: 'Re-pressurised the boiler.' });
@@ -255,7 +256,7 @@ describe('#157 the root-cause work item', () => {
         const n = ++arrived;
         if (n === 2) bothRead();
         await barrier;
-        if (n === 2) await Promise.race([wrote, new Promise((r) => setTimeout(r, 2000))]);
+        if (n === 2) await Promise.race([wrote, new Promise((r) => setTimeout(r, scaled(2000)))]);
         return value;
       }
       return realGet(key);
@@ -291,7 +292,7 @@ describe('#157 the root-cause work item', () => {
     expect(await panel('openRootCause', YES, d.key)).toEqual({ issueKey: made[0].issueKey, created: false });
     expect(rootCauses()).toHaveLength(1);
     await drain();
-  }, 60000);
+  }, scaled(60000));
 
   it('a run that outlives its lock does not delete the lock a newer run took over', async () => {
     const a = closedVisit('SLW', { summary: 'Fire door not latching', reported: 20, closed: 19, comment: 'Adjusted the closer.' });
@@ -337,7 +338,7 @@ describe('#157 the root-cause work item', () => {
     }
     expect(rootCauses()).toHaveLength(1);
     await drain();
-  }, 60000);
+  }, scaled(60000));
 
   it('linked as the person who clicked: without Link issues nothing is linked for them, and still only one is made', async () => {
     const a = closedVisit('LKU', { summary: 'Extract fan rattling', reported: 30, closed: 29, comment: 'Tightened the fan mounts.' });
@@ -357,7 +358,7 @@ describe('#157 the root-cause work item', () => {
     expect(await panel('openRootCause', YES, d.key)).toEqual({ issueKey: opened.issueKey, created: false });
     expect(rootCauses()).toHaveLength(1);
     await drain();
-  }, 60000);
+  }, scaled(60000));
 
   it('a visit in a project where the user may not link: the rest are linked, that one is not', async () => {
     const a = closedVisit('LKA', { summary: 'Loading bay door sticking', reported: 40, closed: 38, comment: 'Greased the tracks.' });
@@ -378,7 +379,7 @@ describe('#157 the root-cause work item', () => {
     expect(written).not.toContain('contractor yard');
     expect(texts(tableOf(opened.issueKey)[2])).toEqual(['2', 'A restricted work item', '–', '–', 'See the linked work items']);
     await drain();
-  }, 60000);
+  }, scaled(60000));
 
   it('a work item with an issue security level: its summary and key stay out of the new work item', async () => {
     const a = closedVisit('SECR', { summary: 'Server room cooling alarm', reported: 15, closed: 14, comment: 'Cleaned the condenser coil.' });
@@ -402,7 +403,7 @@ describe('#157 the root-cause work item', () => {
     expect((await panel('getRootCause', {}, d.key)).rootCause).toMatchObject({ issueKey: opened.issueKey, summary: GENERIC_SUMMARY });
     expect(await panel('openRootCause', YES, d.key)).toEqual({ issueKey: opened.issueKey, created: false });
     await drain();
-  }, 60000);
+  }, scaled(60000));
 
   it('a project without Labels on its create screen: created without them, then labelled by the app', async () => {
     world.jira.addProject('NOLB', 'No labels on create', { labelsOnCreateScreen: false });
@@ -417,7 +418,7 @@ describe('#157 the root-cause work item', () => {
     // Found again through the link and the label, so a second click makes nothing new.
     expect(await panel('openRootCause', YES, d.key)).toEqual({ issueKey: opened.issueKey, created: false });
     await drain();
-  }, 60000);
+  }, scaled(60000));
 
   it('Jira refuses the create (a required field): a plain sentence, nothing created, and a retry is possible', async () => {
     world.jira.addProject('REQ', 'Team is required', { requiredOnCreate: ['customfield_10050'] });
@@ -433,7 +434,7 @@ describe('#157 the root-cause work item', () => {
     expect(await world.kvs.get(`lock:rootcause:${d.key}`)).toBeUndefined();
     expect(await panel('getRootCause', {}, d.key)).toEqual({ rootCause: null, canCreate: true });
     expect((await panel('openRootCause', YES, d.key)).error).toBe('Jira did not create the work item: customfield_10050 is required.');
-  }, 60000);
+  }, scaled(60000));
 
   it('a site without the "Relates" link type: created with a warning, and still only once', async () => {
     world.jira.linkTypes = ['Blocks', 'Duplicate'];
@@ -449,7 +450,7 @@ describe('#157 the root-cause work item', () => {
     expect((await panel('getRootCause', {}, d.key)).rootCause).toMatchObject({ issueKey: opened.issueKey });
     expect(world.jira.issues.size).toBe(3);
     await drain();
-  }, 60000);
+  }, scaled(60000));
 
   it('a later repeat of the spot finds the root-cause item linked to an earlier visit, and makes no second one', async () => {
     const a = closedVisit('LTR', { summary: 'Gutter overflowing at bay 4', reported: 40, closed: 38, comment: 'Cleared the downpipe.' });
@@ -468,7 +469,7 @@ describe('#157 the root-cause work item', () => {
     expect(await panel('openRootCause', YES, c.key)).toEqual({ issueKey: first.issueKey, created: false });
     expect(rootCauses().map((i) => i.key)).toEqual([first.issueKey]);
     await drain();
-  }, 60000);
+  }, scaled(60000));
 
   it('Jira will not label it: the key is kept, so a reload and a second click find the same work item', async () => {
     world.jira.addProject('NOLA', 'No labels at all', { labelsOnCreateScreen: false });
@@ -499,7 +500,7 @@ describe('#157 the root-cause work item', () => {
     expect(await panel('openRootCause', YES, d.key)).toEqual({ issueKey: opened.issueKey, created: false });
     expect(world.jira.issues.size).toBe(3);
     await drain();
-  }, 60000);
+  }, scaled(60000));
 
   it('a work item that repeats nothing is offered nothing', async () => {
     const seed = SAFE_SEEDS[3];
@@ -507,5 +508,5 @@ describe('#157 the root-cause work item', () => {
     expect(await panel('getRootCause', {}, issue.key)).toEqual({ rootCause: null, canCreate: false });
     expect((await panel('openRootCause', YES, issue.key)).error).toBe('No earlier repair of this spot is recorded on this work item.');
     expect(world.jira.issues.size).toBe(1);
-  }, 60000);
+  }, scaled(60000));
 });

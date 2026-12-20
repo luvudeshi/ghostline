@@ -4,6 +4,7 @@ import { sideBySide } from '../src/pipeline/image.js';
 import { renderEvidenceCard, recurrenceNote, cardLayout, printRect, loadCardFonts, formatWhen, modelName, certaintyWord, VERDICT_STYLE, CARD_COLORS, FLAG_TEXT, PHOTO_STOP, photoStop, planReasons, insetToPhoto } from '../src/pipeline/card.js';
 import { FLAGS } from '../src/contracts.js';
 import * as forensics from '../src/pipeline/forensics.js';
+import { cpuClock, scaled } from './support/timing.js'; // time limits stretch on a busy machine: test/README.md
 
 const rgba = (img, x, y) => {
   const c = img.getPixelColor(x, y);
@@ -55,16 +56,16 @@ const full = (verdict) => ({
 });
 
 // Rendering decodes and encodes full-size images: give CI under load room (measured 0.3-0.9 s each).
-describe('evidence card', { timeout: 30000 }, () => {
+describe('evidence card', { timeout: scaled(30000) }, () => {
   for (const verdict of ['pass', 'fail', 'uncertain']) {
     it(`renders a ${verdict} card with every optional field, under 2 MB`, async () => {
       const [before, after] = await Promise.all([photo({ seed: 3 }), photo({ seed: 5, w: 1200, h: 1600 })]);
-      const t0 = Date.now();
+      const cpu = cpuClock();
       const png = await sideBySide({ before, after, ...full(verdict) });
-      const ms = Date.now() - t0;
+      const ms = cpu();
       expect(png.subarray(1, 4).toString('latin1')).toBe('PNG');
       expect(png.length).toBeLessThan(2 * 1024 * 1024);
-      expect(ms).toBeLessThan(20000); // generous for CI and a loaded box; measured ~0.3-1.2 s locally
+      expect(ms).toBeLessThan(20000); // CPU time, so a busy machine does not count against it; measured ~0.8-1.0 s
       const img = await Jimp.fromBuffer(png);
       const L = cardLayout();
       expect([img.bitmap.width, img.bitmap.height]).toEqual([L.width, L.height]);

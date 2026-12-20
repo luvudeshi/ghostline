@@ -5,6 +5,7 @@
  * handlers on the fake Forge/Jira/Claude platform.
  */
 import { describe, it, expect, vi } from 'vitest';
+import { scaled } from '../support/timing.js'; // time limits stretch on a busy machine: test/README.md
 
 vi.mock('@forge/api', () => import('./fakes/forge.js').then((m) => m.forgeApiModule()));
 vi.mock('@forge/kvs', () => import('./fakes/forge.js').then((m) => m.forgeKvsModule()));
@@ -177,7 +178,7 @@ describe('Admin settings e2e', () => {
     await saveOk({ enforcement: { uncertainPolicy: 'block' } });
     const next = await uncertainIssue('UNC', SAFE_SEEDS[41], 'mka5unsure2');
     expect((await gate(next.key)).result).toBe(false);
-  }, 60000);
+  }, scaled(60000));
 
   it('A6. FAIL stays blocked under every relaxed policy except a non-enforced project', async () => {
     const seed = SAFE_SEEDS[42];
@@ -190,7 +191,7 @@ describe('Admin settings e2e', () => {
     expect(labels(issue.key)).toContain('ghostline-fail');
     await saveOk({ enforcement: { allProjects: false, projects: ['OTHER'] } });
     expect(await gate(issue.key)).toEqual({ result: true });
-  }, 60000);
+  }, scaled(60000));
 
   it('A7. model override: baseline + verify use the admin-chosen live model; audit uses the audit model; null falls back to the Forge variable', async () => {
     process.env.GHOSTLINE_MODEL_LIVE = 'claude-sonnet-5-5';
@@ -242,7 +243,7 @@ describe('Admin settings e2e', () => {
     expect(usage.current.auditItems).toBe(1);
     expect(usage.current.byModel.map((m) => m.model).sort()).toEqual(['claude-haiku-5-5', 'claude-opus-5-5', 'claude-sonnet-5-5']);
     expect(usage.current.calls).toBe(usage.current.byModel.reduce((n, m) => n + m.calls, 0));
-  }, 90000);
+  }, scaled(90000));
 
   it('A8. PASS minimum: the same 80%-confident "fixed" answer passes at 70 and goes to review at 90', async () => {
     const marker = 'mka8conf';
@@ -271,7 +272,7 @@ describe('Admin settings e2e', () => {
     expect(reset).toMatchObject({ ok: true, projectKey: 'THR' });
     expect(await world.kvs.get('calibrationReset:THR')).toMatchObject({ by: ADMIN });
     expect((await admin('resetCalibration', { projectKey: 'not a key' })).code).toBe('invalid');
-  }, 90000);
+  }, scaled(90000));
 
   it('A9. test connection, setup checklist and project list', async () => {
     let conn = await admin('testConnection', {});

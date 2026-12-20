@@ -22,6 +22,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Jimp } from 'jimp';
 import { beforeAll, describe, expect, it } from 'vitest';
+import { scaled } from './support/timing.js'; // time limits stretch on a busy machine: test/README.md
 import { GOOD_REGISTRATION, grayFromRGBA, register } from '../static/shared/register.js';
 
 const publicDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'static', 'audit', 'public');
@@ -45,7 +46,7 @@ const results = new Map();
 beforeAll(async () => {
   for (const c of manifest.cases) photos.set(c.id, { before: await gray(c.before), after: await gray(c.after) });
   for (const c of manifest.cases) results.set(c.id, register(photos.get(c.id).before, photos.get(c.id).after));
-}, 120000);
+}, scaled(120000));
 
 describe('photo registration on the photographic sample pairs', () => {
   it('has the scenarios this calibration relies on', () => {
@@ -93,5 +94,5 @@ describe('photo registration on the photographic sample pairs', () => {
       worst = Math.max(worst, r.confidence);
     }
     expect(worst).toBeLessThan(GOOD_REGISTRATION);
-  }, 60000);
+  }, scaled(60000));
 });
