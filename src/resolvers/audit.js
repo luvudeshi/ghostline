@@ -44,8 +44,9 @@ import { SAMPLE_RESOLVERS } from './sampleData.js';
 import { registerConfluence } from './confluence.js';
 import { excludeLivecheck, isLivecheckIssue } from '../pipeline/livecheck.js';
 import { readGate, gateOffReason } from '../jobs/effects.js';
-import { readStateSeal, sealMatches } from '../security/stateSeal.js';
+import { readStateSeal, reviewSealMatches } from '../security/stateSeal.js';
 import { sealUnderPreviousKeys } from '../validator/doneGate.js';
+import { RECORD, moveLookups, recordMarks, recordProblem } from '../rovo/trust.js';
 import { wasCapturedBy } from '../security/capturer.js';
 
 export const REVIEW_QUEUE_LIMIT = 50;
@@ -341,8 +342,15 @@ export function reviewQueueJql(projectKey) {
   return excludeLivecheck(`ghostlineStatus = ${STATUS.UNCERTAIN}${scope} ORDER BY updated DESC`);
 }
 
-/** Uncertain verdicts awaiting a reviewer, limited to projects the calling user can browse. */
-export async function fetchReviewQueue(projectKey) {
+/**
+ * Uncertain verdicts awaiting a reviewer, limited to projects the calling user can browse.
+ * Each record is held against Ghostline's seal, its verdict text included (reviewSealMatches, the check
+ * applyReview makes): a record changed outside Ghostline can't be reviewed, so it is left out, and a row
+ * whose seal could not be read is marked `recordUnchecked` (applyReview checks it again). With
+ * `withChanged` (the Rovo list-review-queue, which names the rows it leaves out) a changed row is kept
+ * and marked `recordChanged` instead.
+ */
+export async function fetchReviewQueue(projectKey, { withChanged = false } = {}) {
   const key = projectKey ? await assertProjectAccess(projectKey) : null;
   // `labels` too: a lagging JQL index can still return a live-check item.
   const issues = ((await searchJql(reviewQueueJql(key), ['summary', 'project', 'labels', 'status'], REVIEW_QUEUE_LIMIT)) ?? []).filter((i) => !isLivecheckIssue(i));
@@ -359,12 +367,17 @@ export async function fetchReviewQueue(projectKey) {
   const cache = createAccessCache();
   const seen = await visibleIssueKeys(inProjects.map((i) => i.key), cache);
   const visible = inProjects.filter((i) => seen.has(String(i.key).toUpperCase())).slice(0, REVIEW_QUEUE_LIMIT);
+  // Moved work items keep their seal under the key they had (#357): a bounded number of history reads.
+  const lookups = moveLookups();
   const rows = await mapLimit(visible, 10, async (issue) => {
     const state = await getState(issue.key).catch(() => null);
     // The JQL index can lag behind the property: drop items that were already reviewed.
     if (state && state.status !== STATUS.UNCERTAIN) return null;
+    const problem = await recordProblem(issue.key, state, lookups, reviewSealMatches);
+    if (problem === RECORD.CHANGED && !withChanged) return null;
     const verdict = state?.verdict ?? null;
     return {
+      ...recordMarks(problem),
       issueKey: issue.key,
       summary: issue.fields?.summary ?? '',
       projectKey: issue.fields?.project?.key ?? issue.key.split('-')[0],
@@ -445,9 +458,10 @@ export async function applyReview({ issueKey, decision, note, reviewerAccountId,
     if (earlier.unread) throw new UserError(`Ghostline couldn't check its own record of ${issueKey} just now, so nothing was changed. Try again in a moment.`);
     seal = earlier.seal;
   }
-  // The issue property is writable by anyone with Edit work items: only review a record the app wrote
-  // (same check as the Rovo decide-review action), and never re-seal a forged one below.
-  if (!sealMatches(state, seal)) {
+  // The issue property is writable by anyone with Edit work items: only review a record the app wrote,
+  // its verdict text included (the calibration row, the comment and the evidence quote it), and never
+  // re-seal a forged one below.
+  if (!reviewSealMatches(state, seal)) {
     throw new UserError("The Ghostline record on this work item was changed outside Ghostline, so it can't be reviewed. Verify the fix again from the Ghostline panel first.");
   }
   // A verification that died (consumer killed, push failed) must not lock the item out of review.

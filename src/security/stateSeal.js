@@ -72,3 +72,13 @@ export function sealMatches(state, seal) {
 export function graphSealMatches(state, seal) {
   return sealMatches(state, seal) && typeof seal?.graphDigest === 'string' && seal.graphDigest === graphDigestOf(state);
 }
+
+/**
+ * Pure: whether a record may be reviewed (and shown in the review queue). The reviewer reads its reasons,
+ * checks and defect label, the review stores its verdict and confidence as the calibration row, and the
+ * review re-seals and publishes it, so the text has to be what the app last wrote too (graphSealMatches).
+ * A seal written before the digest was recorded falls back to the status and after photo (sealMatches).
+ */
+export function reviewSealMatches(state, seal) {
+  return typeof seal?.graphDigest === 'string' ? graphSealMatches(state, seal) : sealMatches(state, seal);
+}

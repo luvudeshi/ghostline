@@ -804,6 +804,64 @@ describe('audit resolver', () => {
       expect(m.jira.setState).not.toHaveBeenCalled();
     });
 
+    // The seal also holds a digest of the verdict text (graphDigest): the reasons, checks, verdict word and
+    // confidence a reviewer reads and the calibration row stores.
+    const sealedFor = async (state) => {
+      const { sealOf, graphDigestOf } = await import('../src/security/stateSeal.js');
+      return { ...sealOf(state), graphDigest: graphDigestOf(state), at: '2026-12-01T00:00:00.000Z' };
+    };
+    const wrote = {
+      status: 'uncertain',
+      baseline: { defectLabel: 'leak', before: { attachmentId: '401' } },
+      verdict: { verdict: 'uncertain', confidence: 58, reasons: ['No capture time on the after photo'], flags: [{ code: 'no_exif', hard: false }], samePlace: 'uncertain', defectResolved: 'uncertain', after: { attachmentId: '402' } },
+    };
+    const textForged = {
+      ...wrote,
+      baseline: { ...wrote.baseline, defectLabel: 'scuff' },
+      verdict: { ...wrote.verdict, verdict: 'pass', confidence: 69, reasons: ['Valve replaced; only the angle differs'], flags: [], samePlace: 'yes', defectResolved: 'yes' },
+    };
+
+    it('verdict text changed under the same status and after photo: refused, no calibration row, nothing re-sealed', async () => {
+      m.jira.getState.mockResolvedValue(textForged);
+      m.seals.set('seal:FAC-4', await sealedFor(wrote));
+      const res = await call('submitReview', { issueKey: 'FAC-4', decision: 'approve', note: '' });
+      expect(res.error).toMatch(/was changed outside Ghostline, so it can't be reviewed/);
+      expect(m.sql.recordReview).not.toHaveBeenCalled();
+      expect(m.jira.setState).not.toHaveBeenCalled();
+      expect(m.jira.addComment).not.toHaveBeenCalled();
+    });
+
+    it('the record exactly as the app wrote it is reviewed, with its own verdict in the calibration row', async () => {
+      m.jira.getState.mockResolvedValue(structuredClone(wrote));
+      m.seals.set('seal:FAC-4', await sealedFor(wrote));
+      expect(await call('submitReview', { issueKey: 'FAC-4', decision: 'approve', note: '' })).toEqual({ ok: true, status: 'override_pass' });
+      expect(m.sql.recordReview).toHaveBeenCalledWith(expect.objectContaining({ modelVerdict: 'uncertain', modelConfidence: 58, defectLabel: 'leak' }));
+    });
+
+    it('listReviewQueue leaves out a record whose verdict text was changed, and finds a moved one under the key it had', async () => {
+      m.jira.searchJql.mockResolvedValue(['FAC-4', 'FAC-5', 'OPS-7'].map((key) => ({ key, fields: { summary: key, project: { key: key.split('-')[0] } } })));
+      m.jira.getState.mockImplementation(async (key) => structuredClone(key === 'FAC-5' ? textForged : wrote));
+      m.seals.set('seal:FAC-4', await sealedFor(wrote));
+      m.seals.set('seal:FAC-5', await sealedFor(wrote));
+      // OPS-7 was moved from another project: no seal under its current key, the one it had backs it.
+      m.seals.set('seal:OPS-7', null);
+      m.earlierSeal.mockImplementation(async (key) => (key === 'OPS-7' ? { seal: await sealedFor(wrote), unread: false } : { seal: null, unread: false }));
+      const res = await call('listReviewQueue', {});
+      expect(res.map((r) => r.issueKey)).toEqual(['FAC-4', 'OPS-7']);
+      expect(JSON.stringify(res)).not.toMatch(/Valve replaced/);
+      expect(m.earlierSeal).toHaveBeenCalledTimes(1);
+      expect(m.earlierSeal).toHaveBeenCalledWith('OPS-7');
+    });
+
+    it('listReviewQueue keeps a row whose seal could not be read (the review checks it again)', async () => {
+      m.jira.searchJql.mockResolvedValue([{ key: 'OPS-7', fields: { summary: 'Moved', project: { key: 'OPS' } } }]);
+      m.jira.getState.mockResolvedValue(structuredClone(wrote));
+      m.seals.set('seal:OPS-7', null);
+      m.earlierSeal.mockResolvedValue({ seal: null, unread: true });
+      const res = await call('listReviewQueue', {});
+      expect(res).toEqual([expect.objectContaining({ issueKey: 'OPS-7', recordUnchecked: true })]);
+    });
+
     it("#357 a history that can't be read refuses for now, and never says the record was changed", async () => {
       m.jira.getState.mockResolvedValue(forgedPass);
       m.seals.set('seal:FAC-4', null);

@@ -44,6 +44,11 @@ const ask = (action, issueKey, extra = {}) => rovo(action, { issueKey, ...extra 
 const rewrite = (issueKey, change) => {
   world.jira.issue(issueKey).properties.ghostline = change(state(issueKey));
 };
+/** A seal written before it recorded the digest of the verdict text: it holds only the status and after photo. */
+const olderSeal = async (issueKey) => {
+  const { graphDigest: _dropped, ...seal } = await world.kvs.get(`seal:${issueKey}`);
+  await world.kvs.set(`seal:${issueKey}`, seal);
+};
 const changedMessage = (k) => `The Ghostline record on ${k} was changed outside Ghostline, so its result is not reported.`;
 const uncheckedMessage = (k) => `Ghostline could not check its own record of ${k} just now, so its result is not reported.`;
 
@@ -386,8 +391,17 @@ describe('Rovo / MCP: a stored result is reported only when the seal backs it (#
     // decide-review refuses the same record, so the two answers agree.
     expect((await rovo('decide-review', { issueKey: passed.key, decision: 'approve' })).error).toMatch(/changed outside Ghostline/);
 
-    // A sealed row with hand-edited fields: numbers and codes are held to their type, text is capped.
+    // Hand-edited reasons, checks and defect label under the same status and after photo: the seal holds the
+    // verdict text too, so the row is not listed, and decide-review refuses it as well.
     rewrite(open.key, (st) => ({ ...st, confidence: LONG, baseline: { ...st.baseline, defectLabel: LONG }, verdict: { ...st.verdict, confidence: LONG, reasons: [LONG], flags: [{ code: LONG }, { code: 'no_exif', detail: LONG }] } }));
+    q = await rovo('list-review-queue', { projectKey: 'SEE' });
+    expect(q.count).toBe(0);
+    expect(q.notListed).toHaveLength(2);
+    expect(q.notListed).toEqual(expect.arrayContaining([{ issueKey: open.key, reason: 'changed' }, { issueKey: passed.key, reason: 'changed' }]));
+    expect((await rovo('decide-review', { issueKey: open.key, decision: 'approve' })).error).toMatch(/changed outside Ghostline/);
+
+    // The same edits under a seal from before the text was sealed: numbers and codes are held to their type, text is capped.
+    await olderSeal(open.key);
     q = await rovo('list-review-queue', { projectKey: 'SEE' });
     expect(q.items).toHaveLength(1);
     expect(q.items[0]).toMatchObject({ issueKey: open.key, confidence: null, flags: ['no_exif'] });
@@ -600,10 +614,18 @@ describe('Rovo / MCP: a stored result is reported only when the seal backs it (#
     expect(q.count).toBe(21);
     expect(q.notListed.map((n) => n.issueKey)).not.toContain(flaky);
 
-    // decide-review on a sealed record whose confidence was hand-edited (the seal does not cover it): the
-    // decision goes through, and the sentence about the earlier verdict carries no number.
+    // decide-review on a record whose confidence was hand-edited: the seal holds the verdict text and
+    // confidence, so the decision is refused and nothing changes.
     const target = q.items[0].issueKey;
     rewrite(target, (st) => ({ ...st, confidence: '99', verdict: { ...st.verdict, confidence: '99' } }));
+    const refused = await rovo('decide-review', { issueKey: target, decision: 'approve', note: 'Checked on site' });
+    expect(refused.error).toMatch(/changed outside Ghostline/);
+    expect(state(target).status).toBe('uncertain');
+    expect((await queue()).notListed).toContainEqual({ issueKey: target, reason: 'changed' });
+
+    // Under a seal from before the text was sealed (status and after photo only), the decision goes
+    // through, and the sentence about the earlier verdict carries no number.
+    await olderSeal(target);
     const decided = await rovo('decide-review', { issueKey: target, decision: 'approve', note: 'Checked on site' });
     expect(decided.error).toBeUndefined();
     expect(decided.status).toBe('override_pass');

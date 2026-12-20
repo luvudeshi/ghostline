@@ -15,12 +15,13 @@ import { normalizeDays } from '../jobs/audit.js';
 import { photosForIssue, queueVerify, jobInFlight, reviewerDecided, assertMayVerify, userHasPermissions } from '../resolvers/panel.js';
 import { redactInvisibleKeys, canReview } from '../security/access.js';
 import { OVERRIDE_STATUSES, settledStatus } from '../jobs/status.js';
-import { applyReview, assertProjectAccess, buildAuditReport, fetchReviewQueue, mapLimit, normalizeItem, startAuditAuthorized } from '../resolvers/audit.js';
+import { applyReview, assertProjectAccess, buildAuditReport, fetchReviewQueue, normalizeItem, startAuditAuthorized } from '../resolvers/audit.js';
 import { loadHistory, spanDays } from '../resolvers/panelHistory.js';
 import { findRootCause } from '../resolvers/panelRootCause.js';
 import { publishAuditReport } from './publishReport.js';
 import { sanitizeResult, cleanAuditData, cleanStateText, cleanUserText } from './untrusted.js';
-import { RECORD, moveLookups, recordProblem, recordMarks, recordMessage, sealedStatus, sealedStub, storedState, storedFlags, storedPercent, storedReasons, trustedVerdictStatus } from './trust.js';
+import { reviewSealMatches } from '../security/stateSeal.js';
+import { RECORD, recordProblem, recordMarks, recordMessage, sealedStatus, sealedStub, storedState, storedFlags, storedPercent, storedReasons, trustedVerdictStatus } from './trust.js';
 import {
   resolveSiteBase,
   linksFor,
@@ -476,9 +477,11 @@ async function listReviewQueue(payload) {
   // chat was opened from (payload.context.jira); that is not a filter the user asked for.
   const projectKey = projectKeyFrom({ projectKey: payload?.projectKey }, { required: false });
   // Quickest decisions first (one clear soft flag or a claim mismatch), then by recency (stable sort).
-  const queue = [...(await fetchReviewQueue(projectKey))].sort((a, b) => reviewEase(a) - reviewEase(b));
+  const queue = [...(await fetchReviewQueue(projectKey, { withChanged: true }))].sort((a, b) => reviewEase(a) - reviewEase(b));
   // Each row is read from a work item's stored record, which is user-writable. A row counts as waiting
-  // only when Ghostline's seal holds the same Needs review result for the same after photo. Every row
+  // only when Ghostline's seal holds the same Needs review result for the same after photo and the same
+  // verdict text: fetchReviewQueue makes that check (the one the review itself makes) and marks each row
+  // `recordChanged` or `recordUnchecked`, so this answer and the Ghostline Audit queue agree. Every row
   // is checked, not only the 20 this answer lists (one KVS read per row; fetchReviewQueue returns at
   // most REVIEW_QUEUE_LIMIT), so `count` never includes a row nobody checked. The others are named in
   // `notListed` with the reason, so a hand-written "Needs review" never reaches a reviewer as a real one.
@@ -489,10 +492,7 @@ async function listReviewQueue(payload) {
   // history is read for its earlier keys (#357), for at most MOVE_LOOKUPS_MAX rows of one answer. A row
   // past that is unchecked too.
   const noRecord = (q) => q.afterId == null && q.updatedAt == null;
-  const lookups = moveLookups();
-  const problems = await mapLimit(queue, 10, (q) =>
-    noRecord(q) ? RECORD.UNCHECKED : recordProblem(q.issueKey, { status: STATUS.UNCERTAIN, verdict: { after: { attachmentId: q.afterId ?? null } } }, lookups),
-  );
+  const problems = queue.map((q) => (noRecord(q) || q.recordUnchecked ? RECORD.UNCHECKED : q.recordChanged ? RECORD.CHANGED : null));
   const waiting = queue.filter((_, i) => !problems[i]);
   const notListed = queue.map((q, i) => (problems[i] ? { issueKey: q.issueKey, reason: problems[i] } : null)).filter(Boolean);
   return {
@@ -708,8 +708,9 @@ async function decideReview(payload, inv, context) {
   }
   const state = await getState(issueKey);
   if (!state?.verdict) throw new ActionError(`Ghostline has no result on ${issueKey} to review yet.`);
-  // The issue property is writable by anyone with Edit work items: only decide on a record the app wrote.
-  const problem = await recordProblem(issueKey, state);
+  // The issue property is writable by anyone with Edit work items: only decide on a record the app wrote,
+  // its verdict text included (the check applyReview makes).
+  const problem = await recordProblem(issueKey, state, null, reviewSealMatches);
   if (problem === RECORD.UNCHECKED) {
     throw new ActionError(`Ghostline couldn't check its own record of ${issueKey} just now, so nothing was changed. Try again in a moment.`);
   }

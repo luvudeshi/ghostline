@@ -11,7 +11,7 @@ vi.mock('@forge/kvs', () => ({
   },
 }));
 
-const { sealOf, writeStateSeal, readStateSeal, sealMatches, graphSealMatches } = await import('../src/security/stateSeal.js');
+const { sealOf, writeStateSeal, readStateSeal, sealMatches, graphSealMatches, reviewSealMatches } = await import('../src/security/stateSeal.js');
 
 const pass = (afterId = '200', status = 'pass') => ({ status, verdict: { verdict: 'pass', after: { attachmentId: afterId } } });
 
@@ -90,5 +90,33 @@ describe('state seal', () => {
     }
     // A seal written before it covered the text never matches.
     expect(graphSealMatches(wrote, { status: 'pass', afterId: '200' })).toBe(false);
+  });
+
+  it('reviewSealMatches refuses a record whose verdict text was changed, and keeps older seals working', async () => {
+    const wrote = {
+      status: 'uncertain',
+      confidence: 58,
+      baseline: { defectLabel: 'leak', before: { attachmentId: '100' } },
+      verdict: { verdict: 'uncertain', confidence: 58, reasons: ['angle changed'], flags: [{ code: 'no_exif', hard: false }], samePlace: 'uncertain', defectResolved: 'yes', after: { attachmentId: '200' } },
+    };
+    await writeStateSeal('FAC-1', wrote);
+    const seal = await readStateSeal('FAC-1');
+    expect(reviewSealMatches(structuredClone(wrote), seal)).toBe(true);
+    for (const edited of [
+      { ...wrote, verdict: { ...wrote.verdict, verdict: 'pass' } },
+      { ...wrote, verdict: { ...wrote.verdict, confidence: 69 } },
+      { ...wrote, verdict: { ...wrote.verdict, reasons: ['Valve replaced; only the angle differs'] } },
+      { ...wrote, verdict: { ...wrote.verdict, flags: [] } },
+      { ...wrote, verdict: { ...wrote.verdict, samePlace: 'yes' } },
+      { ...wrote, baseline: { ...wrote.baseline, defectLabel: 'scuff' } },
+      { ...wrote, status: 'pass' },
+    ]) {
+      expect(reviewSealMatches(edited, seal)).toBe(false);
+    }
+    // A seal written before the digest was recorded: the status and after photo still decide.
+    const { graphDigest: _dropped, ...older } = seal;
+    expect(reviewSealMatches({ ...wrote, verdict: { ...wrote.verdict, reasons: ['edited'] } }, older)).toBe(true);
+    expect(reviewSealMatches({ ...wrote, status: 'pass' }, older)).toBe(false);
+    expect(reviewSealMatches(wrote, null)).toBe(false);
   });
 });
