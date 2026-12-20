@@ -37,7 +37,7 @@ export const EXPECT_TEXT = {
   // The after photo is the before photo again: a hard photo-check fail, so the questions are never asked.
   'panel:copied': [/Same photo\./, /Stopped before the visual check: a photo check failed\./],
   // The verified after photo is gone from the work item: the panel says so and offers a new capture.
-  'panel:after-removed': [/The after photo Ghostline checked was removed from this work item\./, /Capture after photo again/],
+  'panel:after-removed': [/The after photo Ghostline checked was removed from this work item\./, /Capture after photo again/, /Before photo\. The after photo was removed from this work item\./],
   // requestVerify answered alreadyQueued with nothing in flight: a note, not the checking screen.
   'panel:already-queued': [/No new check was started/, /A check of this photo was just finishing\./],
   // The top bar is "Marked Done" (not "Reported fixed"), and one line under the pair says how both rates are worked out.
@@ -127,13 +127,15 @@ async function afterRemovedOffersCapture(page) {
   const bad = [];
   for (const gone of ['Close as verified', 'Verify fix again']) if (names.includes(gone)) bad.push(`"${gone}" is offered although the verified after photo was removed`);
   if (names.filter((n) => n === 'Capture after photo again').length !== 1) bad.push('expected exactly one "Capture after photo again" button');
+  // The stage shows the before photo, so it must not offer After photo / Wipe / Ghost for a pair it can't compare.
+  for (const mode of ['After photo', 'Wipe', 'Ghost']) if (names.includes(mode)) bad.push(`the "${mode}" view is offered although the after photo is gone`);
   return bad;
 }
 
 /**
  * A malformed `reportedBox` (&crops=badbox): the before close-up is the whole stored crop with no mark and no NaN
- * in its geometry, and the after close-up keeps its "still wrong" mark. The two tiles are not compared in height:
- * the whole crop keeps its own shape, so the before tile comes out shorter than the after tile.
+ * in its geometry, and the after close-up keeps its "still wrong" mark. The before crop is trimmed to the pair's
+ * shape, so the two tiles are the same height (#417).
  */
 async function badBoxShowsWholeCrop(page) {
   await page.locator('.gl-compared .gl-closeup-frame img').nth(1).waitFor({ timeout: 5000 }).catch(() => {});
@@ -162,6 +164,7 @@ async function badBoxShowsWholeCrop(page) {
     if (!(t.w > 40 && t.h > 40)) bad.push(`the ${name} close-up is ${t.w}x${t.h}px`);
     if (t.gap == null || t.gap > 1) bad.push(`the ${name} photo leaves ${t.gap}px of its frame empty`);
   }
+  if (Math.abs(before.h - after.h) > 1) bad.push(`the close-ups are uneven: before ${before.h}px, after ${after.h}px tall`);
   return bad;
 }
 

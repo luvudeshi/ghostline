@@ -82,9 +82,10 @@ export function ComparedCrops({ afterId, verdictKey, vstate, expected = true, pa
   }
   if (!crops) return children ?? null;
   const aspect = pairAspect || crops.before.width / crops.before.height;
-  // A malformed box (or crop) from the server: the uncropped crop, unmarked, rather than NaN geometry.
-  const before = fitCrop(crops.before, crops.reportedBox, aspect) || wholeCrop(crops.before);
-  const after = fitCrop(crops.after, crops.remainingDefectBox, aspect) || wholeCrop(crops.after);
+  // A malformed box from the server: the crop trimmed to the pair's shape with no mark, so the two tiles still
+  // match; only a malformed crop falls back to the whole stored image, rather than NaN geometry.
+  const before = fitCrop(crops.before, crops.reportedBox, aspect) || fitCrop(crops.before, null, aspect) || wholeCrop(crops.before);
+  const after = fitCrop(crops.after, crops.remainingDefectBox, aspect) || fitCrop(crops.after, null, aspect) || wholeCrop(crops.after);
   const stored = (
     <figure className={`gl-closeups gl-compared${showedFallback.current ? ' is-swapped' : ''}`}>
       <div className="gl-closeup-pair">
