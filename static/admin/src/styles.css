@@ -1,7 +1,8 @@
 /*
  * Ghostline settings (jira:adminPage). Design: docs/design/BLUELINE_V2.md 4d (v2 wins), then
  * docs/design/DESIGN_SYSTEM.md 10d. Tokens come from ./styles/ghostline-tokens.css (generated from
- * static/shared). No raw hex values here.
+ * static/shared). Raw hex only in the Blueprint palette block below (shared with the other apps) and the
+ * fixed on-fill colors of the blueprint hero.
  *
  * The page reads as an inspection specification sheet. The signature is the title block: one drafted
  * object (2px ink outer rule, 1px inner rules, no radius) whose sign-off cell carries the same review
@@ -9,6 +10,62 @@
  * saved. Everything else is ruled and Jira-native. Nothing moves unasked: the threshold index follows
  * the drag and the consequence line updates in place.
  */
+
+/* ---------- Blueprint palette (shared by the four apps; same values in each app's styles.css) ---------- */
+:root {
+  --bp-ink: #0b2f4a;
+  --bp-ink-2: #12507a;
+  --bp-grid: rgba(143, 211, 234, 0.18);
+  --bp-cyan: #22b8e6;
+  --bp-ground: #e4eef5;
+  --bp-sheet: #ffffff;
+  --bp-sheet-edge: #c9dce8;
+  --bp-pass: #0a7a63;
+  --bp-fail: #c81e45;
+  --bp-review: #b7790a;
+  --bp-violet: #6b4fd8;
+  --bp-coral: #f2643d;
+  /* Fills carrying text keep their light values in both themes (white text >= 4.5:1; ochre takes dark text). */
+  --bp-pass-fill: #0a7a63;
+  --bp-fail-fill: #c81e45;
+  --bp-violet-fill: #6b4fd8;
+  --bp-review-fill: #f5c04f;
+  --bp-on-review: #2b1d00;
+  --bp-settings: #12507a; /* the ink stripe for settings sections, lifted in dark so it reads on the sheet */
+  --bp-shadow: rgba(11, 47, 74, 0.1);
+}
+html[data-color-mode='dark'] {
+  --bp-ink: #071c2c;
+  --bp-ink-2: #0e3a5b;
+  --bp-cyan: #4fd0f5;
+  --bp-ground: #0a1520;
+  --bp-sheet: #12202b;
+  --bp-sheet-edge: #1f3443;
+  --bp-pass: #3fd1ab;
+  --bp-fail: #ff6b86;
+  --bp-review: #f5c04f;
+  --bp-violet: #a08cff;
+  --bp-coral: #ff8a66;
+  --bp-settings: #5b9cc8;
+  --bp-shadow: rgba(0, 0, 0, 0.35);
+}
+@media (prefers-color-scheme: dark) {
+  html:not([data-color-mode]) {
+    --bp-ink: #071c2c;
+    --bp-ink-2: #0e3a5b;
+    --bp-cyan: #4fd0f5;
+    --bp-ground: #0a1520;
+    --bp-sheet: #12202b;
+    --bp-sheet-edge: #1f3443;
+    --bp-pass: #3fd1ab;
+    --bp-fail: #ff6b86;
+    --bp-review: #f5c04f;
+    --bp-violet: #a08cff;
+    --bp-coral: #ff8a66;
+    --bp-settings: #5b9cc8;
+    --bp-shadow: rgba(0, 0, 0, 0.35);
+  }
+}
 
 html,
 body {
@@ -2099,4 +2156,1074 @@ label.scope__row:hover {
 }
 .toast__close:hover {
   background: var(--gl-hover);
+}
+
+/* =============================================================================================
+ * Bold blueprint layer. The page sits on a blueprint-blue ground; the top of every screen is a
+ * deep blueprint hero (measuring grid, cyan glow) carrying the title and the settings in force as
+ * colored tiles with the sign-off stamp; each section is a sheet with a colored top stripe coding
+ * what it is. Motion only under prefers-reduced-motion: no-preference; with reduce everything is static.
+ * ============================================================================================= */
+
+html,
+body {
+  background: var(--bp-ground);
+}
+:focus-visible {
+  outline: 2px solid var(--bp-cyan);
+  outline-offset: 2px;
+}
+
+/* ---------- hero band ---------- */
+.hero {
+  /* Tokens re-pointed for the dark blueprint field, so everything inside (glyphs, save bar, stamp) reads on it. */
+  --gl-text: #ffffff;
+  --gl-text-subtle: #cfe3ef;
+  --gl-text-subtlest: #b5d0e0;
+  --gl-surface: var(--bp-ink);
+  --gl-link: #9fe6fb;
+  --gl-pass: #6fe3c4;
+  --gl-pass-bg: rgba(63, 209, 171, 0.2);
+  --gl-fail: #ffb3c1;
+  --gl-fail-bg: rgba(255, 107, 134, 0.2);
+  --gl-uncertain: #f5c04f;
+  --gl-uncertain-bg: rgba(245, 192, 79, 0.2);
+  --gl-pending: #9fe6fb;
+  --gl-idle: #b5d0e0;
+  --gl-border: rgba(143, 211, 234, 0.35);
+  --gl-border-bold: rgba(143, 211, 234, 0.6);
+  --gl-hover: rgba(255, 255, 255, 0.1);
+  --gl-pressed: rgba(255, 255, 255, 0.16);
+  --gl-neutral-fill: rgba(255, 255, 255, 0.12);
+  --gl-neutral-fill-hover: rgba(255, 255, 255, 0.2);
+  position: relative;
+  isolation: isolate;
+  margin-bottom: var(--gl-space-5);
+  padding: var(--gl-space-5) var(--gl-space-6) var(--gl-space-6);
+  border-radius: 12px;
+  color: #ffffff;
+  background-color: var(--bp-ink);
+  background-image:
+    radial-gradient(ellipse 60% 90% at 88% 0%, color-mix(in srgb, var(--bp-cyan) 34%, transparent), transparent 70%),
+    radial-gradient(ellipse 40% 60% at 0% 100%, color-mix(in srgb, var(--bp-violet) 22%, transparent), transparent 70%),
+    linear-gradient(var(--bp-grid) 1px, transparent 1px),
+    linear-gradient(90deg, var(--bp-grid) 1px, transparent 1px),
+    linear-gradient(135deg, var(--bp-ink), var(--bp-ink-2));
+  background-size:
+    auto,
+    auto,
+    24px 24px,
+    24px 24px,
+    auto;
+  background-position: 0 0, 0 0, -1px -1px, -1px -1px, 0 0;
+  box-shadow:
+    0 14px 34px color-mix(in srgb, var(--bp-ink) 30%, transparent),
+    inset 0 0 0 1px rgba(143, 211, 234, 0.22);
+}
+html[data-color-mode='dark'] .hero {
+  box-shadow:
+    0 14px 34px rgba(0, 0, 0, 0.45),
+    0 0 0 1px color-mix(in srgb, var(--bp-cyan) 28%, transparent),
+    0 0 42px color-mix(in srgb, var(--bp-cyan) 12%, transparent);
+}
+.hero .masthead {
+  margin-bottom: 0;
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+.hero__brand {
+  grid-column: 1 / -1;
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gl-space-2);
+  margin-bottom: var(--gl-space-2);
+  font: var(--gl-weight-semibold) 24px / 1.1 var(--gl-family-display);
+  letter-spacing: 0.01em;
+  color: #ffffff;
+}
+.hero .ghost-glyph__before {
+  stroke: var(--bp-cyan);
+}
+.hero .ghost-glyph__after {
+  stroke: #ffffff;
+}
+.hero__screen {
+  padding: 2px 10px;
+  border-radius: 999px;
+  font: var(--gl-weight-medium) 13px / 18px var(--gl-family-body, inherit);
+  letter-spacing: 0;
+  color: #e3f7fd;
+  background: rgba(34, 184, 230, 0.22);
+  box-shadow: inset 0 0 0 1px rgba(143, 211, 234, 0.5);
+}
+.hero .masthead__title {
+  font: var(--gl-weight-semibold) clamp(34px, 2.6vw + 18px, 50px) / 1.04 var(--gl-family-display);
+  letter-spacing: 0;
+  color: #ffffff;
+  text-shadow: 0 2px 18px color-mix(in srgb, var(--bp-cyan) 35%, transparent);
+}
+.hero .masthead__lede {
+  margin-top: var(--gl-space-1);
+  font-size: var(--gl-size-16);
+  line-height: var(--gl-leading-16);
+  color: #d9ebf5;
+}
+.hero .masthead__saved {
+  color: #cfe3ef;
+}
+@container app (min-width: 720px) {
+  .hero .masthead__title {
+    grid-row: 2;
+  }
+  .hero .masthead__lede {
+    grid-row: 3;
+  }
+  .hero .masthead__saved {
+    grid-row: 2;
+  }
+  .hero .masthead .savebar {
+    grid-row: 2 / span 2;
+  }
+}
+/* Unsaved changes on the hero: a glass pill with an ochre edge. */
+.hero .savebar:not(.savebar--idle) {
+  padding: var(--gl-space-2) var(--gl-space-3);
+  border-radius: 10px;
+  background: rgba(7, 28, 44, 0.55);
+  box-shadow:
+    inset 0 0 0 1px rgba(245, 192, 79, 0.75),
+    0 6px 18px rgba(245, 192, 79, 0.18);
+}
+.hero .btn--primary {
+  background: linear-gradient(135deg, #4fd0f5, #22b8e6);
+  color: #0b2f4a;
+  box-shadow:
+    0 4px 14px rgba(34, 184, 230, 0.35),
+    inset 0 1px 0 rgba(255, 255, 255, 0.4);
+}
+.hero .btn--primary:hover:not(:disabled) {
+  background: linear-gradient(135deg, #7fdffa, #3cc4ec);
+}
+.hero .btn--primary:active:not(:disabled) {
+  background: linear-gradient(135deg, #22b8e6, #1a9fc8);
+}
+.hero .btn--primary .glyph--pending {
+  color: #0b2f4a;
+}
+.hero .btn--subtle,
+.hero .btn--link {
+  color: #e3f7fd;
+}
+.hero .btn--link {
+  text-decoration-color: rgba(159, 230, 251, 0.7);
+}
+.hero .btn--subtle:hover:not(:disabled),
+.hero .btn--link:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+}
+.hero .getstarted__actions .btn--link {
+  padding-inline: var(--gl-space-2);
+}
+.hero .getstarted__actions {
+  margin-top: var(--gl-space-4);
+}
+
+/* ---------- the settings in force: colored tiles on the hero ---------- */
+.hero .title-block {
+  gap: 10px;
+  margin: var(--gl-space-5) 0 0;
+  border: 0;
+  background: none;
+}
+/* Narrow: the reserved (invisible) save bar already spaces the tiles from the lede. */
+@container app (width < 720px) {
+  .hero .title-block {
+    margin-top: var(--gl-space-2);
+  }
+}
+.hero .title-block__cell {
+  --tile: rgba(255, 255, 255, 0.08);
+  --tile-ink: #ffffff;
+  --tile-edge: rgba(143, 211, 234, 0.35);
+  gap: 4px;
+  padding: var(--gl-space-3) var(--gl-space-4) 14px;
+  border-radius: 10px;
+  color: var(--tile-ink);
+  background: linear-gradient(165deg, transparent 45%, rgba(0, 0, 0, 0.14)), var(--tile);
+  box-shadow:
+    inset 0 0 0 1px var(--tile-edge),
+    0 6px 18px rgba(0, 0, 0, 0.18);
+}
+/* Glass tiles over the grid: a dark base so the white text keeps its contrast wherever the gradient is lightest. */
+.hero .title-block__cell--scope,
+.hero .title-block__cell--saved {
+  --tile: rgba(7, 28, 44, 0.5);
+  box-shadow:
+    inset 0 4px 0 var(--bp-cyan),
+    inset 0 0 0 1px var(--tile-edge),
+    0 6px 18px rgba(0, 0, 0, 0.18);
+}
+.hero .title-block__cell--saved {
+  box-shadow:
+    inset 0 4px 0 #9fb8c9,
+    inset 0 0 0 1px var(--tile-edge),
+    0 6px 18px rgba(0, 0, 0, 0.18);
+}
+.hero .title-block__cell--unsure {
+  --tile: var(--bp-review-fill);
+  --tile-ink: var(--bp-on-review);
+  --tile-edge: rgba(255, 255, 255, 0.35);
+}
+.hero .title-block__cell--bar {
+  --tile: var(--bp-pass-fill);
+  --tile-edge: rgba(111, 227, 196, 0.5);
+}
+.hero .title-block__cell--model {
+  --tile: var(--bp-violet-fill);
+  --tile-edge: rgba(200, 188, 255, 0.5);
+}
+.hero .title-block__cell--signoff {
+  padding: 0;
+  background: none;
+  box-shadow: none;
+}
+.hero .title-block__label,
+.hero .title-block__sub {
+  color: var(--tile-ink);
+}
+.hero .title-block__label {
+  font-weight: var(--gl-weight-medium);
+}
+.hero .title-block__value {
+  font: var(--gl-weight-semibold) 26px / 1.1 var(--gl-family-display);
+  color: var(--tile-ink);
+}
+.hero .title-block__cell--unsure .glyph,
+.hero .title-block__cell--bar .glyph,
+.hero .title-block__cell--model .glyph {
+  color: currentColor;
+  --tint: transparent;
+}
+.hero .title-block__changed {
+  top: 0;
+  right: var(--gl-space-3);
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--bp-review-fill);
+  color: var(--bp-on-review);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+}
+.hero .title-block__cell--unsure .title-block__changed {
+  background: #ffffff;
+}
+.hero .title-block__cell.is-changed::after {
+  --cloud: #ffe7a8;
+}
+.hero .title-block__cell--unsure.is-changed::after {
+  --cloud: var(--bp-on-review);
+}
+
+/* The sign-off stamp on the hero: signed off is a solid viridian plate with a white double rule and a glow. */
+.hero .stamp {
+  border-radius: 10px;
+}
+.hero .stamp--pass {
+  --stamp-ink: #ffffff;
+  --stamp-wash: var(--bp-pass-fill);
+  --stamp-rule: rgba(255, 255, 255, 0.45);
+  --gl-text: #ffffff;
+  --gl-text-subtle: #ffffff;
+  --gl-text-subtlest: #e6f7f2;
+  background: var(--bp-pass-fill);
+  box-shadow:
+    inset 0 0 0 var(--gl-stamp-rule-gap) var(--stamp-wash),
+    inset 0 0 0 var(--stamp-inset) var(--stamp-ink),
+    0 10px 28px color-mix(in srgb, #3fd1ab 38%, transparent);
+}
+.hero .stamp--pass .stamp__item .glyph {
+  color: #ffffff;
+}
+.hero .stamp--pass .stamp__word {
+  font-size: 30px;
+}
+.hero .stamp--waiting {
+  --stamp-wash: rgba(7, 28, 44, 0.55);
+  border-color: var(--bp-cyan);
+  border-radius: 10px;
+  background: rgba(7, 28, 44, 0.55);
+}
+.hero .stamp--idle {
+  --stamp-ink: #b5d0e0;
+}
+
+/* ---------- sheets: each section a card with a colored top stripe ---------- */
+.sheet {
+  --sec: var(--bp-settings);
+  --gl-surface: var(--bp-sheet);
+  position: relative;
+  margin-top: var(--gl-space-5);
+  padding: var(--gl-space-5) var(--gl-space-6) var(--gl-space-6);
+  border: 1px solid var(--bp-sheet-edge);
+  border-top-color: var(--sec);
+  border-radius: 10px;
+  background: var(--bp-sheet);
+  box-shadow:
+    inset 0 3px 0 var(--sec),
+    0 1px 2px var(--bp-shadow),
+    0 8px 24px var(--bp-shadow);
+}
+.sheet:first-child {
+  margin-top: 0;
+  padding-top: var(--gl-space-5);
+  border-top: 1px solid var(--sec);
+}
+.sheet + .sheet {
+  margin-top: var(--gl-space-5);
+}
+#setup {
+  --sec: var(--bp-cyan);
+}
+#setup:has(.punch.is-ready) {
+  --sec: var(--bp-pass);
+}
+#enforcement {
+  --sec: var(--bp-fail);
+}
+#thresholds {
+  --sec: var(--bp-review);
+}
+#forensics {
+  --sec: var(--bp-cyan);
+}
+#models {
+  --sec: var(--bp-violet);
+}
+#usage {
+  --sec: var(--bp-settings);
+}
+.sheet h2 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font: var(--gl-weight-semibold) 22px / 28px var(--gl-family-display);
+}
+.sheet h2::before {
+  content: '';
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  background: var(--sec);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--sec) 22%, transparent);
+  transform: rotate(45deg);
+}
+@media (max-width: 519px) {
+  .sheet,
+  .sheet:first-child {
+    padding: var(--gl-space-4) var(--gl-space-4) var(--gl-space-5);
+  }
+  .hero {
+    padding: var(--gl-space-4) var(--gl-space-4) var(--gl-space-5);
+  }
+}
+
+/* ---------- section nav: colored dots, a lit pill for the section in view ---------- */
+.sidenav li:nth-child(1) {
+  --sec: var(--bp-cyan);
+}
+.sidenav li:nth-child(1):has(.sidenav__count.is-done) {
+  --sec: var(--bp-pass);
+}
+.sidenav li:nth-child(2) {
+  --sec: var(--bp-fail);
+}
+.sidenav li:nth-child(3) {
+  --sec: var(--bp-review);
+}
+.sidenav li:nth-child(4) {
+  --sec: var(--bp-cyan);
+}
+.sidenav li:nth-child(5) {
+  --sec: var(--bp-violet);
+}
+.sidenav li:nth-child(6) {
+  --sec: var(--bp-settings);
+}
+.sidenav ul {
+  gap: 6px;
+  padding: 6px;
+  border: 1px solid var(--bp-sheet-edge);
+  border-radius: 10px;
+  background: var(--bp-sheet);
+  box-shadow: 0 6px 18px var(--bp-shadow);
+}
+.sidenav__link {
+  position: relative;
+  margin: 0;
+  border: 0;
+  border-radius: 8px;
+  color: var(--gl-text-subtle);
+  transition:
+    background-color var(--gl-dur-state) var(--gl-ease-out),
+    color var(--gl-dur-quick) var(--gl-ease-out),
+    box-shadow var(--gl-dur-state) var(--gl-ease-out),
+    transform var(--gl-dur-quick) var(--gl-ease-out);
+}
+.sidenav__link > span:first-child {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--gl-space-2);
+}
+.sidenav__link > span:first-child::before {
+  content: '';
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: var(--sec);
+  transform: rotate(45deg);
+}
+.sidenav__link:hover {
+  background: color-mix(in srgb, var(--sec) 10%, var(--bp-sheet));
+  color: var(--gl-text);
+}
+.sidenav__link.is-on {
+  background: color-mix(in srgb, var(--sec) 16%, var(--bp-sheet));
+  color: var(--gl-text);
+  box-shadow: inset 0 -3px 0 var(--sec);
+}
+.sidenav__count {
+  padding: 0 8px;
+  border-radius: 999px;
+  font-weight: var(--gl-weight-semibold);
+  line-height: 20px;
+  background: var(--bp-review-fill);
+  color: var(--bp-on-review);
+}
+.sidenav__count.is-done {
+  background: var(--bp-pass-fill);
+  color: #ffffff;
+}
+.sidenav__dirty {
+  padding: 0 8px;
+  border-radius: 999px;
+  font-weight: var(--gl-weight-semibold);
+  line-height: 20px;
+  background: var(--bp-review-fill);
+  color: var(--bp-on-review);
+}
+@container app (min-width: 960px) {
+  .sidenav ul {
+    gap: 4px;
+    border-left: 1px solid var(--bp-sheet-edge);
+  }
+  .sidenav__link {
+    margin: 0;
+    padding: 8px var(--gl-space-3);
+    border: 0;
+    border-radius: 8px;
+  }
+  .sidenav__link.is-on {
+    box-shadow: inset 4px 0 0 var(--sec);
+  }
+  .sidenav__dirty,
+  .sidenav__count {
+    flex-basis: auto;
+    margin-top: 4px;
+    margin-left: 16px;
+  }
+}
+
+/* ---------- buttons ---------- */
+.btn {
+  background: color-mix(in srgb, var(--bp-ink-2) 9%, var(--bp-sheet));
+  box-shadow: inset 0 0 0 1px var(--bp-sheet-edge);
+  transition:
+    background-color var(--gl-dur-quick) var(--gl-ease-out),
+    box-shadow var(--gl-dur-quick) var(--gl-ease-out),
+    filter var(--gl-dur-quick) var(--gl-ease-out),
+    transform var(--gl-dur-instant) var(--gl-ease-out);
+}
+.btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--bp-cyan) 16%, var(--bp-sheet));
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--bp-cyan) 60%, var(--bp-sheet-edge)),
+    0 4px 12px color-mix(in srgb, var(--bp-cyan) 22%, transparent);
+}
+.btn:active:not(:disabled) {
+  background: color-mix(in srgb, var(--bp-cyan) 24%, var(--bp-sheet));
+}
+.btn--primary {
+  background: linear-gradient(135deg, var(--bp-ink), var(--bp-ink-2));
+  color: #ffffff;
+  box-shadow:
+    0 3px 10px color-mix(in srgb, var(--bp-ink) 35%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+.btn--primary:hover:not(:disabled) {
+  background: linear-gradient(135deg, var(--bp-ink), var(--bp-ink-2));
+  filter: brightness(1.18) saturate(1.1);
+  box-shadow:
+    0 6px 18px color-mix(in srgb, var(--bp-cyan) 35%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.2);
+}
+.btn--primary:active:not(:disabled) {
+  background: linear-gradient(135deg, var(--bp-ink), var(--bp-ink-2));
+  filter: brightness(0.95);
+  box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.35);
+}
+.btn--primary .glyph--pending {
+  color: #ffffff;
+}
+html[data-color-mode='dark'] .btn--primary {
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--bp-cyan) 65%, transparent),
+    0 3px 12px color-mix(in srgb, var(--bp-cyan) 18%, transparent);
+}
+.btn--subtle,
+.btn--link {
+  background: transparent;
+  box-shadow: none;
+}
+.btn--subtle:hover:not(:disabled),
+.btn--link:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--bp-cyan) 14%, transparent);
+  box-shadow: none;
+}
+.btn--danger {
+  background: linear-gradient(135deg, var(--bp-fail-fill), #a3163a);
+  color: #ffffff;
+  box-shadow: 0 3px 10px color-mix(in srgb, var(--bp-fail-fill) 30%, transparent);
+}
+.btn--danger:hover:not(:disabled) {
+  background: linear-gradient(135deg, var(--bp-fail-fill), #a3163a);
+  filter: brightness(1.12);
+  box-shadow: 0 6px 16px color-mix(in srgb, var(--bp-fail-fill) 40%, transparent);
+}
+.hero .btn:not(.btn--primary):not(.btn--subtle):not(.btn--link) {
+  background: rgba(255, 255, 255, 0.12);
+  box-shadow: inset 0 0 0 1px rgba(143, 211, 234, 0.45);
+}
+
+/* ---------- fields ---------- */
+.input {
+  background: var(--bp-sheet);
+  border-color: color-mix(in srgb, var(--bp-ink-2) 45%, var(--bp-sheet-edge));
+  border-radius: 6px;
+  transition:
+    border-color var(--gl-dur-quick) var(--gl-ease-out),
+    box-shadow var(--gl-dur-quick) var(--gl-ease-out);
+}
+.input:hover {
+  border-color: var(--bp-cyan);
+}
+.input:focus-visible {
+  outline: 2px solid var(--bp-cyan);
+  outline-offset: 2px;
+  border-color: var(--bp-cyan);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--bp-cyan) 18%, transparent);
+}
+.input[aria-invalid='true'],
+.field--error .input {
+  border-color: var(--gl-fail);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--bp-fail) 16%, transparent);
+}
+input[type='checkbox'],
+input[type='radio'] {
+  accent-color: var(--bp-ink-2);
+}
+html[data-color-mode='dark'] input[type='checkbox'],
+html[data-color-mode='dark'] input[type='radio'] {
+  accent-color: var(--bp-cyan);
+}
+.key {
+  background: color-mix(in srgb, var(--bp-cyan) 18%, var(--bp-sheet));
+  color: var(--gl-text);
+  border-radius: 999px;
+  padding: 0 8px;
+}
+
+/* ---------- notices ---------- */
+.notice {
+  --note: var(--bp-cyan);
+  padding: var(--gl-space-3) var(--gl-space-4);
+  border: 1px solid color-mix(in srgb, var(--note) 40%, var(--bp-sheet-edge));
+  border-left: 4px solid var(--note);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--note) 9%, var(--bp-sheet));
+  box-shadow: 0 6px 18px var(--bp-shadow);
+}
+.notice--fail {
+  --note: var(--bp-fail);
+}
+.notice--review {
+  --note: var(--bp-review);
+}
+.notice .btn {
+  margin-top: 0;
+}
+.loading-block {
+  padding: var(--gl-space-4);
+  border-radius: 10px;
+  background: var(--bp-sheet);
+  border: 1px solid var(--bp-sheet-edge);
+  box-shadow: inset 0 3px 0 var(--bp-cyan);
+}
+
+/* ---------- setup checklist: each step a colored card ---------- */
+.punch {
+  display: grid;
+  gap: var(--gl-space-2);
+  border-top: 0;
+}
+.punch__row,
+.punch__row:last-child {
+  --row: var(--gl-border-bold);
+  position: relative;
+  padding: var(--gl-space-3) var(--gl-space-4);
+  border: 1px solid var(--bp-sheet-edge);
+  border-left: 4px solid var(--row);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--row) 6%, var(--bp-sheet));
+  transition:
+    transform var(--gl-dur-state) var(--gl-ease-out),
+    box-shadow var(--gl-dur-state) var(--gl-ease-out);
+}
+.punch__row--pass {
+  --row: var(--bp-pass);
+}
+.punch__row--fail {
+  --row: var(--bp-fail);
+}
+.punch__row--review {
+  --row: var(--bp-review);
+}
+.punch__row--pending {
+  --row: var(--bp-cyan);
+}
+.punch__row:hover {
+  box-shadow: 0 8px 20px color-mix(in srgb, var(--row) 22%, transparent);
+}
+.punch__row.is-next {
+  --row: var(--bp-cyan);
+  margin-left: 0;
+  padding-left: var(--gl-space-4);
+  border-left: 4px solid var(--bp-cyan);
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--bp-cyan) 55%, transparent),
+    0 8px 22px color-mix(in srgb, var(--bp-cyan) 24%, transparent);
+}
+.punch__state {
+  display: inline-block;
+  padding: 0 10px;
+  border-radius: 999px;
+  line-height: 22px;
+  white-space: nowrap;
+  background: color-mix(in srgb, var(--gl-text) 12%, var(--bp-sheet));
+  color: var(--gl-text);
+}
+.punch__state--pass {
+  background: var(--bp-pass-fill);
+  color: #ffffff;
+}
+.punch__state--fail {
+  background: var(--bp-fail-fill);
+  color: #ffffff;
+}
+.punch__state--review {
+  background: var(--bp-review-fill);
+  color: var(--bp-on-review);
+}
+.punch__state--pending {
+  background: color-mix(in srgb, var(--bp-cyan) 20%, var(--bp-sheet));
+  color: var(--gl-text);
+}
+.punch__state.is-next,
+.punch__row.is-next .punch__state {
+  background: linear-gradient(135deg, var(--bp-ink), var(--bp-ink-2));
+  color: #ffffff;
+}
+html[data-color-mode='dark'] .punch__row.is-next .punch__state {
+  box-shadow: inset 0 0 0 1px var(--bp-cyan);
+}
+.punch__signoff {
+  padding: var(--gl-space-3) var(--gl-space-4);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--bp-pass) 12%, var(--bp-sheet));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bp-pass) 45%, transparent);
+}
+.conn__row {
+  border-top-color: var(--bp-sheet-edge);
+}
+
+/* ---------- Done gate ---------- */
+.seg {
+  padding: 3px;
+  gap: 3px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--bp-ink-2) 10%, var(--bp-sheet));
+  box-shadow: inset 0 0 0 1px var(--bp-sheet-edge);
+}
+.seg__opt {
+  min-height: 32px;
+  border-radius: 6px;
+  transition:
+    background-color var(--gl-dur-state) var(--gl-ease-out),
+    color var(--gl-dur-quick) var(--gl-ease-out),
+    box-shadow var(--gl-dur-state) var(--gl-ease-out);
+}
+.seg__opt:hover {
+  background: color-mix(in srgb, var(--bp-cyan) 14%, transparent);
+}
+.seg__opt.is-on {
+  background: linear-gradient(135deg, var(--bp-ink), var(--bp-ink-2));
+  color: #ffffff;
+  box-shadow: 0 3px 10px color-mix(in srgb, var(--bp-ink) 30%, transparent);
+}
+html[data-color-mode='dark'] .seg__opt.is-on {
+  box-shadow: inset 0 0 0 1px var(--bp-cyan);
+}
+.seg__opt:has(input:focus-visible) {
+  outline: 2px solid var(--bp-cyan);
+  outline-offset: 2px;
+}
+.scope__list {
+  border: 1px solid var(--bp-sheet-edge);
+  border-radius: 8px;
+}
+label.scope__row:hover {
+  background: color-mix(in srgb, var(--bp-cyan) 10%, var(--bp-sheet));
+}
+label.scope__row:has(input:checked) {
+  background: color-mix(in srgb, var(--bp-cyan) 9%, var(--bp-sheet));
+}
+
+/* Choice rows (policy, model): cards that lift, the chosen one lit in its section color. */
+.policy,
+.models {
+  gap: var(--gl-space-2);
+  border-top: 0;
+}
+.policy__opt,
+.models__opt {
+  position: relative;
+  border: 1px solid var(--bp-sheet-edge);
+  border-radius: 8px;
+  background: var(--bp-sheet);
+  transition:
+    background-color var(--gl-dur-state) var(--gl-ease-out),
+    box-shadow var(--gl-dur-state) var(--gl-ease-out),
+    border-color var(--gl-dur-state) var(--gl-ease-out),
+    transform var(--gl-dur-state) var(--gl-ease-out);
+}
+.policy__opt:hover,
+.models__opt:hover {
+  background: color-mix(in srgb, var(--sec) 6%, var(--bp-sheet));
+  border-color: color-mix(in srgb, var(--sec) 55%, var(--bp-sheet-edge));
+  box-shadow: 0 8px 20px color-mix(in srgb, var(--sec) 20%, transparent);
+}
+.policy__opt.is-on,
+.models__opt.is-on {
+  background: color-mix(in srgb, var(--sec) 11%, var(--bp-sheet));
+  border-color: var(--sec);
+  box-shadow:
+    inset 0 0 0 1px var(--sec),
+    0 6px 18px color-mix(in srgb, var(--sec) 22%, transparent);
+}
+.policy__opt:has(input:focus-visible),
+.models__opt:has(input:focus-visible) {
+  outline: 2px solid var(--bp-cyan);
+  outline-offset: 2px;
+}
+.policy__verdict {
+  background: var(--bp-review-fill);
+  box-shadow: none;
+  color: var(--bp-on-review);
+}
+.policy__verdict .glyph {
+  color: currentColor;
+  --tint: transparent;
+}
+
+/* ---------- When to ask a reviewer: the ruler on a blueprint plate ---------- */
+.thr__stage {
+  --gl-text: #ffffff;
+  --gl-text-subtle: #cfe3ef;
+  --gl-border-bold: rgba(207, 227, 239, 0.6);
+  --gl-viz-label: #cfe3ef;
+  --gl-ink-fill: #ffffff;
+  --gl-on-ink: #0b2f4a;
+  --gl-pass: #6fe3c4;
+  --gl-pass-bg: rgba(63, 209, 171, 0.22);
+  --gl-pass-border: #3fd1ab;
+  --gl-uncertain: #f5c04f;
+  --gl-uncertain-bg: rgba(245, 192, 79, 0.2);
+  --gl-mat: var(--bp-ink);
+  padding: var(--gl-space-4) var(--gl-space-5) var(--gl-space-3);
+  border-radius: 10px;
+  color: #ffffff;
+  background-color: var(--bp-ink);
+  background-image:
+    linear-gradient(var(--bp-grid) 1px, transparent 1px),
+    linear-gradient(90deg, var(--bp-grid) 1px, transparent 1px),
+    linear-gradient(135deg, var(--bp-ink), var(--bp-ink-2));
+  background-size:
+    24px 24px,
+    24px 24px,
+    auto;
+  box-shadow: 0 8px 22px color-mix(in srgb, var(--bp-ink) 28%, transparent);
+}
+.thr__zone {
+  background: linear-gradient(90deg, rgba(63, 209, 171, 0.14), rgba(63, 209, 171, 0.36));
+  box-shadow: inset 2px 0 0 #3fd1ab;
+  border-radius: 0 6px 6px 0;
+}
+.thr__stage .thr__mark.is-pass .glyph__mark {
+  stroke: var(--bp-ink);
+}
+.thr__stage .axis-labels__value {
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--bp-cyan);
+  color: #0b2f4a;
+  box-shadow: 0 0 12px color-mix(in srgb, var(--bp-cyan) 55%, transparent);
+}
+.thr__stage .thr__needle {
+  background: var(--bp-cyan);
+  box-shadow: 0 0 8px var(--bp-cyan);
+}
+.thr__stage .thr__pointer {
+  border-top-color: var(--bp-cyan);
+}
+.examples {
+  border-top: 0;
+}
+.examples__row {
+  border-bottom-color: var(--bp-sheet-edge);
+  transition: background-color var(--gl-dur-quick) var(--gl-ease-out);
+}
+.examples__row:hover {
+  background: color-mix(in srgb, var(--bp-cyan) 7%, var(--bp-sheet));
+}
+.examples__cut::before,
+.examples__cut::after {
+  background: linear-gradient(90deg, var(--bp-cyan), var(--bp-pass));
+  border-radius: 2px;
+}
+.examples__outcome {
+  justify-self: end;
+  padding: 0 10px;
+  border-radius: 999px;
+  line-height: 22px;
+  white-space: nowrap;
+}
+.examples__row.is-pass .examples__outcome {
+  background: var(--bp-pass-fill);
+  color: #ffffff;
+}
+.examples__row.is-review .examples__outcome {
+  background: var(--bp-review-fill);
+  color: var(--bp-on-review);
+}
+.calib__list {
+  border-top: 0;
+}
+.calib__row {
+  padding-inline: var(--gl-space-3);
+  border-bottom-color: var(--bp-sheet-edge);
+  border-radius: 8px;
+  transition: background-color var(--gl-dur-quick) var(--gl-ease-out);
+}
+.calib__row:hover {
+  background: color-mix(in srgb, var(--bp-review) 8%, var(--bp-sheet));
+}
+.mini-ruler__needle {
+  background: var(--bp-cyan);
+}
+.mini-ruler__needle .thr__pointer {
+  border-top-color: var(--bp-cyan);
+}
+.mini-ruler__shift {
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, var(--bp-review), var(--bp-coral));
+}
+
+/* ---------- Photo checks, usage ---------- */
+.forensics .field {
+  padding: var(--gl-space-3) var(--gl-space-4);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--sec) 7%, var(--bp-sheet));
+  box-shadow: inset 3px 0 0 var(--sec);
+}
+.forensics .field + .field {
+  margin-top: var(--gl-space-3);
+}
+@container app (min-width: 640px) {
+  .forensics {
+    gap: var(--gl-space-3);
+  }
+  .forensics .field,
+  .forensics .field + .field {
+    margin-top: 0;
+  }
+}
+.usage__lede {
+  padding: var(--gl-space-3) var(--gl-space-4);
+  border-radius: 8px;
+  font-weight: var(--gl-weight-medium);
+  background: color-mix(in srgb, var(--bp-violet) 9%, var(--bp-sheet));
+  box-shadow: inset 4px 0 0 var(--bp-violet);
+}
+.table-wrap {
+  border: 1px solid var(--bp-sheet-edge);
+  border-radius: 8px;
+}
+.ruled th:first-child,
+.ruled td:first-child {
+  padding-left: var(--gl-space-3);
+}
+.ruled th:last-child,
+.ruled td:last-child {
+  padding-right: var(--gl-space-3);
+}
+.ruled th,
+.ruled td {
+  border-bottom-color: var(--bp-sheet-edge);
+}
+.ruled tbody tr:last-child > * {
+  border-bottom: 0;
+}
+.ruled thead th {
+  padding-block: var(--gl-space-2);
+  color: var(--gl-text-subtle);
+  background: color-mix(in srgb, var(--bp-ink-2) 8%, var(--bp-sheet));
+  border-bottom-color: var(--bp-sheet-edge);
+}
+.ruled tbody tr {
+  transition: background-color var(--gl-dur-quick) var(--gl-ease-out);
+}
+.ruled tbody tr:hover {
+  background: color-mix(in srgb, var(--bp-cyan) 8%, var(--bp-sheet));
+}
+.ruled__caption {
+  padding: 0 0 var(--gl-space-2);
+}
+.table-wrap:has(.ruled__caption:not(.gl-visually-hidden)) {
+  border: 0;
+}
+
+/* ---------- footer, forbidden, toasts ---------- */
+.foot {
+  margin-top: var(--gl-space-6);
+  padding: var(--gl-space-3) var(--gl-space-4);
+  border-top: 0;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--bp-ink-2) 8%, var(--bp-ground));
+}
+.foot .ghost-glyph__before {
+  stroke: var(--bp-cyan);
+}
+.empty.hero {
+  padding: var(--gl-space-6);
+  margin-top: var(--gl-space-2);
+}
+.empty.hero .empty__title {
+  font: var(--gl-weight-semibold) clamp(30px, 2vw + 20px, 40px) / 1.08 var(--gl-family-display);
+  color: #ffffff;
+}
+.empty.hero .empty__body {
+  color: #d9ebf5;
+}
+.toast {
+  border-left: 4px solid var(--bp-cyan);
+}
+
+/* ---------- motion (none at all with reduced motion) ---------- */
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes bp-rise {
+    from {
+      opacity: 0;
+      transform: translateY(10px);
+    }
+  }
+  @keyframes bp-pop {
+    from {
+      opacity: 0;
+      transform: scale(0.94);
+    }
+  }
+  @keyframes bp-wipe {
+    from {
+      clip-path: inset(0 0 0 100%);
+    }
+  }
+  @keyframes bp-glow {
+    from {
+      background-position: 0 -40px, 0 0, -1px -1px, -1px -1px, 0 0;
+    }
+  }
+  .hero {
+    animation: bp-glow 700ms var(--gl-ease-out) both;
+  }
+  .hero .title-block__cell {
+    animation: bp-rise 460ms var(--gl-ease-out) both;
+  }
+  .hero .title-block__cell:nth-child(2) {
+    animation-delay: 50ms;
+  }
+  .hero .title-block__cell:nth-child(3) {
+    animation-delay: 100ms;
+  }
+  .hero .title-block__cell:nth-child(4) {
+    animation-delay: 150ms;
+  }
+  .hero .title-block__cell:nth-child(5) {
+    animation-delay: 200ms;
+  }
+  .hero .title-block__cell--signoff {
+    animation: bp-pop 480ms var(--gl-ease-out) 180ms both;
+  }
+  .content > .sheet {
+    animation: bp-rise 480ms var(--gl-ease-out) both;
+  }
+  .content > .sheet:nth-child(2) {
+    animation-delay: 60ms;
+  }
+  .content > .sheet:nth-child(3) {
+    animation-delay: 110ms;
+  }
+  .content > .sheet:nth-child(n + 4) {
+    animation-delay: 160ms;
+  }
+  .thr__zone {
+    animation: bp-wipe 640ms var(--gl-ease-out) 120ms both;
+  }
+  .btn:hover:not(:disabled) {
+    transform: translateY(-1px);
+  }
+  .btn:active:not(:disabled) {
+    transform: translateY(1px) scale(0.98);
+  }
+  .punch__row:hover,
+  .policy__opt:hover,
+  .models__opt:hover,
+  .hero .title-block__cell:not(.title-block__cell--signoff):hover {
+    transform: translateY(-2px);
+  }
+  .hero .title-block__cell {
+    transition:
+      transform var(--gl-dur-state) var(--gl-ease-out),
+      box-shadow var(--gl-dur-state) var(--gl-ease-out);
+  }
+  .sidenav__link:hover {
+    transform: translateX(2px);
+  }
+}
+@container app (width < 960px) {
+  .sidenav__link:hover {
+    transform: none;
+  }
 }

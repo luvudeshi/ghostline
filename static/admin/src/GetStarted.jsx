@@ -63,7 +63,12 @@ export default function GetStarted() {
 
   return (
     <div className="app app--getstarted">
-      <header className="masthead">
+      <header className="masthead hero">
+        <p className="hero__brand" aria-hidden="true">
+          <GhostMark size={22} />
+          <span>Ghostline</span>
+          <span className="hero__screen">Get started</span>
+        </p>
         <h1 className="masthead__title">Get started with Ghostline</h1>
         <p className="masthead__lede">
           Ghostline checks that a closed repair really is fixed, by comparing the before and after photos on the work item.

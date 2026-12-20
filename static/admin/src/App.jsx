@@ -337,7 +337,7 @@ function Settings() {
   if (forbidden) {
     return (
       <div className="app app--narrow">
-        <div className="empty">
+        <div className="empty hero">
           <GhostMark size={32} />
           <h1 className="empty__title">Ghostline settings are for Jira admins</h1>
           <p className="empty__body">
@@ -351,41 +351,49 @@ function Settings() {
 
   return (
     <div className="app">
-      <header className="masthead">
-        <h1 className="masthead__title">Ghostline settings</h1>
-        <p className="masthead__lede">
-          Set where Ghostline blocks Done, how sure it must be before it passes a fix on its own, and which Claude model checks the photos.
-        </p>
-        {dirty ? (
-          <div className="savebar" role="region" aria-label="Unsaved changes" aria-live="polite">
-            <Glyph tone="review" />
-            <p className="savebar__msg">
-              <strong>Unsaved changes</strong>
-              {dirtyLabels && <span> in {dirtyLabels}.</span>}
-              {showErrors && errorCount > 0 && (
-                <span className="savebar__err"> {errorCount === 1 ? '1 field needs' : `${errorCount} fields need`} a fix.</span>
-              )}
-              {serverErrors._form && !conflict && <span className="savebar__err"> {serverErrors._form}</span>}
-            </p>
-            <SaveControls saving={saving} onSave={save} onDiscard={discard} />
-          </div>
-        ) : (
-          data && (
-            <>
-              {data.settings?.updatedAt && <p className="masthead__saved">Saved {fmtWhen(data.settings.updatedAt)}</p>}
-              {/* Narrow pages stack the save bar under the lede: keep its space while the form is clean, so the
-                  first edit doesn't push the field being typed into down. Only the saved line shows. */}
-              <div className="savebar savebar--idle">
-                <Glyph tone="review" />
-                <p className="savebar__msg">{data.settings?.updatedAt && <span className="masthead__saved">Saved {fmtWhen(data.settings.updatedAt)}</span>}</p>
-                <span className="savebar__slot" aria-hidden="true" inert>
-                  <SaveControls saving={false} onSave={save} onDiscard={discard} />
-                </span>
-              </div>
-            </>
-          )
-        )}
-      </header>
+      <div className="hero">
+        <header className="masthead">
+          <p className="hero__brand" aria-hidden="true">
+            <GhostMark size={22} />
+            <span>Ghostline</span>
+            <span className="hero__screen">Jira admin</span>
+          </p>
+          <h1 className="masthead__title">Ghostline settings</h1>
+          <p className="masthead__lede">
+            Set where Ghostline blocks Done, how sure it must be before it passes a fix on its own, and which Claude model checks the photos.
+          </p>
+          {dirty ? (
+            <div className="savebar" role="region" aria-label="Unsaved changes" aria-live="polite">
+              <Glyph tone="review" />
+              <p className="savebar__msg">
+                <strong>Unsaved changes</strong>
+                {dirtyLabels && <span> in {dirtyLabels}.</span>}
+                {showErrors && errorCount > 0 && (
+                  <span className="savebar__err"> {errorCount === 1 ? '1 field needs' : `${errorCount} fields need`} a fix.</span>
+                )}
+                {serverErrors._form && !conflict && <span className="savebar__err"> {serverErrors._form}</span>}
+              </p>
+              <SaveControls saving={saving} onSave={save} onDiscard={discard} />
+            </div>
+          ) : (
+            data && (
+              <>
+                {data.settings?.updatedAt && <p className="masthead__saved">Saved {fmtWhen(data.settings.updatedAt)}</p>}
+                {/* Narrow pages stack the save bar under the lede: keep its space while the form is clean, so the
+                    first edit doesn't push the field being typed into down. Only the saved line shows. */}
+                <div className="savebar savebar--idle">
+                  <Glyph tone="review" />
+                  <p className="savebar__msg">{data.settings?.updatedAt && <span className="masthead__saved">Saved {fmtWhen(data.settings.updatedAt)}</span>}</p>
+                  <span className="savebar__slot" aria-hidden="true" inert>
+                    <SaveControls saving={false} onSave={save} onDiscard={discard} />
+                  </span>
+                </div>
+              </>
+            )
+          )}
+        </header>
+        {data && draft && <TitleBlock draft={draft} saved={saved} data={data} setup={setup} setupError={setupError} conn={conn} ruleOn={ruleOn} />}
+      </div>
 
       {conflict && (
         <div className="notice notice--review" role="alert">
@@ -405,7 +413,6 @@ function Settings() {
         !loadError && <LoadingBlock label="Loading settings" />
       ) : (
         <>
-          <TitleBlock draft={draft} saved={saved} data={data} setup={setup} setupError={setupError} conn={conn} ruleOn={ruleOn} />
           <div className="layout">
             <nav className="sidenav" aria-label="Settings sections">
               <ul>
