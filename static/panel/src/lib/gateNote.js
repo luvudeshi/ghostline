@@ -11,6 +11,7 @@
  * An older backend sends only `{ on, projectKey }`, or no gate at all: that reads as the usual wording.
  *
  * The cases, most specific first:
+ *   already Done, pass             closed as verified, or (a reviewer's approval) approved and already closed
  *   already Done, unsure or fail   already closed: nothing left to block, no emergency hint
  *   project not enforced           checked, never blocked
  *   no workflow has the rule here  not blocking yet: nothing stops Done
@@ -20,6 +21,9 @@
 
 export const GATE_TEXT = {
   closed: 'Closed as verified. The evidence comment is on the work item.',
+  // A reviewer's approval on a closed work item (an audit item from the review queue, or one closed after
+  // the approval): Ghostline never verified it, and an audit item has no evidence comment.
+  closedApproved: 'Approved by a reviewer. This work item is already closed.',
   // Already Done (an audited work item from the review queue): there is no Done left to block.
   // Same words as the review comment (src/resolvers/audit.js).
   closedUnsure: 'Sent to the review queue. This work item is already closed.',
@@ -48,15 +52,17 @@ export function gateOffReason(gate) {
 
 /**
  * The gate note for one screen.
- * @param {{ gate?: object|null, outcome: 'pass'|'fail'|'uncertain'|'baseline', alreadyDone?: boolean }} p
+ * @param {{ gate?: object|null, outcome: 'pass'|'fail'|'uncertain'|'baseline', alreadyDone?: boolean, reviewed?: boolean }} p
  *   outcome 'baseline': before any after photo; the note shows only when nothing will block Done here.
+ *   reviewed: the pass is a reviewer's approval (overridden_pass), not a Ghostline verification.
  * @returns {null | { tone: 'open'|'held'|'blocked'|'off', icon: 'lock'|'unlock', text: string,
  *   fix: { before: string, label: string } | null, bypass: boolean }}
  *   bypass: add the emergency hint (the exempt label), only where Done is really held.
  */
-export function gateNote({ gate = null, outcome, alreadyDone = false }) {
+export function gateNote({ gate = null, outcome, alreadyDone = false, reviewed = false }) {
   if (outcome === 'pass') {
-    return { tone: 'open', icon: 'unlock', text: alreadyDone ? GATE_TEXT.closed : GATE_TEXT.allowed, fix: null, bypass: false };
+    const closedText = reviewed ? GATE_TEXT.closedApproved : GATE_TEXT.closed;
+    return { tone: 'open', icon: 'unlock', text: alreadyDone ? closedText : GATE_TEXT.allowed, fix: null, bypass: false };
   }
   const unsure = outcome === 'uncertain';
   if (alreadyDone && (unsure || outcome === 'fail')) {

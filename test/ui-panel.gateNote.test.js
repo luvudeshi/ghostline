@@ -1,6 +1,7 @@
 // Panel: the Done gate note says "blocked" only where Jira blocks Done, in the settings page's terms
 // (static/admin/src/lib/gateCopy.js): checked but never blocked, not blocking yet, allowed on an unsure check.
 import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
 import { gateNote, gateOffReason, GATE_TEXT, GATE_FIX } from '../static/panel/src/lib/gateNote.js';
 import { projectGate, unsureCell } from '../static/admin/src/lib/gateCopy.js';
 
@@ -109,5 +110,25 @@ describe('gateNote', () => {
     // Before any after photo, and on a pass, nothing changes.
     expect(gateNote({ gate: on, outcome: 'baseline', alreadyDone: true })).toBe(null);
     expect(gateNote({ gate: on, outcome: 'pass', alreadyDone: true }).text).toBe(GATE_TEXT.closed);
+  });
+
+  it('a reviewer approval on a closed work item never claims Ghostline verified it or posted an evidence comment', () => {
+    for (const gate of [on, { ...on, on: false }, { ...on, enforced: false }, null]) {
+      expect(gateNote({ gate, outcome: 'pass', alreadyDone: true, reviewed: true })).toEqual({
+        tone: 'open', icon: 'unlock', text: GATE_TEXT.closedApproved, fix: null, bypass: false,
+      });
+    }
+    expect(GATE_TEXT.closedApproved).toBe('Approved by a reviewer. This work item is already closed.');
+    expect(GATE_TEXT.closedApproved).not.toMatch(/verified|evidence comment/);
+    // Still open: Done is allowed, as for any pass. A Ghostline pass that was closed keeps its wording.
+    expect(gateNote({ gate: on, outcome: 'pass', reviewed: true }).text).toBe(GATE_TEXT.allowed);
+    expect(gateNote({ gate: on, outcome: 'pass', alreadyDone: true, reviewed: false }).text).toBe(GATE_TEXT.closed);
+  });
+
+  it('the verdict screen marks a reviewer approval as reviewed for the gate note', () => {
+    const card = readFileSync(new URL('../static/panel/src/components/VerdictCard.jsx', import.meta.url), 'utf8');
+    expect(card).toMatch(/<GateNote[^>]*reviewed=\{status === STATUS\.OVERRIDDEN_PASS\}/);
+    const comp = readFileSync(new URL('../static/panel/src/components/GateNote.jsx', import.meta.url), 'utf8');
+    expect(comp).toContain('gateNote({ gate, outcome, alreadyDone, reviewed })');
   });
 });

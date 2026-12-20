@@ -9,10 +9,10 @@ const ADMIN_PAGE = { target: 'module', moduleKey: 'ghostline-admin' };
  * The one Done gate note (lib/gateNote.js decides the words): blocked only where Jira will block it,
  * "Checked, never blocked" on a project the settings leave out, "Not blocking yet" where no workflow
  * here has the rule, and Done allowed on an unsure check when the settings let those through.
- * @param {{ gate?: object|null, outcome: 'pass'|'fail'|'uncertain'|'baseline', alreadyDone?: boolean }} props
+ * @param {{ gate?: object|null, outcome: 'pass'|'fail'|'uncertain'|'baseline', alreadyDone?: boolean, reviewed?: boolean }} props
  */
-export function GateNote({ gate = null, outcome, alreadyDone = false }) {
-  const note = gateNote({ gate, outcome, alreadyDone });
+export function GateNote({ gate = null, outcome, alreadyDone = false, reviewed = false }) {
+  const note = gateNote({ gate, outcome, alreadyDone, reviewed });
   if (!note) return null;
   const openSettings = () => {
     router.open(ADMIN_PAGE).catch(() => {});
