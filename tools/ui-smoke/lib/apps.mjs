@@ -172,6 +172,12 @@ export const INTERACTIONS = [
         throw new Error(`Verify did not use the sample resolver (${calls.join(' | ') || 'no call seen'})`);
       }
       t.step('verification started through sampleUseAfterPhoto');
+      // Once Ghostline has its own verdict, the tour names the scenario and says whether the verdict matches.
+      const tour = page.getByRole('complementary', { name: 'Sample tour' });
+      await tour.getByText('Still broken.').waitFor({ timeout: 20000 });
+      await tour.getByText(/live verdict: Not fixed, which matches what this sample was built to test/).waitFor({ timeout: 2000 });
+      t.step('the tour shows the live verdict next to the scenario');
+      await t.shot('tour-verdict');
     },
   },
   {
@@ -181,7 +187,9 @@ export const INTERACTIONS = [
     url: 'scenario=cameback',
     async run(page, t) {
       const history = page.getByRole('region', { name: 'Repair history of this spot' });
-      await history.getByText('Visit 3 to this spot in 46 days.').waitFor({ timeout: 8000 });
+      await history.getByText('Repairs held 37 and 6 days.').waitFor({ timeout: 8000 });
+      // The visit count leads the "Came back" note, the first thing in it.
+      await page.locator('.gl-note-recur strong').getByText('Came back. Visit 3 to this spot in 46 days.').waitFor({ timeout: 2000 });
       const rows = await history.getByRole('listitem').allInnerTexts();
       if (rows.length !== 3) throw new Error(`the ledger has ${rows.length} rows, expected 3 (two earlier visits and this work item)`);
       if (!/FAC-3/.test(rows[0]) || !/Held 37 days/.test(rows[0])) throw new Error(`first row is not the oldest visit: ${rows[0]}`);
@@ -219,7 +227,7 @@ export const INTERACTIONS = [
         if ((await history.getAttribute('aria-busy')) !== 'true') throw new Error('the section is not marked busy while it loads');
         const loading = await history.boundingBox();
         await page.goto(slow.replace('&history=slow', ''), { waitUntil: 'load' });
-        await history.getByText('Visit 3 to this spot in 46 days.').waitFor({ timeout: 8000 });
+        await history.getByText('Repairs held 37 and 6 days.').waitFor({ timeout: 8000 });
         const loaded = await history.boundingBox();
         // The same rows, each with room for two lines of the technician's words: the same height.
         if (Math.abs(loaded.height - loading.height) > 2) throw new Error(`at ${width}px the section jumps by ${Math.round(loaded.height - loading.height)}px when the history arrives (${Math.round(loading.height)} -> ${Math.round(loaded.height)})`);
@@ -311,7 +319,7 @@ export const INTERACTIONS = [
       ]) {
         await page.setViewportSize({ width, height: 900 });
         await page.goto(slow, { waitUntil: 'load' });
-        await page.getByText('Visit 3 to this spot in 46 days.').waitFor({ timeout: 8000 });
+        await page.getByText('Repairs held 37 and 6 days.').waitFor({ timeout: 8000 });
         await page.locator('.gl-rootcause.is-loading').waitFor({ state: 'attached', timeout: 2000 });
         const loading = await height();
         await page.goto(slow.replace('&rootcause=slow', mode), { waitUntil: 'load' });
@@ -331,7 +339,9 @@ export const INTERACTIONS = [
       const tour = page.getByRole('complementary', { name: 'Sample tour' });
       await tour.waitFor({ state: 'visible', timeout: 8000 });
       await tour.getByText('Sample 2 of 8').waitFor({ timeout: 2000 });
-      await tour.getByText('Reused photo.').waitFor({ timeout: 2000 });
+      // Before the check, the strip gives the setup, not the scenario's name (which says how it should end).
+      await tour.getByText('Test setup.').waitFor({ timeout: 2000 });
+      if (await tour.getByText('Reused photo.').count()) throw new Error('the tour names the scenario before the check has run');
       const opened = [];
       page.on('console', async (m) => {
         if (!/\[mock\] router\.(navigate|open)/.test(m.text())) return;

@@ -3,6 +3,7 @@ import {
   claimOf,
   hasHistory,
   headline,
+  heldSummary,
   heldText,
   hiddenCountOf,
   hiddenText,
@@ -146,5 +147,23 @@ describe('ui-panel repairHistory room kept while loading', () => {
   it('keeps nothing when the work item repeats nothing', () => {
     expect(loadingShape([])).toBeNull();
     expect(loadingShape(null)).toBeNull();
+  });
+});
+
+describe('ui-panel repairHistory heldSummary', () => {
+  it('says how long each earlier repair held, oldest first', () => {
+    expect(heldSummary(history())).toBe('Repairs held 37 and 6 days.');
+    expect(heldSummary({ visits: [visit('FAC-1', { heldDays: 72 }), visit('FAC-3', { heldDays: 37 }), visit('FAC-7')] })).toBe('Repairs held 72, 37 and 6 days.');
+    expect(heldSummary({ visits: [visit('FAC-7', { heldDays: 5 })] })).toBe('The repair held 5 days.');
+  });
+
+  it('spells out a day or less', () => {
+    expect(heldSummary({ visits: [visit('FAC-3', { heldDays: 0 }), visit('FAC-7', { heldDays: 1 })] })).toBe('Repairs held under a day and 1 day.');
+  });
+
+  it('is null when any repair’s dates are unknown, or there is nothing', () => {
+    expect(heldSummary({ visits: [visit('FAC-3', { heldDays: null }), visit('FAC-7')] })).toBeNull();
+    expect(heldSummary({ visits: [] })).toBeNull();
+    expect(heldSummary(null)).toBeNull();
   });
 });

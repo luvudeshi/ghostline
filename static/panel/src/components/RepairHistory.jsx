@@ -3,7 +3,7 @@ import { router } from '@forge/bridge';
 import { api } from '../api.js';
 import { formatDay } from './format.js';
 import { RootCause } from './RootCause.jsx';
-import { claimOf, hasHistory, headline, heldText, hiddenText, historyKey, loadingShape, showsLedger, visitsOf } from '../lib/repairHistory.js';
+import { claimOf, hasHistory, headline, heldSummary, heldText, hiddenText, historyKey, loadingShape, showsLedger, visitsOf } from '../lib/repairHistory.js';
 
 function openIssue(issueKey) {
   router.open({ target: 'issue', issueKey }).catch(() => {});
@@ -26,7 +26,7 @@ function lookupHistory(key) {
 }
 
 /** `{ pending, history }`. `history` is null on any error; `pending` is true until the lookup has answered. */
-function useHistory(key) {
+export function useHistory(key) {
   const [got, setGot] = useState(() => (answers.has(key) ? { key, history: answers.get(key) } : null));
   useEffect(() => {
     if (!key) return undefined;
@@ -170,7 +170,8 @@ export function RepairHistory({ items }) {
         <>
           <p className="gl-history-head">
             <span className="gl-detail-label">Repair history</span>
-            <strong>{headline(history)}</strong>
+            {/* The visit count leads the "Came back" note above (RecurrenceNote.jsx); here, how long each held. */}
+            <strong>{heldSummary(history) || headline(history)}</strong>
           </p>
           <ol className="gl-history-list">
             {visits.map((v, i) => (

@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { TOUR_COPY, TOUR_DISMISS_KEY, TOUR_ORDER, dismissTour, tourDismissed, tourNav, tourPosition, tourStops } from '../static/panel/src/lib/sampleTour.js';
+import { TOUR_COPY, TOUR_DISMISS_KEY, TOUR_EXPECTED, TOUR_ORDER, dismissTour, tourDismissed, tourNav, tourPosition, tourStops, tourVerdict } from '../static/panel/src/lib/sampleTour.js';
 // Read-only: the audit page owns the scenario names and their order. Nothing here changes those files.
 import { SCENARIO_META } from '../static/audit/src/lib/samplePlan.js';
 import { liveSuggestions } from '../static/audit/src/lib/firstRun.js';
@@ -40,7 +40,14 @@ describe('ui-panel sample tour copy', () => {
       expect(sentence, scenario).not.toMatch(/[·•!]/);
       // No expected verdict: the stamp's words stay on the stamp.
       expect(sentence, scenario).not.toMatch(/\b(Verified|Not fixed|Needs review)\b/);
+      // The setup, not the outcome: nothing that gives the verdict away before the check runs.
+      expect(sentence, scenario).not.toMatch(/\b(still|real|gone|already used|different spot|too dark|second time|so a person)\b/i);
     }
+  });
+
+  it('knows the verdict each open sample was built for, as the sample set records it', () => {
+    expect(Object.keys(TOUR_EXPECTED).sort()).toEqual([...TOUR_ORDER].sort());
+    for (const c of liveCases) expect(TOUR_EXPECTED[c.scenario], `${c.id} (${c.scenario})`).toBe(c.meta.expected);
   });
 
   it('has words for every open case in the sample set', () => {
@@ -165,5 +172,21 @@ describe('ui-panel sample tour dismissal', () => {
     expect(dismissTour(blocked)).toBe(false);
     expect(tourDismissed(null)).toBe(false);
     expect(dismissTour(null)).toBe(false);
+  });
+});
+
+describe('ui-panel sample tour live verdict', () => {
+  it('says nothing about the verdict until a check has finished', () => {
+    for (const v of [null, undefined, 'verifying', 'baselined', 'override_pass', '']) expect(tourVerdict('fail', v)).toBeNull();
+    expect(tourVerdict('brand-new', 'fail')).toBeNull();
+  });
+
+  it('puts Ghostline’s own verdict next to the one the sample was built for', () => {
+    expect(tourVerdict('fail', 'fail')).toEqual({ verdict: 'fail', expected: 'fail', matches: true });
+    expect(tourVerdict('recurrence', 'pass')).toEqual({ verdict: 'pass', expected: 'pass', matches: true });
+    expect(tourVerdict('uncertain', 'uncertain')).toMatchObject({ matches: true });
+    // Said honestly when they differ.
+    expect(tourVerdict('pass', 'uncertain')).toEqual({ verdict: 'uncertain', expected: 'pass', matches: false });
+    expect(tourVerdict('reused', 'pass')).toMatchObject({ matches: false, expected: 'fail' });
   });
 });
