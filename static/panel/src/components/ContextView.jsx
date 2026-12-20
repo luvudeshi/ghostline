@@ -14,6 +14,9 @@ export function ContextView({ data }) {
   // The lozenge follows the screen, as the panel's header does: a before photo being read is not "No before photo".
   const shown = screen === 'needs-baseline' || screen === 'baselining' ? 'analysing' : status;
   const meta = statusMeta(shown);
+  // Waiting on a person (a before photo to attach, an after photo to capture): the still waiting glyph.
+  // Ghostline's own work (reading the before photo, checking the after photo) keeps the pending one.
+  const waitingOnPerson = screen === 'baselined' || screen === 'empty';
   // A reviewer's decision speaks for the shown status, not the model's reason or certainty.
   const review = currentReview(state);
   const verifying = screen === 'verifying';
@@ -46,7 +49,9 @@ export function ContextView({ data }) {
   return (
     <section className="gl-context">
       <div className="gl-context-head">
-        <Lozenge tone={meta.tone}>{meta.label}</Lozenge>
+        <Lozenge tone={meta.tone} glyph={waitingOnPerson ? 'waiting' : null}>
+          {meta.label}
+        </Lozenge>
         {baseline?.defectLabel ? <span className="gl-context-defect">{sentenceCase(baseline.defectLabel)}</span> : null}
       </div>
       {afterId || beforeId ? (

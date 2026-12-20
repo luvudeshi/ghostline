@@ -1,5 +1,5 @@
-/* Sample data paths in the panel (EmptyState.jsx, SampleAfterOffer.jsx). Ruled rows, not cards: they sit
-   under the main content as the next thing to do, in the same quiet voice as "An after photo is already attached". */
+/* Sample data paths in the panel (EmptyState.jsx, SampleAfterOffer.jsx). The next thing to do, in the same
+   quiet voice as "An after photo is already attached": the offer sits right under the capture buttons. */
 
 .gl-sample-next,
 .gl-sample-offer {

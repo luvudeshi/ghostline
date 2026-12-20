@@ -11,6 +11,7 @@ import { Button, PunchList, PunchRow, certaintyWord, photoCaption, toneState } f
 import { CameraIcon, OpenIcon, RefreshIcon, VerdictGlyph } from './Icons.jsx';
 import { formatWhen } from './format.js';
 import { QUESTIONS, STATUS, TERMINAL_STATUSES, currentReview, flagText, hardFlagsOf, statusMeta, verdictAnswer } from '../lib/status.js';
+import { orderPunchRows } from '../lib/punchOrder.js';
 
 /** Sentence under the verdict word when the check gave no reason of its own. Never celebrates. */
 const VERDICT_TEXT = {
@@ -165,6 +166,8 @@ export function VerdictCard({ state, photos, gate = null, onCloseVerified, closi
     : stoppedEarly
     ? 'forensics'
     : (rows.find((r) => r.key === 'defectResolved' && r.state === vstate) || rows.find((r) => r.state === vstate))?.key;
+  // Shown order: the three questions, then Photo checks, unless Photo checks decided the verdict.
+  const shownRows = orderPunchRows(rows, { decisiveKey, stoppedEarly });
 
   // The stamp's last lines: certainty and when it was checked; a reviewer's decision countersigns it.
   const checkedWhen = formatWhen(verdict?.createdAt);
@@ -317,9 +320,9 @@ export function VerdictCard({ state, photos, gate = null, onCloseVerified, closi
           ) : null}
           </ComparedCrops>
 
-          {rows.length ? (
+          {shownRows.length ? (
             <PunchList label="What Ghostline checked">
-              {rows.map((r, i) => (
+              {shownRows.map((r, i) => (
                 <PunchRow
                   key={r.key}
                   state={r.state}

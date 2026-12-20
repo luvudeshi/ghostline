@@ -48,12 +48,13 @@ export function certaintyWord(value) {
 /**
  * The shared status lozenge (Blueline v2, 3.3): tinted body, state ink, 1px inset border, 12px glyph.
  * `bold` is kept for callers but no longer fills the lozenge: bold fills are for chart bars only.
+ * `glyph` swaps the glyph only (say 'waiting' for a state that waits on a person), never the colour.
  */
-export function Lozenge({ tone = 'neutral', children, bold = false }) {
+export function Lozenge({ tone = 'neutral', children, bold = false, glyph = null }) {
   const state = toneState(tone);
   return (
     <span className={`gl-lozenge gl-state-${state}${bold ? ' gl-lozenge-bold' : ''}`}>
-      <VerdictGlyph state={state} size={12} />
+      <VerdictGlyph state={glyph || state} size={12} />
       <span>{children}</span>
     </span>
   );
