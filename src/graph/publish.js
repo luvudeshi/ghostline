@@ -30,13 +30,21 @@ const MIN_SEND_MS = 2000;
 /** After a failed /serverInfo call, don't retry it for this long (a backfill resolves the URL per issue). */
 const SERVER_INFO_RETRY_MS = 60000;
 
-/** Statuses that carry a verdict worth publishing, with the wording used in the document. */
+/**
+ * Statuses that carry a verdict worth publishing, with the wording used in the document.
+ * The document is a snapshot that stays in the graph when an admin later turns the Done gate on or off
+ * for a project or workflow, so the gate lines never claim Done is blocked outright: they say what the
+ * result means where the gate is on (as the review comment does only where Jira blocks Done, #287).
+ */
 export const OUTCOMES = {
   [STATUS.PASS]: { label: 'Verified', gate: 'The Ghostline Done gate lets this work item move to Done.' },
-  [STATUS.FAIL]: { label: 'Not fixed', gate: 'The Ghostline Done gate keeps this work item out of Done.' },
-  [STATUS.UNCERTAIN]: { label: 'Needs review', gate: 'Waiting for a reviewer in the Ghostline review queue; the Done gate keeps it out of Done.' },
+  [STATUS.FAIL]: { label: 'Not fixed', gate: "Where the Ghostline Done gate is on, this work item can't move to Done until a new after photo shows the fix." },
+  [STATUS.UNCERTAIN]: { label: 'Needs review', gate: 'Waiting for a reviewer in the Ghostline review queue.' },
   [STATUS.OVERRIDDEN_PASS]: { label: 'Approved by a reviewer', gate: 'A reviewer approved the fix; the Done gate lets it move to Done.' },
-  [STATUS.OVERRIDDEN_FAIL]: { label: 'Rejected by a reviewer', gate: 'A reviewer rejected the fix; the Done gate keeps it out of Done.' },
+  [STATUS.OVERRIDDEN_FAIL]: {
+    label: 'Rejected by a reviewer',
+    gate: "A reviewer rejected the fix. Where the Ghostline Done gate is on, this work item can't move to Done until a new after photo shows the fix.",
+  },
 };
 export const PUBLISHABLE_STATUSES = Object.keys(OUTCOMES);
 

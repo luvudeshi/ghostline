@@ -36,6 +36,7 @@ import {
   backfillEvidence,
   graphStatus,
   handlePublishEvidenceToGraph,
+  PUBLISH_ADMIN_ONLY,
   handleGetGraphStatus,
   searchWithState,
   REDACTED_ERROR,
@@ -158,13 +159,26 @@ describe('buildEvidenceText', () => {
         review: { decision: 'reject', note: 'still dripping', at: '2026-12-03T00:00:00Z' },
       }),
     );
-    expect(t).toContain('Result: Not fixed (the visual check said Not fixed, sure, 91%). The Ghostline Done gate keeps this work item out of Done.');
+    expect(t).toContain(
+      "Result: Not fixed (the visual check said Not fixed, sure, 91%). Where the Ghostline Done gate is on, this work item can't move to Done until a new after photo shows the fix.",
+    );
     expect(t).toContain('- Fixed? No');
     expect(t).toContain('- Failed: The after photo is already attached to another work item (matches FAC-3)');
     expect(t).toContain('Reviewer decision: rejected on 2026-12-03');
     expect(t).toContain('Came back: this problem was closed as Done before in FAC-3 (same asset, matched by photo similarity).');
     expect(t).toContain('Rita Contractor');
     expect(t).toContain('Replaced gasket');
+  });
+  it('never claims Done is blocked outright: the gate may be off for the project or workflow', () => {
+    for (const status of ['fail', 'uncertain', 'override_fail']) {
+      const t = buildEvidenceText(issue, mkState({ status }));
+      expect(t, status).not.toMatch(/keeps (this work item|it) out of Done/);
+      expect(t, status).not.toMatch(/Done is blocked/);
+    }
+    expect(buildEvidenceText(issue, mkState({ status: 'override_fail' }))).toContain(
+      "A reviewer rejected the fix. Where the Ghostline Done gate is on, this work item can't move to Done until a new after photo shows the fix.",
+    );
+    expect(buildEvidenceText(issue, mkState({ status: 'uncertain' }))).toContain('Waiting for a reviewer in the Ghostline review queue.');
   });
   it('says no photo check raised anything when clean', () => {
     expect(buildEvidenceText(issue, mkState())).toContain('Photo checks (capture time, reused photo, location): nothing raised.');
@@ -418,10 +432,37 @@ describe('backfillEvidence', () => {
     expect(r.error).toMatch(/400/);
   });
 
-  it('resolver checks project access and validates input', async () => {
+  it('resolver validates input, then requires a Jira admin who can browse the project', async () => {
     expect((await handlePublishEvidenceToGraph({ payload: {} })).error).toMatch(/project key/);
-    const deny = vi.fn(async () => false);
-    expect((await handlePublishEvidenceToGraph({ payload: { projectKey: 'FAC' } }, deny)).error).toMatch(/do not have access/);
+    // An admin who cannot browse the project.
+    const adminOnly = vi.fn(async (_scope, perms) => perms.includes('ADMINISTER'));
+    expect((await handlePublishEvidenceToGraph({ payload: { projectKey: 'FAC' } }, adminOnly)).error).toMatch(/do not have access/);
+    expect(adminOnly).toHaveBeenCalledWith({}, ['ADMINISTER']);
+    expect(adminOnly).toHaveBeenCalledWith({ projectKey: 'FAC' }, ['BROWSE_PROJECTS']);
+  });
+
+  it('resolver refuses a project member who is not a Jira admin: published verdicts are workspace-wide', async () => {
+    store.set(CONNECTION_KEY, { connectionId: 'conn-1' });
+    const member = vi.fn(async (_scope, perms) => perms.includes('BROWSE_PROJECTS'));
+    const r = await handlePublishEvidenceToGraph({ payload: { projectKey: 'FAC' } }, member);
+    expect(r).toEqual({ error: PUBLISH_ADMIN_ONLY, code: 'forbidden' });
+    expect(r.error).toContain('everyone in this workspace who can see Teamwork Graph objects');
+    // Fails closed: no checker, or one that errors, is no admin.
+    expect((await handlePublishEvidenceToGraph({ payload: { projectKey: 'FAC' } })).code).toBe('forbidden');
+    const broken = vi.fn(async () => {
+      throw new Error('network');
+    });
+    expect((await handlePublishEvidenceToGraph({ payload: { projectKey: 'FAC' } }, broken)).code).toBe('forbidden');
+    expect(requestJiraRaw).not.toHaveBeenCalled();
+    expect(graph.setObjects).not.toHaveBeenCalled();
+  });
+
+  it('resolver lets a Jira admin who can browse the project publish', async () => {
+    store.set(CONNECTION_KEY, { connectionId: 'conn-1' });
+    requestJiraRaw.mockResolvedValue(searchResponse([]));
+    const r = await handlePublishEvidenceToGraph({ payload: { projectKey: 'fac' } }, vi.fn(async () => true));
+    expect(r.error).toBeUndefined();
+    expect(r).toMatchObject({ total: 0, published: 0 });
   });
 });
 
@@ -441,7 +482,16 @@ describe('getGraphStatus permissions', () => {
 
   it('shows everything to Jira admins', async () => {
     const s = await handleGetGraphStatus({}, async (scope, perms) => perms.includes('ADMINISTER'));
-    expect(s).toMatchObject({ lastIssueKey: 'HR-7', lastError: 'HR-7: rejected: bad url' });
+    expect(s).toMatchObject({ lastIssueKey: 'HR-7', lastError: 'HR-7: rejected: bad url', canPublish: true });
+  });
+
+  it('says whether the caller may publish, with one admin check', async () => {
+    const has = vi.fn(async (scope, perms) => perms.includes('BROWSE_PROJECTS'));
+    expect((await handleGetGraphStatus({}, has)).canPublish).toBe(false);
+    expect(has.mock.calls.filter(([, perms]) => perms.includes('ADMINISTER'))).toHaveLength(1);
+    const admin = vi.fn(async (scope, perms) => perms.includes('ADMINISTER'));
+    await handleGetGraphStatus({}, admin);
+    expect(admin.mock.calls.filter(([, perms]) => perms.includes('ADMINISTER'))).toHaveLength(1);
   });
 
   it('hides keys and error text from projects the caller cannot browse', async () => {
