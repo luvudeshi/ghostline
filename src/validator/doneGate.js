@@ -10,8 +10,9 @@
 //      `labels = ghostline-exempt`).
 // Anything else is blocked with a message that tells the technician what to do next.
 // The gate is read-only and fast: one issue fetch, one property read and one KVS read, in parallel
-// (plus one issue-history read when the exempt label is used).
-// On any internal error it fails CLOSED with a clear message.
+// (plus one issue-history read when the exempt label is used, or when a passing work item has no seal
+// under its current key because it was moved from another project).
+// On any internal error, or past GATE_DEADLINE_MS, it fails CLOSED with a clear message.
 import { STATUS, GATE_ALLOWED_STATUSES } from '../contracts.js';
 import { getIssue, getState, requestJiraRaw, route } from '../pipeline/jira.js';
 import { getJob } from '../store/kvs.js';
@@ -160,9 +161,12 @@ export async function exemptLabelHistory(issueKey, label) {
   return { addedBy, assignees };
 }
 
+/** Old keys whose seal the gate looks up (a work item is rarely moved more than once or twice). */
+const MAX_PREVIOUS_KEYS = 5;
+
 /**
  * Keys the work item had before it was moved to another project, newest first, from its latest 100
- * history entries (Jira records each move as a "Key" change and keeps the old key as an alias).
+ * history entries, at most MAX_PREVIOUS_KEYS (Jira records each move as a "Key" change and keeps the old key as an alias).
  * Empty when the history can't be read.
  */
 export async function previousIssueKeys(issueKey) {
@@ -180,12 +184,14 @@ export async function previousIssueKeys(issueKey) {
   const keys = [];
   for (const h of [...(body.values ?? [])].reverse()) {
     for (const i of h?.items ?? []) {
-      const isKey = String(i?.field ?? '').toLowerCase() === 'key' || i?.fieldId === 'issuekey';
+      // Only Jira's own Key change: a custom field named "Key" (fieldtype "custom") is user-editable
+      // and must never make the gate borrow another work item's seal.
+      const isKey = i?.fieldId === 'issuekey' || (i?.fieldtype === 'jira' && String(i?.field ?? '').toLowerCase() === 'key');
       const from = isKey ? String(i?.fromString ?? '').trim().toUpperCase() : '';
       if (from && from !== String(issueKey).toUpperCase() && !keys.includes(from)) keys.push(from);
     }
   }
-  return keys;
+  return keys.slice(0, MAX_PREVIOUS_KEYS);
 }
 
 /**
@@ -196,11 +202,8 @@ async function readSealFollowingMoves(issueKey) {
   const seal = await readStateSeal(issueKey);
   if (seal) return seal;
   const oldKeys = await previousIssueKeys(issueKey).catch(() => []);
-  for (const k of oldKeys) {
-    const old = await readStateSeal(k).catch(() => null);
-    if (old) return old;
-  }
-  return null;
+  const seals = await Promise.all(oldKeys.map((k) => readStateSeal(k).catch(() => null)));
+  return seals.find(Boolean) ?? null;
 }
 
 /** Account id of whoever last added `label` to the work item (issue history), or null. */
@@ -208,12 +211,32 @@ export async function exemptLabelAddedBy(issueKey, label) {
   return (await exemptLabelHistory(issueKey, label))?.addedBy ?? null;
 }
 
-/** Workflow validator handler. Returns {result, errorMessage}. Fails closed. */
+/**
+ * The gate answers within this time even when Jira rate limits the app (each rate-limited request
+ * waits up to 3 s before a retry), so a slow check blocks with a clear message instead of running
+ * into the validator's own (undocumented) timeout.
+ */
+export const GATE_DEADLINE_MS = 12000;
+const DEADLINE_MESSAGE =
+  "Ghostline: Done is blocked because Jira is busy and Ghostline couldn't finish checking the after photo. Try again in a moment.";
+
+/** Workflow validator handler. Returns {result, errorMessage}. Fails closed, also on its deadline. */
 export async function doneGate(payload) {
   const ref = issueRefOf(payload);
   if (!ref) {
     return { result: false, errorMessage: "Ghostline: Done is blocked because Ghostline couldn't tell which work item this is. Try again." };
   }
+  let timer;
+  const timedOut = new Promise((resolve) => {
+    timer = setTimeout(() => {
+      console.error(`[ghostline] done gate for ${ref} ran past ${GATE_DEADLINE_MS} ms; blocking`);
+      resolve({ result: false, errorMessage: DEADLINE_MESSAGE });
+    }, GATE_DEADLINE_MS);
+  });
+  return Promise.race([checkGate(ref), timedOut]).finally(() => clearTimeout(timer));
+}
+
+async function checkGate(ref) {
   try {
     const [issue, state, job, settings] = await Promise.all([
       getIssue(ref, GATE_FIELDS),
