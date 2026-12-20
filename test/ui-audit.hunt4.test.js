@@ -22,3 +22,15 @@ describe('audit: a finished run counts only the work items it could check', () =
     expect(line).toContain("verdict={active ? 'pending' : counts.skipped > 0 ? 'uncertain' : 'pass'}");
   });
 });
+
+describe('guide: "See the gate block a fake fix" when every open sample already passes', () => {
+  const guide = readFileSync(path.join(ROOT, 'static/audit/src/components/FirstRunGuide.jsx'), 'utf8');
+
+  it('says the open samples already passed instead of asking to load the sample data again', () => {
+    expect(guide).toContain('openCount: openSamples.length');
+    const passed = guide.indexOf('already passed, so Jira would let it through');
+    const reload = guide.indexOf('Load the sample data again');
+    expect(passed).toBeGreaterThan(0);
+    expect(passed).toBeLessThan(reload);
+  });
+});
