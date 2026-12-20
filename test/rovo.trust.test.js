@@ -277,6 +277,14 @@ describe('answers that leave a record out', () => {
     expect(reviewQueueSummary('FAC', items).split('\n')).toHaveLength(3);
     expect(reviewQueueSummary('FAC', [], [{ issueKey: 'FAC-9', reason: 'changed' }]).split('\n')[1]).toMatch(/^Not listed: FAC-9,/);
     expect(reviewQueueSummary('FAC', []).split('\n')[1]).toBe('Work items whose check lands on Needs review show up here for a reviewer to approve or reject.');
+    // More rows waiting than the answer lists: the count is the whole queue, and the line says so.
+    const twenty = Array.from({ length: 20 }, (_, i) => ({ issueKey: `FAC-${i + 1}`, confidence: 55 }));
+    expect(reviewQueueSummary('FAC', twenty, [], 23).split('\n')[0]).toBe('23 verifications waiting for a human reviewer in FAC. This answer lists the first 20.');
+    expect(reviewQueueSummary(null, twenty, [], 23).split('\n')[0]).toBe('23 verifications waiting for a human reviewer. This answer lists the first 20.');
+    // A count that is not a whole number above the rows listed changes nothing.
+    for (const count of [20, 3, -1, 23.5, '23', null, undefined, Number.NaN, Infinity]) {
+      expect(reviewQueueSummary('FAC', twenty, [], count).split('\n')[0], String(count)).toBe('20 verifications waiting for a human reviewer in FAC.');
+    }
   });
 });
 

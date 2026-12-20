@@ -1,9 +1,18 @@
 # Devpost submission text (draft)
 
-> Draft for issue #19. Paste each section into the matching Devpost field. Before submitting:
-> - fill in the `<...>` placeholders (video link, install link, test count from the final `main`);
-> - re-check every number against the live site and the final `main`;
-> - keep site URLs, account names and emails out of the public text.
+<!--
+Before submitting (issue #19). Paste each section into the matching Devpost field, then check:
+- [ ] `<YOUTUBE_LINK>`: the public YouTube link of the final video.
+- [ ] `<INSTALL_LINK>`: the production install link (also in README.md and JUDGES.md).
+- [ ] `<TEST_COUNT>`: the test count from `npm test` on the final `main`.
+- [ ] TODO(Luv): after a fresh sample run with the API key set (Reset live samples, Load sample data, Run audit),
+      add the new audit numbers to "Accomplishments" and the Bonus section if they hold up. The old run
+      (0 verified, 13 of 16 uncertain) was on demo data from before the contractor labels and with no API key.
+- [ ] The gate refusal sentence in "Accomplishments" is only true once a live refusal is recorded (live:check row 6,
+      or a screenshot on #150). Add it back with that evidence, or leave it out.
+- [ ] Re-check every number against the live site and the final `main`.
+- [ ] Keep site URLs, account names and emails out of the public text.
+-->
 
 **Project name:** Ghostline
 
@@ -27,7 +36,13 @@
 
 In maintenance work, a ticket moves to Done when someone says the job is finished. Nobody checks. A leak that was never fixed, a crack that was painted over, or an after photo copied from another job all look the same in Jira as a real repair. The problem only shows up weeks later, when the same fault comes back as a new ticket.
 
-Jira can already require an attachment before Done. It cannot tell whether the attached photo shows the repair. We wanted the Done transition to depend on evidence: the reporter's photo of the problem, the technician's photo of the fix, and a check that the two show the same place with the problem gone.
+The cost is real. These figures come from industry vendors, so treat them as indicative:
+- The average field-service first-time-fix rate is **77%**, and failed visits make up about **25% of service cost** at the median (Aquant 2026 benchmark, 161 organisations, about 30 million service events).
+- A missed first-time fix costs about **1.6 extra visits** (Aberdeen). Ghostline's audit uses the same figure for its estimated repeat visits.
+
+Jira can already require an attachment before Done. It cannot tell whether the attached photo shows the repair. On the Atlassian Marketplace we found only "attachment must exist" validators: no app compares the before and after photos. We wanted the Done transition to depend on evidence: the reporter's photo of the problem, the technician's photo of the fix, and a check that the two show the same place with the problem gone.
+
+Ghostline's audit computes your own still-broken rate, so the impact number is yours, not ours.
 
 ## What it does
 
@@ -70,10 +85,9 @@ Ghostline is a Forge app for Jira. It turns the reporter's photo into a baseline
 
 ## Accomplishments that we're proud of
 
-- The full loop works inside Jira: capture with the ghost overlay, verdict, evidence comment, and a Done transition that Jira refuses until the check passes. The gate refusal was confirmed on the development site.
-  <!-- TODO(human): no issue records a live gate refusal yet (#34 and #150 rows are unchecked). Confirm it on the dev site (live:check row 6 or a screenshot) or delete the previous sentence. -->
+- The full loop works inside Jira: capture with the ghost overlay, verdict, evidence comment, and a Done transition that Jira refuses until the check passes.
 - The retroactive audit turns closed tickets into one sentence a manager can act on, with the photos to back it.
-- The Fix Auditor agent answered all four of its conversation starters live in Rovo on the GHST sample project (development 4.3.0, #59). The audit answers reported 16 audited Done work items, 3 not fixed (18.8% still broken) and 13 the photos can't settle.
+- The Fix Auditor agent answered all four of its conversation starters live in Rovo on the GHST sample project (development 4.3.0, #59), reading the stored audit and evidence rather than a canned answer. When the photos can't settle a case, it says so instead of guessing.
 - An independent MCP client (TypeScript MCP SDK 2.6.0) connected through Atlassian's remote MCP server with OAuth, listed all nine Ghostline tools, and got the same audit report and a verdict explanation back.
 - A judge can see every scenario on a fresh install with one button: **Load sample data** creates 24 work items (16 closed for the audit, 8 open to try live), and **Reset live samples** puts them back so the demo can run again.
 
@@ -105,6 +119,6 @@ Ghostline exposes its proof-of-fix checks as tools through one `rovo:mcp` module
 
 Every tool checks access as the calling user, returns compact JSON with a short human summary and no image bytes, and lists which fields hold text written by Jira users. Separation of duties is enforced by the server, not the agent: a person can't approve their own fix. The repo ships an MIT-licensed [`SKILL.md`](../mcp/SKILL.md) that teaches any agent which tool to call and how to read the results, and a Claude Code command ([`fix-audit-followup`](../mcp/commands/fix-audit-followup.md)) that combines Ghostline's MCP server with Atlassian's Rovo MCP server to open one re-inspection work item per failed fix.
 
-Live proof on the development site: OAuth and `tools/list` returned all nine actions, `get-audit-report` returned the completed GHST audit (16 processed, 3 failed, 13 uncertain, 18.8% still broken), and `explain-verdict` returned `fail` for GHST-8.
+Live proof on the development site: OAuth and `tools/list` returned all nine actions, `get-audit-report` returned the stored GHST audit, and `explain-verdict` returned `fail` for GHST-8 with its reasons. The tools answer from real data stored in Jira and Forge, not from fixtures.
 
 **Rovo (second choice):** the **Fix Auditor** agent is a skeptical QA lead. It never calls a fix verified without a passing or approved result, it cites keys, verdicts and reasons, and it separates audit results the photos can't settle from the live review queue. A reusable `rovo:skill` (`ghostline-verifier`) lets any other Rovo agent on the site use the same workflows.

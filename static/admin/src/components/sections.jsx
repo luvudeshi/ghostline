@@ -23,10 +23,12 @@ const fmtEst = (est) => (est == null ? '' : `about ${fmtUsd(est, est < 0.01 ? 4 
 /* Setup checklist, with the connection test on the API key row                                  */
 /* ============================================================================================= */
 
-const STATE_WORD = { pass: 'Done', fail: 'To do', review: 'Draft only', idle: 'Check by hand', pending: 'Checking' };
+const STATE_WORD = { pass: 'Done', todo: 'To do', review: 'Draft only', idle: 'Check by hand', pending: 'Checking' };
 
+/* An unmet step is work still to do, not an error: it reads neutral (hollow circle, plain chip). Red stays for
+   real failures, such as the setup status not loading. */
 function rowTone(ok) {
-  return ok === true ? 'pass' : ok === false ? 'fail' : ok === 'warn' ? 'review' : 'idle';
+  return ok === true ? 'pass' : ok === false ? 'todo' : ok === 'warn' ? 'review' : 'idle';
 }
 
 /** Results of "Test connection": one ruled row per model, inked in one by one as they arrive. */
@@ -229,7 +231,7 @@ export function SetupSection({ setup, setupError, checking, onReload, data, conn
             <li key={r.id} className={`punch__row punch__row--${tone} ${isNext ? 'is-next' : ''}`} style={{ '--i': i }}>
               <StatusDot
                 key={`${tone}-${setup?.checkedAt || ''}`}
-                ok={pendingAll ? 'pending' : r.ok}
+                ok={pendingAll ? 'pending' : r.ok === false ? 'todo' : r.ok}
                 label={word}
                 className={pendingAll ? '' : 'ink-in'}
               />

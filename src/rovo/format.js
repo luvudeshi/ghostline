@@ -505,7 +505,7 @@ export function notListedLine(notListed = []) {
   return parts.length ? parts.join(' ') : null;
 }
 
-export function reviewQueueSummary(projectKey, items, notListed = []) {
+export function reviewQueueSummary(projectKey, items, notListed = [], count = items.length) {
   const left = notListedLine(notListed);
   if (!items.length) {
     const lines = [`Nothing is waiting for review${projectKey ? ` in ${projectKey}` : ''}.`];
@@ -513,7 +513,9 @@ export function reviewQueueSummary(projectKey, items, notListed = []) {
     lines.push('Next: ask for the audit report to see which Done work items are still broken.');
     return lines.join('\n');
   }
-  const lines = [`${plural(items.length, 'verification')} waiting for a human reviewer${projectKey ? ` in ${projectKey}` : ''}.`];
+  // `count` is every row Ghostline's seal backs; `items` is the part of them this answer lists.
+  const total = Number.isSafeInteger(count) && count > items.length ? count : items.length;
+  const lines = [`${plural(total, 'verification')} waiting for a human reviewer${projectKey ? ` in ${projectKey}` : ''}.${total > items.length ? ` This answer lists the first ${items.length}.` : ''}`];
   const top = items.slice(0, 3).map((i) => `${i.issueKey}${i.confidence != null ? ` (${Math.round(i.confidence)}%)` : ''}${i.topReason ? `: ${cleanUserText(i.topReason, 70)}` : ''}`);
   lines.push(`Quickest first: ${top.join('; ')}.`);
   if (left) lines.push(left);

@@ -15,7 +15,7 @@ import { normalizeDays } from '../jobs/audit.js';
 import { photosForIssue, queueVerify, jobInFlight, reviewerDecided, assertMayVerify, userHasPermissions } from '../resolvers/panel.js';
 import { redactInvisibleKeys, canReview } from '../security/access.js';
 import { OVERRIDE_STATUSES, settledStatus } from '../jobs/status.js';
-import { applyReview, assertProjectAccess, buildAuditReport, fetchReviewQueue, normalizeItem, startAuditAuthorized } from '../resolvers/audit.js';
+import { applyReview, assertProjectAccess, buildAuditReport, fetchReviewQueue, mapLimit, normalizeItem, startAuditAuthorized } from '../resolvers/audit.js';
 import { loadHistory, spanDays } from '../resolvers/panelHistory.js';
 import { findRootCause } from '../resolvers/panelRootCause.js';
 import { publishAuditReport } from './publishReport.js';
@@ -453,18 +453,25 @@ async function listReviewQueue(payload) {
   const projectKey = projectKeyFrom(payload, { required: false });
   // Quickest decisions first (one clear soft flag or a claim mismatch), then by recency (stable sort).
   const queue = [...(await fetchReviewQueue(projectKey))].sort((a, b) => reviewEase(a) - reviewEase(b));
-  // Each row is read from a work item's stored record, which is user-writable. A row is listed as
-  // waiting only when Ghostline's seal holds the same Needs review result for the same after photo
-  // (one KVS read per listed row; the cap of 20 is unchanged). The others are named in `notListed`
-  // with the reason, so a hand-written "Needs review" never reaches a reviewer as a real one.
-  const listed = queue.slice(0, REVIEW_QUEUE_MAX);
-  const problems = await Promise.all(listed.map((q) => recordProblem(q.issueKey, { status: STATUS.UNCERTAIN, verdict: { after: { attachmentId: q.afterId ?? null } } })));
-  const notListed = listed.map((q, i) => (problems[i] ? { issueKey: q.issueKey, reason: problems[i] } : null)).filter(Boolean);
+  // Each row is read from a work item's stored record, which is user-writable. A row counts as waiting
+  // only when Ghostline's seal holds the same Needs review result for the same after photo. Every row
+  // is checked, not only the 20 this answer lists (one KVS read per row; fetchReviewQueue returns at
+  // most REVIEW_QUEUE_LIMIT), so `count` never includes a row nobody checked. The others are named in
+  // `notListed` with the reason, so a hand-written "Needs review" never reaches a reviewer as a real one.
+  // A row with no after photo and no write time has no stored record behind it: fetchReviewQueue keeps a
+  // row whose record it could not read (a Jira error, or the search index ahead of the property). There
+  // is nothing to hold against the seal, so such a row is unchecked, never "changed", and costs no read.
+  const noRecord = (q) => q.afterId == null && q.updatedAt == null;
+  const problems = await mapLimit(queue, 10, (q) =>
+    noRecord(q) ? RECORD.UNCHECKED : recordProblem(q.issueKey, { status: STATUS.UNCERTAIN, verdict: { after: { attachmentId: q.afterId ?? null } } }),
+  );
+  const waiting = queue.filter((_, i) => !problems[i]);
+  const notListed = queue.map((q, i) => (problems[i] ? { issueKey: q.issueKey, reason: problems[i] } : null)).filter(Boolean);
   return {
     projectKey: projectKey ?? null,
-    count: queue.length - notListed.length,
-    items: listed
-      .filter((_, i) => !problems[i])
+    count: waiting.length,
+    items: waiting
+      .slice(0, REVIEW_QUEUE_MAX)
       .map((q) => ({
         issueKey: q.issueKey,
         summary: q.summary,
@@ -663,7 +670,8 @@ async function decideReview(payload, inv, context) {
       `${issueKey} is not waiting for review (its result is ${current === STATUS.PASS ? 'Verified' : current === STATUS.FAIL ? 'Not fixed' : 'not settled yet'}). Only Needs review items can be decided here; a reviewer can overturn other results in Ghostline Audit.`,
     );
   }
-  const before = { priorStatus: current, priorConfidence: state.verdict?.confidence ?? state.confidence ?? null };
+  // The seal covers the status and the after photo, not the confidence: a number from 0 to 100, or nothing.
+  const before = { priorStatus: current, priorConfidence: storedPercent(state.verdict?.confidence) ?? storedPercent(state.confidence) };
   const { status, doneBlocked = null } = await applyReview({ issueKey, decision, note, reviewerAccountId, strictSeparation: true });
   // The record applyReview just wrote, when the seal backs it; otherwise the sealed record from before
   // the decision with the status applyReview returned (never a record the seal does not back).
@@ -735,7 +743,7 @@ async function decorate(key, result, payload, inv) {
         const notListed = result.notListed ?? [];
         return {
           ...result,
-          summary: reviewQueueSummary(result.projectKey, result.items ?? [], notListed),
+          summary: reviewQueueSummary(result.projectKey, result.items ?? [], notListed, result.count),
           links: linksFor(base, [...(result.items ?? []), ...notListed].map((i) => i.issueKey)),
         };
       }
