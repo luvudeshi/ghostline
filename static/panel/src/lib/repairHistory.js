@@ -33,6 +33,23 @@ export function headline(history) {
   return `Visit ${n}${history?.truncated ? ' or more' : ''} to this spot${within}.`;
 }
 
+/**
+ * How long each earlier repair held, oldest first, in one short line for the ledger's head:
+ * "Repairs held 72, 37 and 6 days." ("1 day", "under a day" spelled out when one is that short). Null
+ * when any visit's dates are unknown (the ledger's head then keeps the visit count).
+ */
+export function heldSummary(history) {
+  const held = visitsOf(history).map((v) => v.heldDays);
+  const known = (d) => d != null && d !== '' && Number.isFinite(Number(d)) && Number(d) >= 0;
+  // All or nothing: a list with gaps would misstate how many repairs there were.
+  if (!held.length || !held.every(known)) return null;
+  const days = held.map((d) => Math.floor(Number(d)));
+  const join = (xs) => (xs.length === 1 ? xs[0] : `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}`);
+  const lead = days.length === 1 ? 'The repair held' : 'Repairs held';
+  if (days.every((n) => n >= 2)) return `${lead} ${join(days)} days.`;
+  return `${lead} ${join(days.map((n) => (n === 0 ? 'under a day' : `${n} ${n === 1 ? 'day' : 'days'}`)))}.`;
+}
+
 /** "Held 6 days", "Held 1 day", "Held under a day"; null when the repair's dates are unknown. */
 export function heldText(days) {
   if (days == null || !Number.isFinite(Number(days)) || Number(days) < 0) return null;

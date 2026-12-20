@@ -266,6 +266,15 @@ export function VerdictGlyph({ state = 'idle', size = 16, className = '', title 
       </svg>
     );
   }
+  if (state === 'waiting') {
+    // Waiting on a person, not on Ghostline: the pending circle without the trace, so nothing reads as loading.
+    return (
+      <svg {...common} className={`gl-glyph gl-glyph-pending gl-glyph-waiting ${className}`}>
+        <circle cx="8" cy="8" r="6.25" className="gl-glyph-shape gl-glyph-dotted" strokeWidth="1.5" strokeDasharray="1.6 2.3" />
+        <circle cx="8" cy="8" r="1.5" className="gl-glyph-dot" />
+      </svg>
+    );
+  }
   if (state === 'pending') {
     return (
       <svg {...common}>

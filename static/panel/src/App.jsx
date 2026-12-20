@@ -540,7 +540,13 @@ export default function App() {
 
   return (
     <main className="gl-app">
-      {mode === 'capture' ? null : <SampleTour sampleCase={data?.sampleCase} />}
+      {mode === 'capture' ? null : (
+        <SampleTour
+          sampleCase={data?.sampleCase}
+          // Ghostline's own verdict while the verdict screen shows it (not a reviewer's decision, not a check still running).
+          verdict={!wait && screen === 'verdict' ? data?.state?.verdict?.verdict ?? null : null}
+        />
+      )}
       {mode === 'capture' ? null : (
         <Header
           status={headerStatus}

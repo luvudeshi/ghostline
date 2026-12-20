@@ -1,4 +1,4 @@
-import { GhostIcon, RefreshIcon, SpinnerIcon, VerdictGlyph } from './Icons.jsx';
+import { CameraIcon, GhostIcon, RefreshIcon, SpinnerIcon, VerdictGlyph } from './Icons.jsx';
 import { toneState } from './ui.jsx';
 import { TERMINAL_STATUSES, statusMeta, timeAgo } from '../lib/status.js';
 
@@ -45,7 +45,9 @@ export function Header({ status, refreshing, onRefresh, subtitle, checkedAt, rev
         {meta ? (
           <span className={`gl-band-verdict gl-state-${state}`}>
             <span className="gl-band-badge" aria-hidden="true">
-              <VerdictGlyph state={state} size={22} />
+              {/* Ready for the after photo waits on the user, not on Ghostline: a still camera, not the traced
+                  circle that means a check is running. */}
+              {status === 'baselined' ? <CameraIcon size={22} /> : <VerdictGlyph state={state} size={22} />}
             </span>
             <span className="gl-band-word">{meta.label}</span>
           </span>

@@ -3,9 +3,10 @@ import { router } from '@forge/bridge';
 import { api } from '../api.js';
 import { LoopIcon } from './Icons.jsx';
 import { Photo, PhotoPlaceholder } from './Photo.jsx';
-import { RepairHistory } from './RepairHistory.jsx';
+import { RepairHistory, useHistory } from './RepairHistory.jsx';
 import { formatDay } from './format.js';
 import { cameBackText, canShowStrip, closestFirst, earlierRule } from '../lib/recurrence.js';
+import { hasHistory, headline, historyKey } from '../lib/repairHistory.js';
 
 function openIssue(issueKey) {
   router.open({ target: 'issue', issueKey }).catch(() => {});
@@ -53,15 +54,19 @@ function useEarlier(issueKey) {
   return { pending: Boolean(issueKey) && !done, info: done ? got.info : null };
 }
 
-/** The plain sentence: always shown, and all there is when the earlier work item can't be shown. */
-function RecurrenceText({ items }) {
+/**
+ * The plain sentence: always shown, and all there is when the earlier work item can't be shown. Once the
+ * repair history has answered, it leads with how often this spot has been fixed ("Visit 4 to this spot in
+ * 120 days"), the strongest fact on the screen.
+ */
+function RecurrenceText({ items, visits = null }) {
   return (
     <div className="gl-note gl-note-fail gl-note-recur">
       <span className="gl-note-icon">
         <LoopIcon />
       </span>
       <p>
-        <strong>Came back.</strong> The before photo matches the spot on{' '}
+        <strong>Came back.{visits ? ` ${visits}` : ''}</strong> The before photo matches the spot on{' '}
         {items.slice(0, 3).map((r, i) => (
           <span key={r.issueKey}>
             {i ? (i === Math.min(items.length, 3) - 1 && items.length <= 3 ? ' and ' : ', ') : ''}
@@ -172,10 +177,12 @@ export function RecurrenceNote({ recurrenceOf, beforeId = null }) {
   const items = closestFirst(recurrenceOf);
   const closest = beforeId ? items[0]?.issueKey : null;
   const { pending, info } = useEarlier(closest);
+  // The same shared lookup RepairHistory makes below: one request between them.
+  const { history } = useHistory(historyKey(items));
   if (!items.length) return null;
   return (
     <div className="gl-cameback">
-      <RecurrenceText items={items} />
+      <RecurrenceText items={items} visits={hasHistory(history) ? headline(history) : null} />
       {closest && pending ? <CameBackStripLoading issueKey={closest} beforeId={beforeId} /> : null}
       {closest && !pending && canShowStrip(info) ? <CameBackStrip earlier={info} beforeId={beforeId} /> : null}
       {/* Every earlier visit to the spot, in the technicians' words, with how long each repair held. */}

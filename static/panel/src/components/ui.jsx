@@ -18,14 +18,22 @@ export function toneState(tone) {
 }
 
 /** A print's caption: the role word in 12/600, then when, comma-joined ("After, 16 Dec 18:29"). */
-export function printCaption(role, iso) {
+export function printCaption(role, iso, verb = '') {
   const when = formatWhen(iso);
   return (
     <>
       <span className="gl-caption-role">{role}</span>
-      {when ? `, ${when}` : ''}
+      {when ? `, ${verb ? `${verb} ` : ''}${when}` : ''}
     </>
   );
+}
+
+/**
+ * A photo's caption from its capture time, or, when the photo carries none, from when it was attached
+ * ("After, attached 16 Dec 18:29"), so the caption never dates a photo the photo checks say can't be dated.
+ */
+export function photoCaption(role, capturedAt, attachedAt) {
+  return capturedAt ? printCaption(role, capturedAt) : printCaption(role, attachedAt, 'attached');
 }
 
 /** Certainty in words first (microcopy rule 5); the number only in details. */

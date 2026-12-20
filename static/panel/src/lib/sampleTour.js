@@ -11,39 +11,67 @@
 export const TOUR_ORDER = ['fail', 'reused', 'wrong-place', 'identical', 'pass', 'recurrence', 'uncertain'];
 
 /**
- * One name and one plain sentence per scenario. The sentence says what happened in the sample, never what
- * someone intended, and it is true both before and after the after photo is attached.
+ * One name and one plain sentence per scenario. The sentence is the test setup: what went into the sample,
+ * never how it should come out, so it gives nothing away before the check runs (the name, which does, is
+ * shown only once there is a verdict: tourVerdict). It is true both before and after the after photo is
+ * attached.
  */
 export const TOUR_COPY = {
   fail: {
     label: 'Still broken',
-    sentence: 'The repair note says it is fixed, but the after photo still shows the problem.',
+    sentence: 'A repair note that says the problem is fixed, and an after photo of the same spot.',
   },
   reused: {
     label: 'Reused photo',
-    sentence: 'The after photo was already used to close another work item.',
+    sentence: 'An after photo that also appears on another work item.',
   },
   'wrong-place': {
     label: 'Wrong place',
-    sentence: 'The after photo shows a different spot from the one that was reported.',
+    sentence: 'An after photo that has to be matched to the spot in the report.',
   },
   identical: {
     label: 'Same photo twice',
-    sentence: 'The after photo is the before photo, attached a second time.',
+    sentence: 'An after photo attached from the files already on this work item.',
   },
   pass: {
     label: 'Repaired',
-    sentence: 'A real repair. The after photo shows the same spot with the problem gone.',
+    sentence: 'A repair note that says the problem is fixed, and an after photo taken after the work.',
   },
   recurrence: {
     label: 'Came back',
-    sentence: 'This spot was closed as fixed once before, and the problem has been reported again.',
+    sentence: 'A spot that was closed as fixed once before and has been reported again.',
   },
   uncertain: {
     label: 'Unclear',
-    sentence: 'The after photo is too dark and tilted to judge, so a person decides.',
+    sentence: 'An after photo taken in poor light, at an angle.',
   },
 };
+
+/**
+ * The verdict each scenario was built to produce (the sample set's manifest, meta.expected; the test
+ * checks they agree). "Came back" is a real repair at a spot that failed before.
+ */
+export const TOUR_EXPECTED = {
+  fail: 'fail',
+  reused: 'fail',
+  'wrong-place': 'fail',
+  identical: 'fail',
+  pass: 'pass',
+  recurrence: 'pass',
+  uncertain: 'uncertain',
+};
+
+/**
+ * Once Ghostline has checked the sample: its own verdict next to the one the sample was built for, so the
+ * tour shows the check got there by itself. `verdict` is the model's verdict ('pass' | 'fail' | 'uncertain');
+ * anything else (no check yet, a check still running) gives null and the strip keeps to the setup.
+ * @returns {{ verdict: string, expected: string, matches: boolean } | null}
+ */
+export function tourVerdict(scenario, verdict) {
+  const expected = TOUR_EXPECTED[scenario];
+  if (!expected || !['pass', 'fail', 'uncertain'].includes(verdict)) return null;
+  return { verdict, expected, matches: verdict === expected };
+}
 
 /** localStorage key for "hide the tour": remembered in this browser only. */
 export const TOUR_DISMISS_KEY = 'ghostline.panel.sampleTour.hidden';

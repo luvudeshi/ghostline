@@ -1,6 +1,6 @@
 import { Photo } from './Photo.jsx';
 import { ReviewStamp } from './ReviewStamp.jsx';
-import { Button, printCaption } from './ui.jsx';
+import { Button, photoCaption } from './ui.jsx';
 import { CameraIcon, UploadIcon } from './Icons.jsx';
 import { RecurrenceNote } from './RecurrenceNote.jsx';
 import { GateNote } from './GateNote.jsx';
@@ -32,7 +32,7 @@ export function BaselineView({ state, photos, gate = null, onCapture, onVerifyAt
               role="before"
               maxHeight={520}
               marks={hasBox ? [{ box: baseline.defectBox, kind: 'reported', label: hasBox ? '1' : null }] : []}
-              caption={printCaption('Before', before?.capturedAt || before?.created || photos?.before?.created)}
+              caption={photoCaption('Before', before?.capturedAt, before?.created || photos?.before?.created)}
             />
           </div>
 
@@ -86,7 +86,7 @@ export function BaselineView({ state, photos, gate = null, onCapture, onVerifyAt
           ) : null}
 
           <ReviewStamp
-            state="pending"
+            state="waiting"
             word="Not checked yet"
             reason="The after photo has to show this spot from the same angle, with the problem gone."
             className="gl-stamp-preview"
