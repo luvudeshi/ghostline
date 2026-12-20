@@ -46,7 +46,7 @@ vi.mock('../src/pipeline/recurrence.js', () => ({ findRecurrenceCandidates: vi.f
 vi.mock('../src/pipeline/image.js', () => m.image);
 vi.mock('../src/pipeline/photoSource.js', () => m.photo);
 
-const { gadgetResolver, aggregateFixRate, fixRateJql, windowMonths, normalizeWindow, pickWorst, worstReason, thumbRegion, boxInThumb, thumbTarget } = await import(
+const { gadgetResolver, aggregateFixRate, fixRateJql, windowMonths, normalizeWindow, pickWorst, worstReason, liveWorstItem, thumbRegion, boxInThumb, thumbTarget } = await import(
   '../src/resolvers/gadget.js'
 );
 
@@ -286,6 +286,24 @@ describe('worst still-broken items', () => {
     expect(worstReason({ flags: [], evidence: { answers: { samePlace: 'no' } } })).toBe('Photo shows a different place');
     expect(worstReason({ flags: [], evidence: { answers: { samePlace: 'yes', defectResolved: 'no' } } })).toBe('Problem still visible');
     expect(worstReason({ flags: [], reasons: [] })).toBe('Fix not shown in the photo');
+  });
+
+  it('a reviewer-rejected item says so, with the note, not the model reason', () => {
+    const doneIssues = [issue(1, '2026-12-15T00:00:00Z', 'Bo'), issue(2, '2026-12-15T00:00:00Z', 'Bo')];
+    const state = (verdict, note) => ({
+      status: 'override_fail',
+      confidence: 75,
+      review: note ? { note } : undefined,
+      verdict: { verdict, confidence: 75, flags: [], reasons: [verdict === 'pass' ? 'The crack is filled and painted; it is no longer visible (sure).' : "Ghostline can't tell if the reported problem is fixed."], after: { attachmentId: '77' } },
+    });
+    const liveItems = [liveWorstItem('FAC-1', state('uncertain', 'Crack still visible at the top edge')), liveWorstItem('FAC-2', state('pass'))];
+    const w = pickWorst({ doneIssues, live: { broken: new Set(['FAC-1', 'FAC-2']) }, liveItems, now: NOW });
+    expect(w.map((x) => [x.issueKey, x.reason, x.detail])).toEqual([
+      ['FAC-1', 'Rejected by a reviewer', 'Reviewer rejected this fix: "Crack still visible at the top edge"'],
+      ['FAC-2', 'Rejected by a reviewer', 'Reviewer rejected this fix'],
+    ]);
+    // a hard photo check still names the photo problem
+    expect(worstReason({ flags: [{ code: 'after_identical_to_before', hard: true }], reasons: ['Reviewer rejected this fix.'] })).toBe('Same photo');
   });
 
   it('crops a 4:3 region around the box and maps the box into it', () => {
