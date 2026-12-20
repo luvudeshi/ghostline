@@ -66,12 +66,26 @@ function ConnectionResult({ result, label }) {
   );
 }
 
+/**
+ * The checklist row marked "Next step" (it gets the ink rule and says so). Until sample data is loaded
+ * that is the sample data row: loading it also puts the Done gate rule on the GHST demo project's
+ * workflow, so editing a workflow by hand isn't the first thing to do. Otherwise it's the first open row.
+ * When the sample data check itself failed (error), the first open row keeps the mark.
+ */
+export function nextSetupStep(setup, rows) {
+  if (!setup) return null;
+  const sample = setup.items?.sampleData;
+  if (sample && sample.ok !== true && !sample.error && rows.some((r) => r.id === 'sampleData')) return 'sampleData';
+  return rows.find((r) => r.ok === false || r.ok === 'warn')?.id ?? null;
+}
+
 export function SetupSection({ setup, setupError, checking, onReload, data, conn, onTest }) {
   const items = setup?.items || {};
   const v = items.validator || {};
   const keyOk = conn.result ? conn.result.keyConfigured : (items.apiKey?.ok ?? data.apiKeyConfigured);
   const label = (id) => data.modelOptions.find((o) => o.id === id)?.label || id;
   const activeWorkflows = (v.workflows || []).filter((w) => !w.draft);
+  const sampleOk = items.sampleData?.ok;
 
   const rows = [
     {
@@ -120,6 +134,7 @@ export function SetupSection({ setup, setupError, checking, onReload, data, conn
           </p>
         ) : (
           <>
+            {sampleOk !== true && <p>Load sample data adds this rule to the GHST demo project for you. To gate your own project:</p>}
             <p>
               {v.error ? `${v.error} ` : v.draftOnly ? 'Found only in a draft workflow. Publish it to switch the gate on. ' : ''}
               Add the rule to the transition that moves work items to Done:
@@ -175,8 +190,7 @@ export function SetupSection({ setup, setupError, checking, onReload, data, conn
   const checkable = rows.filter((r) => r.id !== 'mcp');
   const done = checkable.filter((r) => r.ok === true).length;
   const ready = setup && done === checkable.length;
-  // The first open item is the next thing to do: it gets the ink rule and says so.
-  const nextId = setup ? checkable.find((r) => r.ok === false || r.ok === 'warn')?.id : null;
+  const nextId = nextSetupStep(setup, checkable);
   const at = setup?.checkedAt ? fmtWhen(setup.checkedAt) : null;
 
   const description = !setup

@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, onTestFinished } from 'vitest';
 import { readFileSync, existsSync, statSync } from 'node:fs';
 import path from 'node:path';
 
@@ -241,12 +241,67 @@ describe('sampleCreateIssue', () => {
   const createIssue = sd.SAMPLE_RESOLVERS.sampleCreateIssue;
   const payload = { projectKey: 'GHST', caseId: 'history-01', kind: 'history', meta: { summary: 'Crack in wall' } };
 
-  it('is idempotent per case label', async () => {
-    m.jira.searchJql.mockResolvedValueOnce([sampleIssue({})]);
+  it('recovers its own timed-out create through the case label (pending mapping, created since)', async () => {
+    const at = Date.now() - 50_000; // the create started 50s ago and never wrote its key
+    m.kv.set('sample:GHST:history-01', { pending: true, at });
+    m.jira.searchJql.mockResolvedValueOnce([sampleIssue({ created: new Date(at + 2_000).toISOString() })]);
     const r = await createIssue({ payload, context: ctx });
     expect(r).toMatchObject({ issueKey: 'GHST-1', created: false });
     expect(m.jira.searchJql.mock.calls[0][0]).toContain('labels = "ghostline-sample-history-01"');
+    expect(m.jira.searchJql.mock.calls[0][1]).toContain('created');
     expect(m.user).not.toHaveBeenCalled();
+    expect(m.kv.get('sample:GHST:history-01')).toMatchObject({ issueKey: 'GHST-1' });
+  });
+
+  it('security: never adopts a work item someone else labelled as a sample (no pending create of its own)', async () => {
+    // Anyone can add the case label to a work item; without our own pending create it is not ours.
+    m.jira.searchJql.mockImplementation(async () => [sampleIssue({ created: new Date().toISOString() })]);
+    onTestFinished(() => m.jira.searchJql.mockImplementation(async () => []));
+    m.user.mockResolvedValueOnce(res(200, { values: [{ id: '6', name: 'Task' }] })).mockResolvedValueOnce(res(201, { key: 'GHST-7', id: '1007' }));
+    const r = await createIssue({ payload, context: ctx });
+    expect(r).toMatchObject({ issueKey: 'GHST-7', created: true });
+    expect(m.kv.get('sample:GHST:history-01')).toMatchObject({ issueKey: 'GHST-7' });
+    // So the labelled work item stays outside every sample step (no app-authored upload).
+    m.jira.getIssue.mockResolvedValue({ ...sampleIssue(), fields: { ...sampleIssue().fields, project: { key: 'GHST' } } });
+    const att = await sd.SAMPLE_RESOLVERS.sampleAttach({ payload: { issueKey: 'GHST-1', filename: 'after-x.jpg', base64: 'eA==', mimeType: 'image/jpeg', asTechnician: true } });
+    expect(att.error).toMatch(/not a Ghostline sample/);
+    expect(m.upload).not.toHaveBeenCalled();
+  });
+
+  it('security: a pending create does not adopt a labelled work item older than that create', async () => {
+    const at = Date.now() - 50_000;
+    for (const created of [new Date(at - 61_000).toISOString(), '2026-01-01T00:00:00.000+0000', undefined, 'not a date']) {
+      m.kv.clear();
+      m.user.mockReset();
+      m.kv.set('sample:GHST:history-01', { pending: true, at });
+      m.jira.searchJql.mockResolvedValueOnce([sampleIssue({ created })]);
+      m.user.mockResolvedValueOnce(res(200, { values: [{ id: '6', name: 'Task' }] })).mockResolvedValueOnce(res(201, { key: 'GHST-8', id: '1008' }));
+      const r = await createIssue({ payload, context: ctx });
+      expect(r, String(created)).toMatchObject({ issueKey: 'GHST-8', created: true });
+      expect(m.kv.get('sample:GHST:history-01'), String(created)).toMatchObject({ issueKey: 'GHST-8' });
+    }
+  });
+
+  it('a pending create picks its own recent work item over an older hand-labelled one', async () => {
+    const at = Date.now() - 50_000;
+    m.kv.set('sample:GHST:history-01', { pending: true, at });
+    m.jira.searchJql.mockResolvedValueOnce([
+      { ...sampleIssue({ created: '2026-01-01T00:00:00.000+0000' }), key: 'GHST-1' },
+      { ...sampleIssue({ created: new Date(at + 1_000).toISOString() }), key: 'GHST-30', id: '1030' },
+    ]);
+    const r = await createIssue({ payload, context: ctx });
+    expect(r).toMatchObject({ issueKey: 'GHST-30', created: false });
+    expect(m.kv.get('sample:GHST:history-01')).toMatchObject({ issueKey: 'GHST-30', id: '1030' });
+    expect(m.user).not.toHaveBeenCalled();
+  });
+
+  it('still waits for a create in flight when the only label hit is not its own', async () => {
+    m.kv.set('sample:GHST:history-01', { pending: true, at: Date.now() });
+    m.jira.searchJql.mockResolvedValueOnce([sampleIssue({ created: '2026-01-01T00:00:00.000+0000' })]);
+    const r = await createIssue({ payload, context: ctx });
+    expect(r.error).toMatch(/still being created/);
+    expect(m.user).not.toHaveBeenCalled();
+    expect(m.kv.get('sample:GHST:history-01')).toMatchObject({ pending: true });
   });
 
   it('creates the work item as the user with the picked work type', async () => {
