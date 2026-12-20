@@ -867,7 +867,7 @@ export function ForensicsSection({ draft, setDraft, data, errors, aside = null }
         />
         <NumberField
           id="gpsMaxMeters"
-          label="Taken somewhere else"
+          label="GPS far from the before photo"
           hint="Warns when the before and after photos were taken further apart than this."
           value={t.gpsMaxMeters}
           onChange={(v) => set('gpsMaxMeters', v)}

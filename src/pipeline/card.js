@@ -78,7 +78,7 @@ export const FLAG_TEXT = {
   after_reused_from_other_issue: 'Reused photo',
   after_captured_before_ticket: 'Taken before the report',
   after_captured_before_before: 'Taken before the before photo',
-  gps_mismatch: 'Taken somewhere else',
+  gps_mismatch: 'GPS far from the before photo',
   no_exif: 'No capture time',
   low_alignment: 'Different angle',
   after_similar_to_other_issue: 'Similar photo',

@@ -43,7 +43,7 @@ export const FLAG_COPY = {
     explain: 'The after photo was taken earlier than the before photo.',
   },
   [FLAGS.GPS_MISMATCH.code]: {
-    label: 'Taken somewhere else',
+    label: 'GPS far from the before photo',
     explain: `The two photos were taken more than ${THRESHOLDS.GPS_MAX_METERS} m apart.`,
   },
   [FLAGS.NO_EXIF.code]: {

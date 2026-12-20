@@ -17,7 +17,7 @@ const FLAG_COPY = {
   after_similar_to_other_issue: ['Similar photo', 'The after photo closely resembles a photo on another work item.'],
   after_captured_before_ticket: ['Taken before the report', 'The after photo was taken before this work item was reported.'],
   after_captured_before_before: ['Taken before the before photo', 'The after photo was taken earlier than the before photo.'],
-  gps_mismatch: ['Taken somewhere else', 'The before and after photos were taken far apart.'],
+  gps_mismatch: ['GPS far from the before photo', 'The before and after photos were taken far apart.'],
   no_exif: ['No capture time', "The after photo has no capture time or location (a screenshot, an edited photo, or one sent through a messaging app), so Ghostline can't date it."],
   low_alignment: ['Different angle', 'The after photo was not lined up with the ghost of the before photo.'],
 };

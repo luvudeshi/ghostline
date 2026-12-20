@@ -52,7 +52,7 @@ const FLAG_WORDS = {
     sentence: 'The after photo was taken earlier than the before photo.',
   },
   gps_mismatch: {
-    label: 'Taken somewhere else',
+    label: 'GPS far from the before photo',
     sentence: `The two photos were taken more than ${THRESHOLDS.GPS_MAX_METERS} m apart.`,
   },
   no_exif: {

@@ -62,7 +62,7 @@ export const FLAG_TEXT = {
     label: 'Taken before the before photo',
     help: 'The after photo was taken before the before photo.',
   },
-  gps_mismatch: { label: 'Taken somewhere else', help: 'The two photos were taken far apart.' },
+  gps_mismatch: { label: 'GPS far from the before photo', help: 'The two photos were taken far apart.' },
   no_exif: { label: 'No capture time', help: 'No capture time or location could be read from the photo.' },
   low_alignment: { label: 'Different angle', help: 'The after photo was not lined up with the ghost of the before photo.' },
 };
