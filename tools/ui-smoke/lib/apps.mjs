@@ -4,7 +4,7 @@
 export const APPS = {
   panel: {
     port: 6173,
-    scenarios: ['empty', 'needs-baseline', 'baselined', 'verifying', 'pass', 'fail', 'fail&gate=off', 'fail&gate=unenforced', 'uncertain', 'uncertain&unsure=allow', 'uncertain&closed=1', 'override_pass', 'cameback', 'cameback&visits=4', 'cameback&rootcause=open', 'nokey', 'context', 'sample', 'sample-review'],
+    scenarios: ['empty', 'needs-baseline', 'baselined', 'verifying', 'pass', 'fail', 'fail&gate=off', 'fail&gate=unenforced', 'uncertain', 'uncertain&unsure=allow', 'uncertain&closed=1', 'override_pass', 'cameback', 'cameback&visits=4', 'cameback&rootcause=open', 'copied', 'nokey', 'context', 'sample', 'sample-review'],
   },
   audit: {
     port: 6174,
@@ -15,17 +15,30 @@ export const APPS = {
   gadget: {
     port: 6175,
     // `edit` is the ?mode=edit entry point (config form), not a mock scenario.
-    scenarios: ['demo', 'empty', 'noconfig', 'error', 'slow', 'edit'],
+    scenarios: ['demo', 'empty', 'auditing', 'audit-error', 'noconfig', 'error', 'slow', 'edit'],
     query: (s) => (s === 'edit' ? 'mode=edit' : `scenario=${s}`),
   },
   admin: {
     port: 6176,
-    scenarios: ['default', 'getstarted', 'fresh&module=getstarted', 'fresh', 'nokey', 'forbidden', 'slow', 'broken', 'budget'],
+    scenarios: ['default', 'getstarted', 'fresh&module=getstarted', 'fresh', 'nokey', 'forbidden', 'slow', 'broken', 'budget', 'sqldown'],
   },
 };
 
 /** Extra settle time (ms) for scenarios whose mock deliberately answers slowly. */
 export const SETTLE = { 'gadget:slow': 3200, 'admin:slow': 2400, 'panel:sample-review': 3000, default: 900 };
+
+/**
+ * Text a scenario's page must show (matched against #root's visible text, waited for up to 5 s since some of it
+ * arrives in a later resolver call), for states whose point is one sentence.
+ */
+export const EXPECT_TEXT = {
+  // The after photo is the before photo again: a hard photo-check fail, so the questions are never asked.
+  'panel:copied': [/Same photo as before\./, /Stopped before the visual check: a photo check failed\./],
+  'gadget:auditing': [/An audit of FAC is running\./],
+  'gadget:audit-error': [/The audit of FAC stopped early\./],
+  // Forge SQL unreadable: each calibration row shows the resolver's error instead of a bar.
+  'admin:sqldown': [/Reviewer history is unavailable right now/],
+};
 
 /**
  * Console errors a scenario is expected to produce (the mock simulates a failure on purpose).
