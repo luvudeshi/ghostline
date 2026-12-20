@@ -6,6 +6,7 @@ import {
   POLL_TIMEOUT_MS,
   STATUS,
   alreadyQueuedStep,
+  baselineHeaderStatus,
   currentReview,
   isStalledVerifying,
   jobInFlight,
@@ -434,7 +435,7 @@ export default function App() {
   const headerStatus = wait
     ? STATUS.VERIFYING
     : screen === 'needs-baseline' || screen === 'baselining'
-      ? 'analysing'
+      ? baselineHeaderStatus({ screen, job: data?.job, banner, busy: busy.baseline, timedOut: baselineTimedOut })
       : status;
 
   let body;

@@ -30,6 +30,7 @@ export const POLL_TIMEOUT_MS = 4 * 60 * 1000;
 export const STATUS_META = {
   none: { tone: 'neutral', label: 'No before photo', title: 'Waiting for a before photo' },
   analysing: { tone: 'info', label: 'Reading before photo', title: 'Reading the before photo' }, // UI-only pseudo-status
+  unread: { tone: 'warning', label: 'Before photo not read', title: 'The before photo was not read' }, // UI-only pseudo-status
   baselined: { tone: 'info', label: 'Ready for after photo', title: 'Ready for the after photo' },
   verifying: { tone: 'info', label: 'Verifying fix', title: 'Verifying fix' },
   pass: { tone: 'success', label: 'Verified', title: 'Verified' },
@@ -194,6 +195,19 @@ export function screenFor(data, now = Date.now()) {
   if (jobActive && job.kind === 'baseline') return 'baselining';
   if (data?.photos?.before) return 'needs-baseline';
   return 'empty';
+}
+
+/**
+ * The header's status while the before photo is not read yet ('needs-baseline' or 'baselining' screen):
+ * 'analysing' only while a read is really running, 'unread' once it failed, was refused or timed out
+ * (the body then offers Try again or Read before photo). The same conditions as PendingBaseline.
+ */
+export function baselineHeaderStatus({ screen, job, banner = null, busy = false, timedOut = false }) {
+  if (busy) return 'analysing';
+  const failed = job?.kind === 'baseline' && job?.state === 'error';
+  if (screen === 'needs-baseline' && (failed || Boolean(banner))) return 'unread';
+  if (screen === 'baselining' && timedOut) return 'unread';
+  return 'analysing';
 }
 
 /**
