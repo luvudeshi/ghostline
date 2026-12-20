@@ -50,10 +50,10 @@ The site is a private Atlassian site: ask in [#28](https://github.com/luvudeshi/
 | **Audit page** | `jira:globalPage` | Retroactive audit with a sentence headline, reported-vs-verified bars, a breakdown by person, a "came back" timeline, reused-photo clusters, a photo wall that quotes what each technician wrote under the photo, an evidence view that sets the claim against the photos, the review queue and calibration. |
 | **Dashboard gadget** | `jira:dashboardGadget` | "Real fix rate" with the drop from reported to verified, and the 3 worst still-broken photos. Clicks deep-link into the audit. |
 | **Admin page** | `jira:adminPage` | Setup checklist, API connection test, which projects the Done gate applies to, the pass bar (a drag ruler that shows what would pass), photo-check thresholds, model choice and usage. Right after install, **Apps -> Manage apps -> Ghostline -> Get started** opens a welcome page with the setup checklist and one button (**Load sample data**) that opens the sample data loader and the Getting started guide (it reads **Take the tour** once sample data is loaded). |
-| **Rovo agent "Fix Auditor"** | `rovo:agent` and `action` ×9 | Verify a fix, explain a verdict, run or read an audit, list the review queue, find recurrences, approve or reject a review (Confluence report publishing is off on this install). |
+| **Rovo agent "Fix Auditor"** | `rovo:agent` and `action` ×9 | Verify a fix, read the stored evidence, explain a verdict, run or read an audit, list the review queue, find recurrences, approve or reject a review (Confluence report publishing is off on this install). |
 | **MCP server** | `rovo:mcp` | The same actions for Claude Code and other MCP clients. See [docs/BONUS_MCP.md](docs/BONUS_MCP.md). |
 | **Teamwork Graph** | `graph:connector` | Publishes each verdict as evidence linked to its work item. See [docs/BONUS_TWG.md](docs/BONUS_TWG.md). |
-| **Background jobs** | `trigger` and `consumer` | Baseline on create, verify on new after photo, audit batches, recurrence sweep. |
+| **Background jobs** | `trigger` and `consumer` | Baseline on create (backup for the panel), verify when a work item moves to Done without a passing verdict, audit jobs, recurrence sweep. |
 
 Storage is split three ways:
 - **Issue properties:** per-ticket state.
