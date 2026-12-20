@@ -107,9 +107,11 @@ describe('uploadAfterPhoto idempotency (uploadId)', () => {
   it('without an uploadId it behaves as before (no record, no dedupe)', async () => {
     const res = await call('uploadAfterPhoto', { base64: b64, mimeType: 'image/jpeg' });
     expect(res).toEqual({ attachmentId: '100', queued: true });
-    expect(m.att.uploadAttachment.mock.calls[0][1]).toMatch(/^ghostline-after-\d+\.jpg$/);
-    // Only the verify enqueue lock (released by the verify job, which is mocked here): no upload record.
-    expect([...m.kv.keys()]).toEqual(['lock:verify:FAC-7:100']);
+    const filename = m.att.uploadAttachment.mock.calls[0][1];
+    expect(filename).toMatch(/^ghostline-after-\d+\.jpg$/);
+    // No upload record. What is kept: who captured this photo (#338) and the verify enqueue lock
+    // (released by the verify job, which is mocked here).
+    expect([...m.kv.keys()].sort()).toEqual([`capturer:FAC-7:${filename}`, 'lock:verify:FAC-7:100']);
   });
 
   it('rejects a malformed uploadId before uploading', async () => {
