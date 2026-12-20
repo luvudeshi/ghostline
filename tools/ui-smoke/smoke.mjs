@@ -8,6 +8,7 @@
  *   - console errors / uncaught exceptions (minus the failures a scenario simulates on purpose)
  *   - failed or 4xx/5xx requests for local assets
  *   - an empty #root (no visible text)
+ *   - a scenario's key sentence missing from #root (EXPECT_TEXT in lib/apps.mjs)
  *   - horizontal overflow at 375px
  *   - axe-core violations of serious/critical impact
  * and runs key interactions (wipe slider keyboard, fake-camera capture, photo upload, audit tabs + review approve,
@@ -26,7 +27,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { chromium } from 'playwright-core';
-import { APPS, SETTLE, EXPECTED_CONSOLE, INTERACTIONS } from './lib/apps.mjs';
+import { APPS, SETTLE, EXPECTED_CONSOLE, EXPECT_TEXT, INTERACTIONS } from './lib/apps.mjs';
 import { serveDir } from './lib/serve.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -172,9 +173,15 @@ async function waitSettled(page, key) {
   await page.evaluate(() => document.fonts?.ready).catch(() => {});
 }
 
-async function checkRoot(page, problems) {
+async function checkRoot(page, problems, key) {
+  const expect = EXPECT_TEXT[key] || [];
+  if (expect.length)
+    await page
+      .waitForFunction((res) => res.every((r) => new RegExp(r).test(document.getElementById('root')?.innerText || '')), expect.map((re) => re.source), { timeout: 5000 })
+      .catch(() => {});
   const txt = await page.evaluate(() => (document.getElementById('root')?.innerText || '').trim());
   if (!txt) problems.push({ kind: 'empty-root', detail: '#root has no visible text' });
+  for (const re of expect) if (!re.test(txt)) problems.push({ kind: 'missing-text', detail: `#root does not show ${re}` });
   return txt;
 }
 
@@ -255,7 +262,7 @@ async function runScenario(browser, job) {
   try {
     await page.goto(url, { waitUntil: 'load', timeout: 15000 });
     await waitSettled(page, key);
-    await checkRoot(page, problems);
+    await checkRoot(page, problems, key);
     if (width < 600) await checkOverflow(page, problems);
     if (!flag('no-axe')) await runAxe(page, problems);
     await page.screenshot({ path: shot, fullPage: true });
