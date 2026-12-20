@@ -50,7 +50,7 @@ Luv's coding agent (`owner:luv-agent`) built most of the app and is now paused. 
 | Saatvik and Gatik can't be assigned issues until they accept the repo invite | n/a | Saatvik, Gatik |
 | No `ANTHROPIC_API_KEY` on the site, so every live verdict is "Needs review" | #46, #2 | Luv → Surin |
 | Photos are generated, not real | #48, #3 | Surin + anyone with a phone |
-| No production deploy or judge install link yet | #17 | Surin |
+| Final production deployment and fresh-site rehearsal pending | #17 | Surin |
 | JUDGES.md covers only the Done gate | #18 | Surin |
 
 ## Deploy status
@@ -61,7 +61,7 @@ Moved here from the README so the README stays judge-facing. The teammate agent 
 |---|---|
 | **Demo site** | A private Atlassian site (URL kept out of the public repo). Ask in [#28](https://github.com/luvudeshi/ghostline/issues/28) for an invite. Demo project `FAC`; the Done gate is on its company-managed workflow. |
 | **Deployed** | Ghostline `4.4.0` (development), from [`07c079a`](https://github.com/luvudeshi/ghostline/commit/07c079a8d047f91353b18cc1b516756ec87b4983). [Automatic deployment](https://github.com/luvudeshi/ghostline/actions/workflows/deploy-dev.yml) is paused pending Forge repository secrets. |
-| **Production** | Ghostline `3.0.0` from [`3b6006c`](https://github.com/luvudeshi/ghostline/commit/3b6006cdbb253b25bb58a6121785a69e068da524). Judge install link pending [#17](https://github.com/luvudeshi/ghostline/issues/17). |
+| **Production** | Ghostline `3.0.0` from [`3b6006c`](https://github.com/luvudeshi/ghostline/commit/3b6006cdbb253b25bb58a6121785a69e068da524). [Judge installation link generated and consent preview verified](https://github.com/luvudeshi/ghostline/issues/17#issuecomment-7889648783). Final deploy and fresh-site rehearsal pending. |
 | **Board** | [Project board](https://github.com/users/luvudeshi/projects/3). Onboarding thread [#23](https://github.com/luvudeshi/ghostline/issues/23); [#28](https://github.com/luvudeshi/ghostline/issues/28) tracks the current deploy. |
 
 ## Queues (start at the top of yours)
