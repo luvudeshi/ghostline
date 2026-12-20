@@ -445,7 +445,14 @@ export function CaptureFlow({ state, photos, onCancel, onUploaded, initialStep =
                 : 'Frame the same spot so the ghost sits on it.'}
           </p>
         </div>
-        <Button appearance="default" className="gl-btn-touch" onClick={onCancel} disabled={busy}>
+        {/* Waiting for a connection has no time limit: Close stays usable then. Leaving unmounts the flow,
+            which ends the wait and sends nothing. */}
+        <Button
+          appearance="default"
+          className="gl-btn-touch"
+          onClick={onCancel}
+          disabled={busy && uploadStatus?.phase !== 'offline'}
+        >
           Close
         </Button>
       </div>
