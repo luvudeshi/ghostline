@@ -2266,10 +2266,14 @@ html[data-color-mode='dark'] .hero {
   color: #ffffff;
 }
 .hero .ghost-glyph__before {
-  stroke: var(--bp-cyan);
+  stroke: var(--gl-brand-coral);
 }
 .hero .ghost-glyph__after {
-  stroke: #ffffff;
+  stroke: var(--gl-brand-aqua);
+}
+/* The wordmark (static/shared/ghostline-brand.css), sized to the brand line. */
+.hero__brand .gl-wordmark {
+  --gl-wordmark-size: 23px;
 }
 .hero__screen {
   padding: 2px 10px;

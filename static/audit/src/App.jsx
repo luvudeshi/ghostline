@@ -198,7 +198,7 @@ export default function App() {
       <header className="masthead">
         <h1 className="wordmark">
           <GhostMark />
-          Ghostline
+          <span className="gl-wordmark"><span className="gl-wordmark__word">Ghostline</span></span>
           <span className="wordmark__screen"> Audit</span>
         </h1>
         <div className="project-picker">

@@ -1373,10 +1373,14 @@ body {
   color: #ffffff;
 }
 .fr__brand .ghost-mark__before {
-  stroke: var(--bp-lit-cyan);
+  stroke: var(--gl-brand-coral);
 }
 .fr__brand .ghost-mark__after {
-  stroke: #ffffff;
+  stroke: var(--gl-brand-aqua);
+}
+/* The wordmark (static/shared/ghostline-brand.css), sized to the 20px brand line. */
+.fr__brand .gl-wordmark {
+  --gl-wordmark-size: 17px;
 }
 /* the screen pill, as the admin and audit heroes draw theirs */
 .fr__screen {

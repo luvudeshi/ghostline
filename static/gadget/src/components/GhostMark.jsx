@@ -21,7 +21,7 @@ export function Brand() {
   return (
     <p className="fr__brand" aria-hidden="true">
       <GhostMark size={18} />
-      <span>Ghostline</span>
+      <span className="gl-wordmark"><span className="gl-wordmark__word">Ghostline</span></span>
       <span className="fr__screen">Real fix rate</span>
     </p>
   );

@@ -124,15 +124,32 @@
   mix-blend-mode: multiply;
 }
 
+/* A photo pill like .gl-onphoto-before (brand v4). */
 .gl-vtrace-tag {
+  --pill: var(--gl-mark-ghost);
   position: absolute;
   top: var(--gl-space-2);
   left: var(--gl-space-2);
-  padding: var(--gl-mark-tag-pad);
-  border-radius: var(--gl-mark-tag-radius);
-  background: var(--gl-scrim);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: var(--gl-pill-pad);
+  border-radius: var(--gl-pill-radius);
+  background: color-mix(in srgb, var(--pill) 24%, var(--gl-pill-ground));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--pill) 55%, transparent);
   color: var(--gl-mark-registered);
   font: var(--gl-weight-semibold) var(--gl-size-12) / var(--gl-leading-12) var(--gl-family-body);
+  letter-spacing: 0.02em;
+}
+
+.gl-vtrace-tag::before {
+  content: '';
+  flex: none;
+  width: var(--gl-pill-dot);
+  height: var(--gl-pill-dot);
+  border-radius: 50%;
+  background: var(--pill);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--pill) 70%, transparent);
 }
 
 /* The after brackets come in once the trace has gone (its 300ms hold + 220ms fade), so "Checking here" never

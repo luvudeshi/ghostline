@@ -1,0 +1,108 @@
+/*
+ * Ghostline brand (v4, "Thumbnail"): the wordmark and the photo pills, matched to the Devpost thumbnail.
+ * docs/design/DESIGN_SYSTEM.md section 14. Copied into each app as src/styles/ghostline-brand.css by sync-tokens.mjs.
+ *
+ * The wordmark is the one loud thing: Anton capitals filled with a coral to cream to aqua gradient, a hairline
+ * "ghost" copy of the word offset up and left behind it (the product name, drawn), a hard drop shadow and a sparkle.
+ * It only ever sits on a dark blueprint band, which stays dark in both themes.
+ *
+ * Markup: <span class="gl-wordmark"><span class="gl-wordmark__word">Ghostline</span></span>
+ * The word stays real text. The ghost copy and the sparkle are pseudo-elements with empty alt text, so screen
+ * readers and innerText see "Ghostline" once. Size it with --gl-wordmark-size.
+ */
+:root {
+  --gl-family-wordmark: 'Anton', 'Barlow Condensed', 'Arial Narrow', sans-serif;
+
+  /* Gradient stops, left to right, sampled from the thumbnail's wordmark. */
+  --gl-brand-coral: #ff6b81;
+  --gl-brand-peach: #ffa86b;
+  --gl-brand-cream: #fff2e0;
+  --gl-brand-mint: #c4f5e1;
+  --gl-brand-aqua: #3dd8e8;
+  --gl-brand-gradient: linear-gradient(
+    90deg,
+    var(--gl-brand-coral) 0%,
+    var(--gl-brand-peach) 27%,
+    var(--gl-brand-cream) 50%,
+    var(--gl-brand-mint) 70%,
+    var(--gl-brand-aqua) 100%
+  );
+  --gl-brand-ghost: rgba(143, 221, 245, 0.5); /* the offset outline behind the word */
+  --gl-brand-drop: rgba(2, 8, 20, 0.78); /* the hard drop shadow */
+
+  /* Photo pills (the thumbnail's BEFORE and VERIFIED labels): a dark pill tinted by its role colour (--pill),
+     a hairline rim in that colour, and a leading dot. Fixed in both themes: they sit on photo pixels. */
+  --gl-pill-radius: 999px;
+  --gl-pill-pad: 3px 9px 3px 7px;
+  --gl-pill-dot: 7px;
+  --gl-pill-ground: rgba(8, 12, 18, 0.86);
+}
+
+.gl-wordmark {
+  --gl-wordmark-size: 24px;
+  position: relative;
+  isolation: isolate;
+  display: inline-block;
+  flex: none;
+  padding-right: 0.42em; /* room for the sparkle */
+  font: 400 var(--gl-wordmark-size) / 1.15 var(--gl-family-wordmark);
+  letter-spacing: 0.03em;
+  text-transform: uppercase; /* the logo is set in capitals; the DOM text stays "Ghostline" */
+  white-space: nowrap;
+  color: var(--gl-brand-cream);
+}
+
+.gl-wordmark__word {
+  display: inline-block;
+  filter: drop-shadow(0.05em 0.06em 0 var(--gl-brand-drop));
+}
+
+@supports ((background-clip: text) or (-webkit-background-clip: text)) {
+  .gl-wordmark__word {
+    background: var(--gl-brand-gradient);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    -webkit-text-fill-color: transparent;
+  }
+}
+
+/* The ghost: the word again as a hairline, offset up and left, behind the fill. A browser without alt text for
+   generated content drops the declaration, so it draws nothing rather than a second readable word. */
+.gl-wordmark::before {
+  content: 'Ghostline' / '';
+  position: absolute;
+  top: -0.12em;
+  left: -0.07em;
+  z-index: -1;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  -webkit-text-stroke: 0.75px var(--gl-brand-ghost);
+  pointer-events: none;
+}
+
+/* The sparkle: a four-point star at the end of the word. */
+.gl-wordmark::after {
+  content: '' / '';
+  position: absolute;
+  top: -0.04em;
+  right: 0.02em;
+  width: 0.38em;
+  height: 0.38em;
+  background: var(--gl-brand-cream);
+  clip-path: polygon(50% 0, 61% 39%, 100% 50%, 61% 61%, 50% 100%, 39% 61%, 0 50%, 39% 39%);
+  pointer-events: none;
+}
+
+@media (forced-colors: active) {
+  .gl-wordmark__word {
+    background: none;
+    color: CanvasText;
+    -webkit-text-fill-color: CanvasText;
+    filter: none;
+  }
+  .gl-wordmark::before,
+  .gl-wordmark::after {
+    display: none;
+  }
+}
