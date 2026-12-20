@@ -18,8 +18,11 @@
  *
  *   cameback  waiting for its after photo, and the before photo matches a spot that was closed as fixed
  *             before (the pipe leaking again under the new clamp): the "Came back" two-print strip. The fail
- *             scenario shows the same strip on a verdict. &recur=hidden (the earlier work item is not visible
- *             to this user) and &recur=error keep the plain sentence; &recur=slow holds the lookup for 20 s.
+ *             scenario shows the same strip on a verdict. &recur=hidden: the closest earlier work item is not
+ *             visible to this user, so getState gives `{ issueKey: 'another work item', distance: null,
+ *             hidden: true }` in its place, as src/resolvers/panel.js does (#448), and the repair history
+ *             counts it without naming it. &recur=error keeps the plain sentence; &recur=slow holds the
+ *             lookup for 20 s.
  *             Under the strip, the repair history of the spot (getRepairHistory): two earlier visits here, one
  *             on the fail scenario. &visits=4 walks a longer chain, &history=hidden hides one earlier visit,
  *             &history=error fails the lookup (the section is left out) and &history=slow holds it for 20 s
@@ -334,6 +337,20 @@ if (scenario === 'cameback') {
     recurrenceOf: [{ issueKey: 'FAC-3', distance: 14 }, { issueKey: 'FAC-7', distance: 6 }],
   });
 }
+/** What src/resolvers/panel.js answers in place of the key of a work item this user can't see (#448). */
+const HIDDEN_WORK_ITEM = 'another work item';
+/** &recur=hidden: the closest earlier work item is the one this user can't see. */
+function hiddenEarlierKey() {
+  if (params.get('recur') !== 'hidden') return null;
+  const closest = [...(sim.recurrenceOf || [])].sort((a, b) => (a.distance ?? Infinity) - (b.distance ?? Infinity))[0];
+  return closest?.issueKey ?? null;
+}
+/** `state.recurrenceOf` as getState answers it: the entries this user can see, then one for the hidden ones. */
+function viewerRecurrence() {
+  const hiddenKey = hiddenEarlierKey();
+  if (!hiddenKey) return sim.recurrenceOf;
+  return [...sim.recurrenceOf.filter((r) => r.issueKey !== hiddenKey), { issueKey: HIDDEN_WORK_ITEM, distance: null, hidden: true }];
+}
 if (scenario === 'override_pass') {
   Object.assign(sim, {
     status: 'override_pass',
@@ -458,7 +475,7 @@ const handlers = {
         baseline: sim.baseline,
         verdict: sim.verdict,
         review: sim.review,
-        recurrenceOf: sim.recurrenceOf,
+        recurrenceOf: viewerRecurrence(),
         capture: sim.capture ?? null,
         updatedAt: new Date().toISOString(),
       },
@@ -486,11 +503,12 @@ const handlers = {
   async getRecurrence({ earlierKey } = {}) {
     await delay(350);
     const key = String(earlierKey || '').toUpperCase();
+    // &recur=hidden: the entry getState gave in place of the hidden work item, or a stale lookup of its key.
+    if (key === HIDDEN_WORK_ITEM.toUpperCase() || key === hiddenEarlierKey()) return { hidden: true };
     if (!(sim.recurrenceOf || []).some((r) => r.issueKey === key)) return { error: `${key} isn't recorded as an earlier fix of this work item.` };
     const recur = params.get('recur');
     // &recur=slow: the lookup takes 20 s, to see the strip keep its room while it loads.
     if (recur === 'slow') await delay(20000);
-    if (recur === 'hidden') return { hidden: true };
     if (recur === 'error') return { error: 'Jira took too long to respond.' };
     return {
       issueKey: key,
@@ -514,18 +532,22 @@ const handlers = {
     if (!direct.size) return { visits: [], hiddenCount: 0, truncated: false, current: { issueKey, reportedAt: before.created }, spanDays: null };
     // &visits=4: FAC-1 is reached through FAC-3's own record, not through this work item's.
     const known = MOCK_VISITS.filter((v) => direct.has(v.issueKey) || (params.get('visits') === '4' && v.issueKey === 'FAC-1'));
-    const shown = mode === 'hidden' ? known.filter((v) => v.issueKey !== 'FAC-3') : known;
+    // &history=hidden hides FAC-3; &recur=hidden hides the closest match here too, as the real chain walk does.
+    const unseen = new Set([mode === 'hidden' ? 'FAC-3' : null, hiddenEarlierKey()]);
+    const shown = known.filter((v) => !unseen.has(v.issueKey));
+    const hiddenCount = known.length - shown.length;
+    // With a hidden visit the days are not given, as in src/resolvers/panelHistory.js: it can't be placed.
     const visits = shown.map((v, i) => {
       const next = shown[i + 1]?.reportedAt ?? before.created;
-      return { ...v, heldDays: Math.max(0, Math.floor((Date.parse(next) - Date.parse(v.resolvedAt)) / 86400000)) };
+      return { ...v, heldDays: hiddenCount ? null : Math.max(0, Math.floor((Date.parse(next) - Date.parse(v.resolvedAt)) / 86400000)) };
     });
     const first = visits.length ? Math.min(...visits.map((v) => Date.parse(v.reportedAt))) : null;
     return {
       visits,
-      hiddenCount: known.length - shown.length,
+      hiddenCount,
       truncated: false,
       current: { issueKey, reportedAt: before.created },
-      spanDays: first == null ? null : Math.floor((Date.parse(before.created) - first) / 86400000),
+      spanDays: first == null || hiddenCount ? null : Math.floor((Date.parse(before.created) - first) / 86400000),
     };
   },
   // The root-cause work item behind a repeat failure, as src/resolvers/panelRootCause.js answers it.
