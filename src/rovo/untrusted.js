@@ -67,6 +67,8 @@ const ISSUE_STATE_TEXT = [
   ['resolutionComment', 300],
   ['review.note', 300],
   ['reasons[]', 300],
+  // A flag's detail is a sentence stored in the user-writable record (it can name other work items).
+  ['flags[].detail', 300],
   ['defect.label', 120],
   ['defect.description', 300],
 ];
@@ -84,6 +86,7 @@ export const UNTRUSTED_PATHS = Object.freeze({
   'explain-verdict': [
     ['title', 200],
     ['reasons[]', 300],
+    ['forensics[].detail', 300],
     ['questions[].reason', 300],
     ['questions[].claims[].claim', 200],
     ['compared.resolutionComment', 300],
@@ -143,8 +146,23 @@ export function deepClean(value) {
 const COMPOSED_KEYS = new Set(['summary', 'headline', 'narrative', 'message', 'links', 'untrustedFields']);
 
 /**
+ * No single field of a result is longer than this, listed or not (#303). The listed user-text fields
+ * have their own, shorter caps; this one is the backstop for every other string, so a value that was
+ * hand-written into the user-writable record can never come back at full length through a field
+ * nobody listed. Ghostline's own sentences are far shorter.
+ */
+export const FIELD_MAX = 1000;
+
+function capAll(value) {
+  if (typeof value === 'string') return cleanUserText(value, FIELD_MAX);
+  if (Array.isArray(value)) return value.map(capAll);
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, capAll(v)]));
+  return value;
+}
+
+/**
  * Cleans every user-text field of `result` for action `key` and lists the paths that hold text.
- * Every other string outside the composed fields is folded to one line as well (deepClean).
+ * Every other string outside the composed fields is folded to one line and capped at FIELD_MAX (capAll).
  * Returns `{ result, untrustedFields }`; error results and unknown actions pass through untouched.
  * The headline is cleaned but not listed: it is composed by Ghostline and quotes no user text.
  */
@@ -158,7 +176,7 @@ export function sanitizeResult(key, result) {
     out = mapAt(out, segs, (v) => (typeof v === 'string' ? cleanUserText(v, max) : v));
     if (path !== 'headline' && stringAt(out, segs)) found.push(path);
   }
-  out = Object.fromEntries(Object.entries(out).map(([k, v]) => [k, COMPOSED_KEYS.has(k) ? v : deepClean(v)]));
+  out = Object.fromEntries(Object.entries(out).map(([k, v]) => [k, COMPOSED_KEYS.has(k) ? v : capAll(v)]));
   return { result: out, untrustedFields: found };
 }
 
@@ -172,6 +190,7 @@ export function cleanStateText(state) {
     ['verdict.after.filename', 120],
     ['verdict.resolutionComment', 300],
     ['verdict.reasons[]', 300],
+    ['verdict.flags[].detail', 300],
     ['verdict.analysis.samePlaceReason', 300],
     ['verdict.analysis.observation', 300],
     ['verdict.analysis.claimReason', 300],

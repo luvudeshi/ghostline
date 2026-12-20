@@ -14,13 +14,13 @@ import { recurrenceMaxDistance } from '../settings.js';
 import { normalizeDays } from '../jobs/audit.js';
 import { photosForIssue, queueVerify, jobInFlight, reviewerDecided, assertMayVerify, userHasPermissions } from '../resolvers/panel.js';
 import { redactInvisibleKeys, canReview } from '../security/access.js';
-import { readStateSeal, sealMatches } from '../security/stateSeal.js';
 import { OVERRIDE_STATUSES, settledStatus } from '../jobs/status.js';
 import { applyReview, assertProjectAccess, buildAuditReport, fetchReviewQueue, normalizeItem, startAuditAuthorized } from '../resolvers/audit.js';
 import { loadHistory, spanDays } from '../resolvers/panelHistory.js';
 import { findRootCause } from '../resolvers/panelRootCause.js';
 import { publishAuditReport } from './publishReport.js';
 import { sanitizeResult, cleanAuditData, cleanStateText, cleanUserText } from './untrusted.js';
+import { RECORD, recordProblem, recordMarks, recordMessage, storedState, storedFlags, storedPercent, storedReasons, trustedVerdictStatus } from './trust.js';
 import {
   resolveSiteBase,
   linksFor,
@@ -38,6 +38,7 @@ import {
   AUDIT_COUNTS_MEANING,
   reviewEase,
   reviewQueueSummary,
+  nextStep,
   recurrenceSummary,
   decideReviewSummary,
   reviewOutcome,
@@ -100,9 +101,17 @@ async function authorizeIssue(issueKey, inv) {
   return issue;
 }
 
-/** Compact, model-friendly view of the Ghostline state of one issue. */
-export function compactState(issueKey, state) {
-  if (!state || !state.status || state.status === STATUS.NONE) {
+/**
+ * Compact, model-friendly view of the Ghostline state of one issue.
+ * `problem` (RECORD, src/rovo/trust.js) says the stored record failed Ghostline's seal: nothing of it is
+ * reported then, only status `none`, the mark (`recordChanged` or `recordUnchecked`) and the reason.
+ * A record that is reported has each field held to its type first (storedState), because the seal
+ * covers the status and the verified after photo, not the rest of the user-writable record.
+ */
+export function compactState(issueKey, stored, problem = null) {
+  if (problem) return { issueKey, status: STATUS.NONE, gateOpen: false, ...recordMarks(problem), message: recordMessage(issueKey, problem) };
+  const state = storedState(stored);
+  if (!state || state.status === STATUS.NONE) {
     return { issueKey, status: STATUS.NONE, message: 'Ghostline has not read any photos on this work item yet.' };
   }
   const v = state.verdict ?? null;
@@ -120,7 +129,7 @@ export function compactState(issueKey, state) {
     // False when the AFTER photo was judged a different place, so the defect crops were never compared.
     defectAssessed: v ? !defectNotAssessed(v) : false,
     reasons: (v?.reasons ?? []).slice(0, 6),
-    flags: (v?.flags ?? []).map((f) => ({ code: f.code, hard: Boolean(f.hard), detail: f.detail ?? '' })),
+    flags: v?.flags ?? [],
     defect: state.baseline
       ? { label: state.baseline.defectLabel ?? null, description: state.baseline.defectDescription ?? null }
       : null,
@@ -131,7 +140,7 @@ export function compactState(issueKey, state) {
     review: state.review
       ? { decision: state.review.decision, note: state.review.note ?? '', at: state.review.at }
       : null,
-    recurrenceOf: (state.recurrenceOf ?? []).map((r) => r.issueKey ?? r),
+    recurrenceOf: state.recurrenceOf.map((r) => r.issueKey),
     model: v?.model ?? null,
     verifiedAt: v?.createdAt ?? null,
     updatedAt: state.updatedAt ?? null,
@@ -144,18 +153,28 @@ function isFreshResult(state, sinceMs) {
   return Number.isFinite(at) && at >= sinceMs - 1000;
 }
 
-/** Polls the issue property until a verdict newer than `sinceMs` lands, or the timeout passes. */
+/**
+ * Polls the issue property until a verdict newer than `sinceMs` lands, or the timeout passes.
+ * A fresh record counts only once Ghostline's seal agrees with it (recordProblem). setState writes the
+ * seal just after the record, so a record whose seal has not landed yet is read again on the next round
+ * instead of being reported as changed. `problem` is set when the last fresh record still failed the seal.
+ */
 export async function pollForVerdict(issueKey, sinceMs, { intervalMs = POLL_INTERVAL_MS, timeoutMs = POLL_TIMEOUT_MS } = {}) {
   const deadline = Date.now() + timeoutMs;
   let state = null;
+  let problem = null;
   while (Date.now() + intervalMs <= deadline) {
     await sleep(intervalMs);
     state = await getState(issueKey);
-    if (isFreshResult(state, sinceMs)) return { state, done: true };
+    problem = null;
+    if (isFreshResult(state, sinceMs)) {
+      problem = await recordProblem(issueKey, state);
+      if (!problem) return { state, done: true, problem };
+    }
     const job = await getJob(issueKey).catch(() => null);
-    if (job?.state === 'error') return { state, done: true, jobError: job.error ?? 'verification failed' };
+    if (job?.state === 'error') return { state, done: true, problem, jobError: job.error ?? 'verification failed' };
   }
-  return { state, done: false };
+  return { state, done: false, problem };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -168,13 +187,18 @@ async function verifyFix(payload, inv) {
   const [issue, current, job] = await Promise.all([getIssue(issueKey, PHOTO_FIELDS), getState(issueKey), getJob(issueKey)]);
   if (!issue) throw new ActionError(`Work item ${issueKey} was not found.`);
   const { before, after } = photosForIssue(issue);
+  // What this answer may report of the stored record (one seal read, src/rovo/trust.js). The decisions
+  // below (already judged, reviewer decided) still read the record as stored, as before #303: a record
+  // that fails the seal changes what is reported, never which checks run.
+  const problem = await recordProblem(issueKey, current);
+  const storedStatus = problem ? STATUS.NONE : (storedState(current)?.status ?? STATUS.NONE);
   if (!before) {
-    return { issueKey, status: current?.status ?? STATUS.NONE, message: 'No before photo is attached, so there is nothing to compare the after photo with.' };
+    return { issueKey, status: storedStatus, message: 'No before photo is attached, so there is nothing to compare the after photo with.' };
   }
   if (!after) {
     return {
       issueKey,
-      status: current?.status ?? STATUS.NONE,
+      status: storedStatus,
       message: 'No after photo yet. The technician should capture one from the Ghostline panel on the work item.',
     };
   }
@@ -188,6 +212,8 @@ async function verifyFix(payload, inv) {
     !verdictUnfinished(current.verdict) &&
     String(current.verdict.after?.attachmentId ?? '') === String(after.id);
   if (reviewerDecided(current, after.id) || (!force && judged && SETTLED_VERDICT_STATUSES.has(current?.status))) {
+    // The stored result is the answer only when it is Ghostline's own; otherwise say why there is none.
+    if (problem) return { ...compactState(issueKey, current, problem), pending: false };
     return {
       ...compactState(issueKey, current),
       pending: false,
@@ -205,13 +231,17 @@ async function verifyFix(payload, inv) {
     // Re-judging an already judged photo, or a photo older than a reopen, needs a reviewer.
     await assertMayVerify(issueKey, { state: current, after, newestAfterId: after.id });
   } catch (err) {
-    return { ...compactState(issueKey, current), pending: false, message: String(err?.message ?? err) };
+    const why = String(err?.message ?? err);
+    return { ...compactState(issueKey, current, problem), pending: false, message: problem ? `${recordMessage(issueKey, problem)} ${why}` : why };
   }
   const since = Date.now();
   const alreadyRunning = current?.status === STATUS.VERIFYING && jobInFlight(job) && job.kind === 'verify';
   if (!alreadyRunning) await queueVerify(issueKey, { afterAttachmentId: String(after.id) });
-  const { state, done, jobError } = await pollForVerdict(issueKey, alreadyRunning ? 0 : since);
-  if (jobError) return { ...compactState(issueKey, state), pending: false, error: `Verification failed: ${jobError}` };
+  const { state, done, jobError, problem: unsealed } = await pollForVerdict(issueKey, alreadyRunning ? 0 : since);
+  // An `error` result is returned as it is (no redaction, no cleaning), so it carries no stored record.
+  if (jobError) return { issueKey, pending: false, error: `Verification failed: ${cleanUserText(jobError, 200)}` };
+  // A check that finished with a record Ghostline's seal does not back: not "still running".
+  if (unsealed) return { ...compactState(issueKey, state, unsealed), pending: false };
   if (!done) {
     return {
       issueKey,
@@ -292,12 +322,21 @@ export async function auditedState(issueKey) {
 }
 
 /**
- * The live state when it has a verdict, or a check is running (that answer is "verifying", never an
- * older audit row); otherwise the latest audit's answer, if any.
+ * What an answer may say about a work item: `{ state, problem, audited }`.
+ * The live record when it has a verdict, or a check is running (that answer is "verifying", never an
+ * older audit row); otherwise the latest audit's answer, if any (`audited`), else the live record.
+ * The live record is user-writable, so it is checked against Ghostline's seal (one KVS read) and each
+ * field is held to its type; when the seal fails, `state` is null and `problem` says why (RECORD).
+ * The audit's answer is rebuilt from Forge SQL, which only the app writes, so no seal applies to it.
+ * `audited` comes from this code path, never from a `source` field in the record.
  */
 async function liveOrAudited(issueKey, live) {
-  if (live?.verdict || live?.status === STATUS.VERIFYING) return live;
-  return (await auditedState(issueKey)) ?? live;
+  if (!(live?.verdict || live?.status === STATUS.VERIFYING)) {
+    const audit = await auditedState(issueKey);
+    if (audit) return { state: audit, problem: null, audited: true };
+  }
+  const problem = await recordProblem(issueKey, live);
+  return { state: problem ? null : storedState(live), problem, audited: false };
 }
 
 /** Fields marking an answer that came from the audit, not from a live check on the work item. */
@@ -307,8 +346,8 @@ async function getFixEvidence(payload, inv) {
   const issueKey = issueKeyFrom(payload);
   await authorizeIssue(issueKey, inv);
   const [live, job] = await Promise.all([getState(issueKey), getJob(issueKey)]);
-  const state = await liveOrAudited(issueKey, live);
-  return { ...compactState(issueKey, state), ...auditMarks(state), job: job ? { kind: job.kind, state: job.state, at: job.at } : null };
+  const { state, problem, audited } = await liveOrAudited(issueKey, live);
+  return { ...compactState(issueKey, state, problem), ...(audited ? auditMarks(state) : {}), job: job ? { kind: job.kind, state: job.state, at: job.at } : null };
 }
 
 async function runFixAudit(payload) {
@@ -386,42 +425,39 @@ async function getAuditReport(payload) {
   };
 }
 
+/** Review queue rows one answer lists. */
+export const REVIEW_QUEUE_MAX = 20;
+
 async function listReviewQueue(payload) {
   const projectKey = projectKeyFrom(payload, { required: false });
   // Quickest decisions first (one clear soft flag or a claim mismatch), then by recency (stable sort).
   const queue = [...(await fetchReviewQueue(projectKey))].sort((a, b) => reviewEase(a) - reviewEase(b));
+  // Each row is read from a work item's stored record, which is user-writable. A row is listed as
+  // waiting only when Ghostline's seal holds the same Needs review result for the same after photo
+  // (one KVS read per listed row; the cap of 20 is unchanged). The others are named in `notListed`
+  // with the reason, so a hand-written "Needs review" never reaches a reviewer as a real one.
+  const listed = queue.slice(0, REVIEW_QUEUE_MAX);
+  const problems = await Promise.all(listed.map((q) => recordProblem(q.issueKey, { status: STATUS.UNCERTAIN, verdict: { after: { attachmentId: q.afterId ?? null } } })));
+  const notListed = listed.map((q, i) => (problems[i] ? { issueKey: q.issueKey, reason: problems[i] } : null)).filter(Boolean);
   return {
     projectKey: projectKey ?? null,
-    count: queue.length,
-    items: queue.slice(0, 20).map((q) => ({
-      issueKey: q.issueKey,
-      summary: q.summary,
-      confidence: q.confidence,
-      defect: q.defectLabel,
-      topReason: q.reasons?.[0] ?? null,
-      flags: (q.flags ?? []).map((f) => f.code ?? f),
-    })),
+    count: queue.length - notListed.length,
+    items: listed
+      .filter((_, i) => !problems[i])
+      .map((q) => ({
+        issueKey: q.issueKey,
+        summary: q.summary,
+        confidence: storedPercent(q.confidence),
+        defect: typeof q.defectLabel === 'string' ? q.defectLabel : null,
+        topReason: storedReasons(q.reasons)[0] ?? null,
+        flags: storedFlags(q.flags).map((f) => f.code),
+      })),
+    ...(notListed.length ? { notListed } : {}),
   };
 }
 
 /** Earlier visits the find-recurrences answer lists: the latest ones, which say what was tried last. */
 export const HISTORY_MAX_VISITS = 5;
-
-const KNOWN_STATUSES = new Set(Object.values(STATUS));
-
-/**
- * How Ghostline judged an earlier visit, or null. The status comes from that work item's `ghostline`
- * issue property, which anyone with Edit work items can write, so it is passed on only when it is one
- * of Ghostline's own statuses and the app-only seal (src/security/stateSeal.js) holds the same status
- * for that work item. Anything else (a long string, a hand-written "pass") is dropped, and the visit
- * reads as never verified. One KVS read per listed visit; no Jira read.
- */
-async function trustedVerdictStatus(visit) {
-  const status = visit?.verdictStatus;
-  if (typeof status !== 'string' || !KNOWN_STATUSES.has(status)) return null;
-  const seal = await readStateSeal(visit.issueKey).catch(() => null);
-  return seal?.status === status ? status : null;
-}
 
 /**
  * The repair history of the spot behind a work item that repeats earlier ones (#283), or null when it
@@ -429,7 +465,8 @@ async function trustedVerdictStatus(visit) {
  *   { visitNumber, spanDays, visits: [{ issueKey, summary, reportedAt, resolvedAt, assignee, verdictStatus,
  *     heldDays, claim }], hiddenCount, truncated, rootCause: { issueKey, summary, statusName, done } |
  *     { hidden: true } | null }
- * `verdictStatus` is one of Ghostline's statuses that the app itself recorded, or null (trustedVerdictStatus).
+ * `verdictStatus` is one of Ghostline's statuses that the app itself recorded, or null (trustedVerdictStatus,
+ * src/rovo/trust.js: a status from another work item's user-writable record counts only when the seal agrees).
  * It is what the issue panel shows, from the same function (loadHistory, src/resolvers/panelHistory.js),
  * so the same rules hold: every earlier work item is read as the user, one they can't browse is counted
  * in `hiddenCount` and never named, and `claim` is the technician's words already cleaned and quoted.
@@ -479,8 +516,10 @@ async function findRecurrences(payload, inv) {
   const issue = await authorizeIssue(issueKey, inv);
   const projectKey = issue.fields?.project?.key ?? issueKey.split('-')[0];
   const state = await getState(issueKey);
-  const beforeHash = state?.baseline?.before?.dhash;
-  const known = (state?.recurrenceOf ?? []).map((r) => ({ issueKey: r.issueKey ?? r, distance: r.distance ?? null, confirmed: true }));
+  // The record is user-writable: only real work item keys, numeric distances and a hex fingerprint are used.
+  const stored = storedState(state);
+  const beforeHash = stored?.baseline?.before?.dhash;
+  const known = (stored?.recurrenceOf ?? []).map((r) => ({ issueKey: r.issueKey, distance: r.distance, confirmed: true }));
   // Only a work item Ghostline has tied to earlier ones has a history; nothing more is read otherwise.
   const history = known.length ? await repairHistory(issueKey, known.map((k) => k.issueKey), state) : null;
   // Only reveal earlier work items the caller can see.
@@ -523,8 +562,13 @@ async function explainVerdict(payload, inv) {
   const issueKey = issueKeyFrom(payload);
   const issue = await authorizeIssue(issueKey, inv);
   const live = await getState(issueKey);
-  const state = await liveOrAudited(issueKey, live);
-  return { ...explainVerdictView(issueKey, cleanStateText(state), { title: issue.fields?.summary ?? null }), ...auditMarks(state) };
+  const { state, problem, audited } = await liveOrAudited(issueKey, live);
+  if (problem) {
+    // Nothing of a record that failed the seal is explained: the answer is why there is none, and what to do.
+    const c = compactState(issueKey, null, problem);
+    return { ...c, title: cleanUserText(issue.fields?.summary, 200) || null, verdict: null, narrative: [c.message, nextStep(c)], decisionRule: 'No result is reported.', forensics: [], questions: [], compared: null, reviewerChecklist: [] };
+  }
+  return { ...explainVerdictView(issueKey, cleanStateText(state), { title: issue.fields?.summary ?? null }), ...(audited ? auditMarks(state) : {}) };
 }
 
 /** "Checked by the 30-day audit after it was closed as Done; there was no live check." */
@@ -573,10 +617,14 @@ async function decideReview(payload, inv, context) {
   if (!(await canReview({ issueKey }))) {
     throw new ActionError(`You do not have permission to review ${issueKey}: reviews need the Administer Projects permission.`);
   }
-  const [state, seal] = await Promise.all([getState(issueKey), readStateSeal(issueKey)]);
+  const state = await getState(issueKey);
   if (!state?.verdict) throw new ActionError(`There is no Ghostline verdict on ${issueKey} to review.`);
   // The issue property is writable by anyone with Edit work items: only decide on a record the app wrote.
-  if (!sealMatches(state, seal)) {
+  const problem = await recordProblem(issueKey, state);
+  if (problem === RECORD.UNCHECKED) {
+    throw new ActionError(`Ghostline could not check its own record of ${issueKey} just now, so nothing was changed. Try again in a moment.`);
+  }
+  if (problem) {
     throw new ActionError(`The Ghostline record on ${issueKey} was changed outside Ghostline, so it can't be reviewed. Verify the fix again from the Ghostline panel first.`);
   }
   const current = settledStatus(state);
@@ -596,7 +644,10 @@ async function decideReview(payload, inv, context) {
   }
   const before = { priorStatus: current, priorConfidence: state.verdict?.confidence ?? state.confidence ?? null };
   const { status, doneBlocked = null } = await applyReview({ issueKey, decision, note, reviewerAccountId, strictSeparation: true });
-  const after = (await getState(issueKey).catch(() => null)) ?? { ...state, status };
+  // The record applyReview just wrote, when the seal backs it; otherwise the sealed record from before
+  // the decision with the status applyReview returned (never a record the seal does not back).
+  const written = await getState(issueKey).catch(() => null);
+  const after = written && !(await recordProblem(issueKey, written)) ? written : { ...state, status };
   return {
     ...compactState(issueKey, after),
     decision,
@@ -660,7 +711,12 @@ async function decorate(key, result, payload, inv) {
       }
       case 'list-review-queue': {
         const base = await resolveSiteBase(payload);
-        return { ...result, summary: reviewQueueSummary(result.projectKey, result.items ?? []), links: linksFor(base, (result.items ?? []).map((i) => i.issueKey)) };
+        const notListed = result.notListed ?? [];
+        return {
+          ...result,
+          summary: reviewQueueSummary(result.projectKey, result.items ?? [], notListed),
+          links: linksFor(base, [...(result.items ?? []), ...notListed].map((i) => i.issueKey)),
+        };
       }
       case 'run-fix-audit':
         return {

@@ -143,8 +143,16 @@ export function certainty(n) {
 
 const OVERRIDE_OR_SETTLED = new Set([STATUS.PASS, STATUS.FAIL, STATUS.UNCERTAIN, STATUS.OVERRIDDEN_PASS, STATUS.OVERRIDDEN_FAIL]);
 
+/**
+ * True when an action left the stored record out of its answer, because Ghostline's own seal did not
+ * back it (`recordChanged`) or could not be read (`recordUnchecked`): src/rovo/trust.js. Such an answer
+ * has status `none` and a `message` with the reason; there is no result to put into words.
+ */
+export const recordWithheld = (c) => Boolean(c?.recordChanged || c?.recordUnchecked);
+
 /** "FAC-12: Not fixed (sure, 95%). Reported problem: water leak." */
 export function verdictLine(c) {
+  if (recordWithheld(c)) return `${c.issueKey}: No result reported.`;
   const conf = certainty(c?.confidence);
   const hasVerdict = c?.verdict || OVERRIDE_OR_SETTLED.has(c?.status);
   const parts = [`${c.issueKey}: ${statusWord(c?.status)}${hasVerdict && conf ? ` (${conf})` : ''}.`];
@@ -186,6 +194,8 @@ export function reviewOutcome(decision, closed = false, { doneBlocked = null } =
  * Done work items) means the work item is already closed.
  */
 export function nextStep(c) {
+  if (c?.recordUnchecked) return 'Next: ask again in a moment.';
+  if (c?.recordChanged) return 'Next: verify the fix again with a new after photo from the Ghostline panel, or with verify-fix and force=true. A fresh check replaces the changed record.';
   const flags = c?.flags ?? [];
   const hard = flags.find((f) => f.hard);
   const closed = c?.closed ?? c?.source === 'audit';
@@ -472,13 +482,41 @@ export function reviewEase(item) {
   return 1;
 }
 
-export function reviewQueueSummary(projectKey, items) {
+/**
+ * "Not listed: FAC-9, because its Ghostline record was changed outside Ghostline. ..." for review queue
+ * rows whose stored record Ghostline's seal did not back (`notListed`, src/rovo/trust.js); null for none.
+ */
+export function notListedLine(notListed = []) {
+  const named = (rows) => {
+    const keys = rows.map((n) => String(n?.issueKey ?? '')).filter((k) => VISIT_KEY_RE.test(k));
+    return keys.length > 5 ? `${keys.slice(0, 5).join(', ')} and ${keys.length - 5} more` : keys.join(', ');
+  };
+  const unchecked = notListed.filter((n) => n?.reason === 'unchecked');
+  const changed = notListed.filter((n) => n?.reason !== 'unchecked');
+  const parts = [];
+  if (named(changed)) {
+    const one = changed.length === 1;
+    parts.push(`Not listed: ${named(changed)}, because ${one ? 'its Ghostline record was' : 'their Ghostline records were'} changed outside Ghostline. Verify ${one ? 'it' : 'them'} again from the Ghostline panel.`);
+  }
+  if (named(unchecked)) {
+    const one = unchecked.length === 1;
+    parts.push(`Not listed: ${named(unchecked)}, because Ghostline could not check ${one ? 'its own record of it' : 'its own records of them'} just now. Ask again in a moment.`);
+  }
+  return parts.length ? parts.join(' ') : null;
+}
+
+export function reviewQueueSummary(projectKey, items, notListed = []) {
+  const left = notListedLine(notListed);
   if (!items.length) {
-    return `Nothing is waiting for review${projectKey ? ` in ${projectKey}` : ''}.\nWork items whose check lands on Needs review show up here for a reviewer to approve or reject.\nNext: ask for the audit report to see which Done work items are still broken.`;
+    const lines = [`Nothing is waiting for review${projectKey ? ` in ${projectKey}` : ''}.`];
+    lines.push(left ?? 'Work items whose check lands on Needs review show up here for a reviewer to approve or reject.');
+    lines.push('Next: ask for the audit report to see which Done work items are still broken.');
+    return lines.join('\n');
   }
   const lines = [`${plural(items.length, 'verification')} waiting for a human reviewer${projectKey ? ` in ${projectKey}` : ''}.`];
   const top = items.slice(0, 3).map((i) => `${i.issueKey}${i.confidence != null ? ` (${Math.round(i.confidence)}%)` : ''}${i.topReason ? `: ${cleanUserText(i.topReason, 70)}` : ''}`);
   lines.push(`Quickest first: ${top.join('; ')}.`);
+  if (left) lines.push(left);
   lines.push('Next: a project admin approves or rejects each one in Ghostline Audit > Review queue (or with decide-review); each decision recalibrates the project threshold.');
   return lines.join('\n');
 }
