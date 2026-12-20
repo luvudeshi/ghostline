@@ -239,7 +239,7 @@ Done when: at 300px wide the hero pair, dimension line and claim line fit with n
 3. **Setup checklist**: the punch-list row grammar (glyph column, title 16/600, body 14/400). The status word sits right-aligned in 12/600 state ink. The "Signed off." note under the list becomes a note row (3.7) because the title block now owns the stamp. No left-border banner.
 4. **Section nav** (left rail): 14/500, selected item 14/600 with a 2px `--gl-ink-fill` left rule. The count "3 of 3" in 12/500 subtle.
 5. **Threshold instrument**: it sits on `--gl-mat` in both modes, so it is no longer a dark well in one mode and light in the other. The pass zone is `--gl-pass-wash` with a 1px `--gl-pass-border` left edge at the threshold. Example markers are the 16px verdict glyphs on 1px stems. The axis is the shared ruler, and the threshold is the shared index plus tag. The consequence sentence sits above the instrument in 16/600.
-6. **Project rows**: the key chip is 12/600 on `--gl-neutral-fill`, 3px radius. The gate state ("Done blocked until verified") is 12/500 with the lock glyph, right-aligned.
+6. **Project rows**: the key chip is 12/600 on `--gl-neutral-fill`, 3px radius. The gate state ("Blocked if its workflow has the rule") is 12/500 with the lock glyph, right-aligned.
 7. **Choice rows** (When Ghostline isn't sure): the selected row is `--gl-surface-sunken` with a 1px `--gl-border-bold` inset, not a heavy left bar. Example lozenges use the shared status lozenge.
 8. **Save bar**: the primary "Save changes" button is ink, 40px. The toast copy is unchanged.
 

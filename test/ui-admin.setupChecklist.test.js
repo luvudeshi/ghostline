@@ -100,3 +100,12 @@ describe('Setup checklist: Done gate row', () => {
     expect(on).toMatch(/^Done gate rule on a workflowActive in Facilities workflow/);
   });
 });
+
+describe('Setup checklist: Rovo agent and MCP tools row', () => {
+  it('gives the same path as the judge guide (View app details, Details, Enable tools, confirm)', () => {
+    const t = rows(setupWith(FRESH)).find((x) => x.id === 'mcp').text;
+    expect(t).toContain('Open Connected apps, then Ghostline, then View app details, then Details.');
+    expect(t).toContain('Scroll to Tools, select Enable tools, confirm Enable, and check that Expose tools to MCP-compatible apps shows Enabled.');
+    expect(t).not.toMatch(/switch the tools on/);
+  });
+});

@@ -9,7 +9,7 @@ describe('scopeCell', () => {
   it('every project, rule on', () => {
     expect(scopeCell({ allProjects: true, projects: [] }, true, listKeys)).toEqual({
       value: 'Every project with the rule',
-      sub: 'Blocks Done until the fix is verified',
+      sub: 'Blocks Done where the workflow has the rule',
       tone: null,
     });
   });

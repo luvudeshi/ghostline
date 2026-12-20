@@ -93,6 +93,9 @@ function Settings() {
   const [loadError, setLoadError] = useState(null);
   const [draft, setDraft] = useState(null);
   const [saving, setSaving] = useState(false);
+  // One save at a time: the host flag's Save stays clickable while a save runs, and a second save would
+  // send the same updatedAt and come back as a false "changed elsewhere" conflict.
+  const savingRef = useRef(false);
   const [serverErrors, setServerErrors] = useState({});
   const [showErrors, setShowErrors] = useState(false);
   const [projects, setProjects] = useState(null);
@@ -231,6 +234,8 @@ function Settings() {
       });
       return;
     }
+    if (savingRef.current) return;
+    savingRef.current = true;
     setSaving(true);
     try {
       const r = await api.saveSettings(normalizeDraft(draft), data.settings.updatedAt ?? null);
@@ -245,6 +250,7 @@ function Settings() {
       if (e.errors) setServerErrors(serverErrorsToFields(e.errors));
       toast('error', `Changes not saved: ${e.message} Your edits are still here.`);
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };

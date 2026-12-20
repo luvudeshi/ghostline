@@ -14,10 +14,11 @@ export function ruleOnFrom(setup) {
 }
 
 /** One project row in the Done gate list: is it blocked, and the words beside the lock. */
-export function projectGate({ on, ruleOn, allProjects }) {
+export function projectGate({ on, ruleOn }) {
   if (!on) return { blocked: false, text: 'Checked, never blocked' };
   if (ruleOn === false) return { blocked: false, text: 'Blocked once the rule is on its workflow' };
-  return { blocked: true, text: allProjects ? 'Blocked if its workflow has the rule' : 'Done blocked until verified' };
+  // ruleOn only says some workflow has the rule, not this project's, so both modes stay conditional.
+  return { blocked: true, text: 'Blocked if its workflow has the rule' };
 }
 
 /** Title block: the Done gate scope cell. */
@@ -26,7 +27,7 @@ export function scopeCell(enforcement, ruleOn, listKeys) {
   const value = e.allProjects ? 'Every project with the rule' : e.projects.length ? listKeys(e.projects) : 'No projects chosen';
   if (!e.allProjects && !e.projects.length) return { value, sub: 'Select at least one project', tone: null };
   if (ruleOn === false) return { value, sub: 'Not blocking yet. Add the rule to a workflow', tone: 'fail' };
-  return { value, sub: 'Blocks Done until the fix is verified', tone: null };
+  return { value, sub: 'Blocks Done where the workflow has the rule', tone: null };
 }
 
 /** Title block: what happens when Ghostline isn't sure. */

@@ -28,6 +28,6 @@ describe('projectGate', () => {
   });
 
   it('only ruleOn false (not undefined) lifts the block', () => {
-    expect(projectGate({ on: true, ruleOn: undefined, allProjects: false })).toEqual({ blocked: true, text: 'Done blocked until verified' });
+    expect(projectGate({ on: true, ruleOn: undefined, allProjects: false })).toEqual({ blocked: true, text: 'Blocked if its workflow has the rule' });
   });
 });
