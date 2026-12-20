@@ -84,9 +84,16 @@ export function VerdictCard({ state, photos, gate = null, onCloseVerified, closi
   // A pass whose verified after photo was removed (getState classifies the photos with the verified one
   // preferred, so it is missing exactly when it is no longer attached): the Done gate blocks, and so does
   // "Close as verified" (src/resolvers/panel.js handleCloseAsVerified). Same rule as getState's afterMissing.
+  // While a status still reads `verifying` (a re-check that stalled), getState prefers the photo under
+  // check instead, so a different photos.after there says nothing about the verified one.
   const verifiedAfterId = verdict?.after?.attachmentId;
   const afterGone =
-    isPass && !alreadyDone && verifiedAfterId != null && photos != null && String(photos.after?.id ?? '') !== String(verifiedAfterId);
+    isPass &&
+    !alreadyDone &&
+    state?.status !== STATUS.VERIFYING &&
+    verifiedAfterId != null &&
+    photos != null &&
+    String(photos.after?.id ?? '') !== String(verifiedAfterId);
   const confidence = state?.confidence ?? verdict?.confidence;
   const animate = isFresh(review?.at || verdict?.createdAt);
 
