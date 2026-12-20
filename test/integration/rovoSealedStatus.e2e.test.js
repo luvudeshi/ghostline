@@ -480,4 +480,95 @@ describe('Rovo / MCP: a stored result is reported only when the seal backs it (#
     rewrite(fixedAgain.key, (st) => ({ ...st, baseline: { ...st.baseline, before: { ...st.baseline.before, attachmentId: LONG } } }));
     expect(described(await report(), fixedAgain.key)).toEqual({ ...asWritten[fixedAgain.key], beforeId: null });
   }, scaled(240000));
+
+  it('S8. list-review-queue counts only sealed rows when more wait than it lists, a failed read is not a changed record, and decide-review holds the confidence to a number (#330)', async () => {
+    const P = 'SEH';
+    // One Needs review result from the real pipeline, and 24 more work items carrying the same record.
+    // The app's own writer puts the property and the seal down together, the way every verdict is stored.
+    const first = await needsReview(P, 15);
+    const genuine = structuredClone(state(first.key));
+    const { setState } = await import('../../src/pipeline/jira.js');
+    const more = Array.from({ length: 24 }, (_, i) => world.jira.createIssue({ projectKey: P, summary: `Cracked panel row ${i + 1}`, reporter: REPORTER, assignee: TECH }));
+    world.jira.events.length = 0;
+    for (const issue of more) await setState(issue.key, structuredClone(genuine));
+    const all = [first.key, ...more.map((i) => i.key)];
+    const queue = () => rovo('list-review-queue', { projectKey: P });
+    /** An editor writes the record into the property: no seal is written. */
+    const writeByHand = async (key) => {
+      await world.kvs.delete(`seal:${key}`);
+      world.jira.issue(key).properties.ghostline = structuredClone(genuine);
+    };
+
+    // All 25 are Ghostline's: 25 counted, 20 listed, one seal read for each row.
+    const get = vi.spyOn(world.kvs, 'get');
+    let q = await queue();
+    const sealKeysRead = get.mock.calls.map(([key]) => key).filter((key) => String(key).startsWith('seal:'));
+    get.mockRestore();
+    expect(q.error).toBeUndefined();
+    expect(q.count).toBe(25);
+    expect(q.items).toHaveLength(REVIEW_QUEUE_MAX);
+    expect(q.notListed).toBeUndefined();
+    expect(sealKeysRead.sort()).toEqual(all.map((k) => `seal:${k}`).sort());
+    expect(q.summary.split('\n')[0]).toBe(`25 verifications waiting for a human reviewer in ${P}. This answer lists the first 20.`);
+
+    // Two rows the answer did not list are written by hand: they are checked all the same, and not counted.
+    const listedFirst = q.items.map((i) => i.issueKey);
+    const unlisted = all.filter((k) => !listedFirst.includes(k));
+    expect(unlisted).toHaveLength(5);
+    for (const k of unlisted.slice(0, 2)) await writeByHand(k);
+    q = await queue();
+    expect(q.count).toBe(23);
+    expect(q.items).toHaveLength(20);
+    expect(q.notListed.map((n) => n.issueKey).sort()).toEqual(unlisted.slice(0, 2).sort());
+    expect(new Set(q.notListed.map((n) => n.reason))).toEqual(new Set(['changed']));
+
+    // Two rows the answer did list are written by hand too: genuine rows take their places.
+    for (const k of listedFirst.slice(0, 2)) await writeByHand(k);
+    q = await queue();
+    expect(q.count).toBe(21);
+    expect(q.items).toHaveLength(20);
+    const byHand = [...unlisted.slice(0, 2), ...listedFirst.slice(0, 2)];
+    for (const i of q.items) expect(byHand).not.toContain(i.issueKey);
+    expect(q.notListed.map((n) => n.issueKey).sort()).toEqual([...byHand].sort());
+    expect(q.summary.split('\n')[0]).toBe(`21 verifications waiting for a human reviewer in ${P}. This answer lists the first 20.`);
+
+    // Jira fails to return one listed row's record (a 503). Nobody changed it: the row is named as
+    // unchecked, the answer never says "changed outside Ghostline" for it, and its seal is not read.
+    const flaky = q.items[1].issueKey;
+    const realHandle = world.jira.handle.bind(world.jira);
+    const handle = vi.spyOn(world.jira, 'handle').mockImplementation(async (req) => {
+      const isRead = !req.init?.method || req.init.method === 'GET';
+      if (isRead && req.path === `/rest/api/3/issue/${flaky}/properties/ghostline`) {
+        return new Response(JSON.stringify({ errorMessages: ['Service unavailable'], errors: {} }), { status: 503, headers: { 'content-type': 'application/json' } });
+      }
+      return realHandle(req);
+    });
+    let duringOutage;
+    try {
+      duringOutage = await sealReads(flaky, queue);
+    } finally {
+      handle.mockRestore();
+    }
+    expect(duringOutage.result.error).toBeUndefined();
+    expect(duringOutage.reads).toBe(0);
+    expect(duringOutage.result.count).toBe(20);
+    expect(duringOutage.result.items.map((i) => i.issueKey)).not.toContain(flaky);
+    expect(duringOutage.result.notListed).toContainEqual({ issueKey: flaky, reason: 'unchecked' });
+    expect(duringOutage.result.summary).toMatch(new RegExp(`Not listed: ${flaky}, because Ghostline could not check its own record of it just now\\. Ask again in a moment\\.`));
+    // Asked again once Jira answers: the row is back, counted and listed.
+    q = await queue();
+    expect(q.count).toBe(21);
+    expect(q.notListed.map((n) => n.issueKey)).not.toContain(flaky);
+
+    // decide-review on a sealed record whose confidence was hand-edited (the seal does not cover it): the
+    // decision goes through, and the sentence about the earlier verdict carries no number.
+    const target = q.items[0].issueKey;
+    rewrite(target, (st) => ({ ...st, confidence: '99', verdict: { ...st.verdict, confidence: '99' } }));
+    const decided = await rovo('decide-review', { issueKey: target, decision: 'approve', note: 'Checked on site' });
+    expect(decided.error).toBeUndefined();
+    expect(decided.status).toBe('override_pass');
+    const beforeLine = decided.summary.split('\n').find((l) => l.startsWith('Before the review'));
+    expect(beforeLine).toMatch(/^Before the review, Ghostline's verdict was Needs review\. The decision /);
+    expect((await queue()).count).toBe(20);
+  }, scaled(240000));
 });
