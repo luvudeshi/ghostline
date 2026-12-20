@@ -48,7 +48,7 @@ export async function loadSampleAfter(caseId) {
   if (!load) throw new Error('This version of Ghostline has no sample after photo for this work item.');
   const url = await load();
   const res = await fetch(url);
-  if (!res.ok) throw new Error(`The sample after photo did not load (HTTP ${res.status}). Try again.`);
+  if (!res.ok) throw new Error(`The sample after photo didn’t load (HTTP ${res.status}). Try again.`);
   const blob = await res.blob();
   if (blob.size > MAX_SEND_BYTES) throw new Error('The sample after photo is too large to send.');
   const [bytes, comment] = await Promise.all([blob.arrayBuffer(), resolutionComment(caseId)]);

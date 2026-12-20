@@ -101,6 +101,6 @@ describe('verdict.analysis.unanswered', () => {
     expect(v.verdict).toBe('uncertain');
     expect(v.analysis.unanswered).toEqual({ defectResolved: 'check-failed', claimSupported: 'check-failed' });
     expect(rows(v).samePlace).toMatchObject({ tone: 'success' });
-    expect(rows(v).defectResolved.text).toBe('Not checked: the check did not finish');
+    expect(rows(v).defectResolved.text).toBe('Not checked: the check didn’t finish');
   });
 });

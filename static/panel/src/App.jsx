@@ -426,7 +426,7 @@ export default function App() {
     body = (
       <Banner
         tone="danger"
-        title="Ghostline couldn’t load"
+        title="Ghostline didn’t load"
         action={
           <Button appearance="default" onClick={() => load()}>
             Try again

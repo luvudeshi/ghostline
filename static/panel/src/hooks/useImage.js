@@ -11,7 +11,7 @@ export function loadImage(attachmentId, maxEdge = 1024) {
   const key = `${attachmentId}@${maxEdge}`;
   if (!cache.has(key)) {
     const p = api.getImage(attachmentId, maxEdge).then((res) => {
-      if (!res?.dataUrl) throw new Error('The image could not be loaded.');
+      if (!res?.dataUrl) throw new Error('The image didn’t load.');
       return res;
     });
     // Do not cache failures: allow a retry.
@@ -41,7 +41,7 @@ export function useImage(attachmentId, maxEdge = 1024) {
     setState((s) => ({ image: s.image && s.image.id === attachmentId ? s.image : null, error: null, loading: true }));
     loadImage(attachmentId, maxEdge).then(
       (image) => alive && setState({ image: { ...image, id: attachmentId }, error: null, loading: false }),
-      (err) => alive && setState({ image: null, error: err?.message || 'The image could not be loaded.', loading: false }),
+      (err) => alive && setState({ image: null, error: err?.message || 'The image didn’t load.', loading: false }),
     );
     return () => {
       alive = false;

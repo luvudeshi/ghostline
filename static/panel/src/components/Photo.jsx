@@ -45,7 +45,7 @@ export function usePhoto({ attachmentId, src, maxEdge = 1024 }) {
     let alive = true;
     const img = new Image();
     img.onload = () => alive && setLocal({ dataUrl: src, width: img.naturalWidth, height: img.naturalHeight });
-    img.onerror = () => alive && setLocal({ error: 'The photo could not be shown.' });
+    img.onerror = () => alive && setLocal({ error: 'The photo didn’t load.' });
     img.src = src;
     return () => {
       alive = false;
@@ -248,7 +248,7 @@ export function PhotoPlaceholder({ aspect = 4 / 3, error, onRetry, label, still 
       {error || still || !label ? <ImageIcon size={16} /> : <SpinnerIcon size={16} />}
       <span>{error || label || 'No photo'}</span>
       {error && onRetry ? (
-        <Button appearance="link" onClick={onRetry}>
+        <Button appearance="default" onClick={onRetry}>
           Try again
         </Button>
       ) : null}

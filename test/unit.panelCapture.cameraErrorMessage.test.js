@@ -5,7 +5,7 @@ const BLOCKED = 'Camera access is blocked for this page. Allow camera access for
 const NONE = 'No camera was found on this device.';
 const BUSY = 'The camera is being used by another app.';
 const UNSUPPORTED = 'This browser doesn’t allow the live camera here. Take the photo with your phone’s camera, or upload one.';
-const OTHER = 'The camera could not be started. Take the photo with your phone’s camera, or upload one.';
+const OTHER = 'The camera couldn’t be started. Take the photo with your phone’s camera, or upload one.';
 
 describe('cameraErrorMessage (static/panel/src/lib/capture.js)', () => {
   it('explains a blocked camera', () => {

@@ -1,4 +1,4 @@
-import { CameraIcon, GhostIcon, RefreshIcon, SpinnerIcon, VerdictGlyph } from './Icons.jsx';
+import { CameraIcon, GhostMark, RefreshIcon, SpinnerIcon, VerdictGlyph } from './Icons.jsx';
 import { toneState } from './ui.jsx';
 import { TERMINAL_STATUSES, statusMeta, timeAgo } from '../lib/status.js';
 
@@ -23,7 +23,7 @@ export function Header({ status, refreshing, onRefresh, subtitle, checkedAt, rev
     <header className={`gl-status gl-band gl-band-${state}`}>
       <div className="gl-band-top">
         <span className="gl-band-brand">
-          <GhostIcon size={18} />
+          <GhostMark size={22} />
           <span className="gl-band-name">Ghostline</span>
           <span className="gl-band-screen">Proof of fix</span>
         </span>
