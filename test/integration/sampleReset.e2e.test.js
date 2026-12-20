@@ -6,6 +6,7 @@
  * flight, permissions; nothing is deleted when refused. Fake Jira + KVS + Claude (test/integration/fakes).
  */
 import { describe, it, expect, vi } from 'vitest';
+import { scaled } from '../support/timing.js'; // time limits stretch on a busy machine: test/README.md
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -157,7 +158,7 @@ describe('Reset live samples e2e (audit resolver -> Jira + KVS)', () => {
     expect(codes(second)).not.toContain('after_reused_from_other_issue');
     expect(codes(second)).not.toContain('after_similar_to_other_issue');
     expect(codes(second).sort()).toEqual(codes(first).sort());
-  }, 120000);
+  }, scaled(120000));
 
   it('R1b. #279 samples in a Jira Service Management project: the reset note is an internal note', async () => {
     // The samples were loaded into a service project (an admin picked one that exists).
@@ -176,7 +177,7 @@ describe('Reset live samples e2e (audit resolver -> Jira + KVS)', () => {
     // It names an admin and the files removed: not for the requester in the portal.
     expect(note.properties).toEqual([{ key: 'sd.public.comment', value: { internal: true } }]);
     expect(note.jsdPublic).toBe(false);
-  }, 60000);
+  }, scaled(60000));
 
   it('R2. refuses history samples, non-sample and relabelled work items, and a check in flight; nothing is deleted', async () => {
     const keys = await install(['history-01', 'live-01']);
@@ -220,7 +221,7 @@ describe('Reset live samples e2e (audit resolver -> Jira + KVS)', () => {
     expect(r.error).toMatch(/wait for the check to finish/i);
     expect(files(live)).toEqual(held);
     expect((await audit('sampleResetAllLive', { projectKey: 'GHST', dryRun: true }, ADMIN)).items[0]).toMatchObject({ busy: true });
-  }, 120000);
+  }, scaled(120000));
 
   it('R3. needs Edit work items and Administer projects', async () => {
     const keys = await install(['live-01']);
@@ -237,7 +238,7 @@ describe('Reset live samples e2e (audit resolver -> Jira + KVS)', () => {
     expect(r.error).toMatch(/Administer projects permission/);
     expect(files(k)).toEqual(before);
     expect(state(k).verdict).toBeTruthy();
-  }, 120000);
+  }, scaled(120000));
 
   it('R4. the app may not delete photos: falls back to the user; without Delete all attachments it stops with a clear message, then completes on retry', async () => {
     const keys = await install(['live-01', 'live-07']);
@@ -267,7 +268,7 @@ describe('Reset live samples e2e (audit resolver -> Jira + KVS)', () => {
     expect(await call('sampleResetLive', { issueKey: k7 })).toMatchObject({ reset: true });
     expect(files(k7)).toHaveLength(1);
     expect(indexed(k7)).toHaveLength(1);
-  }, 120000);
+  }, scaled(120000));
 
   it('R5. reset all: every used live sample in one call, ready ones untouched', async () => {
     const keys = await install(['live-01', 'live-02', 'live-07']);
@@ -289,7 +290,7 @@ describe('Reset live samples e2e (audit resolver -> Jira + KVS)', () => {
     expect(world.jira.commentTexts(keys['live-02'])).toHaveLength(ready);
     const again = await call('sampleResetAllLive', { projectKey: 'GHST', dryRun: true });
     expect(again.items.every((i) => !i.used)).toBe(true);
-  }, 120000);
+  }, scaled(120000));
 
   it('R6. the photo index forgets reset photos: a copy of a reset sample\'s after photo is no longer a reused photo', async () => {
     const keys = await install(['live-01', 'live-02', 'live-07']);
@@ -308,7 +309,7 @@ describe('Reset live samples e2e (audit resolver -> Jira + KVS)', () => {
     await drain();
     expect(codes(state(keys['live-07']))).not.toContain('after_reused_from_other_issue');
     expect(codes(state(keys['live-07']))).not.toContain('after_similar_to_other_issue');
-  }, 120000);
+  }, scaled(120000));
   it('R7. after a reset, Rovo answers from the live state, not the pre-reset audit row', async () => {
     const keys = await install(['history-01', 'live-01']);
     const k = keys['live-01'];
@@ -326,5 +327,5 @@ describe('Reset live samples e2e (audit resolver -> Jira + KVS)', () => {
     const why = await h.rovo('explain-verdict', { issueKey: k }, ADMIN);
     expect(why.source).not.toBe('audit');
     expect(why.summary ?? '').not.toMatch(/Verified/);
-  }, 120000);
+  }, scaled(120000));
 });

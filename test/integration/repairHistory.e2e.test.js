@@ -7,6 +7,7 @@
  *  - the lookup writes nothing, and a work item that repeats nothing has no history.
  */
 import { describe, it, expect, vi } from 'vitest';
+import { scaled } from '../support/timing.js'; // time limits stretch on a busy machine: test/README.md
 
 vi.mock('@forge/api', () => import('./fakes/forge.js').then((m) => m.forgeApiModule()));
 vi.mock('@forge/kvs', () => import('./fakes/forge.js').then((m) => m.forgeKvsModule()));
@@ -96,7 +97,7 @@ describe('#157 repair history of a spot that came back', () => {
     await drain();
     expect(written()).toBe(snapshot);
     expect(world.jira.issues.size).toBe(2);
-  }, 90000);
+  }, scaled(90000));
 
   it('walks the chain oldest first, counts what the user cannot browse, and does not walk on through it', async () => {
     // z <- c (hidden from the technician), a <- b <- c, and the new work item repeats c and b.
@@ -145,7 +146,7 @@ describe('#157 repair history of a spot that came back', () => {
     expect(rev.visits.map((v) => [v.issueKey, v.heldDays])).toEqual([[z.key, 33], [a.key, 10], [b.key, 18], [c.key, 9]]);
     expect(rev).toMatchObject({ hiddenCount: 0, truncated: false, spanDays: 80 });
     expect(written()).toBe(snapshot);
-  }, 60000);
+  }, scaled(60000));
 
   it('a long chain: the latest visits are listed and the answer says there are more', async () => {
     const earlier = [];
@@ -161,7 +162,7 @@ describe('#157 repair history of a spot that came back', () => {
     expect(history.visits.map((v) => v.issueKey)).toEqual(earlier.slice(-MAX_VISITS).map((e) => e.key));
     expect(history.truncated).toBe(true);
     expect(history.visits.at(-1).claim).toBe(`"Cleared the drain, visit ${MAX_VISITS + 2}."`);
-  }, 60000);
+  }, scaled(60000));
 
   it('a work item that repeats nothing has no history', async () => {
     const seed = SAFE_SEEDS[3];
@@ -174,5 +175,5 @@ describe('#157 repair history of a spot that came back', () => {
       spanDays: null,
     });
     expect(world.jira.issues.size).toBe(1);
-  }, 60000);
+  }, scaled(60000));
 });

@@ -10,6 +10,7 @@ import {
   isIdentity,
   register,
 } from '../static/shared/register.js';
+import { cpuClock } from './support/timing.js'; // CPU time for speed limits: test/README.md
 
 /* Synthetic scenes: an analytic function of normalized coordinates (u, v in image widths, centred), so a moved
    camera can be rendered exactly, with no resampling artefacts baked into the "truth". */
@@ -166,10 +167,14 @@ describe('register: recovers the camera move', () => {
     const t = { tx: 0.03, ty: -0.02, scale: 1.07, rotation: deg(2.5) };
     const bigAfter = render(scene, 512, 384, t);
     register(big, bigAfter); // warm up the JIT
+    const cpu = cpuClock();
     const r = register(big, bigAfter);
+    const cpuMs = cpu();
     expectClose(r.transform, t);
-    // The target is under 300ms in a browser; leave head room for a loaded CI box running the suite in parallel.
-    expect(r.ms).toBeLessThan(900);
+    // The target is under 300ms in a browser. The limit is on CPU time, not on r.ms (wall-clock), so it holds
+    // however busy the machine is: time spent waiting for a CPU does not count against the code.
+    expect(cpuMs).toBeLessThan(900);
+    expect(r.ms).toBeGreaterThanOrEqual(0); // the time it reports itself is still a number
   });
 });
 

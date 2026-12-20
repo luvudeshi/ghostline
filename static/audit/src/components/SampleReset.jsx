@@ -124,8 +124,8 @@ export function SampleReset({ projectKey, toast }) {
           </p>
         </div>
         {(phase === 'idle' || phase === 'loading') && (
-          <button ref={triggerRef} type="button" className="btn" onClick={open} disabled={phase === 'loading'} aria-haspopup="dialog">
-            {phase === 'loading' ? <Spinner label="Finding live samples" /> : null}
+          <button ref={triggerRef} type="button" className="btn" onClick={open} disabled={phase === 'loading'} aria-haspopup="dialog" aria-busy={phase === 'loading' ? true : undefined}>
+            {phase === 'loading' ? <Spinner label="Finding live samples" decorative /> : null}
             {phase === 'loading' ? 'Finding live samples' : 'Reset live samples'}
           </button>
         )}

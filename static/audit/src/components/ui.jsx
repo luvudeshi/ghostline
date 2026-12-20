@@ -61,8 +61,18 @@ export function IssueKey({ issueKey, className = '' }) {
   );
 }
 
-/** Pending indicator: a dotted circle being traced. Not a spinner. */
-export function Spinner({ label = 'Loading' }) {
+/**
+ * Pending indicator: a dotted circle being traced. Not a spinner. Inside a button whose own text already says what
+ * is happening, pass `decorative`: a labelled status inside the button would double its name ("Checking Checking").
+ */
+export function Spinner({ label = 'Loading', decorative = false }) {
+  if (decorative) {
+    return (
+      <span className="tracing" aria-hidden="true">
+        <VerdictGlyph verdict="pending" />
+      </span>
+    );
+  }
   return (
     <span className="tracing" role="status" aria-label={label}>
       <VerdictGlyph verdict="pending" />

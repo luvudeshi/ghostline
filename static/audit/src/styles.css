@@ -24,9 +24,12 @@
   /* Audit helpers built from the palette */
   --bp-on-fill: #ffffff;                       /* text on pass, fail, violet and ink fills */
   --bp-review-fill: #f5c04f;                   /* ochre fill that carries dark text (9.8:1) */
-  --bp-on-review: #2b1d00;
+  --bp-on-review: #261a00; /* 4.7:1 on --bp-review (#2b1d00 was 4.4998:1), 10.2:1 on the bright ochre */
   --bp-on-coral: #2b1d00;
   --bp-shadow: rgba(11, 47, 74, 0.16);
+  /* Focus ring: cyan is 2.3:1 on the white sheet and 2.0:1 on the ground, so light surfaces ring in blueprint
+     ink (8.6:1 and 7.3:1). The dark fields, plates and dark mode keep cyan (6:1 and up). */
+  --bp-focus: #12507a;
   --bp-grid-lines:
     linear-gradient(var(--bp-grid) 1px, transparent 1px) 0 0 / 24px 24px,
     linear-gradient(90deg, var(--bp-grid) 1px, transparent 1px) 0 0 / 24px 24px;
@@ -46,6 +49,7 @@ html[data-color-mode='dark'] {
   --bp-coral: #ff8a66;
   --bp-on-fill: #071c2c;
   --bp-shadow: rgba(0, 0, 0, 0.45);
+  --bp-focus: var(--bp-cyan);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -63,6 +67,7 @@ html[data-color-mode='dark'] {
     --bp-coral: #ff8a66;
     --bp-on-fill: #071c2c;
     --bp-shadow: rgba(0, 0, 0, 0.45);
+    --bp-focus: var(--bp-cyan);
   }
 }
 
@@ -3315,8 +3320,8 @@ body {
 }
 
 .app {
-  --gl-focus: var(--bp-cyan);
-  --gl-focus-ring: 2px solid var(--bp-cyan);
+  --gl-focus: var(--bp-focus);
+  --gl-focus-ring: 2px solid var(--bp-focus);
   --gl-radius-photo: 8px;
   --gl-photo-keyline: color-mix(in srgb, var(--bp-cyan) 55%, transparent);
   --gl-photo-keyline-plate: color-mix(in srgb, var(--bp-cyan) 45%, transparent);
@@ -3331,8 +3336,13 @@ body {
   --bp-radius: 10px;
 }
 
-.app :focus-visible,
-.app .plate :focus-visible {
+.app :focus-visible {
+  outline: 2px solid var(--bp-focus);
+  outline-offset: 2px;
+}
+/* Plates and the compare stage are dark in both themes: their rings stay cyan. */
+.app .plate :focus-visible,
+.app .compare :focus-visible {
   outline: 2px solid var(--bp-cyan);
   outline-offset: 2px;
 }
@@ -3344,6 +3354,9 @@ body {
 .app .guide__head,
 .app .calib__head,
 .app .toast {
+  --bp-focus: var(--bp-cyan);
+  --gl-focus: var(--bp-cyan);
+  --gl-focus-ring: 2px solid var(--bp-cyan);
   --gl-text: #ffffff;
   --gl-text-subtle: #cfe3ef;
   --gl-text-subtlest: #b9d3e3;

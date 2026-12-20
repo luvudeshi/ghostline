@@ -333,8 +333,8 @@ export function FirstRunGuide({ mode, info, derived, suggestions, gate = null, p
             <div className="guide-step__side">
               <span className="guide-step__state">{STEP_WORD[step.audit.state]}</span>
               {!step.audit.done && (
-                <button type="button" className={`btn ${step.audit.state === 'next' ? 'btn--primary' : ''}`} onClick={runAudit} disabled={!step.sample.done || busy}>
-                  {busy && <Spinner label="Starting audit" />}
+                <button type="button" className={`btn ${step.audit.state === 'next' ? 'btn--primary' : ''}`} onClick={runAudit} disabled={!step.sample.done || busy} aria-busy={busy ? true : undefined}>
+                  {busy && <Spinner label="Starting audit" decorative />}
                   {auditState === 'waiting' ? 'Waiting for Jira search' : auditState === 'starting' ? 'Starting audit' : 'Run audit'}
                 </button>
               )}
@@ -442,14 +442,14 @@ function GateStep({ step, sampleKey, gate, toast }) {
       <div className="guide-step__side">
         <span className="guide-step__state">{loading ? 'Checking' : STEP_WORD[step.state]}</span>
         {sampleKey && !step.done && !loading && !manualSteps && (
-          <button type="button" className={`btn ${step.state === 'next' ? 'btn--primary' : ''}`} onClick={() => run('enable')} disabled={Boolean(busy)}>
-            {busy === 'enable' && <Spinner label="Adding the Done gate" />}
+          <button type="button" className={`btn ${step.state === 'next' ? 'btn--primary' : ''}`} onClick={() => run('enable')} disabled={Boolean(busy)} aria-busy={busy === 'enable' ? true : undefined}>
+            {busy === 'enable' && <Spinner label="Adding the Done gate" decorative />}
             {busy === 'enable' ? 'Adding Done gate' : 'Add Done gate'}
           </button>
         )}
         {sampleKey && !step.done && !loading && manualSteps && (
-          <button type="button" className="btn" onClick={() => run('check')} disabled={Boolean(busy)}>
-            {busy === 'check' && <Spinner label="Checking the workflow" />}
+          <button type="button" className="btn" onClick={() => run('check')} disabled={Boolean(busy)} aria-busy={busy === 'check' ? true : undefined}>
+            {busy === 'check' && <Spinner label="Checking the workflow" decorative />}
             {busy === 'check' ? 'Checking' : 'Check again'}
           </button>
         )}
@@ -517,8 +517,8 @@ function BlockStep({ step, sampleKey, gate, candidate, toast }) {
       <div className="guide-step__side">
         <span className="guide-step__state">{STEP_WORD[step.state]}</span>
         {gateOn && candidate && (
-          <button type="button" className={`btn ${step.state === 'next' ? 'btn--primary' : step.done ? 'btn--subtle btn--sm' : ''}`} onClick={tryIt} disabled={busy}>
-            {busy && <Spinner label="Moving to Done" />}
+          <button type="button" className={`btn ${step.state === 'next' ? 'btn--primary' : step.done ? 'btn--subtle btn--sm' : ''}`} onClick={tryIt} disabled={busy} aria-busy={busy ? true : undefined}>
+            {busy && <Spinner label="Moving to Done" decorative />}
             {busy ? 'Moving to Done' : 'Move to Done'}
           </button>
         )}

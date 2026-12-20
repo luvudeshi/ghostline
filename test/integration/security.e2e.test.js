@@ -3,6 +3,7 @@
  * Each `it` names the finding it pins down.
  */
 import { describe, it, expect, vi } from 'vitest';
+import { scaled } from '../support/timing.js'; // time limits stretch on a busy machine: test/README.md
 
 vi.mock('@forge/api', () => import('./fakes/forge.js').then((m) => m.forgeApiModule()));
 vi.mock('@forge/kvs', () => import('./fakes/forge.js').then((m) => m.forgeKvsModule()));
@@ -45,7 +46,7 @@ describe('security: reviewer overrides', () => {
     expect(r.error).toMatch(/your own fix/);
     expect(state(issue.key).status).toBe('uncertain');
     expect(reviewRows(issue.key)).toHaveLength(0);
-  }, 60000);
+  }, scaled(60000));
 
   it('F2/SEC-4: one decision per work item; repeats cannot stack calibration rows; only a Jira admin can overturn', async () => {
     const issue = await uncertainIssue('SECB');
@@ -61,7 +62,7 @@ describe('security: reviewer overrides', () => {
     expect(rows).toHaveLength(1);
     expect(rows[0].decision).toBe('reject');
     await drain();
-  }, 60000);
+  }, scaled(60000));
 });
 
 describe('security: the ghostline issue property is not trusted on its own', () => {
@@ -78,7 +79,7 @@ describe('security: the ghostline issue property is not trusted on its own', () 
     const t = await world.jira.transitionAs(TECH, issue.key, 'done');
     expect(world.jira.issue(issue.key).fields.status.statusCategory.key).not.toBe('done');
     expect(t).toBeTruthy();
-  }, 60000);
+  }, scaled(60000));
 });
 
 describe('security: issue-level visibility (issue security levels)', () => {
@@ -119,7 +120,7 @@ describe('security: issue-level visibility (issue security levels)', () => {
     expect(full.items.find((i) => i.issueKey === pub.key).claim).toBe(`Same fitting as ${secret.key}, swapped it.`);
     expect((await audit('getAuditItem', { projectKey: 'SECV', issueKey: secret.key }, REVIEWER)).item.issueKey).toBe(secret.key);
     await drain();
-  }, 60000);
+  }, scaled(60000));
 
   it('F4/SEC-5: the review queue and Rovo issue results hide restricted work items', async () => {
     const pub = world.jira.createIssue({ projectKey: 'SECQ', summary: 'Door closer', reporter: h.REPORTER, status: 'inprogress' });
@@ -142,7 +143,7 @@ describe('security: issue-level visibility (issue security levels)', () => {
     expect(ev.error).toBeUndefined();
     expect(JSON.stringify(ev)).not.toContain(secret.key);
     await drain();
-  }, 60000);
+  }, scaled(60000));
 });
 
 describe('security: who can (re-)run verification', () => {
@@ -156,7 +157,7 @@ describe('security: who can (re-)run verification', () => {
     expect(state(issue.key).status).toBe('uncertain');
     expect(world.queue).toEqual([]);
     expect(world.claude.count).toBe(calls);
-  }, 60000);
+  }, scaled(60000));
 
   it('F6/F7: the technician cannot re-roll a judged photo or verify an older photo; a reviewer can re-run', async () => {
     const issue = await uncertainIssue('SECR', 10);
@@ -179,7 +180,7 @@ describe('security: who can (re-)run verification', () => {
     // A reviewer (project admin) may re-run the check.
     expect(await h.panel('requestVerify', {}, issue.key, REVIEWER)).toEqual({ queued: true });
     await drain();
-  }, 60000);
+  }, scaled(60000));
 });
 
 describe('security: a reopened work item needs new proof', () => {
@@ -202,7 +203,7 @@ describe('security: a reopened work item needs new proof', () => {
     world.jira.deny(TECH, 'ADMINISTER_PROJECTS');
     expect((await h.panel('requestVerify', {}, issue.key, TECH)).error).toMatch(/reopened/);
     expect(world.queue).toEqual([]);
-  }, 60000);
+  }, scaled(60000));
 });
 
 describe('security: starting audits', () => {
@@ -216,7 +217,7 @@ describe('security: starting audits', () => {
     expect(r.run.days).toBe(365);
     expect((await audit('startAudit', { projectKey: 'SECU', days: 7 }, REVIEWER)).run.days).toBe(30);
     await drain();
-  }, 60000);
+  }, scaled(60000));
 });
 
 describe('security: the exempt label escape hatch', () => {
@@ -241,5 +242,5 @@ describe('security: the exempt label escape hatch', () => {
     world.jira.setLabelsAs(REVIEWER, issue.key, [...others, 'ghostline-exempt']);
     await drain();
     expect((await gate(issue.key)).result).toBe(true);
-  }, 60000);
+  }, scaled(60000));
 });
