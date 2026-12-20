@@ -377,7 +377,7 @@ async function verifyStages({ issueKey, afterAttachmentId, mode = 'live', auditR
     }
 
     if (live && state?.status !== STATUS.VERIFYING) {
-      state = await setState(issueKey, { status: STATUS.VERIFYING, priorStatus: prior });
+      state = await setState(issueKey, { status: STATUS.VERIFYING, priorStatus: prior, verifyingAfterId: String(after.id) });
     }
 
     // 3. Deterministic inputs.

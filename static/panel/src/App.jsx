@@ -476,13 +476,13 @@ export default function App() {
       <VerifyingView
         since={wait.since}
         previewUrl={wait.previewUrl}
-        afterId={wait.afterId || data.state?.verdict?.after?.attachmentId || data.photos?.after?.id}
+        afterId={wait.afterId || data.photos?.after?.id || data.state?.verdict?.after?.attachmentId}
         beforeId={data.state?.baseline?.before?.attachmentId || data.photos?.before?.id}
         timedOut={timedOut}
         onCheckAgain={onCheckAgain}
         onRerun={() => {
           setWait(null);
-          onVerify(wait.afterId || data.state?.verdict?.after?.attachmentId || data.photos?.after?.id);
+          onVerify(wait.afterId || data.photos?.after?.id || data.state?.verdict?.after?.attachmentId);
         }}
         rerunning={busy.verify}
         onRecapture={() => {

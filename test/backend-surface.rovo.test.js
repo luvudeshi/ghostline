@@ -196,7 +196,7 @@ describe('verify-fix', () => {
     await vi.advanceTimersByTimeAsync(9000);
     const res = await promise;
     expect(m.enqueue.enqueueVerify).toHaveBeenCalledWith('FAC-12', { mode: 'live', afterAttachmentId: '2' });
-    expect(m.jira.setState).toHaveBeenCalledWith('FAC-12', { status: 'verifying', priorStatus: 'none' });
+    expect(m.jira.setState).toHaveBeenCalledWith('FAC-12', { status: 'verifying', priorStatus: 'none', verifyingAfterId: '2' });
     expect(res).toMatchObject({ issueKey: 'FAC-12', verdict: 'fail', pending: false });
   });
 
