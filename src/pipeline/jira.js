@@ -176,9 +176,12 @@ export async function getState(issueKey) {
 /**
  * Read-merge-write of the `ghostline` property (shallow merge), stamps `updatedAt`. Every write is
  * minimised (src/privacy/minimize.js): no account IDs or GPS coordinates in the user-readable property.
+ * `onlyIf(current)` is decided on the same read the write merges into: when it returns false, nothing
+ * is written and the result is null.
  */
-export async function setState(issueKey, patch = {}) {
+export async function setState(issueKey, patch = {}, { onlyIf = null } = {}) {
   const current = (await getState(issueKey)) ?? emptyState();
+  if (typeof onlyIf === 'function' && !onlyIf(current)) return null;
   const next = minimizeState({ ...emptyState(), ...current, ...patch, updatedAt: new Date().toISOString() });
   const body = JSON.stringify(next);
   if (Buffer.byteLength(body, 'utf8') > MAX_PROPERTY_BYTES) {

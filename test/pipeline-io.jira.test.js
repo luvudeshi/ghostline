@@ -153,6 +153,24 @@ describe('getState / setState', () => {
     }
   });
 
+  it('#366 onlyIf is decided on the read the write merges into: false writes nothing and seals nothing', async () => {
+    const stored = { status: 'fail', verdict: { verdict: 'fail', createdAt: '2026-12-20T10:00:05.000Z' } };
+    appRequest.mockResolvedValueOnce(res(200, { value: stored }));
+    const seen = [];
+    const skipped = await jira.setState('FAC-1', { verdict: { verdict: 'pass' } }, { onlyIf: (current) => (seen.push(current), false) });
+    expect(skipped).toBeNull();
+    expect(seen).toEqual([stored]); // what Jira holds now, not what the caller remembered
+    expect(appRequest).toHaveBeenCalledTimes(1); // the read only: no PUT
+    expect(seal.writeStateSeal).not.toHaveBeenCalled();
+
+    // true: the usual merge, write and seal.
+    appRequest.mockResolvedValueOnce(res(200, { value: stored })).mockResolvedValueOnce(res(200));
+    const next = await jira.setState('FAC-1', { confidence: 91 }, { onlyIf: () => true });
+    expect(next).toMatchObject({ status: 'fail', confidence: 91, verdict: stored.verdict });
+    expect(appRequest.mock.calls[2][1].method).toBe('PUT');
+    expect(seal.writeStateSeal).toHaveBeenCalledWith('FAC-1', next);
+  });
+
   it('starts from an empty state and refuses values over 32 KB', async () => {
     appRequest.mockResolvedValueOnce(res(404)).mockResolvedValueOnce(res(200));
     const next = await jira.setState('FAC-2', { status: 'none' });
