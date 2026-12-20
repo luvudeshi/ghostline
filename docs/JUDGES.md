@@ -66,7 +66,7 @@ The Done gate is a workflow validator called **Ghostline proof-of-fix**. Use a J
 2. Open **Workflows** (in a service space, **Request management → Workflows**). Find the workflow used by your work type and select **Edit workflow**.
 3. Check **Used in** to see which spaces share the workflow.
 4. Select each transition that leads to **Done**. A transition shared by several statuses needs the rule only once.
-5. Under **Rules → Validate details**, select **Add validate details rule**, choose **Ghostline proof-of-fix**, then select **Select** and **Add**. It needs no configuration.
+5. Under **Rules → Validate details**, select **Add validate details rule**, choose **Ghostline proof-of-fix**, select **Select**, then select **Add**. It needs no configuration.
 6. In a service space, keep **Customers can make this transition** cleared on that transition. Workflow rules don't run on customer transitions.
 7. Select **Update workflow** and wait for Jira's confirmation.
 
