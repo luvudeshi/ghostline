@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { readFileSync } from 'node:fs';
 
 const db = vi.hoisted(() => ({ state: new Map(), jobs: new Map(), index: [] }));
 
@@ -661,6 +662,23 @@ describe('runVerify', () => {
     const noAssignee = mkIssue({ comments: [c('Patched the hole', 'tech2', '2026-12-02T10:00Z'), c('Is this done?', 'mgr', '2026-12-02T11:00Z')] });
     noAssignee.fields.assignee = null;
     expect(pickResolutionComment(noAssignee)).toBe('Patched the hole');
+  });
+
+  it("#363 the fix-audit-followup command's comment on an original is never read as the technician's words", () => {
+    // The command (mcp/commands/fix-audit-followup.md) comments on each failed work item as the signed-in
+    // user. A sample technician's comment without a fix word ("Filled and painted the crack.") used to
+    // lose to that newer comment, which then showed up as "the technician's words".
+    const command = readFileSync(new URL('../mcp/commands/fix-audit-followup.md', import.meta.url), 'utf8');
+    const template = command.split('addOrEditJiraIssueComment')[1].split('```')[1].trim();
+    expect(template).toMatch(/Follow-up for a re-inspection: <new key>\.$/);
+    const followUp = template.replace('<status>', 'fail').replace('<confidence>', '95').replace('<reason>', 'Photo check: The after photo is already attached to GHST-1').replace('<new key>', 'GHST-25');
+    const c = (t, who, at) => ({ body: adf(t), author: { accountId: who, accountType: 'atlassian' }, created: at });
+    const issue = mkIssue({ comments: [c('Filled and painted the crack.', 'tech2', '2026-12-02T10:00Z'), c(followUp, 'mgr', '2026-12-20T10:00Z')] });
+    issue.fields.assignee = null;
+    expect(pickResolutionComment(issue)).toBe('Filled and painted the crack.');
+    // Even when whoever ran the command is the work item's assignee.
+    const asAssignee = mkIssue({ comments: [c('Filled and painted the crack.', 'tech2', '2026-12-02T10:00Z'), c(followUp, TECH, '2026-12-20T10:00Z')] });
+    expect(pickResolutionComment(asAssignee)).toBe('Filled and painted the crack.');
   });
 
   it('security F5: pickResolutionComment never uses a restricted comment (role/group visibility, JSM internal note)', () => {
