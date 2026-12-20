@@ -251,7 +251,7 @@ async function verifyWithinBudget(args = {}) {
   }
 }
 
-async function verifyStages({ issueKey, afterAttachmentId, mode = 'live', auditRunId, alignmentScore, captureSource } = {}, timing) {
+async function verifyStages({ issueKey, afterAttachmentId, mode = 'live', auditRunId, alignmentScore, captureSource, lock } = {}, timing) {
   mode = mode === 'audit' ? 'audit' : 'live';
   if (!issueKey) return { ok: false, issueKey, mode, error: 'issueKey is required' };
   const live = mode === 'live';
@@ -278,6 +278,17 @@ async function verifyStages({ issueKey, afterAttachmentId, mode = 'live', auditR
   // Live progress for the panel: the stage now running and the answers known so far.
   timing.timer.mark('load');
   const onProgress = live ? (stage, partial) => void (jobFinished ? null : job('running', null, { stage, partial })) : null;
+  // The enqueue lock the request that queued this job took (src/store/verifyLock.js) is let go as soon
+  // as the verdict is settled, not when the slow post-verdict effects end: the panel shows the verdict
+  // and 'Verify fix again' from then on, and that click must queue a new check, not be answered
+  // alreadyQueued. Token-checked (a lock a newer request took is never deleted); verifyJob's finally
+  // still releases it when the job ends some other way.
+  let lockReleased = false;
+  const releaseLock = async () => {
+    if (!live || lockReleased || !lock?.token) return;
+    lockReleased = true;
+    await releaseVerifyLock(issueKey, afterAttachmentId, lock);
+  };
   await job('running');
 
   let afterRef = null;
@@ -317,6 +328,7 @@ async function verifyStages({ issueKey, afterAttachmentId, mode = 'live', auditR
       const next = await setState(issueKey, { status: STATUS.UNCERTAIN, confidence: 0, verdict, review: null });
       const effects = await applyVerdictEffects(issueKey, next);
       await job('done');
+      await releaseLock();
       return { ok: true, issueKey, mode, state: next, verdict, effects, skipped: 'no-before-photo' };
     }
 
@@ -330,6 +342,7 @@ async function verifyStages({ issueKey, afterAttachmentId, mode = 'live', auditR
       // queueVerify already moved the status to 'verifying': put the settled status back.
       if (live && state?.status === STATUS.VERIFYING) state = await setState(issueKey, { status: prior, priorStatus: null });
       await job('error', error);
+      await releaseLock();
       return { ok: false, issueKey, mode, state, skipped: 'no-after-photo', error };
     }
 
@@ -342,6 +355,7 @@ async function verifyStages({ issueKey, afterAttachmentId, mode = 'live', auditR
       // A reviewer already decided on exactly this photo: their decision stands.
       if (state.status !== prior) state = await setState(issueKey, { status: prior, priorStatus: null });
       await job('done');
+      await releaseLock();
       return { ok: true, issueKey, mode, state, verdict: state.verdict, baseline: state.baseline, recurrenceOf: state.recurrenceOf || [], skipped: 'reviewer-decided' };
     }
     if (!live && stored) {
@@ -440,6 +454,7 @@ async function verifyStages({ issueKey, afterAttachmentId, mode = 'live', auditR
       // gate reads the status, already final here). applyVerdictEffects never throws.
       latencyMs = Date.now() - startedAt;
       await job('done');
+      await releaseLock();
       // The audit page's getting-started guide: "Verify a fix live" is done once a live check gave a verdict
       // (not when an after photo is merely attached). Live-check work items (tools/live-check) don't count.
       // Never throws.
@@ -507,6 +522,8 @@ async function verifyStages({ issueKey, afterAttachmentId, mode = 'live', auditR
         console.error(`[ghostline] could not record uncertain state for ${issueKey}: ${errMsg(e2)}`);
       }
     }
+    // After the uncertain status above, so a new request cannot be overwritten by it.
+    await releaseLock();
     return { ok: false, issueKey, mode, auditRunId, error, state, verdict };
   }
 }
@@ -515,9 +532,10 @@ async function verifyStages({ issueKey, afterAttachmentId, mode = 'live', auditR
 export const verifyJob = async (event) => {
   const { issueKey, afterAttachmentId, mode, auditRunId, alignmentScore, captureSource, lock } = payloadOf(event);
   try {
-    return await runVerify({ issueKey, afterAttachmentId, mode, auditRunId, alignmentScore, captureSource });
+    return await runVerify({ issueKey, afterAttachmentId, mode, auditRunId, alignmentScore, captureSource, lock });
   } finally {
-    // The enqueue lock the request that queued this job took (src/store/verifyLock.js): the job is over.
+    // Backstop: runVerify lets go of the enqueue lock once the verdict is settled; whatever path skipped
+    // that, the job is over now (token-checked, so a lock a newer request took stays).
     if (lock?.token) await releaseVerifyLock(issueKey, afterAttachmentId, lock);
   }
 };

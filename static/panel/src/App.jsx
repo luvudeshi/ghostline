@@ -5,6 +5,7 @@ import {
   POLL_INTERVAL_MS,
   POLL_TIMEOUT_MS,
   STATUS,
+  alreadyQueuedStep,
   currentReview,
   isStalledVerifying,
   jobInFlight,
@@ -328,10 +329,26 @@ export default function App() {
 
   const onVerify = (afterId) =>
     withBusy('verify', async () => {
-      await api.requestVerify(afterId);
+      const prevVerdictAt = dataRef.current?.state?.verdict?.createdAt ?? null;
+      const res = await api.requestVerify(afterId);
       setClosedLocally(false);
-      startWaiting();
-      load({ silent: true });
+      if (!res?.alreadyQueued) {
+        startWaiting();
+        load({ silent: true });
+        return;
+      }
+      // Another request holds the check of this photo: attach to it rather than wait blind for a new
+      // verdict that may never come (the checking screen would stay up until POLL_TIMEOUT_MS).
+      const step = alreadyQueuedStep(await load({ silent: true }), prevVerdictAt);
+      if (step === 'wait') {
+        startWaiting({ sawActive: true, prevVerdictAt, afterAttachmentId: afterId ?? null });
+      } else if (step === 'idle') {
+        setBanner({
+          tone: 'info',
+          title: 'No new check was started',
+          text: 'A check of this photo was just finishing. Select Verify fix again in a moment to check it again.',
+        });
+      }
     });
 
   const onCloseVerified = () =>
