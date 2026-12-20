@@ -2635,11 +2635,15 @@ body {
   color: #FFFFFF;
 }
 
+/* The screen pill: the same sentence-case pill the audit, admin and gadget wordmarks carry. */
 .gl-band-screen {
-  padding-left: var(--gl-space-2);
-  border-left: 1px solid rgba(255, 255, 255, 0.35);
-  font: 500 18px / 24px var(--gl-family-display);
-  color: rgba(255, 255, 255, 0.86);
+  min-width: 0;
+  padding: 0 var(--gl-space-2);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--bp-cyan) 22%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bp-cyan) 55%, transparent);
+  font: 600 18px / 24px var(--gl-family-display);
+  color: #FFFFFF;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2950,6 +2954,7 @@ body {
   background: color-mix(in srgb, var(--bp-violet) 7%, var(--bp-sheet));
 }
 
+/* The chosen outcome is the shared verdict chip: a 999px pill, 12px glyph plus word, on the verdict fill. */
 .gl-stamp-outcomes li.is-chosen {
   padding: 1px var(--gl-space-2) 1px var(--gl-space-1);
   border-radius: 999px;
@@ -2957,9 +2962,19 @@ body {
   color: var(--bp-on-fill);
 }
 
+.gl-stamp-pass .gl-stamp-outcomes li.is-chosen {
+  background: var(--gl-pass-fill);
+  color: var(--gl-on-pass-fill);
+}
+
+.gl-stamp-fail .gl-stamp-outcomes li.is-chosen {
+  background: var(--gl-fail-fill);
+  color: var(--gl-on-fail-fill);
+}
+
 .gl-stamp-uncertain .gl-stamp-outcomes li.is-chosen {
-  background: var(--bp-review-fill);
-  color: var(--bp-review-text);
+  background: var(--gl-uncertain-fill);
+  color: var(--gl-on-uncertain-fill);
 }
 
 .gl-stamp-outcomes li.is-chosen .gl-glyph .gl-glyph-shape,

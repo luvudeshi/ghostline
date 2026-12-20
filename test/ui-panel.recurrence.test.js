@@ -113,12 +113,18 @@ describe('ui-panel formatDay', () => {
   });
 
   it('prints the day and a short month, with no year and no time', () => {
-    const out = formatDay('2026-12-11T10:14:27Z');
+    const out = formatDay('2026-12-11T10:14:27Z', new Date('2026-12-20T12:00:00Z'));
     expect(typeof out).toBe('string');
     expect(out).toMatch(/\b11\b/);
     expect(out).toMatch(/Dec/i);
     expect(out).not.toMatch(/2026/);
     expect(out).not.toMatch(/10[:.]14/);
+  });
+
+  it('adds the year only when it is not the current one', () => {
+    const out = formatDay('2025-12-11T10:14:27Z', new Date('2026-12-20T12:00:00Z'));
+    expect(out).toMatch(/\b11\b/);
+    expect(out).toMatch(/2025/);
   });
 
   it('returns null when there is no usable date, so captions can drop it', () => {

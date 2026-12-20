@@ -141,8 +141,12 @@ describe('ui-panel formatting', () => {
   it('timeAgo', () => {
     const now = Date.parse('2026-12-17T12:00:00Z');
     expect(timeAgo('2026-12-17T11:59:50Z', now)).toBe('just now');
-    expect(timeAgo('2026-12-17T11:30:00Z', now)).toBe('30 min ago');
-    expect(timeAgo('2026-12-17T09:00:00Z', now)).toBe('3 h ago');
+    expect(timeAgo('2026-12-17T11:30:00Z', now)).toBe('30 minutes ago');
+    expect(timeAgo('2026-12-17T09:00:00Z', now)).toBe('3 hours ago');
+    expect(timeAgo('2026-12-17T11:59:00Z', now)).toBe('1 minute ago');
+    expect(timeAgo('2026-12-17T11:00:00Z', now)).toBe('1 hour ago');
+    expect(timeAgo('2026-12-16T12:00:00Z', now)).toBe('1 day ago');
+    expect(timeAgo('2026-12-14T12:00:00Z', now)).toBe('3 days ago');
     expect(timeAgo('garbage', now)).toBe('');
   });
 });
