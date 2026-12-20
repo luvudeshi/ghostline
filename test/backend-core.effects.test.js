@@ -6,6 +6,7 @@ vi.mock('../src/pipeline/jira.js', () => ({
   addLabels: vi.fn(async () => {}),
   removeLabels: vi.fn(async () => {}),
   setState: vi.fn(async (k, patch) => patch),
+  getState: vi.fn(async () => null),
 }));
 vi.mock('../src/pipeline/attachments.js', () => ({
   downloadAttachment: vi.fn(async (id) => Buffer.from(`img-${id}`)),
@@ -42,7 +43,7 @@ import {
 } from '../src/jobs/effects.js';
 import { gateOn } from '../src/pipeline/gateStatus.js';
 import { getSettings, isEnforcedFor } from '../src/settings.js';
-import { addComment, addLabels, getIssue, removeLabels, setState } from '../src/pipeline/jira.js';
+import { addComment, addLabels, getIssue, getState, removeLabels, setState } from '../src/pipeline/jira.js';
 import { getAttachmentMediaId, uploadAttachment, downloadAttachmentThumbnail } from '../src/pipeline/attachments.js';
 import { sideBySide, normalize } from '../src/pipeline/image.js';
 
@@ -326,10 +327,40 @@ describe('applyVerdictEffects', () => {
     expect(sideBySide).toHaveBeenCalledWith(expect.objectContaining({ beforeSize: { width: 1000, height: 750 }, afterSize: { width: 800, height: 600 } }));
     expect(uploadAttachment).toHaveBeenCalledWith('FAC-1', expect.stringMatching(/^ghostline-evidence-FAC-1-verified-\d+\.png$/), expect.any(Buffer), 'image/png');
     expect(getAttachmentMediaId).toHaveBeenCalledWith('999');
-    expect(setState).toHaveBeenCalledWith('FAC-1', { verdict: expect.objectContaining({ evidenceAttachmentId: '999' }) });
+    expect(setState).toHaveBeenCalledWith('FAC-1', { verdict: expect.objectContaining({ evidenceAttachmentId: '999' }) }, { onlyIf: expect.any(Function) });
     expect(addComment).toHaveBeenCalledTimes(1);
     expect(removeLabels).toHaveBeenCalledWith('FAC-1', [LABELS.FAIL, LABELS.REVIEW]);
     expect(addLabels).toHaveBeenCalledWith('FAC-1', [LABELS.VERIFIED]);
+  });
+
+  it('#366 stops once the record holds another verdict: nothing of this one is written after that', async () => {
+    const mine = mkState();
+    const NEWER = { verdict: { createdAt: '2026-12-17T10:42:09Z' } };
+    // The evidence id is stored only while the record still holds this verdict.
+    await applyVerdictEffects('FAC-1', mine);
+    const { onlyIf } = setState.mock.calls[0][2];
+    expect(onlyIf({ verdict: { createdAt: mine.verdict.createdAt } })).toBe(true);
+    expect(onlyIf(NEWER)).toBe(false);
+    expect(onlyIf({ verdict: null })).toBe(true); // a record without a verdict: written, as before
+    expect(onlyIf(null)).toBe(true);
+
+    // That write was skipped (null): no id, no comment, no labels.
+    vi.clearAllMocks();
+    setState.mockResolvedValueOnce(null);
+    const atStore = await applyVerdictEffects('FAC-1', mine);
+    expect(atStore).toMatchObject({ superseded: true, evidenceAttachmentId: null, actions: ['evidence'] });
+    expect(addComment).not.toHaveBeenCalled();
+    expect(addLabels).not.toHaveBeenCalled();
+
+    // Another verdict lands after the comment: the labels are left to the newer check.
+    vi.clearAllMocks();
+    getState.mockResolvedValueOnce(mine).mockResolvedValueOnce(NEWER);
+    const atLabels = await applyVerdictEffects('FAC-1', mine);
+    expect(atLabels.superseded).toBe(true);
+    expect(atLabels.evidenceAttachmentId).toBe('999');
+    expect(addComment).toHaveBeenCalledTimes(1);
+    expect(removeLabels).not.toHaveBeenCalled();
+    expect(addLabels).not.toHaveBeenCalled();
   });
 
   it('passes the evidence card its header, answers, reasons, flags and times', async () => {

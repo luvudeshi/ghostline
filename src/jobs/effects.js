@@ -14,7 +14,7 @@
 // Every step is best-effort: one failing call (e.g. an image decode error) never prevents the
 // comment or labels from being written. The result lists what was done and what failed.
 import { VERDICT, ANSWER, STATUS } from '../contracts.js';
-import { addComment, addLabels, removeLabels, setState } from '../pipeline/jira.js';
+import { addComment, addLabels, removeLabels, getState, setState } from '../pipeline/jira.js';
 import { isServiceRequest, SERVICE_PROJECT_TYPE } from '../pipeline/teamComment.js';
 import { cleanUserText } from '../rovo/untrusted.js';
 import { getAttachmentMediaId, uploadAttachment } from '../pipeline/attachments.js';
@@ -347,13 +347,38 @@ export function planEffects(state) {
 // exported from here for the callers and tests that import it from this file.
 export { isServiceRequest, SERVICE_PROJECT_TYPE };
 
+/** Whether `stored` (the record as read) holds another verdict than `verdict`: a later check settled. */
+function holdsOtherVerdict(stored, verdict) {
+  const mine = verdict?.createdAt;
+  const at = stored?.verdict?.createdAt;
+  return Boolean(mine) && Boolean(at) && at !== mine;
+}
+
+/**
+ * Whether the record now holds another verdict than the one these effects are for (#366). The verify lock
+ * is let go when the verdict is settled (#358), and a new after photo never shared it, so another check
+ * of the work item can settle while this job still renders its card: that check's verdict, comment and
+ * labels must stand. A read that fails counts as "still current", so one failed read never drops a
+ * comment or a label. Never throws.
+ */
+async function verdictSuperseded(issueKey, verdict) {
+  if (!verdict?.createdAt) return false;
+  try {
+    return holdsOtherVerdict(await getState(issueKey), verdict);
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Apply comment / evidence PNG / labels for the verdict in `state` (live mode only).
  * On a Jira Service Management request the evidence comment is an internal note, and a PASS adds one
  * short public reply (action `public-reply`; see `repliesToRequester`). When the project type can't be
  * read the evidence comment is still marked internal (it changes nothing outside service projects) and
  * no public reply is sent.
- * Never throws. @returns {Promise<{actions:string[], errors:string[], evidenceAttachmentId:string|null}>}
+ * The effects stop at the next write once the record holds another verdict (a later check settled): the
+ * result then has `superseded: true`, and nothing of this verdict is written after that point.
+ * Never throws. @returns {Promise<{actions:string[], errors:string[], evidenceAttachmentId:string|null, superseded?:boolean}>}
  */
 export async function applyVerdictEffects(issueKey, state, { summary = null, issueTypeId = null } = {}) {
   const actions = [];
@@ -376,6 +401,14 @@ export async function applyVerdictEffects(issueKey, state, { summary = null, iss
     }
   };
 
+  // A later check settled: stop here. Checked before the comment, the labels and the graph publish
+  // (verdictSuperseded), and inside the record write itself (setState's onlyIf).
+  const superseded = () => verdictSuperseded(issueKey, state.verdict);
+  const stopped = () => {
+    console.warn(`[ghostline] ${issueKey} has a newer verdict: the rest of this one's effects are skipped`);
+    return { actions, errors, evidenceAttachmentId, superseded: true };
+  };
+
   // The comment and the card only say "Done is blocked" where Jira blocks it (the panel's rule).
   const gate = await readGate(issueKey, { issueTypeId });
   let evidenceFilename = null;
@@ -383,16 +416,23 @@ export async function applyVerdictEffects(issueKey, state, { summary = null, iss
   if (plan.evidence) {
     const ev = await step('evidence', () => uploadEvidence(issueKey, state, { summary, gate }));
     if (ev?.id) {
+      // Store the id first so the panel's evidence image isn't delayed by the media-id lookup. The card
+      // took seconds, and this writes the whole verdict back: only while the record still holds it,
+      // decided on the read the write merges into (null: another verdict is stored, nothing was written).
+      const wrote = await step('store-evidence-id', () =>
+        setState(issueKey, { verdict: { ...state.verdict, evidenceAttachmentId: ev.id } }, { onlyIf: (stored) => !holdsOtherVerdict(stored, state.verdict) }),
+      );
+      if (wrote === null) {
+        actions.pop(); // 'store-evidence-id': nothing was stored
+        return stopped();
+      }
       evidenceAttachmentId = ev.id;
       evidenceFilename = ev.filename;
-      // Store the id first so the panel's evidence image isn't delayed by the media-id lookup.
-      await step('store-evidence-id', () =>
-        setState(issueKey, { verdict: { ...state.verdict, evidenceAttachmentId: ev.id } }),
-      );
       evidenceMediaId = await step('evidence-media', () => getAttachmentMediaId(ev.id));
     }
   }
   const onServiceProject = await serviceRequest;
+  if (await superseded()) return stopped();
   const evidenceComment = buildVerdictComment(state.verdict, { baseline: state.baseline, evidenceFilename, evidenceMediaId, gate });
   await step('comment', () =>
     // Unchanged call on software and business projects; an internal note on a service project or an unknown one.
@@ -401,10 +441,12 @@ export async function applyVerdictEffects(issueKey, state, { summary = null, iss
   if (onServiceProject === true && repliesToRequester(state)) {
     await step('public-reply', () => addComment(issueKey, buildRequesterReply(state.baseline)));
   }
+  if (await superseded()) return stopped();
   if (plan.removeLabels.length) await step('remove-labels', () => removeLabels(issueKey, plan.removeLabels));
   if (plan.addLabels.length) await step('add-labels', () => addLabels(issueKey, plan.addLabels));
 
   // Teamwork Graph: publish the evidence document (no-op until an admin connects; never fails the job).
+  if (await superseded()) return stopped();
   try {
     const verdict = evidenceAttachmentId ? { ...state.verdict, evidenceAttachmentId } : state.verdict;
     const r = await publishEvidence(issueKey, { ...state, verdict });
