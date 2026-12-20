@@ -68,7 +68,7 @@ describe('ui-audit report helpers', () => {
     expect(it2.recurrenceOf).toEqual(['FAC-2']);
     expect(it2.confidence).toBe(42);
     const it3 = normalizeItem(raw({ reasons: [], flags: [{ code: 'after_identical_to_before', detail: '' }] }));
-    expect(it3.topReason).toMatch(/same image/);
+    expect(it3.topReason).toMatch(/same picture/);
   });
 
   it('computes the headline from items, with the uncertain upper bound', () => {

@@ -15,7 +15,7 @@ async function call(name, payload) {
   try {
     res = await invoke(name, payload);
   } catch (e) {
-    throw new Error(e?.message || `Could not reach Ghostline (${name}).`);
+    throw new Error(e?.message || 'Could not reach Ghostline. Try again in a moment.');
   }
   if (res && typeof res === 'object' && typeof res.error === 'string' && res.error) throw new Error(res.error);
   return res;
@@ -114,7 +114,7 @@ export function SampleReset({ projectKey, toast }) {
   }
 
   return (
-    <div className="sample-reset" aria-label="Reset live samples">
+    <div className="sample-reset" role="group" aria-label="Reset live samples">
       <div className="sample-reset__bar">
         <div className="sample-reset__lede">
           <h3>Run the demo again</h3>
@@ -138,7 +138,18 @@ export function SampleReset({ projectKey, toast }) {
       )}
 
       {phase !== 'idle' && phase !== 'loading' && (
-        <div className="sample-reset__sheet" role="dialog" aria-labelledby="sample-reset-head" aria-describedby="sample-reset-what">
+        <div
+          className="sample-reset__sheet"
+          role="dialog"
+          aria-labelledby="sample-reset-head"
+          aria-describedby="sample-reset-what"
+          onKeyDown={(e) => {
+            if (e.key === 'Escape' && phase !== 'running') {
+              e.stopPropagation();
+              close();
+            }
+          }}
+        >
           <h4 id="sample-reset-head" ref={headRef} tabIndex={-1}>
             {!items.length
               ? `No live samples in ${projectKey} yet`

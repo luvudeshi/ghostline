@@ -161,10 +161,10 @@ function Toast({ toast, onDismiss }) {
   }, [toast.id, toast.tone, onDismiss]);
   const glyph = toast.tone === 'error' ? 'fail' : toast.tone === 'success' ? 'pass' : 'pending';
   return (
-    <div className={`toast toast--${toast.tone || 'info'}`} role="status">
+    <div className={`toast toast--${toast.tone || 'info'}`}>
       <VerdictGlyph verdict={glyph} />
       <span>{toast.text}</span>
-      <button type="button" className="toast__close" aria-label="Dismiss" onClick={() => onDismiss(toast.id)}>
+      <button type="button" className="toast__close" aria-label="Dismiss message" onClick={() => onDismiss(toast.id)}>
         <CloseIcon />
       </button>
     </div>

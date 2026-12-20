@@ -4027,10 +4027,18 @@ body {
   color: #ffffff;
 }
 
-.app .filter[aria-pressed='true'] .filter__n,
-.app .filter[aria-pressed='true'] .filter__x {
+.app .filter[aria-pressed='true'] .filter__x,
+.app .filter--all[aria-pressed='true'] .filter__n,
+.app .filter--reused[aria-pressed='true'] .filter__n {
   background: rgba(255, 255, 255, 0.22);
   color: inherit;
+}
+
+/* On a colored chip the count is inverted (fill-colored text on the chip's text color): white over a lightened
+   pass, fail or violet fill fell to about 3.6:1, the inverted count stays at 5.2:1 or more in light and dark. */
+.app .filter[aria-pressed='true']:not(.filter--all):not(.filter--reused) .filter__n {
+  background: var(--f-on);
+  color: var(--f);
 }
 
 .app .filter[aria-pressed='true'] .gl-icon {
