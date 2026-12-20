@@ -80,7 +80,7 @@ function demoFixRate(projectKey, days) {
     days,
     reported: { done, active, rate: done / active },
     verified: { rate: verifiedRate, passShare: breakdown.verified / judged, judged, coverage: judged / done, fromLive: 40, fromAudit: judged - 40 },
-    gapPts: Math.round((done / active - verifiedRate) * 100),
+    gapPts: Math.round((done / active) * 100) - Math.round(verifiedRate * 100),
     breakdown,
     trend,
     offenders: [

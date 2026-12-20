@@ -89,9 +89,18 @@ describe('gadget: Still broken prints', () => {
 });
 
 describe('gadget: copy', () => {
-  it('"N more need review." wraps as one unit', () => {
-    expect(view).toMatch(/<span className="claim__more">\s*\{review\} more \{plural\(review, 'needs', 'need'\)\} review\.\s*<\/span>/);
+  it('"N more need review." wraps as one unit, and says "more" only after a Not fixed count', () => {
+    expect(view).toMatch(/<span className="claim__more">\s*\{review\} \{broken > 0 \? 'more ' : ''\}\{plural\(review, 'needs', 'need'\)\} review\.\s*<\/span>/);
     expect(ruleBody('.claim__more')).toMatch(/white-space: nowrap/);
+  });
+
+  it('never says every checked item shows the fix while some still need review', () => {
+    const claim = view.slice(view.indexOf('<p className="claim">'), view.indexOf('</p>', view.indexOf('<p className="claim">')));
+    const review = claim.indexOf(') : review > 0 ? (');
+    const every = claim.indexOf('Every checked work item closed as Done shows the fix.');
+    expect(review).toBeGreaterThan(0);
+    expect(claim.indexOf('No checked work item closed as Done still shows the problem.')).toBeGreaterThan(review);
+    expect(every).toBeGreaterThan(claim.indexOf('No checked work item closed as Done still shows the problem.'));
   });
 
   it('by month: no "0 Done" readouts', () => {

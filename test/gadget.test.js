@@ -150,6 +150,35 @@ describe('aggregateFixRate', () => {
     expect(r.offenders.some((o) => o.name === 'Ana' || o.name === 'Unassigned')).toBe(false);
   });
 
+  it('takes the gap from the two printed percentages, so the chip always equals their difference', () => {
+    const fixRate = (doneN, activeCount, passN) => {
+      const doneIssues = Array.from({ length: doneN }, (_, i) => issue(i + 1, '2026-12-01T00:00:00Z', 'Ana'));
+      const live = {
+        verified: new Set(doneIssues.slice(0, passN).map((i) => i.key)),
+        broken: new Set(doneIssues.slice(passN).map((i) => i.key)),
+        review: new Set(),
+      };
+      return aggregateFixRate({ doneIssues, activeCount, live, days: 30, now: NOW });
+    };
+    const printed = (rate) => Number((rate * 100).toFixed(0)); // the gadget's pct()
+    // 16 of 24 Done, 8 of 16 passing: the bars read 67% and 33%, so the chip says 34 (it said 33).
+    const a = fixRate(16, 24, 8);
+    expect([printed(a.reported.rate), printed(a.verified.rate)]).toEqual([67, 33]);
+    expect(a.gapPts).toBe(34);
+    // 18 of 24 Done, 9 of 18 passing: 75% and 38%, so 37 (it said 38).
+    const b = fixRate(18, 24, 9);
+    expect([printed(b.reported.rate), printed(b.verified.rate)]).toEqual([75, 38]);
+    expect(b.gapPts).toBe(37);
+    for (let active = 5; active <= 30; active++) {
+      for (let done = 1; done <= active; done++) {
+        for (let pass = 0; pass <= done; pass++) {
+          const r = fixRate(done, active, pass);
+          expect(r.gapPts).toBe(printed(r.reported.rate) - printed(r.verified.rate));
+        }
+      }
+    }
+  });
+
   it('keeps the active denominator at least as large as done', () => {
     const r = aggregateFixRate({ doneIssues: [issue(1, '2026-12-01T00:00:00Z')], activeCount: 0, days: 30, now: NOW });
     expect(r.reported.rate).toBe(1);
