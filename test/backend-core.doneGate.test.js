@@ -10,11 +10,14 @@ vi.mock('../src/store/kvs.js', () => ({
   getJob: vi.fn(),
 }));
 vi.mock('../src/security/stateSeal.js', async (importOriginal) => ({ ...(await importOriginal()), readStateSeal: vi.fn() }));
+// Who captured an after photo in the panel (#338); nobody unless a test says otherwise.
+vi.mock('../src/security/capturer.js', async (importOriginal) => ({ ...(await importOriginal()), capturerOf: vi.fn(async () => null) }));
 
 import { decideGate, doneGate, lozengeFor, statusLozenge, issueRefOf, EXEMPT_LABEL, GATE_DEADLINE_MS } from '../src/validator/doneGate.js';
 import { getIssue, getState, requestJiraRaw } from '../src/pipeline/jira.js';
 import { getJob } from '../src/store/kvs.js';
 import { readStateSeal } from '../src/security/stateSeal.js';
+import { capturerOf } from '../src/security/capturer.js';
 import { STATUS } from '../src/contracts.js';
 
 const VERIFYING_MSG = 'Ghostline: Done is blocked while Ghostline verifies the fix, which usually takes under a minute. Try again shortly.';
@@ -345,6 +348,45 @@ describe('doneGate handler: who added the exempt label', () => {
     getIssue.mockResolvedValue(exemptIssue(null));
     history(addExempt(REVIEWER));
     expect(await doneGate({ issue: { key: 'FAC-1' } })).toEqual({ result: true });
+  });
+
+  describe('an after photo captured in the panel, which Jira files under the app (#338)', () => {
+    /** Not fixed, judged on after photo 200; nobody was ever assigned; Jira names the app as the photo's author. */
+    const capturedIssue = () => ({
+      id: '10001',
+      key: 'FAC-1',
+      fields: {
+        labels: [EXEMPT_LABEL],
+        assignee: null,
+        attachment: [{ id: '100', filename: 'leak.jpg', author: { accountId: 'rep' } }, { id: '200', filename: 'ghostline-after-1.jpg', author: { accountId: 'app' } }],
+      },
+    });
+    beforeEach(() => {
+      getState.mockResolvedValue({ status: STATUS.FAIL, verdict: verdict({ verdict: 'fail' }) });
+      getIssue.mockResolvedValue(capturedIssue());
+    });
+
+    it('blocks whoever captured it from adding the label themselves, though they were never the assignee', async () => {
+      capturerOf.mockResolvedValue(TECH);
+      history(addExempt(TECH));
+      const r = await doneGate({ issue: { key: 'FAC-1' } });
+      expect(r.result).toBe(false);
+      expect(r.errorMessage).toMatch(SELF_EXEMPT);
+      // Looked up by the work item's id and the judged photo's file name.
+      expect(capturerOf).toHaveBeenCalledWith('10001', 'ghostline-after-1.jpg');
+    });
+
+    it('someone else adding the label still lets it through', async () => {
+      capturerOf.mockResolvedValue(TECH);
+      history(addExempt(REVIEWER));
+      expect(await doneGate({ issue: { key: 'FAC-1' } })).toEqual({ result: true });
+    });
+
+    it('a capture record that cannot be read never blocks the escape hatch', async () => {
+      capturerOf.mockRejectedValue(new Error('KVS unavailable'));
+      history(addExempt(TECH));
+      expect(await doneGate({ issue: { key: 'FAC-1' } })).toEqual({ result: true });
+    });
   });
 });
 

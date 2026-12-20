@@ -133,6 +133,10 @@ describe('#128 personal data reporting (privacy.reportPersonalData)', () => {
     expect((await world.kvs.get('settings:v1')).updatedBy).toBe(ADMIN);
     expect((await world.kvs.get('calibrationReset:PRA')).by).toBe(ADMIN);
     expect(reviewerIds()).toEqual([REVIEWER]);
+    // The technician captured the after photo in the panel: app-only storage keeps who (#338).
+    const captures = () => [...world.kvs.store.keys()].filter((k) => k.startsWith(`capturer:${issue.id}:`));
+    expect(captures()).toHaveLength(1);
+    expect((await world.kvs.get(captures()[0])).by).toBe(TECH);
 
     const sent = [];
     const report = vi.fn(async (accounts) => {
@@ -140,23 +144,26 @@ describe('#128 personal data reporting (privacy.reportPersonalData)', () => {
       return accounts.filter((a) => a.accountId === REVIEWER || a.accountId === ADMIN).map((a) => ({ accountId: a.accountId, status: a.accountId === ADMIN ? 'closed' : 'updated' }));
     });
     const r = await reportPersonalData({ report });
-    expect(r).toMatchObject({ accounts: 2, reported: 2, closed: 1, updated: 1, error: null, erased: { reviews: 0, settings: 1, calibrationResets: 1 } });
-    expect(sent.map((a) => a.accountId).sort()).toEqual([ADMIN, REVIEWER].sort());
+    expect(r).toMatchObject({ accounts: 3, reported: 3, closed: 1, updated: 1, error: null, erased: { reviews: 0, settings: 1, calibrationResets: 1, captures: 0 } });
+    expect(sent.map((a) => a.accountId).sort()).toEqual([ADMIN, REVIEWER, TECH].sort());
     for (const a of sent) expect(Number.isFinite(Date.parse(a.updatedAt))).toBe(true);
     // The closed admin is gone from KVS; the (updated, still open) reviewer stays in SQL.
     expect((await world.kvs.get('settings:v1')).updatedBy).toBeNull();
     expect((await world.kvs.get('settings:v1')).thresholds.gpsMaxMeters).toBe(80);
     expect(await world.kvs.get('calibrationReset:PRA')).toMatchObject({ by: null });
     expect(reviewerIds()).toEqual([REVIEWER]);
+    expect(captures()).toHaveLength(1);
 
     // Inside the 7-day cycle nothing is reported again.
     expect(await reportPersonalData({ report })).toMatchObject({ skipped: 'inside-cycle' });
     expect(report).toHaveBeenCalledTimes(1);
 
-    // A week later the reviewer's account is closed: the decision stays (calibration), anonymous.
+    // A week later the reviewer's and the technician's accounts are closed: the decision stays
+    // (calibration), anonymous, and the record of who captured the photo is removed.
     const later = Date.now() + 8 * 24 * 3600 * 1000;
     const r2 = await reportPersonalData({ now: later, report: async (accounts) => accounts.map((a) => ({ accountId: a.accountId, status: 'closed' })) });
-    expect(r2).toMatchObject({ accounts: 1, closed: 1, erased: { reviews: 1 } });
+    expect(r2).toMatchObject({ accounts: 2, closed: 2, erased: { reviews: 1, captures: 1 } });
+    expect(captures()).toEqual([]);
     expect(reviewerIds()).toEqual([null]);
     expect(world.sql.tables.get('review_decisions').rows[0]).toMatchObject({ issue_key: issue.key, decision: 'approve' });
   }, scaled(90000));
@@ -179,6 +186,9 @@ describe('#128 a deleted work item leaves nothing behind in Ghostline storage', 
     const key = issue.key;
     const kvsKeys = () => [...world.kvs.store.keys()].filter((k) => k.includes(key));
     expect(kvsKeys().length).toBeGreaterThan(0);
+    // Who captured its after photo is kept under the work item's id, not its key (#338).
+    const captureKeys = () => [...world.kvs.store.keys()].filter((k) => k.startsWith(`capturer:${issue.id}:`));
+    expect(captureKeys()).toHaveLength(1);
     const guideRecord = async () => JSON.stringify((await world.kvs.get('guide:liveverdict:PRD')) ?? null);
     expect(await guideRecord()).toContain(`"${key}"`);
     expect(world.sql.tables.get('review_decisions').rows.some((r) => r.issue_key === key)).toBe(true);
@@ -193,6 +203,7 @@ describe('#128 a deleted work item leaves nothing behind in Ghostline storage', 
     expect(r).toMatchObject({ ok: true, issueKey: key, graph: true });
     expect(r.kvs).toBeGreaterThan(0);
     expect(kvsKeys()).toEqual([]);
+    expect(captureKeys()).toEqual([]);
     expect(await guideRecord()).not.toContain(`"${key}"`);
     expect(world.sql.tables.get('review_decisions').rows.some((r2) => r2.issue_key === key)).toBe(false);
     expect(world.graph.objects.has(objectId)).toBe(false);

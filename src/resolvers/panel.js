@@ -16,6 +16,7 @@ import { normalize, toDataUrl } from '../pipeline/image.js';
 import { getJob } from '../store/kvs.js';
 import { getCrops as readCrops } from '../store/crops.js';
 import { getUploadRecord, putUploadRecord, deleteUploadRecord, UPLOAD_ID_RE, UPLOAD_PENDING_MS } from '../store/uploads.js';
+import { recordCapturer } from '../security/capturer.js';
 import { enqueueBaseline, enqueueVerify } from '../jobs/enqueue.js';
 import { takeVerifyLock, releaseVerifyLock } from '../store/verifyLock.js';
 import { settledStatus, OVERRIDE_STATUSES } from '../jobs/status.js';
@@ -599,6 +600,15 @@ export async function handleUploadAfterPhoto(req) {
   const filename = `ghostline-after-${Date.now()}${uploadId ? `-${uploadId}` : ''}.${extensionFor(mimeType)}`;
   let meta;
   try {
+    // The app uploads the photo, so Jira's attachment author is the app. Who is capturing is kept in
+    // KVS first (security/capturer.js): that person can't review this fix later (#338). Unlike the
+    // dedupe bookkeeping above, a failure here stops the upload: no photo lands without its record.
+    try {
+      await recordCapturer(req.context?.extension?.issue?.id, filename, req.context?.accountId);
+    } catch (err) {
+      console.error('[ghostline] uploadAfterPhoto capture record failed (nothing uploaded):', err);
+      throw new UserError("Ghostline couldn't record who is taking this photo, so it was not attached. Try again in a moment.");
+    }
     meta = await uploadAttachment(issueKey, filename, buffer, mimeType.toLowerCase());
     if (!meta?.id) throw new UserError('Jira did not accept the photo upload.');
   } catch (err) {

@@ -16,6 +16,7 @@ const m = vi.hoisted(() => ({
   enqueue: { enqueueBaseline: vi.fn(), enqueueVerify: vi.fn() },
   gate: { gateOn: vi.fn() },
   settings: { getSettings: vi.fn() },
+  capturer: { recordCapturer: vi.fn(async () => true) },
 }));
 
 vi.mock('@forge/api', () => {
@@ -32,12 +33,13 @@ vi.mock('../src/store/kvs.js', () => m.kvs);
 vi.mock('../src/jobs/enqueue.js', () => m.enqueue);
 vi.mock('../src/pipeline/gateStatus.js', () => m.gate);
 vi.mock('../src/settings.js', async (importOriginal) => ({ ...(await importOriginal()), getSettings: m.settings.getSettings }));
+vi.mock('../src/security/capturer.js', async (importOriginal) => ({ ...(await importOriginal()), recordCapturer: m.capturer.recordCapturer }));
 
 const { panelResolver, decodeUpload, MAX_UPLOAD_BYTES } = await import('../src/resolvers/panel.js');
 
 const call = (functionKey, payload, issueKey = 'FAC-7') =>
   panelResolver(
-    { call: { functionKey, payload }, context: { extension: { issue: { key: issueKey } } } },
+    { call: { functionKey, payload }, context: { extension: { issue: { key: issueKey, id: '10007' } } } },
     { principal: { accountId: 'acc-me' } },
   );
 
@@ -249,6 +251,24 @@ describe('panel resolver', () => {
       alignmentScore: 0.83,
       captureSource: 'camera',
     });
+  });
+
+  it('uploadAfterPhoto records who is capturing, under the work item id and the same file name, before the photo is attached (#338)', async () => {
+    m.att.uploadAttachment.mockResolvedValue({ id: '99', filename: 'ghostline-after-1.jpg' });
+    await call('uploadAfterPhoto', { base64: Buffer.from('fake-jpeg-bytes').toString('base64'), mimeType: 'image/jpeg', source: 'camera' });
+    const filename = m.att.uploadAttachment.mock.calls[0][1];
+    expect(m.capturer.recordCapturer).toHaveBeenCalledTimes(1);
+    expect(m.capturer.recordCapturer).toHaveBeenCalledWith('10007', filename, 'acc-me');
+    expect(m.capturer.recordCapturer.mock.invocationCallOrder[0]).toBeLessThan(m.att.uploadAttachment.mock.invocationCallOrder[0]);
+  });
+
+  it('uploadAfterPhoto attaches nothing when the capture record cannot be kept (#338)', async () => {
+    m.capturer.recordCapturer.mockRejectedValueOnce(new Error('KVS is down'));
+    const res = await call('uploadAfterPhoto', { base64: Buffer.from('fake-jpeg-bytes').toString('base64'), mimeType: 'image/jpeg', source: 'camera' });
+    expect(res).toEqual({ error: "Ghostline couldn't record who is taking this photo, so it was not attached. Try again in a moment." });
+    expect(m.att.uploadAttachment).not.toHaveBeenCalled();
+    expect(m.jira.setState).not.toHaveBeenCalled();
+    expect(m.enqueue.enqueueVerify).not.toHaveBeenCalled();
   });
 
   it('uploadAfterPhoto attaches but does not start the check for someone who cannot edit the work item', async () => {

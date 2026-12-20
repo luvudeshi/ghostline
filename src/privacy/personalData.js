@@ -2,11 +2,13 @@
 // https://developer.atlassian.com/platform/forge/user-privacy-guidelines/
 // https://developer.atlassian.com/platform/forge/runtime-reference/privacy-api/
 //
-// Ghostline stores Atlassian account IDs in three places. Nothing else it keeps is tied to an account:
+// Ghostline stores Atlassian account IDs in four places. Nothing else it keeps is tied to an account:
 // the `ghostline` issue property keeps no account IDs (src/privacy/minimize.js).
 //   - Forge SQL review_decisions.reviewer_account_id  who decided a review (calibration history)
 //   - KVS settings:v1.updatedBy                        the admin who last saved the settings
 //   - KVS calibrationReset:<PROJECT>.by                the admin who last reset a project's calibration
+//   - KVS capturer:<ISSUEKEY>:<filename>.by            who captured an after photo in the panel, so that
+//                                                      person can't review their own fix (security/capturer.js)
 //
 // Once a week (scheduledTrigger ghostline-personal-data-report) every stored account is reported with
 // the time Ghostline stored it. Atlassian answers per account:
@@ -21,6 +23,7 @@ import { privacy } from '@forge/api';
 import { kvs, WhereConditions } from '@forge/kvs';
 import { listReviewerAccounts, eraseReviewerAccount } from '../store/sql.js';
 import { SETTINGS_KEY, CALIBRATION_RESET_PREFIX, _resetSettingsMemo } from '../settings.js';
+import { CAPTURER_PREFIX } from '../security/capturer.js';
 
 export const REPORT_STATE_KEY = 'privacy:report';
 /** Atlassian's default cycle period. */
@@ -44,12 +47,15 @@ function note(map, accountId, at, fallback) {
   if (!prev || iso > prev) map.set(accountId, iso);
 }
 
-/** Every calibrationReset:<PROJECT> record ({key, value}). */
-async function calibrationResets() {
+/** Capture records read per run (one per after photo captured in the panel): 200 pages of 100. */
+const MAX_CAPTURE_PAGES = 200;
+
+/** Every KVS record whose key starts with `prefix` ({key, value}), up to `maxPages` pages of 100. */
+async function recordsWithPrefix(prefix, maxPages) {
   const out = [];
   let cursor;
-  for (let page = 0; page < 50; page++) {
-    let q = kvs.query().where('key', WhereConditions.beginsWith(CALIBRATION_RESET_PREFIX)).limit(100);
+  for (let page = 0; page < maxPages; page++) {
+    let q = kvs.query().where('key', WhereConditions.beginsWith(prefix)).limit(100);
     if (cursor) q = q.cursor(cursor);
     const { results = [], nextCursor } = (await q.getMany()) ?? {};
     out.push(...results);
@@ -58,6 +64,12 @@ async function calibrationResets() {
   }
   return out;
 }
+
+/** Every calibrationReset:<PROJECT> record ({key, value}). */
+const calibrationResets = () => recordsWithPrefix(CALIBRATION_RESET_PREFIX, 50);
+
+/** Every capturer:<ISSUEKEY>:<filename> record ({key, value}). */
+const captureRecords = () => recordsWithPrefix(CAPTURER_PREFIX, MAX_CAPTURE_PAGES);
 
 /**
  * Every account ID Ghostline stores, with the time it was stored (ISO).
@@ -70,15 +82,16 @@ export async function collectAccounts({ now = Date.now() } = {}) {
   const settings = await kvs.get(SETTINGS_KEY);
   if (isObj(settings)) note(map, settings.updatedBy, settings.updatedAt, fallback);
   for (const r of await calibrationResets()) if (isObj(r?.value)) note(map, r.value.by, r.value.at, fallback);
+  for (const r of await captureRecords()) if (isObj(r?.value)) note(map, r.value.by, r.value.at, fallback);
   return [...map].map(([accountId, updatedAt]) => ({ accountId, updatedAt })).sort((a, b) => a.accountId.localeCompare(b.accountId));
 }
 
 /**
  * Erase one closed account from everything Ghostline stores. Idempotent.
- * @returns {Promise<{reviews:number, settings:boolean, calibrationResets:number}>}
+ * @returns {Promise<{reviews:number, settings:boolean, calibrationResets:number, captures:number}>}
  */
 export async function eraseAccount(accountId) {
-  const out = { reviews: 0, settings: false, calibrationResets: 0 };
+  const out = { reviews: 0, settings: false, calibrationResets: 0, captures: 0 };
   if (!accountId) return out;
   out.reviews = await eraseReviewerAccount(accountId);
   const settings = await kvs.get(SETTINGS_KEY);
@@ -91,6 +104,13 @@ export async function eraseAccount(accountId) {
     if (isObj(r?.value) && r.value.by === accountId) {
       await kvs.set(r.key, { ...r.value, by: null });
       out.calibrationResets++;
+    }
+  }
+  // A capture record only says who captured the photo: without the account there is nothing to keep.
+  for (const r of await captureRecords()) {
+    if (isObj(r?.value) && r.value.by === accountId) {
+      await kvs.delete(r.key);
+      out.captures++;
     }
   }
   return out;
@@ -116,7 +136,7 @@ export async function reportPersonalData({ now = Date.now(), force = false, repo
   }
   const send = report ?? ((accounts) => privacy.reportPersonalData(accounts));
   const accounts = await collectAccounts({ now });
-  const result = { reported: 0, closed: 0, updated: 0, erased: { reviews: 0, settings: 0, calibrationResets: 0 }, partial: false, error: null };
+  const result = { reported: 0, closed: 0, updated: 0, erased: { reviews: 0, settings: 0, calibrationResets: 0, captures: 0 }, partial: false, error: null };
   for (let i = 0; i < accounts.length; i += BATCH) {
     if (Date.now() - started > budgetMs) {
       result.partial = true; // the rest are reported next week
@@ -141,6 +161,7 @@ export async function reportPersonalData({ now = Date.now(), force = false, repo
         result.erased.reviews += erased.reviews;
         result.erased.settings += erased.settings ? 1 : 0;
         result.erased.calibrationResets += erased.calibrationResets;
+        result.erased.captures += erased.captures;
       } else if (a?.status === 'updated') {
         // Ghostline keeps no profile data (names, emails, avatars) for these accounts: nothing to refresh.
         result.updated++;

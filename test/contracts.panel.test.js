@@ -64,6 +64,8 @@ vi.mock('../src/store/kvs.js', () => ({
 vi.mock('../src/store/sql.js', () => ({ calibration: vi.fn(async () => ({ threshold: 70 })), recentReviews: vi.fn(async () => []) }));
 vi.mock('../src/store/crops.js', () => ({ getCrops: m.readCrops, saveCrops: vi.fn(async () => {}) }));
 vi.mock('../src/jobs/enqueue.js', () => ({ enqueueBaseline: vi.fn(), enqueueVerify: m.enqueueVerify }));
+// Who captured the after photo is kept in KVS before the upload (#338); its own test is test/security.capturer.test.js.
+vi.mock('../src/security/capturer.js', async (orig) => ({ ...(await orig()), recordCapturer: vi.fn(async () => true) }));
 vi.mock('../src/jobs/effects.js', async (orig) => ({ ...(await orig()), applyVerdictEffects: vi.fn(async () => ({ actions: [], errors: [], evidenceAttachmentId: null })) }));
 
 const { panelResolver } = await import('../src/resolvers/panel.js');

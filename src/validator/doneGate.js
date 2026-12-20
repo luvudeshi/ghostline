@@ -19,6 +19,7 @@ import { getJob } from '../store/kvs.js';
 import { isStaleVerifying, jobIsInFlight, JOB_STALE_MS } from '../jobs/status.js';
 import { getSettings, applyGatePolicy } from '../settings.js';
 import { readStateSeal, sealMatches } from '../security/stateSeal.js';
+import { capturerOf } from '../security/capturer.js';
 
 export const EXEMPT_LABEL = 'ghostline-exempt';
 const GATE_FIELDS = ['labels', 'attachment', 'assignee'];
@@ -263,13 +264,15 @@ async function checkGate(ref) {
     }
     if (decision.result || !usedExempt) return applyGatePolicy(decision, { settings, issueKey: key, labels: plainLabels, state });
     // Escape hatch (security review): honoured unless the person whose work is being judged (the
-    // assignee, anyone assigned or unassigned in the recent history, or the author of the after
+    // assignee, anyone assigned or unassigned in the recent history, or whoever took the after
     // photo) added the exempt label themselves. The history is always read: unassigning yourself
     // first must not skip the check.
     const afterId = String(state?.verdict?.after?.attachmentId ?? '');
-    const judged = new Set(
-      [issue.fields?.assignee?.accountId, afterId ? attachments.find((a) => String(a.id) === afterId)?.author?.accountId : null].filter(Boolean),
-    );
+    const afterPhoto = afterId ? attachments.find((a) => String(a.id) === afterId) : null;
+    // A photo captured in the panel is uploaded by the app, so its author is the app: the capture
+    // record names who took it (#338). Like the history, a failed read never blocks the escape hatch.
+    const capturer = afterPhoto?.filename ? await capturerOf(issue.id, afterPhoto.filename).catch(() => null) : null;
+    const judged = new Set([issue.fields?.assignee?.accountId, afterPhoto?.author?.accountId, capturer].filter(Boolean));
     const history = await exemptLabelHistory(key, usedExempt).catch(() => null);
     for (const id of history?.assignees ?? []) judged.add(id);
     const addedBy = history?.addedBy ?? null;
