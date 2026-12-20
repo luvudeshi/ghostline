@@ -738,7 +738,7 @@ const sampleGates = new Map(); // projectKey -> true (on) | false
 const MANUAL_STEPS = (key) => [
   `Open the workflows of ${key} and select Edit on the workflow.`,
   'Select the transition into Done (for example the arrow named Done).',
-  'Under Rules select Add rule, then Validate details, then Ghostline proof-of-fix.',
+  'Under Rules, in Validate details, select Add validate details rule, choose Ghostline proof-of-fix, then select Select and Add.',
   'Select Update workflow so the change is published.',
 ];
 function gateView(key) {

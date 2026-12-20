@@ -45,7 +45,7 @@ All screens use Ghostline's sample data. The images and their captions are in [d
 |---|---|
 | **Install** | `<INSTALL_LINK>` (a Jira site admin installs it; no API key needed) |
 | **Watch** | The demo video, under 5 minutes: `<YOUTUBE_LINK>` |
-| **Try it in 5 minutes** | [docs/JUDGES.md](docs/JUDGES.md) starts with a 2-minute fast path: load the sample data, verify one fix, watch Jira refuse Done. |
+| **Try it in 5 minutes** | [docs/JUDGES.md](docs/JUDGES.md) starts with a fast path: load the sample data, verify one fix, watch Jira refuse Done. |
 | **Sample data** | Audit page, then **Load sample data**, then **Load sample data** in the Sample data card. That creates a `GHST` project with 24 work items covering every scenario, and turns the Done gate on for `GHST`'s own workflow. The Getting started guide ends with **Move to Done** on a sample that isn't fixed, and shows Jira's refusal. **Reset live samples** puts used live samples back to their before photo (after photos, evidence images and verdicts removed, reopened if Done) so the demo can run again. |
 | **Legal and support** | [Privacy Policy](docs/legal/PRIVACY.md) · [Terms of Use](docs/legal/TERMS.md) · [Ghostline support](https://github.com/luvudeshi/ghostline/issues) |
 

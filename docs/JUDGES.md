@@ -2,7 +2,7 @@
 
 Ghostline checks that a repair closed as Done really is fixed, by comparing the before and after photos on the Jira work item.
 
-## Fast path: 2 minutes after install
+## Fast path after install
 
 **Check first.** On **Get started**, the **Claude API key** row should show as done; select **Test connection** to confirm. If every verdict says **Needs review**, the AI connection is down, and that row shows it.
 
@@ -14,6 +14,7 @@ Ghostline checks that a repair closed as Done really is fixed, by comparing the 
 | 4. Change the same work item's status to **Done**. | Jira refuses. The message starts `Ghostline: Done is blocked because the after photo doesn't show the fix yet.` Reload: the work item is still open. |
 
 <!-- TODO(Luv): add the measured times for loading the sample data, a live verify and the audit (#37). -->
+<!-- TODO(Luv): put the fast path's total time back in its heading once #37 has it. -->
 
 The full tour, with the audit, the review queue and a verdict of each kind, is in section 2.
 
