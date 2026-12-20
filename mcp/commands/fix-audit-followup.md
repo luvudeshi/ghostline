@@ -98,8 +98,9 @@ For each kept item, in order, on **atlassian**:
 2. Link the new item to the original: `discover` the issue link tool, then run `createJiraIssueLink` through `executeWrite` with the link type from step 2.
 3. Comment on the original with `addOrEditJiraIssueComment`:
    ```
-   Ghostline's fix audit could not confirm this fix (<status>, confidence <confidence>): <reason>. Follow-up for a re-inspection: <new key>.
+   Ghostline: the fix audit could not confirm this fix (<status>, confidence <confidence>): <reason>. Follow-up for a re-inspection: <new key>.
    ```
+   Keep the leading "Ghostline:". Ghostline skips a comment that starts with it when it looks for the technician's own words, so this comment is never quoted as the technician's.
 
 If a call fails, report it, skip the rest of that item's steps, and go on to the next item. Never undo or delete what was already created.
 
