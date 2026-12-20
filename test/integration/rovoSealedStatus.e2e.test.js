@@ -653,4 +653,42 @@ describe('Rovo / MCP: a stored result is reported only when the seal backs it (#
     rewrite(open.key, (s) => ({ ...s, verdict: { ...s.verdict, after: { ...s.verdict.after, attachmentId: '999999' } } }));
     expect(await rovo('list-review-queue', { projectKey: P })).toMatchObject({ count: 0, notListed: [{ issueKey: open.key, reason: 'changed' }] });
   }, scaled(180000));
+
+  it('S10. a reviewer can decide on a moved work item, through Rovo and on the Audit page; an unread history refuses and changes nothing; an edited record is still refused (#357)', async () => {
+    const P = 'SEJ';
+    const a = await needsReview(P, 2);
+    const b = await needsReview(P, 3);
+    const c = await needsReview(P, 4);
+    await movedHereFrom('OLD-51', a.key);
+    await movedHereFrom('OLD-52', b.key);
+    await movedHereFrom('OLD-53', c.key);
+    // The queue lists them (S9), so the decision has to work on them too.
+    expect((await rovo('list-review-queue', { projectKey: P })).count).toBe(3);
+
+    // Jira can't be reached for the history: the record is not known to be changed. Refused for now, nothing written.
+    const tryAgain = `Ghostline could not check its own record of ${a.key} just now, so nothing was changed. Try again in a moment.`;
+    await withHistoryReadsFailing(async () => {
+      expect((await rovo('decide-review', { issueKey: a.key, decision: 'approve' })).error).toBe(tryAgain);
+      expect((await audit('submitReview', { issueKey: a.key, decision: 'approve' })).error).toBe(tryAgain);
+    });
+    expect(state(a.key).status).toBe('uncertain');
+    expect(await world.kvs.get(`seal:${a.key}`)).toBeUndefined();
+
+    // The decision is recorded, and Ghostline's seal now sits under the key the work item has today.
+    const viaRovo = await rovo('decide-review', { issueKey: a.key, decision: 'approve', note: 'Checked on site' });
+    expect(viaRovo.error).toBeUndefined();
+    expect(state(a.key).status).toBe('override_pass');
+    expect(await world.kvs.get(`seal:${a.key}`)).toMatchObject({ status: 'override_pass' });
+    expect(await gate(a.key)).toEqual({ result: true });
+    const onPage = await audit('submitReview', { issueKey: b.key, decision: 'reject', note: 'Still cracked' });
+    expect(onPage.error).toBeUndefined();
+    expect(state(b.key).status).toBe('override_fail');
+    expect(await world.kvs.get(`seal:${b.key}`)).toMatchObject({ status: 'override_fail' });
+
+    // An editor points the moved record at another photo first: the earlier seal no longer agrees.
+    rewrite(c.key, (s) => ({ ...s, verdict: { ...s.verdict, after: { ...s.verdict.after, attachmentId: '999999' } } }));
+    expect((await rovo('decide-review', { issueKey: c.key, decision: 'approve' })).error).toMatch(/changed outside Ghostline/);
+    expect((await audit('submitReview', { issueKey: c.key, decision: 'approve' })).error).toMatch(/changed outside Ghostline/);
+    expect(state(c.key).status).toBe('uncertain');
+  }, scaled(180000));
 });

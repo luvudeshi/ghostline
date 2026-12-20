@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const m = vi.hoisted(() => ({
   requestJira: vi.fn(),
+  earlierSeal: vi.fn(async () => ({ seal: null, unread: false })),
   push: vi.fn(async () => ({ jobId: 'job-1' })),
   jira: {
     getIssue: vi.fn(),
@@ -71,6 +72,8 @@ vi.mock('../src/jobs/recurrenceSweep.js', () => m.sweep);
 vi.mock('../src/pipeline/image.js', () => ({ normalize: vi.fn(), toDataUrl: vi.fn() }));
 vi.mock('../src/pipeline/gateStatus.js', () => m.gate);
 vi.mock('../src/settings.js', async (importOriginal) => ({ ...(await importOriginal()), getSettings: m.settings.getSettings }));
+// The seal of a work item under a key it had before it was moved to another project (#357): none, unless a test says so.
+vi.mock('../src/validator/doneGate.js', async (importOriginal) => ({ ...(await importOriginal()), sealUnderPreviousKeys: m.earlierSeal }));
 vi.mock('../src/security/stateSeal.js', async (importOriginal) => {
   const real = await importOriginal();
   return {
@@ -117,6 +120,7 @@ const item = (o) => ({ issueKey: 'FAC-1', summary: 's', assignee: 'Ann', verdict
 beforeEach(() => {
   vi.clearAllMocks();
   m.seals.clear();
+  m.earlierSeal.mockResolvedValue({ seal: null, unread: false });
   m.gate.gateOn.mockResolvedValue(true);
   m.settings.getSettings.mockResolvedValue(null);
   m.kvs.claimOnce.mockResolvedValue(true);
@@ -779,6 +783,36 @@ describe('audit resolver', () => {
       m.jira.getState.mockResolvedValue(forgedPass);
       m.seals.set('seal:FAC-4', { status: 'uncertain', afterId: '402', at: '2026-12-01T00:00:00.000Z' });
       expect(await call('submitReview', { issueKey: 'FAC-4', decision: 'approve', note: '' })).toEqual({ ok: true, status: 'override_pass' });
+      // A seal under the current key settles it: the earlier keys are never looked up.
+      expect(m.earlierSeal).not.toHaveBeenCalled();
+    });
+
+    // #357: the seal is stored per key, so a work item moved to another project has it under the key it had.
+    it('#357 a moved work item is reviewed when the seal under the key it had backs the record', async () => {
+      m.jira.getState.mockResolvedValue(forgedPass);
+      m.seals.set('seal:FAC-4', null);
+      m.earlierSeal.mockResolvedValue({ seal: { status: 'uncertain', afterId: '402', at: '2026-12-01T00:00:00.000Z' }, unread: false });
+      expect(await call('submitReview', { issueKey: 'FAC-4', decision: 'approve', note: '' })).toEqual({ ok: true, status: 'override_pass' });
+      expect(m.earlierSeal).toHaveBeenCalledWith('FAC-4');
+    });
+
+    it('#357 a moved work item whose record no longer agrees with that seal is still refused', async () => {
+      m.jira.getState.mockResolvedValue(forgedPass);
+      m.seals.set('seal:FAC-4', null);
+      m.earlierSeal.mockResolvedValue({ seal: { status: 'uncertain', afterId: '999' }, unread: false });
+      expect((await call('submitReview', { issueKey: 'FAC-4', decision: 'approve', note: '' })).error).toMatch(/was changed outside Ghostline/);
+      expect(m.jira.setState).not.toHaveBeenCalled();
+    });
+
+    it("#357 a history that can't be read refuses for now, and never says the record was changed", async () => {
+      m.jira.getState.mockResolvedValue(forgedPass);
+      m.seals.set('seal:FAC-4', null);
+      m.earlierSeal.mockResolvedValue({ seal: null, unread: true });
+      const res = await call('submitReview', { issueKey: 'FAC-4', decision: 'approve', note: '' });
+      expect(res).toEqual({ error: 'Ghostline could not check its own record of FAC-4 just now, so nothing was changed. Try again in a moment.' });
+      expect(m.sql.recordReview).not.toHaveBeenCalled();
+      expect(m.jira.setState).not.toHaveBeenCalled();
+      expect(m.jira.addComment).not.toHaveBeenCalled();
     });
   });
 

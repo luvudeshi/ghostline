@@ -44,6 +44,7 @@ import { registerConfluence } from './confluence.js';
 import { excludeLivecheck, isLivecheckIssue } from '../pipeline/livecheck.js';
 import { readGate, gateOffReason } from '../jobs/effects.js';
 import { readStateSeal, sealMatches } from '../security/stateSeal.js';
+import { sealUnderPreviousKeys } from '../validator/doneGate.js';
 import { wasCapturedBy } from '../security/capturer.js';
 
 export const REVIEW_QUEUE_LIMIT = 50;
@@ -396,7 +397,7 @@ export async function applyReview({ issueKey, decision, note, reviewerAccountId,
   if (!perms.BROWSE_PROJECTS || !(perms[REVIEWER_PERMISSION] || jiraAdmin)) {
     throw new UserError('You do not have permission to review this work item: reviews need the Administer Projects permission.');
   }
-  const [state, seal, job, issue] = await Promise.all([
+  const [state, sealHere, job, issue] = await Promise.all([
     getState(issueKey),
     readStateSeal(issueKey),
     Promise.resolve().then(() => getJob(issueKey)).catch(() => null),
@@ -405,6 +406,15 @@ export async function applyReview({ issueKey, decision, note, reviewerAccountId,
     Promise.resolve().then(() => getIssue(issueKey, ['assignee', 'attachment', 'labels', 'status', 'project', 'issuetype'])).catch(() => null),
   ]);
   if (!state?.verdict) throw new UserError('There is no Ghostline verdict on this work item to review.');
+  // The seal is stored per key, so a work item that was moved to another project since has it under the
+  // key it had: the lookup the Done gate and the Rovo answers use (#357). When that can't be read the
+  // record is not known to be changed, so the review is refused for now, not sent back to the panel.
+  let seal = sealHere;
+  if (!seal) {
+    const earlier = await sealUnderPreviousKeys(issueKey);
+    if (earlier.unread) throw new UserError(`Ghostline could not check its own record of ${issueKey} just now, so nothing was changed. Try again in a moment.`);
+    seal = earlier.seal;
+  }
   // The issue property is writable by anyone with Edit work items: only review a record the app wrote
   // (same check as the Rovo decide-review action), and never re-seal a forged one below.
   if (!sealMatches(state, seal)) {
