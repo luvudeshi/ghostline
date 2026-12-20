@@ -3,12 +3,15 @@
 //   KVS   hash:<PROJECT>:<KEY>:*  photo fingerprints (reuse / recurrence index)
 //         crops:<KEY>:*           the compared close-ups ("What the AI saw")
 //         job:<KEY>, seal:<KEY>, upload:<KEY>
+//         rootcause:<KEY>         the root-cause work item's key, kept when Jira did not link or label it
 //         reclinks:<PROJECT>      recurrence links to or from it
+//         guide:liveverdict:<PROJECT>  its live verdict in the audit guide's record
 //   SQL   review_decisions row, audit_items + audit_item_evidence rows (audit runs are recounted)
 //   Teamwork Graph evidence object (when a connection exists)
 // Every step is best-effort and independent: one failure never stops the others. Never throws.
 import { kvs, WhereConditions } from '@forge/kvs';
 import { projectOf, forgetRecurrenceLinks } from '../store/kvs.js';
+import { forgetLiveVerdict } from '../store/guide.js';
 import { deleteIssueRows } from '../store/sql.js';
 import { getConnection } from '../graph/connection.js';
 import { removeEvidence } from '../graph/publish.js';
@@ -36,7 +39,7 @@ async function deletePrefix(prefix) {
 export function issueKeys(issueKey, projectKey = projectOf(issueKey)) {
   return {
     prefixes: [`hash:${projectKey}:${issueKey}:`, `crops:${issueKey}:`],
-    keys: [`job:${issueKey}`, `seal:${issueKey.toUpperCase()}`, `upload:${issueKey}`],
+    keys: [`job:${issueKey}`, `seal:${issueKey.toUpperCase()}`, `upload:${issueKey}`, `rootcause:${issueKey.toUpperCase()}`],
   };
 }
 
@@ -62,6 +65,7 @@ export async function forgetIssue({ issueKey, issueId = null, projectKey = null 
     });
   }
   await step('recurrence links', async () => (out.recurrenceLinks = await forgetRecurrenceLinks(project, issueKey)));
+  await step('guide live verdict', () => forgetLiveVerdict(project, issueKey)); // never throws
   await step('sql', async () => (out.auditRuns = (await deleteIssueRows(issueKey)).runs.length));
   await step('teamwork graph', async () => {
     const connection = await getConnection();

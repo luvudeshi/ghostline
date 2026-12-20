@@ -9,9 +9,11 @@ import { STATUS, VERDICT, ANSWER, MODELS, THRESHOLDS } from '../contracts.js';
 import { getIssue, getState, setState } from '../pipeline/jira.js';
 import { listImageAttachments, classifyPhotos } from '../pipeline/attachments.js';
 import { verifyFix } from '../pipeline/analyze.js';
-import { indexPhoto, listPhotoIndex, setJob, projectOf } from '../store/kvs.js';
+import { indexPhoto, listPhotoIndex, setJob, getJob, projectOf } from '../store/kvs.js';
+import { createStageTimer, queueWaitMs, jobSummaryLine } from './timing.js';
 import { isLivecheckIssue } from '../pipeline/livecheck.js';
 import { saveCrops } from '../store/crops.js';
+import { recordLiveVerdict } from '../store/guide.js';
 import { calibration, recentReviews } from '../store/sql.js';
 import { runBaseline, buildPhotoRef, mergePhotoRef, payloadOf, baselineNeedsAnalysis } from './baseline.js';
 import { applyVerdictEffects, statusForVerdict } from './effects.js';
@@ -158,12 +160,31 @@ function classifyAfter(issue, preferredAfterId) {
 /** Wall-clock budget of one verification (the verify consumer is killed by Forge at 600s). */
 export const VERIFY_BUDGET_MS = 480 * 1000;
 
-/** A stored verdict produced by a model (not an error / no-key placeholder) for this AFTER photo. */
-export function reusableVerdict(state, afterId) {
+/**
+ * True when the check behind a verdict never finished: a question was left unanswered because the model
+ * could not be reached (no key, outage, budget) or the visual check errored part-way. Such a verdict can
+ * still carry a model name (an earlier call of the same run answered), but it is not a model's final
+ * answer: it is never reused, and re-verifying the same AFTER photo is not a re-judge.
+ */
+export const verdictUnfinished = (v) =>
+  Object.values(v?.analysis?.unanswered ?? {}).some((u) => u === 'model-unavailable' || u === 'check-failed');
+
+/** A stored verdict stamped with a model (not the job's error / no-key placeholder) for this AFTER photo. */
+function modelVerdictFor(state, afterId) {
   const v = state?.verdict;
   if (!v?.verdict || !v.model || v.model === 'none') return null;
   if (state.status === STATUS.VERIFYING) return null;
   if (afterId == null || String(v.after?.attachmentId ?? '') !== String(afterId)) return null;
+  return v;
+}
+
+/**
+ * A stored verdict produced by a model (not an error / no-key placeholder) for this AFTER photo, whose
+ * check finished: a verdict left unfinished by an outage is judged again, never reused.
+ */
+export function reusableVerdict(state, afterId) {
+  const v = modelVerdictFor(state, afterId);
+  if (!v || verdictUnfinished(v)) return null;
   return v;
 }
 
@@ -189,11 +210,53 @@ export function runVerify(args = {}) {
   return withUsageScope(() => withDeadline(Date.now() + VERIFY_BUDGET_MS, () => verifyWithinBudget(args)));
 }
 
-async function verifyWithinBudget({ issueKey, afterAttachmentId, mode = 'live', auditRunId, alignmentScore, captureSource } = {}) {
+/** Read the queued job record before it is overwritten with 'running' (null on any failure). */
+async function readQueuedJob(issueKey) {
+  try {
+    return await getJob(issueKey);
+  } catch {
+    return null;
+  }
+}
+
+/** Verdict field of the summary line: the verdict, the skip reason, or ERROR. */
+function summaryVerdict(result) {
+  if (result?.skipped) return `SKIPPED:${result.skipped}`;
+  if (result?.verdict?.verdict) return result.ok ? result.verdict.verdict : `ERROR:${result.verdict.verdict}`;
+  return result?.ok ? '-' : 'ERROR';
+}
+
+/** Runs one verification and writes its `[ghostline] verify` timing line (#78), success or failure. */
+async function verifyWithinBudget(args = {}) {
+  const timing = { timer: createStageTimer(), queueWait: null, startedAt: Date.now() };
+  const mode = args.mode === 'audit' ? 'audit' : 'live';
+  let result;
+  try {
+    result = await verifyStages(args, timing);
+    return result;
+  } finally {
+    console.info(
+      jobSummaryLine({
+        kind: 'verify',
+        issueKey: args.issueKey,
+        mode,
+        queueWait: timing.queueWait,
+        totalMs: Date.now() - timing.startedAt,
+        stages: timing.timer.summary(),
+        verdict: summaryVerdict(result),
+        conf: result?.verdict?.confidence,
+      })
+    );
+  }
+}
+
+async function verifyStages({ issueKey, afterAttachmentId, mode = 'live', auditRunId, alignmentScore, captureSource } = {}, timing) {
   mode = mode === 'audit' ? 'audit' : 'live';
   if (!issueKey) return { ok: false, issueKey, mode, error: 'issueKey is required' };
   const live = mode === 'live';
-  const startedAt = Date.now(); // usage counter: time to verdict
+  const startedAt = timing.startedAt; // usage counter: time to verdict
+  // Only live runs have a queued job record; audit items run inside the audit job.
+  if (live) timing.queueWait = queueWaitMs(await readQueuedJob(issueKey), startedAt);
   // Audit runs never touch the work item's live job record (the panel and the Done gate read it).
   // Writes are chained so a late stage update can never overwrite the final 'done'/'error'.
   const startedIso = new Date(startedAt).toISOString();
@@ -202,6 +265,7 @@ async function verifyWithinBudget({ issueKey, afterAttachmentId, mode = 'live', 
   // early exit) are dropped instead of putting a finished job back to 'running'.
   let jobFinished = false;
   const job = (state, error, extra = {}) => {
+    if (extra.stage && !jobFinished) timing.timer.mark(extra.stage);
     if (!live) return Promise.resolve();
     if (jobFinished && state === 'running') return jobChain;
     if (state === 'done' || state === 'error') jobFinished = true;
@@ -211,6 +275,7 @@ async function verifyWithinBudget({ issueKey, afterAttachmentId, mode = 'live', 
     return jobChain;
   };
   // Live progress for the panel: the stage now running and the answers known so far.
+  timing.timer.mark('load');
   const onProgress = live ? (stage, partial) => void (jobFinished ? null : job('running', null, { stage, partial })) : null;
   await job('running');
 
@@ -268,8 +333,11 @@ async function verifyWithinBudget({ issueKey, afterAttachmentId, mode = 'live', 
     }
 
     // 2b. Nothing new to judge.
+    // A reviewer's decision stands even over a check an outage left unfinished (that is often why it
+    // reached a reviewer); only a finished model verdict is reused by an audit.
+    const reviewed = modelVerdictFor({ ...state, status: prior }, after.id);
     const stored = reusableVerdict({ ...state, status: prior }, after.id);
-    if (live && stored && OVERRIDE_STATUSES.has(prior)) {
+    if (live && reviewed && OVERRIDE_STATUSES.has(prior)) {
       // A reviewer already decided on exactly this photo: their decision stands.
       if (state.status !== prior) state = await setState(issueKey, { status: prior, priorStatus: null });
       await job('done');
@@ -371,6 +439,10 @@ async function verifyWithinBudget({ issueKey, afterAttachmentId, mode = 'live', 
       // gate reads the status, already final here). applyVerdictEffects never throws.
       latencyMs = Date.now() - startedAt;
       await job('done');
+      // The audit page's getting-started guide: "Verify a fix live" is done once a live check gave a verdict
+      // (not when an after photo is merely attached). Live-check work items (tools/live-check) don't count.
+      // Never throws.
+      if (!isLivecheckIssue(issue)) await recordLiveVerdict({ projectKey, issueKey, verdict: verdict.verdict, at: verdict.createdAt });
     }
     const liveStatus = settledStatus(state);
     const indexStatus = live || [STATUS.NONE, STATUS.BASELINED].includes(liveStatus) ? status : liveStatus;
@@ -390,7 +462,11 @@ async function verifyWithinBudget({ issueKey, afterAttachmentId, mode = 'live', 
     // 6. Visible effects (live only).
     let effects = null;
     if (live) {
-      effects = await applyVerdictEffects(issueKey, state, { summary: issue?.fields?.summary ?? null });
+      timing.timer.mark('effects');
+      effects = await applyVerdictEffects(issueKey, state, {
+        summary: issue?.fields?.summary ?? null,
+        issueTypeId: issue?.fields?.issuetype?.id ?? null,
+      });
       if (effects?.evidenceAttachmentId) {
         state = { ...state, verdict: { ...state.verdict, evidenceAttachmentId: effects.evidenceAttachmentId } };
       }
@@ -415,7 +491,13 @@ async function verifyWithinBudget({ issueKey, afterAttachmentId, mode = 'live', 
     const error = errMsg(e);
     console.error(`[ghostline] verify failed for ${issueKey}: ${error}`);
     await job('error', error);
-    const verdict = uncertainVerdict({ reason: `Automatic verification failed (${error}). A reviewer needs to check this fix.`, after: afterRef, resolutionComment });
+    // A 0-byte / truncated photo (photoSource 'Unreadable photo: ...', also via "Baseline failed: ...")
+    // gets a reason the technician can act on.
+    const unreadable = /Unreadable photo: .*/.exec(error)?.[0];
+    const reason = unreadable
+      ? `${unreadable.replace(/\.$/, '')}. Upload a JPEG or PNG photo and verify the fix again.`
+      : `Automatic verification failed (${error}). A reviewer needs to check this fix.`;
+    const verdict = uncertainVerdict({ reason, after: afterRef, resolutionComment });
     let state = null;
     if (live) {
       try {

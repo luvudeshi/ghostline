@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { share } from './copy.js';
+import React, { useState } from "react";
+import { share } from "./copy.js";
 
 /**
  * Where the gap is: one bar per assignee or contractor on a 0 to 100% ruler.
@@ -9,7 +9,8 @@ import { share } from './copy.js';
  */
 export function AssigneeChart({ rows, selected, onSelect, limit = 8 }) {
   const [showAll, setShowAll] = useState(false);
-  if (!rows.length) return <p className="muted">No assignee has a checked work item yet.</p>;
+  if (!rows.length)
+    return <p className="muted">No assignee has a checked work item yet.</p>;
   const visible = showAll ? rows : rows.slice(0, limit);
 
   return (
@@ -33,37 +34,62 @@ export function AssigneeChart({ rows, selected, onSelect, limit = 8 }) {
         </span>
       </p>
       <ul className="gap__rows">
-        {visible.map((r) => {
+        {visible.map((r, i) => {
           const isSel = selected === r.name;
           const pct = (n) => `${(n / r.total) * 100}%`;
           return (
             <li key={r.name}>
               <button
                 type="button"
-                className={`gap__row ${isSel ? 'is-selected' : ''}`}
+                className={`gap__row ${isSel ? "is-selected" : ""}`}
                 onClick={() => onSelect?.(isSel ? null : r.name)}
                 aria-pressed={isSel}
-                aria-label={`${r.name}: ${r.pass} of ${r.total} verified, ${r.uncertain} need review, ${r.fail} still broken. ${isSel ? 'Show everyone' : 'Show only their work items'}`}
+                aria-describedby={`gap-desc-${i}`}
               >
                 <span className="gap__name">{r.name}</span>
                 <span className="gap__bar" aria-hidden="true">
-                  {r.pass > 0 && <span className="gap__seg gap__seg--verified" style={{ width: pct(r.pass) }} />}
-                  {r.uncertain > 0 && <span className="gap__seg gap__seg--review" style={{ width: pct(r.uncertain) }} />}
-                  {r.fail > 0 && <span className="gap__seg gap__seg--broken" style={{ width: pct(r.fail) }} />}
+                  {r.pass > 0 && (
+                    <span
+                      className="gap__seg gap__seg--verified"
+                      style={{ width: pct(r.pass) }}
+                    />
+                  )}
+                  {r.uncertain > 0 && (
+                    <span
+                      className="gap__seg gap__seg--review"
+                      style={{ width: pct(r.uncertain) }}
+                    />
+                  )}
+                  {r.fail > 0 && (
+                    <span
+                      className="gap__seg gap__seg--broken"
+                      style={{ width: pct(r.fail) }}
+                    />
+                  )}
                 </span>
                 <span className="gap__value" data-gl-numeric>
                   {share(r.pass, r.total)}
-                  <span className="gap__sub">{r.fail ? `${r.fail} still broken` : 'none broken'}</span>
+                  <span className="gap__sub">
+                    {r.fail ? `${r.fail} still broken` : "none broken"}
+                  </span>
                 </span>
               </button>
+              {/* The row's name is its visible text (axe label-content-name-mismatch, #41); the counts are its description. */}
+              <span id={`gap-desc-${i}`} className="gl-visually-hidden">
+                {`${r.pass} of ${r.total} verified, ${r.uncertain} need review, ${r.fail} still broken. ${isSel ? "Show everyone" : "Show only their work items"}`}
+              </span>
             </li>
           );
         })}
       </ul>
       <Ruler className="gap__ruler" />
       {rows.length > limit && (
-        <button type="button" className="btn btn--link" onClick={() => setShowAll((v) => !v)}>
-          {showAll ? 'Show fewer' : `Show all ${rows.length}`}
+        <button
+          type="button"
+          className="btn btn--link"
+          onClick={() => setShowAll((v) => !v)}
+        >
+          {showAll ? "Show fewer" : `Show all ${rows.length}`}
         </button>
       )}
     </div>
@@ -71,7 +97,7 @@ export function AssigneeChart({ rows, selected, onSelect, limit = 8 }) {
 }
 
 /** 0 to 100% ruler: minor ticks every 10, labels only at 0, 50 and 100. */
-export function Ruler({ className = '', labels = ['0', '50', '100%'] }) {
+export function Ruler({ className = "", labels = ["0", "50", "100%"] }) {
   return (
     <div className={`ruler ${className}`} aria-hidden="true">
       <span className="ruler__ticks" />

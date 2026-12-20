@@ -87,9 +87,13 @@ describe('Reset live samples e2e (audit resolver -> Jira + KVS)', () => {
     expect(state(k).status).toBe('baselined');
     const baseline = state(k).baseline;
 
+    // The audit guide's "Verify a fix live" is still to do with only the sample photos installed.
+    expect((await call('sampleStatus', { projectKey: 'GHST' })).liveVerdict).toBe(null);
     const first = await useSampleAfter(k);
     expect(first.status).toBe('pass');
     const firstVerdict = first.verdict.verdict;
+    // The live check finished: the guide's step is done and names the work item.
+    expect((await call('sampleStatus', { projectKey: 'GHST' })).liveVerdict).toMatchObject({ issueKey: k, verdict: 'pass' });
     expect(codes(first)).not.toContain('after_reused_from_other_issue');
     expect(files(k).length).toBeGreaterThan(1);
     expect(indexed(k).length).toBe(2); // before + after
@@ -116,6 +120,8 @@ describe('Reset live samples e2e (audit resolver -> Jira + KVS)', () => {
     expect(indexed(k)).toHaveLength(1);
     expect((await world.kvs.get(indexed(k)[0])).role).toBe('before');
     expect(await world.kvs.get(`job:${k}`)).toBeUndefined();
+    // Its verdict is gone, so the audit guide no longer counts it.
+    expect((await call('sampleStatus', { projectKey: 'GHST' })).liveVerdict).toBe(null);
     const s = state(k);
     expect(s).toMatchObject({ status: 'baselined', verdict: null, review: null, confidence: null, priorStatus: null, reopenedAt: null });
     expect(s.baseline).toEqual(baseline);
@@ -131,6 +137,8 @@ describe('Reset live samples e2e (audit resolver -> Jira + KVS)', () => {
     expect(comments).toHaveLength(commentsBefore + 1);
     expect(comments.at(-1)).toMatch(/^Ghostline: Sample reset by Ada Admin\./);
     expect(world.jira.comments(k).at(-1).author.accountId).toBe(APP_ACCOUNT_ID);
+    // #279: GHST is a software project, so the note is posted as it always was.
+    expect(world.jira.comments(k).at(-1).properties).toBeUndefined();
     // Panel: the baseline view with the sample offer.
     const view = await panel('getState', {}, k, ADMIN);
     expect(view).toMatchObject({ sampleCase: 'live-01', issueStatusCategory: 'new', state: { status: 'baselined' } });
@@ -150,6 +158,25 @@ describe('Reset live samples e2e (audit resolver -> Jira + KVS)', () => {
     expect(codes(second)).not.toContain('after_similar_to_other_issue');
     expect(codes(second).sort()).toEqual(codes(first).sort());
   }, 120000);
+
+  it('R1b. #279 samples in a Jira Service Management project: the reset note is an internal note', async () => {
+    // The samples were loaded into a service project (an admin picked one that exists).
+    world.jira.addProject('GHST', 'Ghostline Demo', { projectTypeKey: 'service_desk' });
+    const keys = await install(['history-01', 'live-01']);
+    const k = keys['live-01'];
+    expect(world.jira.issue(k).fields.project.projectTypeKey).toBe('service_desk');
+    expect((await useSampleAfter(k)).status).toBe('pass');
+
+    const r = await call('sampleResetLive', { issueKey: k });
+    expect(r).toMatchObject({ issueKey: k, caseId: 'live-01', reset: true });
+
+    const note = world.jira.comments(k).at(-1);
+    expect(world.jira.commentTexts(k).at(-1)).toMatch(/^Ghostline: Sample reset by Ada Admin\./);
+    expect(note.author.accountId).toBe(APP_ACCOUNT_ID);
+    // It names an admin and the files removed: not for the requester in the portal.
+    expect(note.properties).toEqual([{ key: 'sd.public.comment', value: { internal: true } }]);
+    expect(note.jsdPublic).toBe(false);
+  }, 60000);
 
   it('R2. refuses history samples, non-sample and relabelled work items, and a check in flight; nothing is deleted', async () => {
     const keys = await install(['history-01', 'live-01']);

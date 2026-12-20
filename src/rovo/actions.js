@@ -8,7 +8,7 @@ import { STATUS, GATE_ALLOWED_STATUSES } from '../contracts.js';
 import { getIssue, getIssueAsUser, getState } from '../pipeline/jira.js';
 import { getJob } from '../store/kvs.js';
 import { ensureSchema, getLatestAuditRun, getAuditItem } from '../store/sql.js';
-import { pickResolutionComment } from '../jobs/verify.js';
+import { pickResolutionComment, verdictUnfinished } from '../jobs/verify.js';
 import { findRecurrenceCandidates } from '../pipeline/recurrence.js';
 import { recurrenceMaxDistance } from '../settings.js';
 import { normalizeDays } from '../jobs/audit.js';
@@ -17,6 +17,8 @@ import { redactInvisibleKeys, canReview } from '../security/access.js';
 import { readStateSeal, sealMatches } from '../security/stateSeal.js';
 import { OVERRIDE_STATUSES, settledStatus } from '../jobs/status.js';
 import { applyReview, assertProjectAccess, buildAuditReport, fetchReviewQueue, normalizeItem, startAuditAuthorized } from '../resolvers/audit.js';
+import { loadHistory, spanDays } from '../resolvers/panelHistory.js';
+import { findRootCause } from '../resolvers/panelRootCause.js';
 import { publishAuditReport } from './publishReport.js';
 import { sanitizeResult, cleanAuditData, cleanStateText, cleanUserText } from './untrusted.js';
 import {
@@ -32,6 +34,8 @@ import {
   recurrenceView,
   auditHeadline,
   auditSummaryText,
+  auditTruncationText,
+  AUDIT_COUNTS_MEANING,
   reviewEase,
   reviewQueueSummary,
   recurrenceSummary,
@@ -178,7 +182,11 @@ async function verifyFix(payload, inv) {
   // model call and, for a reviewer override, discard the human decision. `force` re-runs anyway
   // (except over a reviewer decision, which only a new AFTER photo can reopen).
   const force = payload?.force === true || String(payload?.force).toLowerCase() === 'true';
-  const judged = current?.verdict?.model && current.verdict.model !== 'none' && String(current.verdict.after?.attachmentId ?? '') === String(after.id);
+  const judged =
+    current?.verdict?.model &&
+    current.verdict.model !== 'none' &&
+    !verdictUnfinished(current.verdict) &&
+    String(current.verdict.after?.attachmentId ?? '') === String(after.id);
   if (reviewerDecided(current, after.id) || (!force && judged && SETTLED_VERDICT_STATUSES.has(current?.status))) {
     return {
       ...compactState(issueKey, current),
@@ -320,7 +328,10 @@ async function runFixAudit(payload) {
         ? `Found ${run.total} Done work items; ${run.eligible} had a before and an after photo to audit.`
         : run.state === 'queued'
           ? `Audit started: Ghostline is finding the Done work items in ${projectKey} that have a before and an after photo. Ask for the audit report in a few minutes.`
-          : `Auditing ${run.eligible} of ${run.total} Done work items with a before and an after photo. Ask for the audit report in a few minutes.`,
+          : auditTruncationText(run)
+            ? `${auditTruncationText(run).replace(/^Audited/, 'Auditing')} Ask for the audit report in a few minutes.`
+            : `Auditing ${run.eligible} of ${run.total} Done work items with a before and an after photo. Ask for the audit report in a few minutes.`,
+    ...(run.truncatedFrom ? { truncatedFrom: run.truncatedFrom } : {}),
   };
 }
 
@@ -349,6 +360,7 @@ async function getAuditReport(payload) {
       days: run.days,
       total: run.total,
       eligible: run.eligible,
+      ...(run.truncatedFrom ? { truncatedFrom: run.truncatedFrom } : {}),
       processed: run.processed,
       startedAt: run.startedAt,
       finishedAt: run.finishedAt ?? null,
@@ -358,6 +370,7 @@ async function getAuditReport(payload) {
     stillBrokenPercent: pct(summary.stillBrokenRate),
     stillBrokenUpperBoundPercent: pct(summary.stillBrokenUpperBound),
     counts: summary.counts,
+    countsMeaning: AUDIT_COUNTS_MEANING,
     reusedPhotos: summary.reusedPhotos,
     reusedClusters: summary.reusedClusters.slice(0, 5),
     recurrences: summary.recurrences.slice(0, 10),
@@ -391,6 +404,76 @@ async function listReviewQueue(payload) {
   };
 }
 
+/** Earlier visits the find-recurrences answer lists: the latest ones, which say what was tried last. */
+export const HISTORY_MAX_VISITS = 5;
+
+const KNOWN_STATUSES = new Set(Object.values(STATUS));
+
+/**
+ * How Ghostline judged an earlier visit, or null. The status comes from that work item's `ghostline`
+ * issue property, which anyone with Edit work items can write, so it is passed on only when it is one
+ * of Ghostline's own statuses and the app-only seal (src/security/stateSeal.js) holds the same status
+ * for that work item. Anything else (a long string, a hand-written "pass") is dropped, and the visit
+ * reads as never verified. One KVS read per listed visit; no Jira read.
+ */
+async function trustedVerdictStatus(visit) {
+  const status = visit?.verdictStatus;
+  if (typeof status !== 'string' || !KNOWN_STATUSES.has(status)) return null;
+  const seal = await readStateSeal(visit.issueKey).catch(() => null);
+  return seal?.status === status ? status : null;
+}
+
+/**
+ * The repair history of the spot behind a work item that repeats earlier ones (#283), or null when it
+ * repeats nothing or the history can't be read (the answer then stays the list of matches).
+ *   { visitNumber, spanDays, visits: [{ issueKey, summary, reportedAt, resolvedAt, assignee, verdictStatus,
+ *     heldDays, claim }], hiddenCount, truncated, rootCause: { issueKey, summary, statusName, done } |
+ *     { hidden: true } | null }
+ * `verdictStatus` is one of Ghostline's statuses that the app itself recorded, or null (trustedVerdictStatus).
+ * It is what the issue panel shows, from the same function (loadHistory, src/resolvers/panelHistory.js),
+ * so the same rules hold: every earlier work item is read as the user, one they can't browse is counted
+ * in `hiddenCount` and never named, and `claim` is the technician's words already cleaned and quoted.
+ * No Jira read is added per recurrence beyond loadHistory, which is the only walk (bounded by its own
+ * caps). The root-cause lookup is the panel's (findRootCause), once per call, and it is not given this
+ * work item's links to the earlier work items (`earlierKeys`): none of those is a root-cause item, so
+ * none is read again for its labels. Read-only.
+ */
+async function repairHistory(issueKey, earlierKeys = [], state = undefined) {
+  try {
+    const h = await loadHistory(issueKey, ['created', 'issuelinks'], { state });
+    if (!h?.current || (!h.visits.length && !h.hiddenCount)) return null;
+    const earlier = new Set(earlierKeys.map((k) => String(k).toUpperCase()));
+    const otherLinks = (h.current.fields?.issuelinks ?? []).filter((l) => !earlier.has(String(l?.outwardIssue?.key ?? l?.inwardIssue?.key ?? '').toUpperCase()));
+    const rootCause = await findRootCause(issueKey, { ...h.current, fields: { ...h.current.fields, issuelinks: otherLinks } }).catch((err) => {
+      console.warn(`[ghostline] find-recurrences ${issueKey}: root-cause lookup failed:`, err?.message ?? err);
+      return null;
+    });
+    const shown = h.visits.slice(-HISTORY_MAX_VISITS);
+    const statuses = await Promise.all(shown.map(trustedVerdictStatus));
+    return {
+      // Every earlier visit, shown or hidden, plus this one: the number the panel shows.
+      visitNumber: h.visits.length + h.hiddenCount + 1,
+      spanDays: spanDays(h.visits, h.current.fields?.created ?? null),
+      visits: shown.map((v, i) => ({
+        issueKey: v.issueKey,
+        summary: v.summary ?? '',
+        reportedAt: v.reportedAt ?? null,
+        resolvedAt: v.resolvedAt ?? null,
+        assignee: v.assignee ?? null,
+        verdictStatus: statuses[i],
+        heldDays: v.heldDays ?? null,
+        claim: v.claim ?? null,
+      })),
+      hiddenCount: h.hiddenCount,
+      truncated: Boolean(h.truncated),
+      rootCause: rootCause ?? null,
+    };
+  } catch (err) {
+    console.warn(`[ghostline] find-recurrences ${issueKey}: repair history not read:`, err?.message ?? err);
+    return null;
+  }
+}
+
 async function findRecurrences(payload, inv) {
   const issueKey = issueKeyFrom(payload);
   const issue = await authorizeIssue(issueKey, inv);
@@ -398,10 +481,24 @@ async function findRecurrences(payload, inv) {
   const state = await getState(issueKey);
   const beforeHash = state?.baseline?.before?.dhash;
   const known = (state?.recurrenceOf ?? []).map((r) => ({ issueKey: r.issueKey ?? r, distance: r.distance ?? null, confirmed: true }));
+  // Only a work item Ghostline has tied to earlier ones has a history; nothing more is read otherwise.
+  const history = known.length ? await repairHistory(issueKey, known.map((k) => k.issueKey), state) : null;
+  // Only reveal earlier work items the caller can see.
+  const visibleOnly = async (list) => {
+    const out = [];
+    for (const r of list) {
+      const other = await getIssueAsUser(r.issueKey).catch(() => null);
+      if (other) out.push({ ...r, summary: other.fields?.summary ?? '', status: other.fields?.status?.name ?? null });
+    }
+    return out;
+  };
   if (!beforeHash) {
     return {
       issueKey,
-      recurrences: known,
+      // The earlier work items on record are checked as the user here too: a key the caller can't
+      // browse was returned unchecked on this path before #283.
+      recurrences: await visibleOnly(known.slice(0, 10)),
+      ...(history ? { history } : {}),
       message: 'Ghostline has not read the before photo on this work item yet, so it cannot look for earlier work items with a matching photo.',
     };
   }
@@ -411,15 +508,11 @@ async function findRecurrences(payload, inv) {
   for (const c of candidates) {
     if (!merged.has(c.issueKey)) merged.set(c.issueKey, { issueKey: c.issueKey, distance: c.distance, confirmed: false });
   }
-  // Only reveal earlier work items the caller can see.
-  const visible = [];
-  for (const r of [...merged.values()].sort((a, b) => (a.distance ?? 0) - (b.distance ?? 0)).slice(0, 10)) {
-    const other = await getIssueAsUser(r.issueKey).catch(() => null);
-    if (other) visible.push({ ...r, summary: other.fields?.summary ?? '', status: other.fields?.status?.name ?? null });
-  }
+  const visible = await visibleOnly([...merged.values()].sort((a, b) => (a.distance ?? 0) - (b.distance ?? 0)).slice(0, 10));
   return {
     issueKey,
     recurrences: visible,
+    ...(history ? { history } : {}),
     message: visible.length
       ? `Found ${visible.length} earlier Done work item(s) whose after photo resembles this work item's before photo: the problem may have come back.`
       : 'No earlier Done work items with a similar photo were found.',
@@ -502,7 +595,7 @@ async function decideReview(payload, inv, context) {
     );
   }
   const before = { priorStatus: current, priorConfidence: state.verdict?.confidence ?? state.confidence ?? null };
-  const { status } = await applyReview({ issueKey, decision, note, reviewerAccountId, strictSeparation: true });
+  const { status, doneBlocked = null } = await applyReview({ issueKey, decision, note, reviewerAccountId, strictSeparation: true });
   const after = (await getState(issueKey).catch(() => null)) ?? { ...state, status };
   return {
     ...compactState(issueKey, after),
@@ -510,7 +603,8 @@ async function decideReview(payload, inv, context) {
     alreadyDecided: false,
     ...before,
     closed,
-    message: reviewOutcome(decision, closed),
+    doneBlocked,
+    message: reviewOutcome(decision, closed, { doneBlocked }),
   };
 }
 
@@ -539,11 +633,11 @@ async function decorate(key, result, payload, inv) {
       }
       case 'decide-review': {
         const base = await resolveSiteBase(payload, inv.issue);
-        const { priorStatus, priorConfidence, closed, ...rest } = result;
+        const { priorStatus, priorConfidence, closed, doneBlocked, ...rest } = result;
         return {
           ...rest,
           title,
-          summary: decideReviewSummary(rest, { title, decision: result.decision, alreadyDecided: result.alreadyDecided, priorStatus, priorConfidence, closed: Boolean(closed) }),
+          summary: decideReviewSummary(rest, { title, decision: result.decision, alreadyDecided: result.alreadyDecided, priorStatus, priorConfidence, closed: Boolean(closed), doneBlocked }),
           links: linksFor(base, referencedKeys(result)),
         };
       }
@@ -555,7 +649,14 @@ async function decorate(key, result, payload, inv) {
       }
       case 'find-recurrences': {
         const base = await resolveSiteBase(payload, inv.issue);
-        return { ...result, title, summary: recurrenceSummary(result.issueKey, result.recurrences ?? []), links: linksFor(base, referencedKeys(result)) };
+        // The repair history names its own work items (each already checked as the user) and the root cause.
+        const historyKeys = [...(result.history?.visits ?? []).map((v) => v.issueKey), result.history?.rootCause?.issueKey].filter(Boolean);
+        return {
+          ...result,
+          title,
+          summary: recurrenceSummary(result.issueKey, result.recurrences ?? [], result.history ?? null),
+          links: linksFor(base, [...referencedKeys(result), ...historyKeys]),
+        };
       }
       case 'list-review-queue': {
         const base = await resolveSiteBase(payload);

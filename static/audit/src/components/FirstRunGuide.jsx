@@ -9,11 +9,14 @@ import {
   deriveSteps,
   guideMode,
   liveSuggestions,
+  liveVerdictOf,
   readBlocked,
   sampleCandidates,
 } from '../lib/firstRun.js';
 import { SAMPLE_MANIFEST_URL, parseManifest, scenarioMeta, sleep } from '../lib/samplePlan.js';
+import { GuideSpecimen } from './GuideSpecimen.jsx';
 import { VerdictGlyph } from './Icons.jsx';
+import { verdictWord } from './copy.js';
 import { IssueKey, Spinner } from './ui.jsx';
 import './firstRun.css';
 
@@ -63,17 +66,19 @@ export function useFirstRun({ projectKey, projects, reloadToken, forced = false 
       const currentReport = projectKey ? api.getAuditReport(projectKey).catch(() => null) : Promise.resolve(null);
       let sampleKey = null;
       let issues = [];
+      let liveVerdict = null;
       for (const key of sampleCandidates(projectKey, projects)) {
         const s = await api.sampleStatus(key).catch(() => null);
         if (s?.issues?.length) {
           sampleKey = key;
           issues = s.issues;
+          liveVerdict = liveVerdictOf(s.liveVerdict);
           break;
         }
       }
       const currentRun = (await currentReport)?.run || null;
       const sampleRun = !sampleKey ? null : sampleKey === projectKey ? currentRun : (await api.getAuditReport(sampleKey).catch(() => null))?.run || null;
-      if (alive) setInfo({ loaded: true, projectKey, sampleKey, issues, currentRun, sampleRun });
+      if (alive) setInfo({ loaded: true, projectKey, sampleKey, issues, liveVerdict, currentRun, sampleRun });
     })();
     return () => {
       alive = false;
@@ -142,7 +147,7 @@ export function useFirstRun({ projectKey, projects, reloadToken, forced = false 
   );
 
   const derived = useMemo(
-    () => deriveSteps({ sampleKey: info.sampleKey, issues: info.issues, run: info.sampleRun, gate: gateStatus, blocked }),
+    () => deriveSteps({ sampleKey: info.sampleKey, issues: info.issues, run: info.sampleRun, gate: gateStatus, blocked, liveVerdict: info.liveVerdict }),
     [info, gateStatus, blocked],
   );
   const suggestions = useMemo(() => liveSuggestions(info.issues, cases), [info.issues, cases]);
@@ -294,22 +299,7 @@ export function FirstRunGuide({ mode, info, derived, suggestions, gate = null, p
       </div>
 
       <div className="guide__grid">
-        <figure className="guide-pair" aria-label="A sample repair">
-          <div className="guide-pair__photos">
-            <span className="guide-pair__photo">
-              <img src="./sample/live-02/before.jpg" alt="Before: a diagonal crack in a wall beside an asset tag" loading="lazy" />
-              <span className="guide-pair__cap">Before</span>
-            </span>
-            <span className="guide-pair__photo">
-              <img src="./sample/live-02/after.jpg" alt="After: the same wall, the crack still visible" loading="lazy" />
-              <span className="guide-pair__cap">After</span>
-            </span>
-          </div>
-          <figcaption>
-            The technician wrote &ldquo;Crack filled and painted.&rdquo; The crack is still there. You&rsquo;ll verify this one yourself in
-            step 3.
-          </figcaption>
-        </figure>
+        <GuideSpecimen />
 
         <ol className="guide-steps">
           <li className={`guide-step guide-step--${step.sample.state}`}>
@@ -356,9 +346,14 @@ export function FirstRunGuide({ mode, info, derived, suggestions, gate = null, p
             <div className="guide-step__body">
               <h3 className="guide-step__title">Verify a fix live</h3>
               <p className="guide-step__text">
-                {step.verify.done
-                  ? 'Ghostline checked an after photo on an open work item. Open it to see the verdict in its Ghostline panel.'
-                  : 'Open a work item, then in its Ghostline panel select Use the sample after photo. The verdict appears in under a minute, no phone needed.'}
+                {step.verify.done ? (
+                  <>
+                    Ghostline checked the after photo on <IssueKey issueKey={info.liveVerdict?.issueKey} /> live. Verdict:{' '}
+                    {verdictWord(info.liveVerdict?.verdict)}. Open the work item to see why in its Ghostline panel.
+                  </>
+                ) : (
+                  'Open a work item, then in its Ghostline panel select Use the sample after photo. The verdict appears in under a minute, no phone needed.'
+                )}
               </p>
               {step.sample.done ? <Suggestions items={suggestions} /> : null}
             </div>

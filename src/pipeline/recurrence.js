@@ -191,6 +191,7 @@ export function modelSamePlaceConfirmer({ issue, baseline, beforeImage, mode = '
     const earlier = (await downloadAttachmentDecodable(candidate.attachmentId, { decode: (buf) => normalize(buf) })).decoded;
     const out = await callClaude({
       model,
+      label: 'recurrence',
       ...pairPrompt({
         beforeB64,
         afterB64: toBase64(earlier.buffer),

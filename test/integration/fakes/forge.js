@@ -37,10 +37,12 @@ const KVS_MAX_LIMIT = 100;
 export class FakeKvs {
   constructor() {
     this.store = new Map();
+    this.ttls = new Map();
   }
 
   reset() {
     this.store.clear();
+    this.ttls.clear();
   }
 
   checkKey(key) {
@@ -54,17 +56,31 @@ export class FakeKvs {
     return this.store.has(key) ? JSON.parse(this.store.get(key)) : undefined;
   }
 
-  async set(key, value) {
+  // Options as @forge/kvs takes them: keyPolicy FAIL_IF_EXISTS throws when the key exists; OVERRIDE with
+  // returnValue PREVIOUS / LATEST answers { key, value } (undefined when there was nothing before). A ttl is
+  // recorded (this.ttls) but never purges anything: the platform may keep, return and conflict on an
+  // expired key for up to 48 hours, and code must cope with that.
+  async set(key, value, options = undefined) {
     this.checkKey(key);
     if (value === undefined) throw new Error('FakeKvs: value is undefined');
     const s = JSON.stringify(value);
     if (Buffer.byteLength(s) > KVS_MAX_VALUE_BYTES) throw new Error(`FakeKvs: value for ${key} exceeds 240 KiB`);
+    if (options?.keyPolicy === 'FAIL_IF_EXISTS' && this.store.has(key)) throw new Error(`FakeKvs: KEY_ALREADY_EXISTS ${key}`);
+    const previous = this.store.has(key) ? JSON.parse(this.store.get(key)) : undefined;
     this.store.set(key, s);
+    if (options?.ttl) this.ttls.set(key, options.ttl);
+    else this.ttls.delete(key);
+    if (options && 'returnValue' in options) {
+      if (options.returnValue === 'LATEST') return { key, value: JSON.parse(s) };
+      return previous === undefined ? undefined : { key, value: previous };
+    }
+    return undefined;
   }
 
   async delete(key) {
     this.checkKey(key);
     this.store.delete(key);
+    this.ttls.delete(key);
   }
 
   query() {
@@ -282,7 +298,10 @@ export function forgeEventsModule() {
       return { jobId };
     }
   }
-  return { __esModule: true, Queue, default: { Queue } };
+  // The real retry response types: a consumer returns `new InvocationError(...)` to ask for redelivery.
+  const { InvocationError } = require(path.join(eventsDir, 'invocationError.js'));
+  const { InvocationErrorCode } = require(path.join(eventsDir, 'invocationErrorCode.js'));
+  return { __esModule: true, Queue, InvocationError, InvocationErrorCode, default: { Queue, InvocationError, InvocationErrorCode } };
 }
 
 /** @forge/teamwork-graph: records setObjects/deleteObjectsByExternalId (SDK result shape). */

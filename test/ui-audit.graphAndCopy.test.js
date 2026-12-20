@@ -1,0 +1,59 @@
+// Audit page copy and the Teamwork Graph strip: what it says about who can read published verdicts,
+// who can publish them, and which project a "more verdicts remain" note is about.
+import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const read = (p) => readFileSync(path.join(ROOT, p), 'utf8');
+const COMPONENTS = 'static/audit/src/components';
+
+const { moreRemainText, WORKSPACE_READERS_NOTE, ADMIN_ONLY_NOTE } = await import('../static/audit/src/components/TeamworkGraphStatus.jsx');
+
+describe('Teamwork Graph strip', () => {
+  it('"more verdicts remain" says publish again only for the project on screen', () => {
+    expect(moreRemainText('FAC', 'FAC')).toBe('More verdicts remain: publish again.');
+    // A redacted or older status without a project keeps the plain note.
+    expect(moreRemainText(null, 'FAC')).toBe('More verdicts remain: publish again.');
+    expect(moreRemainText('HSE', 'FAC')).toBe('More HSE verdicts remain: switch to HSE to continue.');
+  });
+
+  it('states plainly who can read published verdicts and who can publish', () => {
+    expect(WORKSPACE_READERS_NOTE).toMatch(/^Published verdicts can be read by everyone in this workspace who can see Teamwork Graph objects\./);
+    expect(ADMIN_ONLY_NOTE).toBe("Only a Jira admin can publish a project's existing verdicts.");
+    const src = read(`${COMPONENTS}/TeamworkGraphStatus.jsx`);
+    expect(src).toContain('{WORKSPACE_READERS_NOTE}');
+    // The bulk-publish note follows the project it ran for, not the one on screen.
+    expect(src).toContain('moreRemainText(bf.projectKey, projectKey)');
+    expect(src).not.toMatch(/>\s*More verdicts remain: publish again\.\s*</);
+    // Non-admins see no Publish button (the resolver refuses them anyway).
+    expect(src).toMatch(/\{canPublish && \(\s*<button/);
+    expect(src).toContain('status.canPublish !== false');
+    // Non-admins are not told to publish again: they have no button.
+    expect(src).toContain('bf.truncated && canPublish');
+  });
+});
+
+describe('audit copy says work item, and names the panel buttons', () => {
+  it('Publish to Confluence never says ticket', () => {
+    const src = read(`${COMPONENTS}/PublishReportButton.jsx`);
+    expect(src).toContain('still-broken work items and method.');
+    expect(src).toContain('work item summaries and assignee names');
+    expect(src).not.toMatch(/\btickets?\b/i);
+  });
+
+  it('sample data points at the real panel buttons (Capture after photo, Verify attached photo)', () => {
+    const src = read(`${COMPONENTS}/SampleDataInstaller.jsx`);
+    expect(src).toContain('after photo attached. Open it and select Verify attached photo in the Ghostline panel.');
+    expect(src.replace(/\s+/g, ' ')).toContain(
+      'panel select Capture after photo, or attach the sample after photo here and select Verify attached photo.',
+    );
+    expect(src).not.toContain('press Verify in the Ghostline panel');
+    expect(src).not.toMatch(/select Verify fix\./);
+    // The labels exist in the panel.
+    const panel = read('static/panel/src/components/BaselineView.jsx');
+    expect(panel).toMatch(/Capture after photo/);
+    expect(panel).toMatch(/Verify attached photo/);
+  });
+});

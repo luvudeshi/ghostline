@@ -30,10 +30,10 @@ Built for **Codegeist 2026**:
 | **Demo site** | https://one-atlas-l1q1g.atlassian.net |
 | **Ghostline Audit page** | [Open in Jira](https://one-atlas-l1q1g.atlassian.net/jira/apps/48cba205-2753-4edb-90e6-8dad3a7321b4/7123f02c-1128-4e97-9654-baecd40b2acf) |
 | **Demo project** | `FAC`. Open any work item and find the **Ghostline** panel. The Done gate is on the company-managed workflow. |
-| **Deployed** | Ghostline `3.6.0` (development), from [`593baeb`](https://github.com/luvudeshi/ghostline/commit/593baeba333ad9a7263c4c9044ab6f4cf452a8a3). [Automatic deployment](https://github.com/luvudeshi/ghostline/actions/workflows/deploy-dev.yml) awaits Forge repository secrets. |
-| **Production** | Ghostline `2.0.0` from [`49062d8`](https://github.com/luvudeshi/ghostline/commit/49062d89f817d8216ec223cd854afff93c26af09). Judge install link pending [#17](https://github.com/luvudeshi/ghostline/issues/17). |
+| **Deployed** | Ghostline `4.3.0` (development), from [`741c772`](https://github.com/luvudeshi/ghostline/commit/741c77273ea3826de77191386708c0d2c107fa63). [Automatic deployment](https://github.com/luvudeshi/ghostline/actions/workflows/deploy-dev.yml) is paused pending Forge repository secrets. |
+| **Production** | Ghostline `3.0.0` from [`3b6006c`](https://github.com/luvudeshi/ghostline/commit/3b6006cdbb253b25bb58a6121785a69e068da524). Judge install link pending [#17](https://github.com/luvudeshi/ghostline/issues/17). |
 | **Legal and support** | [Privacy Policy](docs/legal/PRIVACY.md) · [Terms of Use](docs/legal/TERMS.md) · [Ghostline support](https://github.com/luvudeshi/ghostline/issues) |
-| **Sample data** | Audit page, then **Sample data**. One click creates a `GHST` project with 24 work items covering every scenario, and turns the Done gate on for `GHST`'s own workflow. The Getting started guide ends with **Move to Done** on a sample that isn't fixed, and shows Jira's refusal. **Reset live samples** puts used live samples back to their before photo (after photos, evidence images and verdicts removed, reopened if Done) so the demo can run again. |
+| **Sample data** | Audit page, then **Load sample data**, then **Load sample data** in the Sample data card. That creates a `GHST` project with 24 work items covering every scenario, and turns the Done gate on for `GHST`'s own workflow. The Getting started guide ends with **Move to Done** on a sample that isn't fixed, and shows Jira's refusal. **Reset live samples** puts used live samples back to their before photo (after photos, evidence images and verdicts removed, reopened if Done) so the demo can run again. |
 
 The site is a private Atlassian site: ask in [#28](https://github.com/luvudeshi/ghostline/issues/28) for an invite. Judges get their own install link; see [docs/JUDGES.md](docs/JUDGES.md).
 
@@ -43,13 +43,13 @@ The site is a private Atlassian site: ask in [#28](https://github.com/luvudeshi/
 
 | Surface | Forge module | What it does |
 |---|---|---|
-| **Issue panel** | `jira:issuePanel` | Shows the before photo with the reported problem marked. **Capture after photo** opens a live camera with the ghost overlay and an alignment meter (file upload as fallback). After the check you get the verdict, the three answers, **Wipe** and **Ghost** compare views, and the close-up crops Ghostline compared. |
+| **Issue panel** | `jira:issuePanel` | Shows the before photo with the reported problem marked. **Capture after photo** opens a live camera with the ghost overlay and an alignment meter (file upload as fallback). After the check you get the verdict, the three answers, **Wipe** and **Ghost** compare views, and the close-up crops Ghostline compared. When the spot was closed as fixed before, the panel lists every earlier visit in the technician's own words with how long each repair held, and **Open a root-cause work item** creates one linked work item for the cause (it asks first, and creates it as you). |
 | **Status lozenge** | `jira:issueContext` | Verified / Not fixed / Needs review, on every work item. |
 | **Done gate** | `jira:workflowValidator` | Blocks Done until the after photo passes, or a reviewer approves it. The `ghostline-exempt` label bypasses it in an emergency. |
 | **JQL** | `jira:entityProperty` | `ghostlineStatus = fail` and so on, for filters and dashboards. |
 | **Audit page** | `jira:globalPage` | Retroactive audit with a sentence headline, reported-vs-verified bars, a breakdown by person, a "came back" timeline, reused-photo clusters, a photo wall that quotes what each technician wrote under the photo, an evidence view that sets the claim against the photos, the review queue and calibration. |
 | **Dashboard gadget** | `jira:dashboardGadget` | "Real fix rate" with the drop from reported to verified, and the 3 worst still-broken photos. Clicks deep-link into the audit. |
-| **Admin page** | `jira:adminPage` | Setup checklist, API connection test, which projects the Done gate applies to, the pass bar (a drag ruler that shows what would pass), photo-check thresholds, model choice and usage. Right after install, **Apps -> Manage apps -> Ghostline -> Get started** opens a welcome page with the setup checklist and one button that loads the sample data and starts the tour. |
+| **Admin page** | `jira:adminPage` | Setup checklist, API connection test, which projects the Done gate applies to, the pass bar (a drag ruler that shows what would pass), photo-check thresholds, model choice and usage. Right after install, **Apps -> Manage apps -> Ghostline -> Get started** opens a welcome page with the setup checklist and one button (**Load sample data**) that opens the sample data loader and the Getting started guide (it reads **Take the tour** once sample data is loaded). |
 | **Rovo agent "Fix Auditor"** | `rovo:agent` and `action` ×9 | Verify a fix, explain a verdict, run or read an audit, list the review queue, find recurrences, approve or reject a review (Confluence report publishing is off on this install). |
 | **MCP server** | `rovo:mcp` | The same actions for Claude Code and other MCP clients. See [docs/BONUS_MCP.md](docs/BONUS_MCP.md). |
 | **Teamwork Graph** | `graph:connector` | Publishes each verdict as evidence linked to its work item. See [docs/BONUS_TWG.md](docs/BONUS_TWG.md). |
@@ -100,10 +100,10 @@ npm run smoke:ui                           # headless smoke test of every UI sce
 Each UI runs on its own with mock data, so no Jira is needed:
 
 ```bash
-npm --prefix static/panel run dev:mock    # ?scenario=empty|needs-baseline|baselined|verifying|pass|fail|uncertain|override_pass|copied|nokey|context|sample|sample-review|cameback  (&gate=off|unenforced|unknown, &unsure=allow, sample: &case=live-01..08)
-npm --prefix static/audit run dev:mock    # ?scenario=empty|running|done|review
-npm --prefix static/gadget run dev:mock   # ?scenario=demo|empty|noconfig|error|slow  (&mode=edit)
-npm --prefix static/admin run dev:mock    # ?scenario=default|fresh|nokey|forbidden|slow|broken
+npm --prefix static/panel run dev:mock    # ?scenario=empty|needs-baseline|baselined|verifying|pass|fail|uncertain|override_pass|copied|nokey|context|sample|sample-review|cameback  (&gate=off|unenforced|unknown, &unsure=allow, sample: &case=live-01..08, cameback: &visits=4, &history=hidden|error|slow, &rootcause=open|closed|hidden|denied|error|warn|slow)
+npm --prefix static/audit run dev:mock    # ?scenario=empty|running|done|review|fresh|fresh-loaded|fresh-audited
+npm --prefix static/gadget run dev:mock   # ?scenario=demo|empty|auditing|audit-error|noconfig|error|slow  (&mode=edit)
+npm --prefix static/admin run dev:mock    # ?scenario=default|getstarted|fresh|nokey|forbidden|slow|broken|sqldown|budget  (&module=getstarted)
 ```
 
 ## Deploy
@@ -111,9 +111,11 @@ npm --prefix static/admin run dev:mock    # ?scenario=default|fresh|nokey|forbid
 ```bash
 git checkout main && git pull
 npm ci && npm run build:ui && npm run validate:manifest -- --strict-build
+npm run check:ui-fresh                    # fails if a Custom UI build is older than its sources
 forge variables set --encrypt -e development ANTHROPIC_API_KEY <key>   # once
 forge deploy -e development
 forge install --upgrade -e development    # needed whenever scopes change
+npm run live:check                        # end-to-end check on the live site, see tools/live-check/README.md
 ```
 
 `main` is only updated when the full gate is green: tests, Forge manifest validation and every UI build. Any `main` commit is safe to deploy.

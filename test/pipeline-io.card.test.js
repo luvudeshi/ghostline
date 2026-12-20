@@ -352,9 +352,12 @@ describe('evidence card', { timeout: 30000 }, () => {
       });
       // Older verdicts carry only the key as the detail.
       expect(photoStop([line({ ...reuse, detail: 'FAC-103' })], 'fail')).toMatchObject({ full: 'The after photo is already attached to FAC-103.', note: 'Also attached to FAC-103' });
-      expect(photoStop([line({ ...reuse, detail: '' })], 'fail')).toMatchObject({ full: 'Already used on another work item.', note: null });
+      expect(photoStop([line({ ...reuse, detail: '' })], 'fail')).toMatchObject({ full: 'Reused photo.', note: null });
       expect(photoStop([line({ code: 'after_captured_before_ticket', hard: true })], 'fail')).toMatchObject({ glyph: 'clock', tag: 'Taken before the report', note: null });
       expect(photoStop([line({ code: 'after_identical_to_before', hard: true })], 'fail')).toMatchObject({ glyph: 'stack', tag: 'Same as the before photo' });
+      // Taken earlier than the before photo is not the same check as taken before the report: the tag says which.
+      expect(photoStop([line({ code: 'after_captured_before_before', hard: true })], 'fail')).toMatchObject({ glyph: 'clock', tag: 'Taken before the before photo', full: 'Taken before the before photo.' });
+      expect(PHOTO_STOP.after_captured_before_before.tag).not.toBe(PHOTO_STOP.after_captured_before_ticket.tag);
       expect(photoStop([line(reuse)], 'uncertain')).toBeNull();
       expect(photoStop([line({ code: 'no_exif', hard: false })], 'fail')).toBeNull();
       // Every hard flag code in the contract has a tag.

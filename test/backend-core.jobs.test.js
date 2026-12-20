@@ -46,6 +46,7 @@ vi.mock('../src/store/kvs.js', () => ({
   getJob: vi.fn(async (k) => db.jobs.get(k) ?? null),
   projectOf: (k) => String(k).split('-')[0],
 }));
+vi.mock('../src/store/guide.js', () => ({ recordLiveVerdict: vi.fn(async () => null) }));
 vi.mock('../src/store/sql.js', () => ({
   calibration: vi.fn(async () => ({ threshold: 77, agreementRate: 0.6, total: 5 })),
   recentReviews: vi.fn(async () => [{ defectLabel: 'leak', modelVerdict: 'pass', decision: 'reject', note: 'still dripping', issueKey: 'FAC-0' }]),
@@ -57,11 +58,14 @@ vi.mock('../src/jobs/effects.js', async () => {
 
 import { getIssue, setState, addComment, linkIssues } from '../src/pipeline/jira.js';
 import { analyzeBaseline, verifyFix } from '../src/pipeline/analyze.js';
-import { findRecurrenceCandidates } from '../src/pipeline/recurrence.js';
+import { findRecurrenceCandidates, confirmRecurrences } from '../src/pipeline/recurrence.js';
+import { timeLeftMs, withDeadline } from '../src/pipeline/claude.js';
 import { indexPhoto, setJob } from '../src/store/kvs.js';
 import { calibration } from '../src/store/sql.js';
+import { recordLiveVerdict } from '../src/store/guide.js';
+import { LIVECHECK_LABEL } from '../src/contracts.js';
 import { applyVerdictEffects } from '../src/jobs/effects.js';
-import { runBaseline, baselineJob, buildPhotoRef, mergePhotoRef } from '../src/jobs/baseline.js';
+import { runBaseline, baselineJob, buildPhotoRef, mergePhotoRef, BASELINE_BUDGET_MS, RECURRENCE_RESERVE_MS } from '../src/jobs/baseline.js';
 import { runVerify, verifyJob, pickResolutionComment, adfToText, loadCalibration, modelFor, captureInfoFor } from '../src/jobs/verify.js';
 
 const REPORTER = 'acc-reporter';
@@ -224,6 +228,35 @@ describe('runBaseline', () => {
     expect(JSON.stringify(panel)).not.toContain('Linked as Relates'); // a warning is never linked
   });
 
+  // #279: both baseline comments are for the team. The project type comes from the issue the job already holds.
+  const inProjectType = (projectTypeKey) => {
+    const issue = mkIssue();
+    issue.fields.project = { key: 'FAC', projectTypeKey };
+    return issue;
+  };
+  it.each([
+    ['came back', 6, 'This problem came back.'],
+    ['before photo used before', 2, 'This before photo was used before.'],
+  ])('#279 the "%s" comment is an internal note on a service project and unchanged on a software one', async (_name, distance, heading) => {
+    getIssue.mockResolvedValue(inProjectType('service_desk'));
+    findRecurrenceCandidates.mockResolvedValueOnce([{ issueKey: 'FAC-0', attachmentId: '5', distance }]);
+    await runBaseline({ issueKey: 'FAC-1' });
+    expect(addComment).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(addComment.mock.calls[0][1])).toContain(heading);
+    expect(addComment.mock.calls[0][2]).toEqual({ internal: true });
+    // The type was on the issue the job read for the baseline: no read for the project alone.
+    expect(getIssue).not.toHaveBeenCalledWith('FAC-1', ['project']);
+
+    addComment.mockClear();
+    db.state.delete('FAC-1');
+    getIssue.mockResolvedValue(inProjectType('software'));
+    findRecurrenceCandidates.mockResolvedValueOnce([{ issueKey: 'FAC-0', attachmentId: '5', distance }]);
+    await runBaseline({ issueKey: 'FAC-1' });
+    expect(addComment).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(addComment.mock.calls[0][1])).toContain(heading);
+    expect(addComment.mock.calls[0]).toHaveLength(2);
+  });
+
   it('does not claim "Linked as Relates" when the link could not be made', async () => {
     getIssue.mockResolvedValue(mkIssue());
     findRecurrenceCandidates.mockResolvedValueOnce([{ issueKey: 'FAC-0', attachmentId: '5', distance: 6 }]);
@@ -298,6 +331,50 @@ describe('runBaseline', () => {
     expect(r).toMatchObject({ ok: false, error: '403 from media' });
     expect(db.jobs.get('FAC-1')).toMatchObject({ state: 'error', error: '403 from media' });
   });
+
+  it('the baseline job runs under a deadline well inside the 300 s consumer timeout', async () => {
+    expect(BASELINE_BUDGET_MS).toBe(240 * 1000);
+    getIssue.mockResolvedValue(mkIssue());
+    let left = null;
+    analyzeBaseline.mockImplementationOnce(async () => {
+      left = timeLeftMs();
+      return baselineResult;
+    });
+    await baselineJob({ body: { issueKey: 'FAC-1' } });
+    // Claude calls inside the job see the budget (Infinity without one): retries stop before Forge kills the job.
+    expect(Number.isFinite(left)).toBe(true);
+    expect(left).toBeLessThanOrEqual(BASELINE_BUDGET_MS);
+    expect(left).toBeGreaterThan(BASELINE_BUDGET_MS - 10_000);
+  });
+
+  it('same-place checks stop a minute before the job deadline', async () => {
+    getIssue.mockResolvedValue(mkIssue());
+    findRecurrenceCandidates.mockResolvedValueOnce([{ issueKey: 'FAC-0', attachmentId: '5', distance: 12 }]);
+    const start = Date.now();
+    await baselineJob({ body: { issueKey: 'FAC-1' } });
+    expect(confirmRecurrences).toHaveBeenCalledTimes(1);
+    const { deadline } = confirmRecurrences.mock.calls[0][2];
+    expect(Number.isFinite(deadline)).toBe(true);
+    expect(deadline).toBeGreaterThanOrEqual(start + BASELINE_BUDGET_MS - RECURRENCE_RESERVE_MS - 10_000);
+    expect(deadline).toBeLessThanOrEqual(Date.now() + BASELINE_BUDGET_MS - RECURRENCE_RESERVE_MS);
+
+    // Almost out of time: no new check may start (the deadline has already arrived).
+    confirmRecurrences.mockClear();
+    db.state.clear();
+    findRecurrenceCandidates.mockResolvedValueOnce([{ issueKey: 'FAC-0', attachmentId: '5', distance: 12 }]);
+    const before = Date.now();
+    await withDeadline(Date.now() + 30_000, () => runBaseline({ issueKey: 'FAC-1' }));
+    const late = confirmRecurrences.mock.calls[0][2].deadline;
+    expect(late).toBeGreaterThanOrEqual(before);
+    expect(late).toBeLessThanOrEqual(Date.now());
+
+    // No job deadline (e.g. a test or script calling runBaseline directly): unchanged, no limit.
+    confirmRecurrences.mockClear();
+    db.state.clear();
+    findRecurrenceCandidates.mockResolvedValueOnce([{ issueKey: 'FAC-0', attachmentId: '5', distance: 12 }]);
+    await runBaseline({ issueKey: 'FAC-1' });
+    expect(confirmRecurrences.mock.calls[0][2].deadline).toBe(Infinity);
+  });
 });
 
 describe('runVerify', () => {
@@ -324,11 +401,43 @@ describe('runVerify', () => {
     expect(st).toMatchObject({ status: 'pass', confidence: 90 });
     expect(st.verdict.after.dhash).toBe('ffffffffffffffff');
     expect(indexPhoto).toHaveBeenCalledWith(expect.objectContaining({ attachmentId: '200', role: 'after', status: 'pass' }));
-    expect(applyVerdictEffects).toHaveBeenCalledWith('FAC-1', expect.objectContaining({ status: 'pass' }), { summary: 'Oil leak under pump 3' });
+    expect(applyVerdictEffects).toHaveBeenCalledWith('FAC-1', expect.objectContaining({ status: 'pass' }), { summary: 'Oil leak under pump 3', issueTypeId: null });
     expect(r.verdict.evidenceAttachmentId).toBe('999');
     expect(db.jobs.get('FAC-1').state).toBe('done');
     // went through 'verifying' on the way
     expect(setState.mock.calls.some(([, p]) => p.status === 'verifying')).toBe(true);
+    // The audit guide's "Verify a fix live" learns that a live check gave a verdict.
+    expect(recordLiveVerdict).toHaveBeenCalledTimes(1);
+    expect(recordLiveVerdict).toHaveBeenCalledWith({ projectKey: 'FAC', issueKey: 'FAC-1', verdict: 'pass', at: 'y' });
+  });
+
+  it('only a finished live check records a live verdict for the guide (not an error, an audit, a skip or a live-check work item)', async () => {
+    // Error path: the uncertain placeholder is not a verification.
+    getIssue.mockResolvedValue(mkIssue());
+    db.state.set('FAC-1', { status: 'baselined', baseline: baselineResult });
+    verifyFix.mockRejectedValueOnce(new Error('boom'));
+    await runVerify({ issueKey: 'FAC-1' });
+    // Audit mode.
+    db.state.set('FAC-1', { status: 'baselined', baseline: baselineResult });
+    await runVerify({ issueKey: 'FAC-1', mode: 'audit', auditRunId: 'run1' });
+    // No after photo.
+    getIssue.mockResolvedValue(mkIssue({ attachments: [mkIssue().fields.attachment[0]] }));
+    await runVerify({ issueKey: 'FAC-1' });
+    expect(recordLiveVerdict).not.toHaveBeenCalled();
+    // A live-check work item (tools/live-check) is checked but never counted.
+    const lc = mkIssue();
+    lc.fields.labels = [LIVECHECK_LABEL];
+    getIssue.mockResolvedValue(lc);
+    db.state.set('FAC-1', { status: 'baselined', baseline: baselineResult });
+    const r = await runVerify({ issueKey: 'FAC-1' });
+    expect(r.ok).toBe(true);
+    expect(recordLiveVerdict).not.toHaveBeenCalled();
+    // A failed record never fails the verification (recordLiveVerdict never throws; a stub that resolves null).
+    getIssue.mockResolvedValue(mkIssue());
+    db.state.set('FAC-1', { status: 'baselined', baseline: baselineResult });
+    verifyFix.mockResolvedValueOnce({ ...passVerdict, verdict: 'fail', createdAt: 'z' });
+    expect((await runVerify({ issueKey: 'FAC-1' })).ok).toBe(true);
+    expect(recordLiveVerdict).toHaveBeenLastCalledWith({ projectKey: 'FAC', issueKey: 'FAC-1', verdict: 'fail', at: 'z' });
   });
 
   it('error path: job error + state uncertain with a reason (never stuck verifying)', async () => {
@@ -464,6 +573,36 @@ describe('runVerify', () => {
     expect(verifyFix).not.toHaveBeenCalled();
     expect(setState).not.toHaveBeenCalled();
     expect(setJob).not.toHaveBeenCalled();
+  });
+
+  it('audit mode judges again a stored verdict an outage left unfinished (never reuses it)', async () => {
+    getIssue.mockResolvedValue(mkIssue());
+    const unfinished = {
+      ...passVerdict,
+      verdict: 'uncertain',
+      after: { attachmentId: '200' },
+      analysis: { unanswered: { defectResolved: 'model-unavailable', claimSupported: 'model-unavailable' } },
+    };
+    db.state.set('FAC-1', { status: 'uncertain', baseline: baselineResult, verdict: unfinished });
+    const r = await runVerify({ issueKey: 'FAC-1', mode: 'audit', auditRunId: 'run1' });
+    expect(r.reused).toBeUndefined();
+    expect(verifyFix).toHaveBeenCalledTimes(1);
+    expect(setState).not.toHaveBeenCalled();
+  });
+
+  it('live re-verify keeps a reviewer override even over a check an outage left unfinished', async () => {
+    getIssue.mockResolvedValue(mkIssue());
+    const reviewed = {
+      ...passVerdict,
+      verdict: 'uncertain',
+      after: { attachmentId: '200' },
+      analysis: { unanswered: { defectResolved: 'check-failed' } },
+    };
+    db.state.set('FAC-1', { status: 'verifying', priorStatus: 'override_pass', baseline: baselineResult, verdict: reviewed });
+    const r = await runVerify({ issueKey: 'FAC-1', afterAttachmentId: '200' });
+    expect(r.skipped).toBe('reviewer-decided');
+    expect(verifyFix).not.toHaveBeenCalled();
+    expect(db.state.get('FAC-1').status).toBe('override_pass');
   });
 
   it('audit mode on a never-verified item returns the audit verdict without persisting it', async () => {

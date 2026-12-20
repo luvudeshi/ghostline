@@ -4,27 +4,43 @@
 export const APPS = {
   panel: {
     port: 6173,
-    scenarios: ['empty', 'needs-baseline', 'baselined', 'verifying', 'pass', 'fail', 'fail&gate=off', 'fail&gate=unenforced', 'uncertain', 'uncertain&unsure=allow', 'override_pass', 'cameback', 'nokey', 'context', 'sample', 'sample-review'],
+    scenarios: ['empty', 'needs-baseline', 'baselined', 'verifying', 'pass', 'fail', 'fail&gate=off', 'fail&gate=unenforced', 'uncertain', 'uncertain&unsure=allow', 'uncertain&closed=1', 'override_pass', 'cameback', 'cameback&visits=4', 'cameback&rootcause=open', 'copied', 'nokey', 'context', 'sample', 'sample-review'],
   },
   audit: {
     port: 6174,
     // `&gate=manual`: Ghostline cannot add the Done gate (shared workflow), so the guide shows the four clicks.
-    scenarios: ['empty', 'running', 'done', 'review', 'fresh', 'fresh-loaded', 'fresh-audited', 'fresh-loaded&gate=manual'],
+    // `&live=checked`: a live check already gave a verdict, so the guide's "Verify a fix live" step is done.
+    scenarios: ['empty', 'running', 'done', 'review', 'fresh', 'fresh-loaded', 'fresh-audited', 'fresh-loaded&gate=manual', 'fresh-loaded&live=checked', 'done&truncated=812'],
   },
   gadget: {
     port: 6175,
     // `edit` is the ?mode=edit entry point (config form), not a mock scenario.
-    scenarios: ['demo', 'empty', 'noconfig', 'error', 'slow', 'edit'],
+    scenarios: ['demo', 'empty', 'auditing', 'audit-error', 'noconfig', 'error', 'slow', 'edit'],
     query: (s) => (s === 'edit' ? 'mode=edit' : `scenario=${s}`),
   },
   admin: {
     port: 6176,
-    scenarios: ['default', 'getstarted', 'fresh&module=getstarted', 'fresh', 'nokey', 'forbidden', 'slow', 'broken'],
+    scenarios: ['default', 'getstarted', 'fresh&module=getstarted', 'fresh', 'nokey', 'forbidden', 'slow', 'broken', 'budget', 'sqldown'],
   },
 };
 
 /** Extra settle time (ms) for scenarios whose mock deliberately answers slowly. */
 export const SETTLE = { 'gadget:slow': 3200, 'admin:slow': 2400, 'panel:sample-review': 3000, default: 900 };
+
+/**
+ * Text a scenario's page must show (matched against #root's visible text, waited for up to 5 s since some of it
+ * arrives in a later resolver call), for states whose point is one sentence.
+ */
+export const EXPECT_TEXT = {
+  // The after photo is the before photo again: a hard photo-check fail, so the questions are never asked.
+  'panel:copied': [/Same photo\./, /Stopped before the visual check: a photo check failed\./],
+  // The top bar is "Marked Done" (not "Reported fixed"), and one line under the pair says how both rates are worked out.
+  'gadget:demo': [/Marked Done/, /Marked Done: \d+ of \d+ work items? opened or resolved in the last \d+ days\. Verified fixed: that rate times the share of checked Done items that passed\./],
+  'gadget:auditing': [/An audit of FAC is running\./],
+  'gadget:audit-error': [/The audit of FAC stopped early\./],
+  // Forge SQL unreadable: each calibration row shows the resolver's error instead of a bar.
+  'admin:sqldown': [/Reviewer history is unavailable right now/],
+};
 
 /**
  * Console errors a scenario is expected to produce (the mock simulates a failure on purpose).
@@ -160,6 +176,154 @@ export const INTERACTIONS = [
   },
   {
     app: 'panel',
+    name: 'repair history ledger',
+    // Two earlier visits to the pipe joint (FAC-3, FAC-7).
+    url: 'scenario=cameback',
+    async run(page, t) {
+      const history = page.getByRole('region', { name: 'Repair history of this spot' });
+      await history.getByText('Visit 3 to this spot in 46 days.').waitFor({ timeout: 8000 });
+      const rows = await history.getByRole('listitem').allInnerTexts();
+      if (rows.length !== 3) throw new Error(`the ledger has ${rows.length} rows, expected 3 (two earlier visits and this work item)`);
+      if (!/FAC-3/.test(rows[0]) || !/Held 37 days/.test(rows[0])) throw new Error(`first row is not the oldest visit: ${rows[0]}`);
+      if (!/FAC-7/.test(rows[1]) || !/Held 6 days/.test(rows[1]) || !/\u201cFitted a repair clamp over the joint\.\u201d/.test(rows[1])) throw new Error(`second row is not FAC-7 in the technician's words: ${rows[1]}`);
+      if (/"/.test(rows.join(' '))) throw new Error(`a straight quote from the resolver reached the page: ${rows.join(' | ')}`);
+      if (!/This work item/.test(rows[2])) throw new Error(`last row is not this work item: ${rows[2]}`);
+      t.step('ledger: FAC-3 held 37 days, FAC-7 held 6 days, then this work item');
+      // A key in the ledger opens that work item.
+      const opened = [];
+      page.on('console', async (m) => {
+        if (!/\[mock\] router\.(navigate|open)/.test(m.text())) return;
+        opened.push(await m.args()[1]?.jsonValue().catch(() => null));
+      });
+      await history.getByRole('button', { name: 'FAC-3' }).click();
+      await page.waitForTimeout(150);
+      if (opened.at(-1)?.issueKey !== 'FAC-3') throw new Error(`the FAC-3 link opened ${opened.at(-1)?.issueKey}`);
+      t.step('FAC-3 opens from its row');
+      await t.a11y('repair history');
+      await t.shot('repair-history');
+    },
+  },
+  {
+    app: 'panel',
+    name: 'repair history keeps its room while it loads',
+    // &history=slow holds the lookup: the placeholder must already be as tall as the ledger will be.
+    url: 'scenario=cameback&history=slow',
+    async run(page, t) {
+      const history = page.getByRole('region', { name: 'Repair history of this spot' });
+      const slow = page.url();
+      // At the desktop width, and on a phone in portrait, where "Held 6 days" moves under the words.
+      for (const width of [1280, 375]) {
+        await page.setViewportSize({ width, height: 900 });
+        await page.goto(slow, { waitUntil: 'load' });
+        await history.waitFor({ state: 'visible', timeout: 8000 });
+        if ((await history.getAttribute('aria-busy')) !== 'true') throw new Error('the section is not marked busy while it loads');
+        const loading = await history.boundingBox();
+        await page.goto(slow.replace('&history=slow', ''), { waitUntil: 'load' });
+        await history.getByText('Visit 3 to this spot in 46 days.').waitFor({ timeout: 8000 });
+        const loaded = await history.boundingBox();
+        // The same rows, each with room for two lines of the technician's words: the same height.
+        if (Math.abs(loaded.height - loading.height) > 2) throw new Error(`at ${width}px the section jumps by ${Math.round(loaded.height - loading.height)}px when the history arrives (${Math.round(loading.height)} -> ${Math.round(loaded.height)})`);
+        t.step(`${width}px: placeholder ${Math.round(loading.height)}px, ledger ${Math.round(loaded.height)}px`);
+      }
+    },
+  },
+  {
+    app: 'panel',
+    name: 'root-cause work item asks before it creates',
+    // No root-cause work item is linked yet, and this user may create one.
+    url: 'scenario=cameback',
+    async run(page, t) {
+      const row = page.getByRole('region', { name: 'Root cause of this repeat failure' });
+      const offer = row.getByRole('button', { name: 'Open a root-cause work item' });
+      await offer.waitFor({ timeout: 8000 });
+      const created = [];
+      page.on('console', (m) => {
+        if (/\[mock\] openRootCause/.test(m.text())) created.push(m.text());
+      });
+      // Step 1: the button only asks. It says where the work item goes and what it is linked to.
+      await offer.click();
+      const confirm = row.getByRole('group', { name: 'Create a root-cause work item in FAC?' });
+      await confirm.waitFor({ timeout: 2000 });
+      const asked = await confirm.innerText();
+      if (!/linked to this work item and FAC-3 and FAC-7/.test(asked)) throw new Error(`the question does not name the linked work items: ${asked}`);
+      const create = confirm.getByRole('button', { name: 'Create work item' });
+      if (!(await create.evaluate((e) => e === document.activeElement))) throw new Error('the keyboard is not on "Create work item" when the question opens');
+      await t.a11y('root-cause question');
+      await t.shot('question');
+      // Cancel: back to the button, nothing created.
+      await confirm.getByRole('button', { name: 'Cancel' }).click();
+      await offer.waitFor({ timeout: 2000 });
+      if (!(await offer.evaluate((e) => e === document.activeElement))) throw new Error('the keyboard is not back on the button after Cancel');
+      await page.waitForTimeout(1200);
+      if (created.length) throw new Error('Cancel created a work item');
+      t.step('asks first, Cancel creates nothing');
+      // Step 2: confirmed, it creates one and gives way to its link.
+      await offer.click();
+      await create.click();
+      const link = row.getByRole('button', { name: 'FAC-13' });
+      await link.waitFor({ timeout: 8000 });
+      if (created.length !== 1) throw new Error(`${created.length} work items were created, expected 1`);
+      if (await offer.count()) throw new Error('the button is still offered after the root-cause work item was opened');
+      if (!/Root cause is tracked on FAC-13/.test(await row.innerText())) throw new Error(`the row does not say where the cause is tracked: ${await row.innerText()}`);
+      if (!(await link.evaluate((e) => e === document.activeElement))) throw new Error('the keyboard is not on the new work item link after the create');
+      t.step('created FAC-13 once, the button gave way to its link');
+      await t.a11y('root cause tracked');
+      await t.shot('tracked');
+    },
+  },
+  {
+    app: 'panel',
+    name: 'root-cause create that Jira refuses',
+    // &rootcause=error: Jira answers the create with a required field.
+    url: 'scenario=cameback&rootcause=error',
+    async run(page, t) {
+      const row = page.getByRole('region', { name: 'Root cause of this repeat failure' });
+      const offer = row.getByRole('button', { name: 'Open a root-cause work item' });
+      await offer.waitFor({ timeout: 8000 });
+      const before = await row.boundingBox();
+      await offer.click();
+      await row.getByRole('button', { name: 'Create work item' }).click();
+      const alert = row.getByRole('alert');
+      await alert.waitFor({ timeout: 8000 });
+      if (!/Jira did not create the work item: Team is required\./.test(await alert.innerText())) throw new Error(`the refusal is not in Jira's words: ${await alert.innerText()}`);
+      // The button is back, to try again once the field is sorted out, and the row is as tall as before.
+      await offer.waitFor({ timeout: 2000 });
+      const after = await row.boundingBox();
+      if (Math.abs(after.height - before.height) > 2) throw new Error(`the row changes height by ${Math.round(after.height - before.height)}px when the refusal is shown`);
+      t.step('the refusal is shown under the button, which stays');
+      await t.a11y('root-cause refusal');
+      await t.shot('refused');
+    },
+  },
+  {
+    app: 'panel',
+    name: 'root-cause row keeps its room while it loads',
+    // &rootcause=slow holds the lookup: the placeholder must already be as tall as the row will be.
+    url: 'scenario=cameback&rootcause=slow',
+    async run(page, t) {
+      const slow = page.url();
+      const height = () => page.locator('.gl-rootcause').evaluate((e) => Math.round(e.getBoundingClientRect().height));
+      for (const [width, mode] of [
+        [1280, ''],
+        [1280, '&rootcause=open'],
+        [1280, '&rootcause=denied'],
+        [375, ''],
+      ]) {
+        await page.setViewportSize({ width, height: 900 });
+        await page.goto(slow, { waitUntil: 'load' });
+        await page.getByText('Visit 3 to this spot in 46 days.').waitFor({ timeout: 8000 });
+        await page.locator('.gl-rootcause.is-loading').waitFor({ state: 'attached', timeout: 2000 });
+        const loading = await height();
+        await page.goto(slow.replace('&rootcause=slow', mode), { waitUntil: 'load' });
+        await page.getByRole('region', { name: 'Root cause of this repeat failure' }).waitFor({ timeout: 8000 });
+        const loaded = await height();
+        if (Math.abs(loaded - loading) > 2) throw new Error(`at ${width}px${mode ? ` (${mode.slice(1)})` : ''} the row jumps by ${loaded - loading}px when the answer arrives (${loading} -> ${loaded})`);
+        t.step(`${width}px${mode ? ` ${mode.slice(11)}` : ''}: ${loading}px, then ${loaded}px`);
+      }
+    },
+  },
+  {
+    app: 'panel',
     name: 'sample tour links and dismiss',
     // live-04 is the second stop (Reused photo): live-02 (GHST-18) before it, live-03 (GHST-19) after it.
     url: 'scenario=sample&case=live-04',
@@ -272,6 +436,25 @@ export const INTERACTIONS = [
       t.step("Move to Done shows Jira's refusal");
       await t.a11y('gate-blocked');
       await t.shot('gate-blocked');
+    },
+  },
+  {
+    app: 'audit',
+    name: 'guide: Verify a fix live is done only after a live verdict',
+    url: 'scenario=fresh-loaded',
+    async run(page, t) {
+      const step = () => page.locator('.guide-step').filter({ has: page.getByRole('heading', { name: 'Verify a fix live' }) });
+      await step().waitFor({ state: 'visible', timeout: 8000 });
+      await step().getByText(/select Use the sample after photo/).waitFor({ timeout: 5000 });
+      if ((await step().getAttribute('class')).includes('guide-step--done')) throw new Error('the verify step is done with no live verdict');
+      t.step('no live verdict: the step is still to do');
+      await page.goto(page.url().replace('scenario=fresh-loaded', 'scenario=fresh-loaded&live=checked'), { waitUntil: 'load', timeout: 15000 });
+      await step().getByText(/live\. Verdict: Still broken\./).waitFor({ timeout: 8000 });
+      if (!(await step().getAttribute('class')).includes('guide-step--done')) throw new Error('the verify step is not done after a live verdict');
+      await step().locator('.guide-step__text').getByRole('link', { name: 'GHST-18' }).waitFor({ timeout: 2000 });
+      t.step('a live verdict on GHST-18: the step is done and names it');
+      await t.a11y('verify-done');
+      await t.shot('verify-done');
     },
   },
   {

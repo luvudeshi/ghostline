@@ -93,7 +93,7 @@ export function linksFor(base, keys, max = MAX_LINKS) {
 // ---------------------------------------------------------------------------------------------
 
 export const FLAG_TEXT = {
-  after_identical_to_before: 'the after photo is the same picture as the before photo (nothing new was photographed)',
+  after_identical_to_before: "the after photo matches the before photo's fingerprint, so it can't show a change",
   after_reused_from_other_issue: 'the after photo matches a photo already attached to another work item',
   after_similar_to_other_issue: 'the after photo closely resembles a photo on another work item',
   after_captured_before_ticket: 'the after photo was taken before this work item was reported',
@@ -168,12 +168,17 @@ export function claimApplies(c) {
 /**
  * What a reviewer's decision means, in the words of decide-review and the review comment. `closed`: the
  * work item is already Done (an audited item from the review queue), so the gate has nothing to block.
+ * `doneBlocked`: applyReview's answer for a rejection; only `false` (Jira does not block Done here)
+ * drops the "Done stays blocked" claim, so an unknown gate keeps the usual wording.
  */
-export function reviewOutcome(decision, closed = false) {
+export function reviewOutcome(decision, closed = false, { doneBlocked = null } = {}) {
   if (decision === 'approve') {
     return closed ? 'Fix approved by reviewer. The work item is already closed; the audit now counts it as fixed.' : 'Fix approved by reviewer. Done is allowed.';
   }
-  return closed ? 'Fix rejected by reviewer. The work item is already closed: reopen it so the work is redone.' : 'Fix rejected by reviewer. Done stays blocked until a new after photo shows the fix.';
+  if (closed) return 'Fix rejected by reviewer. The work item is already closed: reopen it so the work is redone.';
+  return doneBlocked === false
+    ? 'Fix rejected by reviewer. A new after photo is needed to show the fix.'
+    : 'Fix rejected by reviewer. Done stays blocked until a new after photo shows the fix.';
 }
 
 /**
@@ -198,6 +203,8 @@ export function nextStep(c) {
       if (c.samePlace === 'no') return 'Next: capture the after photo again at the same spot, lined up with the ghost in the Ghostline panel.';
       return 'Next: reopen or reassign the work item, then capture a new after photo once it is really fixed.';
     case STATUS.UNCERTAIN:
+      // An audit-only result (no live check on the work item) is not in the review queue: there is nothing to decide there.
+      if (c?.source === 'audit') return "Next: the photos can't settle it; a person would need to look at both photos (explain-verdict says what to check).";
       if (flags.some(isSimilarFlag))
         return 'Next: a reviewer should open the work item named in the reused-photo check, compare its photo with this after photo, then decide in Ghostline Audit > Review queue.';
       if (c.samePlace && c.samePlace !== 'yes')
@@ -386,6 +393,17 @@ export function recurrenceView(summary, items = [], max = 5) {
 
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
+/**
+ * What each audit count means, for the agent (issue #59). An audit's uncertain rows are results the
+ * photos can't settle, not the live review queue: only list-review-queue says what is waiting for review.
+ */
+export const AUDIT_COUNTS_MEANING = Object.freeze({
+  pass: 'the photos show the fix',
+  fail: 'the photos still show the problem',
+  uncertain: "the photos can't settle it; a person would need to look. These are audit results, not the review queue: only list-review-queue says what is waiting for review now.",
+  skipped: 'could not be checked (the reasons are on each row)',
+});
+
 /** One-line headline. Keeps the "<rate>% of <n> audited Done work items still show the problem" lead. */
 export function auditHeadline(projectKey, run, summary, ranked = []) {
   if (!summary?.judged) {
@@ -396,7 +414,7 @@ export function auditHeadline(projectKey, run, summary, ranked = []) {
   }
   const counts = summary.counts ?? {};
   let line = `${pct1(summary.stillBrokenRate)}% of ${summary.judged} audited Done work items still show the problem`;
-  if (counts.uncertain) line += ` (up to ${pct1(summary.stillBrokenUpperBound)}% including ${counts.uncertain} needing review)`;
+  if (counts.uncertain) line += ` (up to ${pct1(summary.stillBrokenUpperBound)}% counting ${counts.uncertain} the photos can't settle)`;
   const worst = worstContractor(ranked);
   if (worst) line += `; worst real fix rate: ${cleanUserText(worst.name, 80)} ${worst.realFixRatePercent}% (${worst.verifiedFixed} of ${worst.audited})`;
   line += '.';
@@ -405,9 +423,21 @@ export function auditHeadline(projectKey, run, summary, ranked = []) {
   return line;
 }
 
+/**
+ * One sentence when the run was capped at the admin's "most work items per audit" (src/jobs/audit.js
+ * stores truncatedFrom = the eligible count before the cap), else ''.
+ */
+export function auditTruncationText(run) {
+  const of = Number(run?.truncatedFrom);
+  const audited = Number(run?.eligible);
+  if (!Number.isInteger(of) || !Number.isInteger(audited) || audited <= 0 || of <= audited) return '';
+  return `Audited the ${audited} most recent of ${of} Done work items with a before and an after photo.`;
+}
+
 /** 2-5 line human summary of an audit. */
 export function auditSummaryText({ projectKey, run, summary, ranked, worst, clusters, chains }) {
-  const lines = [`${projectKey}${run?.days ? `, last ${run.days} days` : ''}: ${auditHeadline(projectKey, run, summary, ranked)}`];
+  const capped = auditTruncationText(run);
+  const lines = [`${projectKey}${run?.days ? `, last ${run.days} days` : ''}: ${auditHeadline(projectKey, run, summary, ranked)}${capped ? ` ${capped}` : ''}`];
   if (!summary?.judged) {
     lines.push(run?.state === 'error' ? 'Next: start a fresh audit with run-fix-audit.' : 'Next: ask for the report again in a few minutes.');
     return lines.join('\n');
@@ -422,7 +452,9 @@ export function auditSummaryText({ projectKey, run, summary, ranked, worst, clus
   lines.push(
     worst.length
       ? `Next: reopen ${worst[0].issueKey}${worst.length > 1 ? ' and the other still-broken items' : ''}, then raise the pattern with the worst contractor.`
-      : 'Next: no still-broken items; clear the review queue to firm up the number.',
+      : summary.counts?.uncertain
+        ? `Next: no still-broken items; the photos can't settle ${summary.counts.uncertain}, so a person would need to look at ${summary.counts.uncertain === 1 ? 'it' : 'them'} to firm up the number.`
+        : 'Next: no still-broken items to reopen.',
   );
   return lines.slice(0, 5).join('\n');
 }
@@ -451,7 +483,110 @@ export function reviewQueueSummary(projectKey, items) {
   return lines.join('\n');
 }
 
-export function recurrenceSummary(issueKey, recurrences) {
+const HISTORY_DAY = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+const historyDay = (iso) => {
+  const t = Date.parse(iso ?? '');
+  return Number.isFinite(t) ? HISTORY_DAY.format(t) : null;
+};
+const VISIT_KEY_RE = /^[A-Z][A-Z0-9_]*-\d+$/;
+
+/** The earlier visits of a repair history that can be named: a real work item key each. */
+function historyVisits(history) {
+  return (Array.isArray(history?.visits) ? history.visits : []).filter((v) => v && VISIT_KEY_RE.test(String(v.issueKey ?? '')));
+}
+
+/** True when a find-recurrences result carries a repair history worth saying (a visit, shown or hidden). */
+export function hasRepairHistory(history) {
+  return Boolean(history && (historyVisits(history).length || Number(history.hiddenCount) > 0));
+}
+
+/** "held 6 days", "held 1 day", "held under a day"; null when the repair's dates are unknown. */
+export function heldWords(days) {
+  if (days == null || !Number.isFinite(Number(days)) || Number(days) < 0) return null;
+  const d = Math.floor(Number(days));
+  return d === 0 ? 'held under a day' : `held ${plural(d, 'day')}`;
+}
+
+/** How Ghostline judged an earlier visit, in the glossary's words; "never verified" without a settled verdict. */
+function visitVerdict(status) {
+  return OVERRIDE_OR_SETTLED.has(status) ? statusWord(status) : 'never verified';
+}
+
+/** The technician's words as one quoted line, or null. The value comes cleaned and quoted; it is cleaned again here. */
+function visitClaim(claim) {
+  const s = cleanUserText(claim, 220);
+  const inner = s.length >= 2 && s.startsWith('"') && s.endsWith('"') ? s.slice(1, -1) : s;
+  return /[^\s"']/.test(inner) ? quoteUserText(inner, 200) : null;
+}
+
+/**
+ * One earlier visit on one line:
+ * `FAC-7 (Verified), closed Dec 12, 2026 by Marco Ruiz, held 6 days: "Fitted a repair clamp over the joint."`
+ * The name and the quote are user text: cleaned to one line, the quote kept inside double quotes.
+ */
+export function visitLine(v) {
+  const day = historyDay(v.resolvedAt);
+  const who = cleanUserText(v.assignee, 60);
+  const parts = [`${v.issueKey} (${visitVerdict(v.verdictStatus)})`, `closed${day ? ` ${day}` : ' as fixed'}${who ? ` by ${who}` : ''}`];
+  const held = heldWords(v.heldDays);
+  if (held) parts.push(held);
+  const claim = visitClaim(v.claim);
+  return `${parts.join(', ')}: ${claim ?? 'no technician comment on record.'}`;
+}
+
+/** The root-cause work item of a repair history in one sentence, or null when none is linked. */
+function rootCauseLine(rootCause) {
+  if (!rootCause) return null;
+  if (rootCause.hidden || !VISIT_KEY_RE.test(String(rootCause.issueKey ?? ''))) return "Root cause is tracked on a linked work item you can't see.";
+  const status = cleanUserText(rootCause.statusName, 40);
+  return rootCause.done
+    ? `Root cause ${rootCause.issueKey} was closed${status ? ` (${status})` : ''}, and the problem came back.`
+    : `Root cause is tracked on ${rootCause.issueKey}${status ? ` (${status})` : ''}.`;
+}
+
+/**
+ * The find-recurrences summary when the work item has a repair history (#283), five lines at most:
+ * which visit this is, the latest earlier visits in the technician's own words, the root-cause work
+ * item when one is linked, and the next step. An earlier visit the user can't browse is counted and
+ * never named. Possible matches by photo similarity alone are named after the count.
+ */
+function repairHistorySummary(issueKey, recurrences, history) {
+  const visits = historyVisits(history);
+  const hidden = Number(history.hiddenCount) > 0 ? Math.floor(Number(history.hiddenCount)) : 0;
+  const n = Number.isInteger(history.visitNumber) && history.visitNumber > 1 ? history.visitNumber : visits.length + hidden + 1;
+  const span = Number(history.spanDays);
+  const within = history.spanDays != null && Number.isFinite(span) && span >= 1 ? ` in ${plural(Math.floor(span), 'day')}` : '';
+  let head = `${issueKey}: visit ${n}${history.truncated ? ' or more' : ''} to this spot${within}. It was closed as fixed ${history.truncated ? 'at least ' : ''}${plural(n - 1, 'time')} before.`;
+  if (hidden) head += hidden === 1 ? " 1 earlier repair is on a work item you can't see." : ` ${hidden} earlier repairs are on work items you can't see.`;
+  const named = new Set(visits.map((v) => v.issueKey));
+  const possible = recurrences.filter((r) => !r.confirmed && !named.has(r.issueKey));
+  if (possible.length) head += ` ${plural(possible.length, 'more possible match', 'more possible matches')} by photo similarity: ${possible.slice(0, 3).map((r) => r.issueKey).join(', ')}.`;
+  const root = rootCauseLine(history.rootCause);
+  const rootKey = root && !history.rootCause.hidden && VISIT_KEY_RE.test(String(history.rootCause.issueKey ?? '')) ? history.rootCause.issueKey : null;
+  let next;
+  if (rootKey && history.rootCause.done) next = `Next: reopen ${rootKey}, or open a new root-cause work item from the Ghostline panel on ${issueKey}.`;
+  else if (rootKey) next = `Next: follow ${rootKey} for the cause before ${issueKey} is closed again.`;
+  else if (root) next = `Next: ask where the root-cause work item stands before ${issueKey} is closed again.`;
+  else {
+    // No root cause tracked yet. A verified repair that did not hold points at the cause; one that was
+    // never verified may not have happened at all.
+    const last = visits[visits.length - 1];
+    const open = `"Open a root-cause work item" in the Ghostline panel on ${issueKey} creates one linked to these repairs.`;
+    if (!last) next = `Next: find the cause before ${issueKey} is closed again. ${open}`;
+    else if (GATE_ALLOWED_STATUSES.includes(last.verdictStatus)) next = `Next: the last repair (${last.issueKey}) was verified and still did not hold, so find the cause before ${issueKey} is closed again. ${open}`;
+    else next = `Next: run get-fix-evidence on ${last.issueKey}: that repair was not verified, so it may never have happened. Then find the cause before ${issueKey} is closed again.`;
+  }
+  // Five lines: the count, the latest visits (what was tried last), the root cause, the next step.
+  const room = 5 - 2 - (root ? 1 : 0);
+  return [head, ...visits.slice(-room).map(visitLine), ...(root ? [root] : []), next].join('\n');
+}
+
+/**
+ * 2-5 line summary of a find-recurrences result. With a repair history (`history`, from the action) it
+ * says which visit this is and what each technician wrote; without one it lists the matches.
+ */
+export function recurrenceSummary(issueKey, recurrences, history = null) {
+  if (hasRepairHistory(history)) return repairHistorySummary(issueKey, recurrences ?? [], history);
   if (!recurrences.length) return `${issueKey}: no earlier Done work items with a similar photo were found.\nNext: treat it as a first occurrence.`;
   const confirmed = recurrences.filter((r) => r.confirmed);
   const lines = [
@@ -466,13 +601,13 @@ export function recurrenceSummary(issueKey, recurrences) {
  * 2-5 line summary of a decide-review result: the reviewer's decision, the note, what Ghostline had
  * said before, and the next step. `c` is the compact state after the decision.
  */
-export function decideReviewSummary(c, { title, decision, alreadyDecided = false, priorStatus = null, priorConfidence = null, closed = false } = {}) {
+export function decideReviewSummary(c, { title, decision, alreadyDecided = false, priorStatus = null, priorConfidence = null, closed = false, doneBlocked = null } = {}) {
   const who = `${c.issueKey}${title ? ` ${quoteUserText(title, 120)}` : ''}`;
   const approved = decision === 'approve';
   const lines = [
     alreadyDecided
       ? `${who}: a reviewer already ${approved ? 'approved' : 'rejected'} this fix; nothing changed.`
-      : `${who}: ${reviewOutcome(decision, closed)}`,
+      : `${who}: ${reviewOutcome(decision, closed, { doneBlocked })}`,
   ];
   if (c?.review?.note) lines.push(`Reviewer note: ${quoteUserText(c.review.note, 160)}.`);
   if (!alreadyDecided && priorStatus) {
@@ -630,7 +765,7 @@ export function reviewerChecklist(state) {
       const other = String(f.detail ?? '').match(/\b[A-Z][A-Z0-9_]+-\d+\b/)?.[0];
       out.push(`Open ${other ?? 'the other work item named in the photo check'} and compare its photo with this after photo: is it the same asset photographed again for another work item, or the same photo used twice?`);
     }
-    else if (f.code === 'after_identical_to_before') out.push('Confirm the after photo is just the before photo again: nothing new was photographed.');
+    else if (f.code === 'after_identical_to_before') out.push("Compare the two photos: the after photo matches the before photo's fingerprint, so it can't show a change.");
     else if (f.code === 'after_captured_before_ticket' || f.code === 'after_captured_before_before') out.push("Check the after photo's capture time against the work item and the before photo; ask the technician where the photo came from.");
     else if (f.code === 'gps_mismatch') out.push('Check whether the distance between the two photos is plausible (indoor location drift) or a different site.');
     else if (f.code === 'no_exif') out.push('Ask the technician for the original camera photo (messaging apps and screenshots remove the capture time and location).');

@@ -5,6 +5,62 @@
  * sheet; everything else (status line, punch list, notes, buttons) stays quiet and Jira-native.
  */
 
+/* ------------------------------------------------------------------ Blueprint palette (shared by all four apps) */
+
+:root,
+html[data-color-mode='light'] {
+  --bp-ink: #0B2F4A;
+  --bp-ink-2: #12507A;
+  --bp-grid: rgba(143, 211, 234, 0.18);
+  --bp-cyan: #22B8E6;
+  --bp-ground: #E4EEF5;
+  --bp-sheet: #FFFFFF;
+  --bp-sheet-edge: #C9DCE8;
+  --bp-pass: #0A7A63;
+  --bp-fail: #C81E45;
+  --bp-review: #B7790A;
+  --bp-review-text: #2B1D00;
+  --bp-review-fill: color-mix(in srgb, var(--bp-review) 84%, #FFFFFF); /* ochre under small dark text: keeps it above 4.5:1 */
+  --bp-violet: #6B4FD8;
+  --bp-coral: #F2643D;
+  --bp-on-fill: #FFFFFF;
+  --bp-shadow: rgba(11, 47, 74, 0.12);
+}
+
+html[data-color-mode='dark'] {
+  --bp-ink: #071C2C;
+  --bp-ink-2: #0E3A5B;
+  --bp-cyan: #4FD0F5;
+  --bp-ground: #0A1520;
+  --bp-sheet: #12202B;
+  --bp-sheet-edge: #1F3443;
+  --bp-pass: #3FD1AB;
+  --bp-fail: #FF6B86;
+  --bp-review: #F5C04F;
+  --bp-violet: #A08CFF;
+  --bp-coral: #FF8A66;
+  --bp-on-fill: #071C2C;
+  --bp-shadow: rgba(0, 0, 0, 0.45);
+}
+
+@media (prefers-color-scheme: dark) {
+  html:not([data-color-mode]) {
+    --bp-ink: #071C2C;
+    --bp-ink-2: #0E3A5B;
+    --bp-cyan: #4FD0F5;
+    --bp-ground: #0A1520;
+    --bp-sheet: #12202B;
+    --bp-sheet-edge: #1F3443;
+    --bp-pass: #3FD1AB;
+    --bp-fail: #FF6B86;
+    --bp-review: #F5C04F;
+    --bp-violet: #A08CFF;
+    --bp-coral: #FF8A66;
+    --bp-on-fill: #071C2C;
+    --bp-shadow: rgba(0, 0, 0, 0.45);
+  }
+}
+
 /* ------------------------------------------------------------------ frame */
 
 html,
@@ -549,6 +605,151 @@ body {
 
   .gl-cameback-print .gl-caption {
     min-height: 0;
+  }
+}
+
+/* Repair history (under the Came back strip): every earlier visit to the spot as a ruled ledger, oldest
+   first. A number, who closed it and when, the technician's own words, and on the right how long that repair
+   held. Rows, not cards; the last row is this work item. As wide as the strip above it. While it loads the
+   same rows are drawn with blank lines, so nothing below jumps when the words arrive. */
+.gl-history {
+  display: grid;
+  gap: var(--gl-space-3);
+  min-width: 0;
+  max-width: 608px;
+  padding-top: var(--gl-space-2);
+}
+
+.gl-history-head,
+.gl-history-last {
+  display: grid;
+  gap: var(--gl-space-0-5);
+  margin: 0;
+}
+
+.gl-history-head strong {
+  font: var(--gl-font-body-strong);
+}
+
+/* The one line of words in the placeholder: same line box as what replaces it, quieter ink. */
+.gl-history .gl-history-wait {
+  font-weight: var(--gl-weight-regular);
+  color: var(--gl-text-subtlest);
+}
+
+.gl-history-last p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Room for two lines of the technician's words in every state (the rule the strip's captions follow): a
+   row is as tall while it loads as when the words arrive, unless they run past two lines. */
+.gl-history .gl-quote,
+.gl-history-body > .gl-caption,
+.gl-history-last > .gl-caption {
+  min-height: calc(2 * var(--gl-leading-14));
+}
+
+.gl-history-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--gl-rule);
+}
+
+.gl-history-row {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) auto;
+  gap: var(--gl-space-0-5) var(--gl-space-2);
+  align-items: start;
+  padding: var(--gl-space-2) 0;
+  border-bottom: 1px solid var(--gl-rule);
+}
+
+.gl-history-num {
+  padding-top: 2px;
+  font: var(--gl-font-caption);
+  font-weight: var(--gl-weight-semibold);
+  font-variant-numeric: tabular-nums;
+  color: var(--gl-text-subtlest);
+}
+
+.gl-history-body {
+  display: grid;
+  gap: var(--gl-space-0-5);
+  min-width: 0;
+}
+
+.gl-history-body p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* How long the repair held: the number the ledger is read for, so it keeps its own column. */
+.gl-history-held {
+  padding-top: 2px;
+  font: var(--gl-font-caption);
+  font-weight: var(--gl-weight-semibold);
+  color: var(--gl-text);
+  white-space: nowrap;
+}
+
+/* The root-cause work item, under the repair history: a button and one line about it, or a note that
+   links the work item. Every state has the height of the button and its line, so nothing below jumps when
+   the lookup answers; the confirmation step is taller, and opens on a click. */
+.gl-rootcause {
+  display: grid;
+  align-content: start;
+  gap: var(--gl-space-1);
+  min-width: 0;
+  max-width: 608px;
+  min-height: calc(var(--gl-target-min) + var(--gl-space-2) + var(--gl-leading-12));
+}
+
+.gl-rootcause-action,
+.gl-rootcause-confirm {
+  display: grid;
+  gap: var(--gl-space-2);
+  justify-items: start;
+}
+
+.gl-rootcause-confirm p,
+.gl-rootcause-error {
+  margin: 0;
+  max-width: var(--gl-measure);
+}
+
+.gl-rootcause-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gl-space-2);
+}
+
+/* Jira's refusal takes the place of the line under the button, in the same type, so the row keeps its height. */
+.gl-caption.gl-rootcause-error {
+  color: var(--gl-fail);
+}
+
+/* Lined up with the note's sentence (a 16px glyph column and its gap). */
+.gl-rootcause-warning {
+  padding-left: calc(16px + var(--gl-space-2));
+  max-width: var(--gl-measure);
+}
+
+/* A phone in portrait: how long the repair held moves under the technician's words. */
+@container gl-cameback (max-width: 439px) {
+  .gl-history-row {
+    grid-template-columns: 20px minmax(0, 1fr);
+  }
+
+  .gl-history-held {
+    grid-column: 2;
+    padding-top: 0;
+  }
+
+  /* The line under the root-cause button takes two lines here. */
+  .gl-rootcause {
+    min-height: calc(var(--gl-target-min) + var(--gl-space-2) + 2 * var(--gl-leading-12));
   }
 }
 
@@ -2272,4 +2473,942 @@ body {
 
 .gl-capture.is-landscape .gl-capture-side .gl-shutter-bar {
   margin-top: auto;
+}
+
+/* Keeps a label name such as "ghostline-exempt" from breaking at its hyphen. */
+.gl-nowrap {
+  white-space: nowrap;
+}
+
+/* ==================================================================== Blueprint: the bold look
+ * Ground in blueprint grey-blue, a deep blueprint hero band, every section a sheet with a 4px coloured stripe
+ * saying what it is, solid verdict fills, photos matted with a cyan keyline and a glow in the verdict colour.
+ * Palette at the top of this file (--bp-*). All motion lives in the prefers-reduced-motion: no-preference block
+ * at the end: with reduce, everything is static and in its final state.
+ */
+
+/* Verdict colour of the screen, read from the hero band, for the hero print's glow and the punch list. */
+.gl-app {
+  --bp-state: var(--bp-cyan);
+  --bp-state-on: var(--bp-ink);
+}
+.gl-app:has(.gl-band-pass) { --bp-state: var(--bp-pass); --bp-state-on: var(--bp-on-fill); }
+.gl-app:has(.gl-band-fail) { --bp-state: var(--bp-fail); --bp-state-on: var(--bp-on-fill); }
+.gl-app:has(.gl-band-uncertain) { --bp-state: var(--bp-review); --bp-state-on: var(--bp-review-text); }
+.gl-app:has(.gl-band-pending) { --bp-state: var(--bp-violet); --bp-state-on: var(--bp-on-fill); }
+
+html,
+body {
+  background: var(--bp-ground);
+}
+
+.gl-app {
+  padding: var(--gl-space-2) var(--gl-space-2) var(--gl-space-5);
+  gap: var(--gl-space-4);
+}
+
+.gl-app-context {
+  padding: var(--gl-space-2);
+}
+
+/* ------------------------------------------------------------------ hero band */
+
+.gl-status.gl-band {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  display: grid;
+  gap: var(--gl-space-3);
+  align-items: stretch;
+  min-height: 0;
+  padding: var(--gl-space-3) var(--gl-space-4) var(--gl-space-5);
+  border: 0;
+  border-radius: 12px;
+  color: #FFFFFF;
+  background:
+    radial-gradient(120% 90% at 100% 0%, color-mix(in srgb, var(--bp-cyan) 34%, transparent), transparent 55%),
+    linear-gradient(var(--bp-grid) 1px, transparent 1px) 0 0 / 24px 24px,
+    linear-gradient(90deg, var(--bp-grid) 1px, transparent 1px) 0 0 / 24px 24px,
+    linear-gradient(135deg, var(--bp-ink), var(--bp-ink-2));
+  box-shadow:
+    0 10px 28px color-mix(in srgb, var(--bp-ink) 35%, transparent),
+    inset 0 0 0 1px color-mix(in srgb, var(--bp-cyan) 28%, transparent);
+}
+
+/* The verdict stripe along the band's foot. */
+.gl-band-meter {
+  position: absolute;
+  inset: auto 0 0 0;
+  height: 6px;
+  z-index: -1;
+  background: linear-gradient(90deg, var(--bp-state), color-mix(in srgb, var(--bp-state) 55%, var(--bp-cyan)));
+  transform-origin: left center;
+}
+
+.gl-band-top {
+  display: flex;
+  align-items: center;
+  gap: var(--gl-space-2);
+  min-width: 0;
+}
+
+.gl-band-brand {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--gl-space-2);
+  font: 600 24px / 28px var(--gl-family-display);
+  letter-spacing: 0.01em;
+  color: #FFFFFF;
+  --gl-blueline: var(--bp-cyan);
+}
+
+.gl-band-brand svg {
+  flex: 0 0 auto;
+  color: #FFFFFF;
+}
+
+.gl-band-screen {
+  padding-left: var(--gl-space-2);
+  border-left: 1px solid rgba(255, 255, 255, 0.35);
+  font: 500 18px / 24px var(--gl-family-display);
+  color: rgba(255, 255, 255, 0.86);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.gl-band .gl-status-refresh {
+  color: #FFFFFF;
+  background: rgba(255, 255, 255, 0.1);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.22);
+}
+
+.gl-band .gl-status-refresh:hover:not(:disabled) {
+  color: #FFFFFF;
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.gl-band .gl-status-refresh:focus-visible {
+  outline: 2px solid var(--bp-cyan);
+  outline-offset: 2px;
+}
+
+.gl-band-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gl-space-2) var(--gl-space-4);
+  min-width: 0;
+}
+
+.gl-band-verdict {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--gl-space-3);
+  min-width: 0;
+}
+
+.gl-band-badge {
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  background: var(--bp-state);
+  color: var(--bp-state-on);
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--bp-state) 30%, transparent),
+    0 0 22px color-mix(in srgb, var(--bp-state) 55%, transparent);
+}
+
+.gl-band-badge .gl-glyph .gl-glyph-shape,
+.gl-band-badge .gl-glyph .gl-glyph-mark,
+.gl-band-badge .gl-glyph .gl-glyph-trace {
+  stroke: currentColor;
+  fill: none;
+  opacity: 1;
+}
+
+.gl-band-badge .gl-glyph .gl-glyph-dot {
+  fill: currentColor;
+}
+
+.gl-band-word {
+  font: 600 clamp(30px, 3vw + 18px, 42px) / 1.05 var(--gl-family-display);
+  letter-spacing: 0.005em;
+  color: #FFFFFF;
+  overflow-wrap: anywhere;
+}
+
+.gl-band .gl-status-text {
+  flex: 1 1 16rem;
+  min-width: 0;
+  max-width: 44rem;
+  font: 500 16px / 22px var(--gl-family-body);
+  color: rgba(255, 255, 255, 0.9);
+}
+
+.gl-band .gl-status-text:empty {
+  display: none;
+}
+
+/* ------------------------------------------------------------------ sheets: one per section, with a coloured stripe */
+
+.gl-app {
+  --bp-sheet-radius: 10px;
+  --bp-sheet-pad: var(--gl-space-3);
+}
+
+.gl-sheet,
+.gl-closeups,
+.gl-compared-wait,
+.gl-punch,
+.gl-why,
+.gl-notes > .gl-note,
+.gl-notes > .gl-gate,
+.gl-cameback,
+.gl-baseline-split > .gl-split-detail,
+.gl-empty-mat,
+.gl-sample-next,
+.gl-sample-offer,
+.gl-tour,
+.gl-context,
+.gl-banner {
+  --bp-stripe: var(--bp-cyan);
+  position: relative;
+  border: 1px solid var(--bp-sheet-edge);
+  border-radius: var(--bp-sheet-radius);
+  background: var(--bp-sheet);
+  box-shadow:
+    inset 0 4px 0 var(--bp-stripe),
+    0 2px 10px var(--bp-shadow);
+}
+
+.gl-closeups,
+.gl-compared-wait,
+.gl-punch,
+.gl-why,
+.gl-notes > .gl-note,
+.gl-notes > .gl-gate,
+.gl-cameback,
+.gl-baseline-split > .gl-split-detail,
+.gl-sample-next,
+.gl-sample-offer,
+.gl-context {
+  padding: calc(var(--bp-sheet-pad) + 4px) var(--bp-sheet-pad) var(--bp-sheet-pad);
+}
+
+/* The photo sheet: evidence, cyan. */
+.gl-sheet {
+  padding: calc(var(--gl-sheet-pad) + 6px) var(--gl-sheet-pad) var(--gl-sheet-pad);
+}
+
+/* Section colours. */
+.gl-punch { --bp-stripe: var(--bp-state); }
+.gl-why { --bp-stripe: var(--bp-violet); }
+.gl-baseline-split > .gl-split-detail { --bp-stripe: var(--bp-violet); }
+.gl-cameback { --bp-stripe: var(--bp-coral); }
+.gl-notes > .gl-note-pass,
+.gl-notes > .gl-gate-open { --bp-stripe: var(--bp-pass); }
+.gl-notes > .gl-note-fail,
+.gl-notes > .gl-gate-blocked { --bp-stripe: var(--bp-fail); }
+.gl-notes > .gl-gate-held { --bp-stripe: var(--bp-review); }
+.gl-notes > .gl-gate { --bp-stripe: var(--bp-ink-2); }
+.gl-notes > .gl-gate.gl-gate-blocked { --bp-stripe: var(--bp-fail); }
+.gl-notes > .gl-gate.gl-gate-open { --bp-stripe: var(--bp-pass); }
+.gl-notes > .gl-gate.gl-gate-held { --bp-stripe: var(--bp-review); }
+.gl-tour,
+.gl-sample-next,
+.gl-sample-offer { --bp-stripe: var(--bp-violet); }
+.gl-context { --bp-stripe: var(--bp-state); }
+.gl-banner-danger { --bp-stripe: var(--bp-fail); }
+.gl-banner-warning { --bp-stripe: var(--bp-review); }
+.gl-banner-success { --bp-stripe: var(--bp-pass); }
+.gl-banner-info { --bp-stripe: var(--bp-violet); }
+
+/* Notes inside a sheet that is itself a section: no second card. */
+.gl-baseline-split > .gl-split-detail .gl-notes > .gl-note,
+.gl-baseline-split > .gl-split-detail .gl-notes > .gl-gate {
+  padding-inline: var(--bp-sheet-pad);
+}
+
+/* Ruled lists sit inside their sheets: no double rules at the edges. */
+.gl-punch {
+  border-top: 1px solid var(--bp-sheet-edge);
+  padding-block: calc(var(--gl-space-1) + 4px) var(--gl-space-1);
+}
+
+.gl-punch-row:last-child {
+  border-bottom: 0;
+}
+
+.gl-notes {
+  padding-top: 0;
+  border-top: 0;
+  gap: var(--gl-space-3);
+}
+
+.gl-sample-next,
+.gl-sample-offer {
+  border-top: 1px solid var(--bp-sheet-edge);
+}
+
+/* Section headings: condensed 20px with a dot in the section colour. */
+.gl-why > .gl-h3,
+.gl-baseline-split > .gl-split-detail > .gl-h3,
+.gl-empty .gl-h2 {
+  display: flex;
+  align-items: center;
+  gap: var(--gl-space-2);
+  font: 600 20px / 24px var(--gl-family-display);
+}
+
+.gl-why > .gl-h3::before,
+.gl-baseline-split > .gl-split-detail > .gl-h3::before,
+.gl-empty .gl-h2::before {
+  content: '';
+  flex: 0 0 auto;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  background: var(--bp-stripe, var(--bp-cyan));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--bp-stripe, var(--bp-cyan)) 25%, transparent);
+}
+
+.gl-empty .gl-h2::before {
+  background: var(--bp-cyan);
+}
+
+/* ------------------------------------------------------------------ lozenges and chips: solid fills */
+
+.gl-lozenge {
+  height: 22px;
+  padding: 0 var(--gl-space-2) 0 var(--gl-space-1-5, 6px);
+  border-radius: 999px;
+  background: var(--bp-ink-2);
+  color: #FFFFFF;
+  box-shadow: none;
+}
+
+.gl-lozenge.gl-state-pass { background: var(--bp-pass); color: var(--bp-on-fill); box-shadow: none; }
+.gl-lozenge.gl-state-fail { background: var(--bp-fail); color: var(--bp-on-fill); box-shadow: none; }
+.gl-lozenge.gl-state-uncertain { background: var(--bp-review-fill); color: var(--bp-review-text); box-shadow: none; }
+.gl-lozenge.gl-state-pending { background: var(--bp-violet); color: var(--bp-on-fill); box-shadow: none; }
+
+.gl-lozenge .gl-glyph .gl-glyph-shape,
+.gl-lozenge .gl-glyph .gl-glyph-mark {
+  stroke: currentColor;
+  fill: none;
+  opacity: 1;
+}
+
+.gl-lozenge .gl-glyph .gl-glyph-dot {
+  fill: currentColor;
+}
+
+/* Region numbers: a solid cyan tile. */
+.gl-baseline-split .gl-region-n {
+  min-width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  background: var(--bp-cyan);
+  color: var(--bp-ink);
+  box-shadow: 0 0 12px color-mix(in srgb, var(--bp-cyan) 45%, transparent);
+}
+
+/* ------------------------------------------------------------------ the punch list: coloured glyph tiles */
+
+.gl-punch-glyph {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--bp-row, var(--bp-cyan)) 16%, var(--bp-sheet));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bp-row, var(--bp-cyan)) 45%, transparent);
+}
+
+.gl-punch-row { --bp-row: var(--bp-ink-2); }
+.gl-punch-row.gl-state-pass { --bp-row: var(--bp-pass); }
+.gl-punch-row.gl-state-fail { --bp-row: var(--bp-fail); }
+.gl-punch-row.gl-state-uncertain { --bp-row: var(--bp-review); }
+.gl-punch-row.gl-state-pending { --bp-row: var(--bp-violet); }
+
+.gl-punch-row {
+  grid-template-columns: 28px minmax(7rem, 11rem) minmax(0, 1fr);
+  border-bottom-color: var(--bp-sheet-edge);
+}
+
+.gl-punch-label,
+.gl-punch-answer {
+  padding-top: 4px;
+}
+
+@container gl-punch (max-width: 479px) {
+  .gl-punch-row {
+    grid-template-columns: 28px minmax(0, 1fr);
+  }
+
+  .gl-punch-answer {
+    padding-top: 0;
+  }
+}
+
+.gl-punch-row.is-decisive {
+  background: linear-gradient(90deg, color-mix(in srgb, var(--bp-row) 10%, transparent), transparent 70%);
+  margin-inline: calc(-1 * var(--bp-sheet-pad));
+  padding-inline: var(--bp-sheet-pad);
+}
+
+.gl-punch-label {
+  font-weight: var(--gl-weight-semibold);
+}
+
+/* ------------------------------------------------------------------ the review stamp: bolder */
+
+.gl-stamp:not(.gl-stamp-pending) {
+  border-width: 3px;
+  background:
+    linear-gradient(135deg, color-mix(in srgb, var(--gl-stamp-ink) 12%, var(--bp-sheet)), var(--bp-sheet) 80%);
+  box-shadow:
+    inset 0 0 0 var(--gl-stamp-rule-gap) transparent,
+    inset 0 0 0 calc(var(--gl-stamp-rule-gap) + var(--gl-stamp-rule-inner)) var(--gl-stamp-ink),
+    0 8px 22px color-mix(in srgb, var(--gl-stamp-ink) 22%, transparent);
+}
+
+.gl-stamp-pending {
+  border: 2px dashed var(--bp-violet);
+  background: color-mix(in srgb, var(--bp-violet) 7%, var(--bp-sheet));
+}
+
+.gl-stamp-outcomes li.is-chosen {
+  padding: 1px var(--gl-space-2) 1px var(--gl-space-1);
+  border-radius: 999px;
+  background: var(--gl-stamp-ink);
+  color: var(--bp-on-fill);
+}
+
+.gl-stamp-uncertain .gl-stamp-outcomes li.is-chosen {
+  background: var(--bp-review-fill);
+  color: var(--bp-review-text);
+}
+
+.gl-stamp-outcomes li.is-chosen .gl-glyph .gl-glyph-shape,
+.gl-stamp-outcomes li.is-chosen .gl-glyph .gl-glyph-mark {
+  stroke: currentColor;
+  fill: none;
+}
+
+.gl-stamp-outcomes li.is-chosen .gl-glyph .gl-glyph-dot {
+  fill: currentColor;
+}
+
+/* ------------------------------------------------------------------ photos: matted, cyan keyline, verdict glow */
+
+.gl-photo-frame,
+.gl-compare-stage,
+.gl-closeup-frame {
+  border-radius: 8px;
+}
+
+.gl-photo-frame::after,
+.gl-closeup-frame::after,
+.gl-compare-layer::after {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bp-cyan) 70%, transparent);
+}
+
+.gl-sheet-hero .gl-compare-stage,
+.gl-sheet-hero .gl-photo-frame {
+  box-shadow: 0 8px 24px color-mix(in srgb, var(--bp-cyan) 30%, transparent);
+}
+
+.gl-sheet-hero .gl-compare-stage.gl-rule-pass,
+.gl-sheet-hero .gl-photo-frame.gl-rule-pass,
+.gl-closeup-frame.gl-rule-pass { box-shadow: 0 8px 24px color-mix(in srgb, var(--bp-pass) 30%, transparent); }
+.gl-sheet-hero .gl-compare-stage.gl-rule-fail,
+.gl-sheet-hero .gl-photo-frame.gl-rule-fail,
+.gl-closeup-frame.gl-rule-fail { box-shadow: 0 8px 24px color-mix(in srgb, var(--bp-fail) 30%, transparent); }
+.gl-sheet-hero .gl-compare-stage.gl-rule-uncertain,
+.gl-sheet-hero .gl-photo-frame.gl-rule-uncertain,
+.gl-closeup-frame.gl-rule-uncertain { box-shadow: 0 8px 24px color-mix(in srgb, var(--bp-review) 30%, transparent); }
+
+.gl-cameback-strip {
+  background: color-mix(in srgb, var(--bp-coral) 8%, var(--bp-sheet));
+  border: 1px solid color-mix(in srgb, var(--bp-coral) 30%, var(--bp-sheet-edge));
+}
+
+.gl-cameback-glyph {
+  color: var(--bp-coral);
+}
+
+.gl-cameback > .gl-note-recur .gl-note-icon {
+  color: var(--bp-coral);
+}
+
+/* ------------------------------------------------------------------ the compare control: coloured indicator */
+
+.gl-segmented:not(.gl-segmented-rail) {
+  padding: 3px;
+  gap: 3px;
+  border-radius: 10px;
+  background: var(--bp-sheet);
+  box-shadow: inset 0 0 0 1px var(--bp-sheet-edge), 0 2px 8px var(--bp-shadow);
+}
+
+.gl-segmented:not(.gl-segmented-rail) .gl-seg {
+  position: relative;
+  min-height: 30px;
+  padding: 0 var(--gl-space-3);
+  border-radius: 7px;
+}
+
+.gl-segmented:not(.gl-segmented-rail) .gl-seg:hover:not(.is-on):not(.is-disabled) {
+  background: color-mix(in srgb, var(--bp-cyan) 16%, transparent);
+  color: var(--gl-text);
+}
+
+.gl-segmented:not(.gl-segmented-rail) .gl-seg.is-on {
+  background: linear-gradient(135deg, var(--bp-ink), var(--bp-ink-2));
+  color: #FFFFFF;
+  box-shadow: inset 0 -3px 0 var(--bp-cyan), 0 4px 12px color-mix(in srgb, var(--bp-ink) 35%, transparent);
+}
+
+.gl-segmented:not(.gl-segmented-rail) .gl-seg:has(input:focus-visible) {
+  outline: 2px solid var(--bp-cyan);
+  outline-offset: 2px;
+}
+
+/* ------------------------------------------------------------------ buttons: gradient fills, lively states */
+
+.gl-btn {
+  border-radius: 8px;
+  transition:
+    background-color var(--gl-dur-quick) var(--gl-ease-out),
+    color var(--gl-dur-quick) var(--gl-ease-out),
+    filter var(--gl-dur-quick) var(--gl-ease-out),
+    box-shadow var(--gl-dur-quick) var(--gl-ease-out),
+    transform var(--gl-dur-quick) var(--gl-ease-out);
+}
+
+.gl-btn-default {
+  background: var(--bp-sheet);
+  color: var(--gl-text);
+  border-color: var(--bp-sheet-edge);
+  box-shadow: 0 2px 6px var(--bp-shadow);
+}
+
+.gl-btn-default:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--bp-cyan) 14%, var(--bp-sheet));
+  border-color: var(--bp-cyan);
+}
+
+.gl-btn-primary:not(:disabled) {
+  background: linear-gradient(135deg, var(--bp-ink), var(--bp-ink-2));
+  color: #FFFFFF;
+  border-color: color-mix(in srgb, var(--bp-cyan) 45%, transparent);
+  box-shadow: 0 6px 16px color-mix(in srgb, var(--bp-ink) 35%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
+.gl-btn-primary:hover:not(:disabled) {
+  background: linear-gradient(135deg, var(--bp-ink), var(--bp-ink-2));
+  filter: brightness(1.18);
+  box-shadow: 0 8px 22px color-mix(in srgb, var(--bp-cyan) 40%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+}
+
+.gl-btn-primary:active:not(:disabled) {
+  background: linear-gradient(135deg, var(--bp-ink), var(--bp-ink-2));
+  filter: brightness(0.95);
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.35);
+}
+
+html[data-color-mode='dark'] .gl-btn-primary:not(:disabled) {
+  background: linear-gradient(135deg, var(--bp-ink-2), color-mix(in srgb, var(--bp-ink-2) 70%, var(--bp-cyan)));
+  border-color: color-mix(in srgb, var(--bp-cyan) 70%, transparent);
+}
+
+@media (prefers-color-scheme: dark) {
+  html:not([data-color-mode]) .gl-btn-primary:not(:disabled) {
+    background: linear-gradient(135deg, var(--bp-ink-2), color-mix(in srgb, var(--bp-ink-2) 70%, var(--bp-cyan)));
+    border-color: color-mix(in srgb, var(--bp-cyan) 70%, transparent);
+  }
+}
+
+.gl-btn-link {
+  color: var(--gl-text);
+  text-decoration-color: var(--bp-cyan);
+  text-decoration-thickness: 2px;
+}
+
+.gl-btn-link:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--bp-cyan) 14%, transparent);
+}
+
+.gl-btn:focus-visible,
+.gl-icon-btn:focus-visible,
+.gl-link:focus-visible {
+  outline: 2px solid var(--bp-cyan);
+  outline-offset: 2px;
+}
+
+/* ------------------------------------------------------------------ banners */
+
+.gl-banner {
+  padding-top: calc(var(--gl-space-3) + 4px);
+}
+
+.gl-banner-danger { background: color-mix(in srgb, var(--bp-fail) 8%, var(--bp-sheet)); }
+.gl-banner-warning { background: color-mix(in srgb, var(--bp-review) 10%, var(--bp-sheet)); }
+.gl-banner-success { background: color-mix(in srgb, var(--bp-pass) 8%, var(--bp-sheet)); }
+.gl-banner-info { background: color-mix(in srgb, var(--bp-violet) 8%, var(--bp-sheet)); }
+.gl-banner-info .gl-banner-icon { color: var(--bp-violet); }
+
+/* ------------------------------------------------------------------ loading and empty */
+
+.gl-skeleton {
+  border: 1px dashed color-mix(in srgb, var(--bp-cyan) 60%, transparent);
+  border-radius: var(--bp-sheet-radius);
+  background:
+    linear-gradient(var(--bp-grid) 1px, transparent 1px) 0 0 / 24px 24px,
+    linear-gradient(90deg, var(--bp-grid) 1px, transparent 1px) 0 0 / 24px 24px,
+    var(--bp-sheet);
+  color: var(--gl-text-subtle);
+}
+
+.gl-skeleton .gl-tracing,
+.gl-skeleton svg {
+  color: var(--bp-cyan);
+}
+
+.gl-empty-mat {
+  background:
+    linear-gradient(var(--bp-grid) 1px, transparent 1px) 0 0 / 24px 24px,
+    linear-gradient(90deg, var(--bp-grid) 1px, transparent 1px) 0 0 / 24px 24px,
+    var(--bp-sheet);
+  padding-top: calc(var(--gl-space-3) + 4px);
+}
+
+.gl-empty-ghost {
+  stroke: var(--bp-cyan);
+}
+
+/* ------------------------------------------------------------------ repair history rows */
+
+.gl-history-row {
+  border-bottom-color: var(--bp-sheet-edge);
+  border-radius: 6px;
+}
+
+.gl-history-num {
+  color: var(--bp-coral);
+  font-weight: var(--gl-weight-semibold);
+}
+
+/* ------------------------------------------------------------------ empty and reading screens */
+
+.gl-empty {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+}
+
+.gl-empty > .gl-prose {
+  --bp-stripe: var(--bp-cyan);
+  max-width: none;
+  padding: calc(var(--bp-sheet-pad) + 4px) var(--bp-sheet-pad) var(--bp-sheet-pad);
+  border: 1px solid var(--bp-sheet-edge);
+  border-radius: var(--bp-sheet-radius);
+  background: var(--bp-sheet);
+  box-shadow: inset 0 4px 0 var(--bp-stripe), 0 2px 10px var(--bp-shadow);
+}
+
+.gl-empty > .gl-prose > * {
+  max-width: var(--gl-measure);
+}
+
+.gl-empty-mat {
+  display: grid;
+  place-items: center;
+}
+
+@container gl-app (min-width: 640px) {
+  .gl-empty {
+    grid-template-columns: minmax(240px, 340px) minmax(0, 1fr);
+    gap: var(--gl-space-4);
+  }
+
+  .gl-empty-mat {
+    align-self: stretch;
+  }
+
+  .gl-empty > .gl-sample-next {
+    grid-column: 1 / -1;
+  }
+}
+
+/* Reading the before photo: the photo on its own sheet. */
+.gl-app > section.gl-stack > .gl-photo:first-child {
+  padding: calc(var(--gl-sheet-pad) + 6px) var(--gl-sheet-pad) var(--gl-sheet-pad);
+  border: 1px solid var(--bp-sheet-edge);
+  border-radius: var(--bp-sheet-radius);
+  background: var(--bp-sheet);
+  box-shadow: inset 0 4px 0 var(--bp-cyan), 0 2px 10px var(--bp-shadow);
+}
+
+.gl-baseline-split > .gl-split-detail {
+  align-self: start;
+}
+
+/* ------------------------------------------------------------------ hover, focus, pressed */
+
+.gl-cameback-print .gl-photo-frame,
+.gl-closeup-frame,
+.gl-context .gl-photo-frame {
+  transition: transform 200ms var(--gl-ease-out), box-shadow 200ms var(--gl-ease-out);
+}
+
+/* ------------------------------------------------------------------ narrow */
+
+@container gl-app (max-width: 420px) {
+  .gl-status.gl-band {
+    padding: var(--gl-space-3) var(--gl-space-3) var(--gl-space-4);
+  }
+
+  .gl-band-brand {
+    font-size: 22px;
+  }
+
+  .gl-band-screen {
+    font-size: 16px;
+  }
+
+  .gl-band-badge {
+    width: 38px;
+    height: 38px;
+  }
+
+  .gl-app {
+    --bp-sheet-pad: var(--gl-space-2);
+  }
+}
+
+/* ------------------------------------------------------------------ motion (only when asked for) */
+
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes bp-rise {
+    from { opacity: 0; transform: translateY(10px); }
+    to { opacity: 1; transform: none; }
+  }
+
+  @keyframes bp-grow {
+    from { transform: scaleX(0); }
+    to { transform: scaleX(1); }
+  }
+
+  @keyframes bp-pop {
+    0% { transform: scale(0.6); opacity: 0; }
+    70% { transform: scale(1.08); opacity: 1; }
+    100% { transform: scale(1); }
+  }
+
+  .gl-band {
+    animation: bp-rise 420ms var(--gl-ease-out) both;
+  }
+
+  .gl-band-meter {
+    animation: bp-grow 650ms var(--gl-ease-out) 80ms both;
+  }
+
+  .gl-band-badge {
+    animation: bp-pop 480ms var(--gl-ease-out) 120ms both;
+  }
+
+  .gl-split-detail > .gl-closeups,
+  .gl-split-detail > .gl-compared-swap,
+  .gl-split-detail > .gl-punch,
+  .gl-split-detail > .gl-why,
+  .gl-notes > *,
+  .gl-baseline-split > .gl-split-detail,
+  .gl-hero > .gl-sheet,
+  .gl-hero > .gl-compare {
+    animation: bp-rise 480ms var(--gl-ease-out) both;
+    animation-delay: 60ms;
+  }
+
+  .gl-split-detail > .gl-punch { animation-delay: 120ms; }
+  .gl-split-detail > .gl-why { animation-delay: 170ms; }
+  .gl-notes > *:nth-child(1) { animation-delay: 200ms; }
+  .gl-notes > *:nth-child(2) { animation-delay: 230ms; }
+  .gl-notes > *:nth-child(n + 3) { animation-delay: 250ms; }
+
+  .gl-btn:not(.gl-btn-link):hover:not(:disabled) {
+    transform: translateY(-2px);
+  }
+
+  .gl-btn:not(.gl-btn-link):active:not(:disabled) {
+    transform: translateY(1px);
+  }
+
+  .gl-seg {
+    transition: background-color 220ms var(--gl-ease-out), color 220ms var(--gl-ease-out), box-shadow 220ms var(--gl-ease-out);
+  }
+
+  .gl-cameback-print:hover .gl-photo-frame,
+  .gl-closeup-frame:hover,
+  .gl-context .gl-photo:hover .gl-photo-frame {
+    transform: scale(1.03);
+    box-shadow: 0 10px 26px color-mix(in srgb, var(--bp-cyan) 40%, transparent);
+  }
+
+  .gl-history-row {
+    transition: transform 180ms var(--gl-ease-out), background-color 180ms var(--gl-ease-out), box-shadow 180ms var(--gl-ease-out);
+  }
+
+  .gl-history-row:hover {
+    transform: translateY(-2px);
+    background: color-mix(in srgb, var(--bp-coral) 8%, transparent);
+    box-shadow: 0 6px 16px color-mix(in srgb, var(--bp-coral) 22%, transparent);
+  }
+
+  .gl-punch-row {
+    transition: background-color 180ms var(--gl-ease-out);
+  }
+
+  .gl-punch-row:hover {
+    background: color-mix(in srgb, var(--bp-row) 8%, transparent);
+  }
+
+  .gl-band .gl-status-refresh:hover:not(:disabled) {
+    transform: rotate(-30deg);
+    transition: transform 240ms var(--gl-ease-out), background-color 160ms var(--gl-ease-out);
+  }
+}
+
+/* ==================================================================== Blueprint: polish
+ * Loose ends of the bold look: screens and pieces that still read as the plain version next to the rest.
+ */
+
+/* The pending stamp in the reported-problem sheet runs to the sheet's edges, like the sections under it. */
+.gl-baseline-split > .gl-split-detail > .gl-stamp-preview {
+  max-width: none;
+}
+
+/* The punch list's note ("Stopped before the visual check") lines up with the answers above it, and the
+   last line of the list never draws a rule against the sheet's own edge. */
+.gl-punch-note {
+  padding-left: calc(28px + var(--gl-space-3));
+  border-bottom-color: var(--bp-sheet-edge);
+}
+
+.gl-punch > :last-child {
+  border-bottom: 0;
+}
+
+/* Inline links (work item keys, setup checklist): the same cyan underline as the link buttons on hover. */
+.gl-link:hover {
+  text-decoration-color: var(--bp-cyan);
+  text-decoration-thickness: 2px;
+}
+
+/* The work item glance: one sheet, not a sheet inside a sheet. */
+.gl-context > .gl-sheet {
+  max-width: calc(2 * 320px + var(--gl-space-2));
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+/* The empty after frame waits on drafting paper, in the evidence colour. */
+.gl-after-frame {
+  border: 1px dashed color-mix(in srgb, var(--bp-cyan) 70%, transparent);
+  border-radius: 8px;
+  background:
+    linear-gradient(var(--bp-grid) 1px, transparent 1px) 0 0 / 16px 16px,
+    linear-gradient(90deg, var(--bp-grid) 1px, transparent 1px) 0 0 / 16px 16px,
+    color-mix(in srgb, var(--bp-cyan) 6%, var(--bp-sheet));
+  font-weight: var(--gl-weight-semibold);
+  color: var(--gl-text-subtle);
+}
+
+/* The empty-state drawing: a print on the sheet with a cyan keyline, not a grey box. */
+.gl-empty-print {
+  fill: var(--bp-sheet);
+  stroke: color-mix(in srgb, var(--bp-cyan) 70%, transparent);
+  stroke-width: 1.5;
+}
+
+.gl-empty-brackets path {
+  stroke: var(--bp-cyan);
+}
+
+/* Reading the before photo, on a wide panel: the photo on the left and what is being read beside it, the
+   same two columns as the screen that follows, instead of a half-empty row. */
+@container gl-app (min-width: 760px) {
+  .gl-app > section.gl-stack:has(> .gl-photo:first-child + .gl-punch) {
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    grid-template-rows: auto auto 1fr;
+    column-gap: var(--gl-space-5);
+    align-items: start;
+  }
+
+  .gl-app > section.gl-stack:has(> .gl-photo:first-child + .gl-punch) > .gl-photo:first-child {
+    grid-row: 1 / span 3;
+  }
+
+  .gl-app > section.gl-stack:has(> .gl-photo:first-child + .gl-punch) > :not(:first-child) {
+    grid-column: 2;
+  }
+}
+
+/* The capture and check screens (camera, upload, sample review) open under a blueprint band too, with the
+   Close button in the band. Phones keep the compact head: their stage is sized to the screen. */
+.gl-capture:not(.is-phone) > .gl-capture-head {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  align-items: center;
+  padding: var(--gl-space-3) var(--gl-space-4) calc(var(--gl-space-3) + 4px);
+  border-radius: 12px;
+  color: #FFFFFF;
+  background:
+    radial-gradient(120% 120% at 100% 0%, color-mix(in srgb, var(--bp-cyan) 30%, transparent), transparent 55%),
+    linear-gradient(var(--bp-grid) 1px, transparent 1px) 0 0 / 24px 24px,
+    linear-gradient(90deg, var(--bp-grid) 1px, transparent 1px) 0 0 / 24px 24px,
+    linear-gradient(135deg, var(--bp-ink), var(--bp-ink-2));
+  box-shadow:
+    0 8px 22px color-mix(in srgb, var(--bp-ink) 30%, transparent),
+    inset 0 0 0 1px color-mix(in srgb, var(--bp-cyan) 28%, transparent);
+}
+
+.gl-capture:not(.is-phone) > .gl-capture-head::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0 0;
+  z-index: -1;
+  height: 4px;
+  background: linear-gradient(90deg, var(--bp-cyan), color-mix(in srgb, var(--bp-cyan) 40%, var(--bp-violet)));
+}
+
+.gl-capture:not(.is-phone) > .gl-capture-head .gl-h2 {
+  font: 600 24px / 28px var(--gl-family-display);
+  color: #FFFFFF;
+}
+
+.gl-capture:not(.is-phone) > .gl-capture-head .gl-subtle {
+  color: rgba(255, 255, 255, 0.88);
+}
+
+.gl-capture:not(.is-phone) > .gl-capture-head .gl-btn-default:not(:disabled) {
+  color: #FFFFFF;
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(255, 255, 255, 0.3);
+  box-shadow: none;
+}
+
+.gl-capture:not(.is-phone) > .gl-capture-head .gl-btn-default:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.22);
+  border-color: var(--bp-cyan);
 }

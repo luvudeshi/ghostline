@@ -33,7 +33,7 @@ export function scopeCell(enforcement, ruleOn, listKeys) {
 export function unsureCell(enforcement, ruleOn) {
   const allow = enforcement.uncertainPolicy === 'allow';
   return {
-    value: allow ? 'Done allowed' : ruleOn === false ? 'Done blocked once the rule is on' : 'Done blocked',
+    value: allow ? 'Done allowed' : ruleOn === false ? 'Blocked once the rule is on' : 'Done blocked',
     sub: allow ? 'The fix stays in the review queue' : 'Until a reviewer approves the fix',
   };
 }

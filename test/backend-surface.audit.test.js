@@ -36,6 +36,12 @@ const m = vi.hoisted(() => ({
   verify: { runVerify: vi.fn() },
   recurrence: { findRecurrenceCandidates: vi.fn(async () => []) },
   sweep: { sweepRecurrences: vi.fn(async ({ projectKey }) => ({ projectKey, checked: 0, linked: [] })) },
+  // The Done gate is in force unless a test says otherwise (src/pipeline/gateStatus.js, src/settings.js).
+  gate: { gateOn: vi.fn(async () => true) },
+  settings: { getSettings: vi.fn(async () => null) },
+  // App-only seals (src/security/stateSeal.js), keyed like KVS: seal:<KEY>. A key with no entry is
+  // sealed for whatever getState returns (the app wrote it); tests seed a mismatch or null to forge.
+  seals: new Map(),
 }));
 
 vi.mock('@forge/api', () => {
@@ -63,6 +69,18 @@ vi.mock('../src/jobs/verify.js', () => m.verify);
 vi.mock('../src/pipeline/recurrence.js', () => m.recurrence);
 vi.mock('../src/jobs/recurrenceSweep.js', () => m.sweep);
 vi.mock('../src/pipeline/image.js', () => ({ normalize: vi.fn(), toDataUrl: vi.fn() }));
+vi.mock('../src/pipeline/gateStatus.js', () => m.gate);
+vi.mock('../src/settings.js', async (importOriginal) => ({ ...(await importOriginal()), getSettings: m.settings.getSettings }));
+vi.mock('../src/security/stateSeal.js', async (importOriginal) => {
+  const real = await importOriginal();
+  return {
+    ...real,
+    readStateSeal: vi.fn(async (issueKey) => {
+      const k = `seal:${String(issueKey).toUpperCase()}`;
+      return m.seals.has(k) ? m.seals.get(k) : real.sealOf(await m.jira.getState(issueKey));
+    }),
+  };
+});
 
 const auditJobs = await import('../src/jobs/audit.js');
 const { startAudit, auditJob, auditJql, deriveProgress } = auditJobs;
@@ -98,6 +116,9 @@ const item = (o) => ({ issueKey: 'FAC-1', summary: 's', assignee: 'Ann', verdict
 
 beforeEach(() => {
   vi.clearAllMocks();
+  m.seals.clear();
+  m.gate.gateOn.mockResolvedValue(true);
+  m.settings.getSettings.mockResolvedValue(null);
   m.kvs.claimOnce.mockResolvedValue(true);
   m.kvs.listRecurrenceLinks.mockResolvedValue([]);
   m.sql.getLatestAuditRun.mockResolvedValue(null);
@@ -206,6 +227,35 @@ describe('startAudit', () => {
     expect(events.every((e) => e.body.auditRunId === 'run-1')).toBe(true);
     expect(events.every((e) => e.concurrency?.key === 'audit-run-1' && e.concurrency.limit >= 1 && e.concurrency.limit <= 5)).toBe(true);
     expect(events.flatMap((e) => e.body.issueKeys)).not.toContain('FAC-90');
+  });
+
+  it('#80: 400 eligible work items enqueue at most maxAuditItems (default 150), the most recent after photos', async () => {
+    m.sql.createAuditRun.mockResolvedValue({ id: 'run-400', projectKey: 'FAC', days: 3650, state: 'queued', total: 0, eligible: 0 });
+    const at = (n) => new Date(Date.UTC(2026, 0, 1) + n * 3600e3).toISOString();
+    const issues = Array.from({ length: 400 }, (_, i) => ({
+      key: `FAC-${i + 1}`,
+      fields: {
+        summary: `Issue ${i + 1}`,
+        reporter: { accountId: 'rep' },
+        created: '2025-12-01T10:00:00.000Z',
+        attachment: [att(`b${i}`, 'before.jpg', '2025-12-01T10:02:00.000Z', 'rep'), att(`a${i}`, 'after.jpg', at(i), 'tech')],
+      },
+    }));
+    m.jira.searchJql.mockResolvedValue(issues.reverse()); // the JQL returns newest-resolved first
+    const run = await startAudit({ projectKey: 'FAC', days: 3650 });
+    expect(run).toMatchObject({ total: 400, eligible: 150, truncatedFrom: 400, state: 'running' });
+    expect(m.sql.updateAuditRun).toHaveBeenCalledWith('run-400', { total: 400, eligible: 150, state: 'running' });
+    const keys = m.push.mock.calls.flatMap(([, events]) => events.flatMap((e) => e.body.issueKeys));
+    expect(keys).toHaveLength(150);
+    expect(new Set(keys)).toEqual(new Set(Array.from({ length: 150 }, (_, i) => `FAC-${251 + i}`)));
+  });
+
+  it('#80: capEligible keeps the tail (most recent) and reports the cut', () => {
+    expect(auditJobs.capEligible(['a', 'b', 'c'], 2)).toEqual({ keys: ['b', 'c'], truncatedFrom: 3 });
+    expect(auditJobs.capEligible(['a', 'b'], 2)).toEqual({ keys: ['a', 'b'], truncatedFrom: null });
+    expect(auditJobs.maxAuditItemsFrom({ thresholds: { maxAuditItems: 25 } })).toBe(25);
+    expect(auditJobs.maxAuditItemsFrom({ thresholds: { maxAuditItems: 'x' } })).toBe(150);
+    expect(auditJobs.maxAuditItemsFrom(null)).toBe(150);
   });
 
   it('marks the run done immediately when nothing is eligible', async () => {
@@ -584,6 +634,25 @@ describe('audit resolver', () => {
     expect(m.kvs.updateIssuePhotoStatus).toHaveBeenCalledWith('FAC-4', 'override_pass', { role: 'after' });
   });
 
+  it.each([
+    ['service_desk', { internal: true }],
+    ['software', undefined],
+  ])('#279 submitReview on a %s project posts the decision comment with options %o', async (projectTypeKey, options) => {
+    m.jira.getState.mockResolvedValue({ status: 'uncertain', baseline: { defectLabel: 'cracked tile' }, verdict: { verdict: 'uncertain', confidence: 61 } });
+    m.jira.getIssue.mockResolvedValue({ key: 'FAC-4', fields: { labels: [], attachment: [], assignee: null, status: { statusCategory: { key: 'indeterminate' } }, project: { key: 'FAC', projectTypeKey } } });
+    const res = await call('submitReview', { issueKey: 'FAC-4', decision: 'approve', note: 'Checked on site' });
+    expect(res).toEqual({ ok: true, status: 'override_pass' });
+    // The project comes with the one read the review already makes.
+    expect(m.jira.getIssue).toHaveBeenCalledWith('FAC-4', expect.arrayContaining(['project', 'labels', 'status']));
+    expect(m.jira.getIssue).not.toHaveBeenCalledWith('FAC-4', ['project']);
+    expect(m.jira.addComment).toHaveBeenCalledTimes(1);
+    const posted = m.jira.addComment.mock.calls[0];
+    expect(posted[0]).toBe('FAC-4');
+    // The reviewer's note and the model's certainty: what a requester must not read.
+    expect(JSON.stringify(posted[1])).toContain('Reviewer note: Checked on site');
+    expect(posted.slice(2)).toEqual(options ? [options] : []);
+  });
+
   it('submitReview on a live-check work item settles it but never records a calibration row', async () => {
     m.jira.getState.mockResolvedValue({ status: 'uncertain', verdict: { verdict: 'uncertain', confidence: 55 } });
     m.jira.getIssue.mockResolvedValueOnce({ key: 'FAC-4', fields: { labels: ['ghostline-livecheck'], attachment: [], assignee: null } });
@@ -622,9 +691,95 @@ describe('audit resolver', () => {
     m.jira.getState.mockResolvedValue({ status: 'uncertain', verdict: { verdict: 'uncertain', confidence: 50 } });
     m.jira.addComment.mockRejectedValue(new Error('comment failed'));
     const res = await call('submitReview', { issueKey: 'FAC-4', decision: 'reject', note: '' });
-    expect(res).toEqual({ ok: true, status: 'override_fail' });
+    expect(res).toEqual({ ok: true, status: 'override_fail', doneBlocked: true });
     expect(m.jira.removeLabels).toHaveBeenCalledWith('FAC-4', ['ghostline-review']);
     expect(m.jira.addLabels).toHaveBeenCalledWith('FAC-4', ['ghostline-fail']);
+  });
+
+  describe('#155 a rejection says "Done stays blocked" only where Jira blocks Done', () => {
+    const openIssue = (typeId = '10004') => ({
+      key: 'FAC-4',
+      fields: { labels: [], attachment: [], assignee: null, status: { statusCategory: { key: 'indeterminate' } }, project: { key: 'FAC', projectTypeKey: 'software' }, issuetype: { id: typeId } },
+    });
+    const outcomeText = () => JSON.stringify(m.jira.addComment.mock.calls[0][1]);
+    const reject = async () => {
+      m.jira.getState.mockResolvedValue({ status: 'uncertain', verdict: { verdict: 'uncertain', confidence: 50 } });
+      m.jira.getIssue.mockResolvedValue(openIssue());
+      return call('submitReview', { issueKey: 'FAC-4', decision: 'reject', note: '' });
+    };
+
+    it('gate on: the comment and the answer say Done stays blocked; one gate lookup for the issue type', async () => {
+      m.gate.gateOn.mockResolvedValue(true);
+      expect(await reject()).toEqual({ ok: true, status: 'override_fail', doneBlocked: true });
+      expect(outcomeText()).toContain('Fix rejected. Done stays blocked until a new after photo shows the fix.');
+      expect(m.gate.gateOn).toHaveBeenCalledTimes(1);
+      expect(m.gate.gateOn).toHaveBeenCalledWith('FAC', { issueTypeId: '10004' });
+      // The issue type comes with the one read the review already makes.
+      expect(m.jira.getIssue).toHaveBeenCalledTimes(1);
+      expect(m.jira.getIssue).toHaveBeenCalledWith('FAC-4', expect.arrayContaining(['issuetype', 'status', 'project']));
+    });
+
+    it('gate unknown keeps the usual wording', async () => {
+      m.gate.gateOn.mockResolvedValue(null);
+      expect((await reject()).doneBlocked).toBe(true);
+      expect(outcomeText()).toContain('Done stays blocked');
+    });
+
+    it('no gate rule on the workflow: no blocking claim, a new after photo is needed', async () => {
+      m.gate.gateOn.mockResolvedValue(false);
+      expect(await reject()).toEqual({ ok: true, status: 'override_fail', doneBlocked: false });
+      expect(outcomeText()).toContain('Fix rejected. A new after photo is needed to show the fix.');
+      expect(outcomeText()).not.toMatch(/blocked/);
+      // The fail label still goes on: the validator blocks Done again as soon as the gate is turned on.
+      expect(m.jira.addLabels).toHaveBeenCalledWith('FAC-4', ['ghostline-fail']);
+    });
+
+    it('project outside the enforced list: no blocking claim', async () => {
+      const { DEFAULT_SETTINGS } = await import('../src/settings.js');
+      m.settings.getSettings.mockResolvedValue({ ...DEFAULT_SETTINGS, enforcement: { ...DEFAULT_SETTINGS.enforcement, allProjects: false, projects: ['OPS'] } });
+      expect((await reject()).doneBlocked).toBe(false);
+      expect(outcomeText()).not.toMatch(/blocked/);
+    });
+
+    it('an approval or a closed work item never looks the gate up', async () => {
+      m.jira.getState.mockResolvedValue({ status: 'uncertain', verdict: { verdict: 'uncertain', confidence: 50 } });
+      m.jira.getIssue.mockResolvedValue(openIssue());
+      expect(await call('submitReview', { issueKey: 'FAC-4', decision: 'approve', note: '' })).toEqual({ ok: true, status: 'override_pass' });
+      const closed = openIssue();
+      closed.fields.status = { statusCategory: { key: 'done' } };
+      m.jira.getIssue.mockResolvedValue(closed);
+      m.jira.getState.mockResolvedValue({ status: 'uncertain', verdict: { verdict: 'uncertain', confidence: 50 } });
+      expect(await call('submitReview', { issueKey: 'FAC-4', decision: 'reject', note: '' })).toEqual({ ok: true, status: 'override_fail', doneBlocked: false });
+      expect(m.gate.gateOn).not.toHaveBeenCalled();
+      expect(m.settings.getSettings).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('a record changed outside Ghostline cannot be reviewed (state seal, as in the Rovo action)', () => {
+    const forgedPass = { status: 'uncertain', verdict: { verdict: 'uncertain', confidence: 61, after: { attachmentId: '402' } } };
+
+    it.each([
+      ['a status edited by hand', { status: 'fail', afterId: '402' }],
+      ['a swapped after photo', { status: 'uncertain', afterId: '999' }],
+      ['no seal at all', null],
+    ])('%s: refused, nothing written and nothing re-sealed', async (_label, seal) => {
+      m.jira.getState.mockResolvedValue(forgedPass);
+      m.seals.set('seal:FAC-4', seal);
+      const res = await call('submitReview', { issueKey: 'FAC-4', decision: 'approve', note: '' });
+      expect(res.error).toBe(
+        "The Ghostline record on this work item was changed outside Ghostline, so it can't be reviewed. Verify the fix again from the Ghostline panel first.",
+      );
+      expect(m.sql.recordReview).not.toHaveBeenCalled();
+      expect(m.jira.setState).not.toHaveBeenCalled();
+      expect(m.jira.addComment).not.toHaveBeenCalled();
+      expect(m.kvs.updateIssuePhotoStatus).not.toHaveBeenCalled();
+    });
+
+    it('a record the app wrote is reviewed as usual', async () => {
+      m.jira.getState.mockResolvedValue(forgedPass);
+      m.seals.set('seal:FAC-4', { status: 'uncertain', afterId: '402', at: '2026-12-01T00:00:00.000Z' });
+      expect(await call('submitReview', { issueKey: 'FAC-4', decision: 'approve', note: '' })).toEqual({ ok: true, status: 'override_pass' });
+    });
   });
 
   it('submitReview leaves the issue untouched when the calibration row cannot be stored', async () => {
@@ -670,5 +825,31 @@ describe('audit resolver', () => {
       recent: [{ issueKey: 'FAC-1', decision: 'approve' }],
     });
     expect(m.sql.recentReviews).toHaveBeenCalledWith('FAC', 6);
+  });
+
+  it('getCalibration leaves out decisions on work items the caller cannot browse and never sends who reviewed', async () => {
+    m.sql.recentReviews.mockResolvedValue([
+      { issueKey: 'FAC-1', decision: 'approve', reviewerAccountId: 'acc-1', note: 'Same leak as FAC-9' },
+      { issueKey: 'FAC-2', decision: 'reject', reviewerAccountId: 'acc-2', note: 'Secret wing' },
+      { issueKey: 'FAC-3', decision: 'approve', reviewerAccountId: null, note: '' },
+    ]);
+    // Issue security: FAC-2 and FAC-9 are restricted for this caller; the project itself is browsable.
+    m.requestJira.mockImplementation(async (r) => {
+      if (r.value.startsWith('/rest/api/3/mypermissions')) {
+        const restricted = /issueKey=FAC-(2|9)(&|$)/.test(r.value);
+        const perms = new URLSearchParams(r.value.split('?')[1]).get('permissions').split(',');
+        return jsonRes({ permissions: Object.fromEntries(perms.map((p) => [p, { havePermission: !restricted }])) });
+      }
+      return jsonRes({}, 404);
+    });
+    const res = await call('getCalibration', { projectKey: 'FAC' });
+    expect(res.error).toBeUndefined();
+    expect(res.recent).toEqual([
+      { issueKey: 'FAC-1', decision: 'approve', note: 'Same leak as another work item' },
+      { issueKey: 'FAC-3', decision: 'approve', note: '' },
+    ]);
+    expect(JSON.stringify(res)).not.toMatch(/acc-|FAC-2|FAC-9|Secret wing/);
+    // The aggregate numbers are unchanged: they name no work item.
+    expect(res.total).toBe(9);
   });
 });

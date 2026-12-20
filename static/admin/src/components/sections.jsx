@@ -4,6 +4,7 @@ import { Field, LoadingBlock, Section, Spinner, StatusDot, fmtInt, fmtMonth, fmt
 import { ExternalIcon, Glyph, LockIcon, OpenLockIcon } from './Icons.jsx';
 import { MiniRuler, ThresholdControl } from './Ruler.jsx';
 import { projectGate, signoffLine } from '../lib/gateCopy.js';
+import { budgetLine } from '../lib/budget.js';
 
 export const ROLE_LABEL = { live: 'Live verification', audit: 'Audit', fallback: 'Fallback' };
 const SOURCE_LABEL = { settings: 'set on this page', 'forge-variable': 'from a Forge variable', default: 'Ghostline default' };
@@ -65,12 +66,26 @@ function ConnectionResult({ result, label }) {
   );
 }
 
+/**
+ * The checklist row marked "Next step" (it gets the ink rule and says so). Until sample data is loaded
+ * that is the sample data row: loading it also puts the Done gate rule on the GHST demo project's
+ * workflow, so editing a workflow by hand isn't the first thing to do. Otherwise it's the first open row.
+ * When the sample data check itself failed (error), the first open row keeps the mark.
+ */
+export function nextSetupStep(setup, rows) {
+  if (!setup) return null;
+  const sample = setup.items?.sampleData;
+  if (sample && sample.ok !== true && !sample.error && rows.some((r) => r.id === 'sampleData')) return 'sampleData';
+  return rows.find((r) => r.ok === false || r.ok === 'warn')?.id ?? null;
+}
+
 export function SetupSection({ setup, setupError, checking, onReload, data, conn, onTest }) {
   const items = setup?.items || {};
   const v = items.validator || {};
   const keyOk = conn.result ? conn.result.keyConfigured : (items.apiKey?.ok ?? data.apiKeyConfigured);
   const label = (id) => data.modelOptions.find((o) => o.id === id)?.label || id;
   const activeWorkflows = (v.workflows || []).filter((w) => !w.draft);
+  const sampleOk = items.sampleData?.ok;
 
   const rows = [
     {
@@ -119,6 +134,7 @@ export function SetupSection({ setup, setupError, checking, onReload, data, conn
           </p>
         ) : (
           <>
+            {sampleOk !== true && <p>Load sample data adds this rule to the GHST demo project for you. To gate your own project:</p>}
             <p>
               {v.error ? `${v.error} ` : v.draftOnly ? 'Found only in a draft workflow. Publish it to switch the gate on. ' : ''}
               Add the rule to the transition that moves work items to Done:
@@ -174,8 +190,7 @@ export function SetupSection({ setup, setupError, checking, onReload, data, conn
   const checkable = rows.filter((r) => r.id !== 'mcp');
   const done = checkable.filter((r) => r.ok === true).length;
   const ready = setup && done === checkable.length;
-  // The first open item is the next thing to do: it gets the ink rule and says so.
-  const nextId = setup ? checkable.find((r) => r.ok === false || r.ok === 'warn')?.id : null;
+  const nextId = nextSetupStep(setup, checkable);
   const at = setup?.checkedAt ? fmtWhen(setup.checkedAt) : null;
 
   const description = !setup
@@ -197,7 +212,7 @@ export function SetupSection({ setup, setupError, checking, onReload, data, conn
       }
     >
       {setupError && (
-        <p className="field__error">
+        <p className="field__error field__error--block">
           <Glyph tone="fail" />
           <span>Setup status didn’t load. {setupError.message}</span>
         </p>
@@ -696,7 +711,7 @@ export function ThresholdsSection({ draft, setDraft, data, projects, savedPassMi
         {calQ.trim() && !matchingKeys.length && <p className="field__hint">No gated project matches “{calQ}”.</p>}
         {passMin !== saved && cals && cals.length > 0 && <p className="field__hint">These bars use the saved minimum of {saved}%. Save to recalculate.</p>}
         {calError && (
-          <p className="field__error">
+          <p className="field__error field__error--block">
             <Glyph tone="fail" />
             <span>Calibration didn’t load. {calError.message}</span>
           </p>
@@ -800,7 +815,7 @@ export function ForensicsSection({ draft, setDraft, data, errors, aside = null }
         <NumberField
           id="dhashReused"
           label="Photo reused from another work item"
-          hint="Fails when the after photo is this close to a photo on any other work item."
+          hint="Warns when the after photo is this close to a photo on any other work item. Fails at the “After photo is the before photo” distance or closer."
           value={t.dhashReused}
           onChange={(v) => set('dhashReused', v)}
           limits={limits.dhashReused}
@@ -927,7 +942,61 @@ function Change({ now, before, fmt = (x) => x }) {
   );
 }
 
-export function UsageSection({ usage, usageError, loading = false, onReload, modelOptions }) {
+/** This month's spend against the saved budget: a plain line, or a review / fail notice row from 80%. */
+function BudgetReadout({ usage, savedBudget }) {
+  if (!usage?.budget) return null;
+  const line = budgetLine({ spentUsd: usage.budget.spentUsd, budgetUsd: savedBudget, month: usage.budget.month || usage.current?.month });
+  if (!line.warn) {
+    return (
+      <p className="budget__line" data-gl-numeric>
+        <strong>{line.head}</strong> {line.rest}
+      </p>
+    );
+  }
+  return (
+    <div className="notice budget__notice" role="status" data-gl-numeric>
+      <Glyph tone={line.tone} />
+      <p className="notice__text">
+        <strong>{line.head}</strong> {line.rest}
+      </p>
+    </div>
+  );
+}
+
+/** The two spend limits (settings.thresholds; same draft slice and Save as the other thresholds). */
+function SpendLimits({ draft, setDraft, data, errors }) {
+  const t = draft.thresholds;
+  const set = (k, v) => setDraft((d) => ({ ...d, thresholds: { ...d.thresholds, [k]: v } }));
+  return (
+    <div className="forensics budget__limits">
+      <NumberField
+        id="monthlyBudgetUsd"
+        label="Monthly AI budget"
+        hint="When this site’s Claude spend reaches it, the visual check pauses until next month and verdicts go to a reviewer. Photo checks keep running. 0 means no limit."
+        value={t.monthlyBudgetUsd}
+        onChange={(v) => set('monthlyBudgetUsd', v)}
+        limits={data.limits.monthlyBudgetUsd}
+        unit="USD"
+        error={errors.monthlyBudgetUsd}
+      />
+      <NumberField
+        id="maxAuditItems"
+        label="Most work items per audit"
+        hint="An audit checks at most this many Done work items, the most recently fixed first."
+        value={t.maxAuditItems}
+        onChange={(v) => set('maxAuditItems', v)}
+        limits={data.limits.maxAuditItems}
+        unit="items"
+        error={errors.maxAuditItems}
+      />
+    </div>
+  );
+}
+
+export function UsageSection({ usage, usageError, loading = false, onReload, modelOptions, draft = null, setDraft = null, data = null, errors = {}, saveAside = null }) {
+  const limitsOn = Boolean(draft && setDraft && data?.limits?.monthlyBudgetUsd && data?.limits?.maxAuditItems);
+  const spendLimits = limitsOn ? <SpendLimits draft={draft} setDraft={setDraft} data={data} errors={errors} /> : null;
+  const readout = <BudgetReadout usage={usage} savedBudget={data?.settings?.thresholds?.monthlyBudgetUsd ?? usage?.budget?.budgetUsd} />;
   const cur = usage?.current;
   const prev = usage?.previous;
   const label = (id) => modelOptions.find((o) => o.id === id)?.label || id;
@@ -952,21 +1021,34 @@ export function UsageSection({ usage, usageError, loading = false, onReload, mod
       title="Usage"
       description={cur ? `${fmtMonth(cur.month)} so far, compared with ${prevName}.` : 'Verifications and Claude spend this month.'}
       aside={
-        <button type="button" className="btn btn--subtle" onClick={onReload} disabled={loading}>
-          {loading && <Spinner label="Refreshing usage" />}
-          {loading ? 'Refreshing' : 'Refresh'}
-        </button>
+        <>
+          {saveAside}
+          <button type="button" className="btn btn--subtle" onClick={onReload} disabled={loading}>
+            {loading && <Spinner label="Refreshing usage" />}
+            {loading ? 'Refreshing' : 'Refresh'}
+          </button>
+        </>
       }
     >
       {usageError ? (
-        <p className="field__error">
-          <Glyph tone="fail" />
-          <span>Usage didn’t load. {usageError.message}</span>
-        </p>
+        <>
+          <p className="field__error field__error--block">
+            <Glyph tone="fail" />
+            <span>Usage didn’t load. {usageError.message}</span>
+          </p>
+          {spendLimits}
+        </>
       ) : !usage ? (
-        <LoadingBlock label="Loading usage" />
+        <>
+          <LoadingBlock label="Loading usage" />
+          {spendLimits}
+        </>
       ) : nothing ? (
-        <p className="usage__lede">No Claude use recorded in {monthName} yet. Counts start with the first verification.</p>
+        <>
+          <p className="usage__lede">No Claude use recorded in {monthName} yet. Counts start with the first verification.</p>
+          {readout}
+          {spendLimits}
+        </>
       ) : (
         <>
           <p className="usage__lede" data-gl-numeric>
@@ -974,6 +1056,8 @@ export function UsageSection({ usage, usageError, loading = false, onReload, mod
             {cur.auditItems ? ` and ${fmtInt(cur.auditItems)} audit work item${cur.auditItems === 1 ? '' : 's'}` : ''} in {monthName} so far, about {fmtUsd(cur.estimatedCostUsd)} of
             Claude use.
           </p>
+          {readout}
+          {spendLimits}
           <div className="table-wrap" role="region" aria-label="Usage this month compared with last month" tabIndex={0}>
             <table className="ruled usage">
               <caption className="gl-visually-hidden">Usage this month compared with last month</caption>

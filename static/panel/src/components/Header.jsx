@@ -1,5 +1,5 @@
-import { RefreshIcon, SpinnerIcon } from './Icons.jsx';
-import { Lozenge } from './ui.jsx';
+import { GhostIcon, RefreshIcon, SpinnerIcon, VerdictGlyph } from './Icons.jsx';
+import { toneState } from './ui.jsx';
 import { TERMINAL_STATUSES, statusMeta, timeAgo } from '../lib/status.js';
 
 /** One sentence that says what happens next. Terminal states leave it to the review stamp. */
@@ -11,30 +11,47 @@ const NEXT = {
 };
 
 /**
- * Status line. No panel title: Jira already shows the app name above the panel.
+ * The hero band (Blueprint): a deep blueprint field with a cyan measuring grid. It carries the Ghostline mark,
+ * the screen name and the one thing to know here: the work item's proof-of-fix state, glyph and word, big.
  */
 export function Header({ status, refreshing, onRefresh, subtitle, checkedAt, reviewed = false }) {
   const meta = status ? statusMeta(status) : null;
+  const state = meta ? toneState(meta.tone) : 'idle';
   const checked = checkedAt && TERMINAL_STATUSES.includes(status) ? timeAgo(checkedAt) : '';
   const sentence = subtitle ?? NEXT[status] ?? (checked ? `${reviewed ? 'Reviewed' : 'Checked'} ${checked}` : null);
   return (
-    <header className="gl-status">
-      {meta ? (
-        <Lozenge tone={meta.tone}>{meta.label}</Lozenge>
-      ) : null}
-      {sentence ? <span className="gl-status-text">{sentence}</span> : <span className="gl-status-text" />}
-      {onRefresh ? (
-        <button
-          type="button"
-          className="gl-icon-btn gl-status-refresh"
-          onClick={onRefresh}
-          disabled={refreshing}
-          aria-label={refreshing ? 'Refreshing' : 'Refresh'}
-          title="Refresh"
-        >
-          {refreshing ? <SpinnerIcon size={16} /> : <RefreshIcon size={16} />}
-        </button>
-      ) : null}
+    <header className={`gl-status gl-band gl-band-${state}`}>
+      <div className="gl-band-top">
+        <span className="gl-band-brand">
+          <GhostIcon size={18} />
+          <span className="gl-band-name">Ghostline</span>
+          <span className="gl-band-screen">Proof of fix</span>
+        </span>
+        {onRefresh ? (
+          <button
+            type="button"
+            className="gl-icon-btn gl-status-refresh"
+            onClick={onRefresh}
+            disabled={refreshing}
+            aria-label={refreshing ? 'Refreshing' : 'Refresh'}
+            title="Refresh"
+          >
+            {refreshing ? <SpinnerIcon size={16} /> : <RefreshIcon size={16} />}
+          </button>
+        ) : null}
+      </div>
+      <div className="gl-band-main">
+        {meta ? (
+          <span className={`gl-band-verdict gl-state-${state}`}>
+            <span className="gl-band-badge" aria-hidden="true">
+              <VerdictGlyph state={state} size={22} />
+            </span>
+            <span className="gl-band-word">{meta.label}</span>
+          </span>
+        ) : null}
+        <span className="gl-status-text">{sentence || ''}</span>
+      </div>
+      <span className="gl-band-meter" aria-hidden="true" />
     </header>
   );
 }

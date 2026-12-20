@@ -14,12 +14,18 @@
  *   fresh-loaded   the sample data is in GHST, no audit yet (guide on step 2)
  *   fresh-audited  the sample data is in GHST and audited (guide as one line, pointing at the live work items)
  *
+ * &truncated=812 (any scenario with a run): the run was capped at the admin's "most work items per audit" and
+ *                left out the rest, like src/jobs/audit.js records it (run.truncatedFrom = eligible before the cap).
+ *
  * Route (the dashboard gadget's deep link, read through view.createHistory below; scenario/twg stay in the URL):
  *   ?scenario=done&project=FAC&assignee=Northside%20HVAC%20Ltd&status=broken   (status: broken | review | verified |
  *   flagged | reused | came-back | not-checked; tab: review | calibration)
  * Report items carry `evidence` (region boxes in the 1024x768 analysed space of the sample photos) and `resolvedAt`,
  * like the resolver. The GHST sample project (fresh-*) audits the 16 closed sample work items themselves.
  * ?confluence=on shows "Publish to Confluence" (off by default, like the real Jira-only install).
+ * &live=checked (fresh-loaded, fresh-audited): a live check already gave a verdict on an open sample (GHST-18, Still
+ *   broken), so the guide's "Verify a fix live" is done (sampleStatus liveVerdict, src/store/guide.js). Without it
+ *   no live check has finished, so the step is still to do.
  * ?gate=on|off|manual: the Done gate on the sample project (sampleGateStatus / sampleEnableGate / sampleTryDone).
  *   Default: off on a fresh site until "Load sample data" turns it on, on once the sample data is there.
  *   manual: Ghostline cannot add it (a shared workflow), so the guide shows the four clicks and Check again.
@@ -536,19 +542,19 @@ function newRun(projectKey, days, { startMs = Date.now(), durationMs = 8000, que
   return sim;
 }
 
-function snapshot(sim) {
+/** Where a simulated run is now: its state and how many items it has checked. */
+function progress(sim) {
   const elapsed = Date.now() - sim.startMs;
   const eligible = sim.items.length;
+  if (elapsed < sim.queuedMs) return { state: 'queued', processed: 0 };
+  if (elapsed < sim.queuedMs + sim.durationMs) return { state: 'running', processed: Math.floor(((elapsed - sim.queuedMs) / sim.durationMs) * eligible) };
+  return { state: 'done', processed: eligible };
+}
+
+function snapshot(sim) {
+  const eligible = sim.items.length;
   const skipped = sim.total - eligible;
-  let state = 'done';
-  let processed = eligible;
-  if (elapsed < sim.queuedMs) {
-    state = 'queued';
-    processed = 0;
-  } else if (elapsed < sim.queuedMs + sim.durationMs) {
-    state = 'running';
-    processed = Math.floor(((elapsed - sim.queuedMs) / sim.durationMs) * eligible);
-  }
+  const { state, processed } = progress(sim);
   const done = sim.items.slice(0, processed);
   const keys = new Set(done.map((i) => i.issueKey));
   const counts = { pass: 0, fail: 0, uncertain: 0, skipped: state === 'done' ? skipped : Math.round((skipped * processed) / Math.max(1, eligible)) };
@@ -567,6 +573,7 @@ function snapshot(sim) {
     recurrences: summary.recurrences.length,
     startedAt: new Date(sim.startMs).toISOString(),
     finishedAt: state === 'done' ? new Date(sim.startMs + sim.queuedMs + sim.durationMs).toISOString() : null,
+    ...(state !== 'queued' && Number(params.get('truncated')) > eligible ? { truncatedFrom: Number(params.get('truncated')) } : {}),
   };
   return { run, items: done.map((i) => toWire(i, keys)), summary };
 }
@@ -645,6 +652,8 @@ const twg = {
 /** projectKey -> Map(caseId -> {issueKey, caseId, summary, kind, attachments[], comments, done}) */
 const sampleProjects = new Map();
 let sampleSeq = 0;
+/** projectKey -> the newest verdict a live check gave there {issueKey, verdict, at} (src/store/guide.js). */
+const liveVerdicts = new Map();
 
 function sampleSummary(it) {
   const lower = it.attachments.map((n) => n.toLowerCase());
@@ -763,8 +772,8 @@ const sampleHandlers = {
     const key = String(projectKey || '').toUpperCase();
     if (!PROJECTS.some((p) => p.key === key)) return { projectKey: key, exists: false, project: null, issues: [] };
     const m = sampleProjects.get(key);
-    void indexOnly;
-    return { projectKey: key, exists: true, project: { key }, issues: m ? [...m.values()].map(sampleSummary) : [] };
+    const out = { projectKey: key, exists: true, project: { key }, issues: m ? [...m.values()].map(sampleSummary) : [] };
+    return indexOnly ? out : { ...out, liveVerdict: liveVerdicts.get(key) || null };
   },
   async sampleCreateProject({ projectKey = 'GHST', name = 'Ghostline Demo — Facilities' }) {
     await delay(900);
@@ -819,6 +828,15 @@ if (scenario === 'fresh-audited') {
   mark('live-02', { verdict: 'fail', done: false });
   mark('live-04', { verdict: null, done: false, busy: true });
 }
+if (FRESH && scenario !== 'fresh' && params.get('live') === 'checked') {
+  // The sample after photo was used on live-02 and the live check finished: Still broken.
+  const it = sampleProjects.get('GHST')?.get('live-02');
+  if (it) {
+    if (!it.attachments.includes('after-live-02.jpg')) it.attachments.push('after-live-02.jpg');
+    sampleUsed.set(it.issueKey, { verdict: 'fail', done: false });
+    liveVerdicts.set('GHST', { issueKey: it.issueKey, verdict: 'fail', at: iso(3 * 60000) });
+  }
+}
 function resetView(it) {
   const u = sampleUsed.get(it.issueKey);
   const afters = it.attachments.filter((n) => !/^before/i.test(n));
@@ -854,6 +872,8 @@ Object.assign(sampleHandlers, {
     if (view.busy) return { error: `Ghostline is still checking ${issueKey}. Wait for the check to finish, then reset it.` };
     if (!view.used) return { issueKey, caseId: it.caseId, reset: false, alreadyReady: true, removed: [] };
     sampleUsed.delete(issueKey);
+    const key = issueKey.split('-')[0];
+    if (liveVerdicts.get(key)?.issueKey === issueKey) liveVerdicts.delete(key);
     it.attachments = it.attachments.filter((n) => /^before/i.test(n));
     it.comments += 1;
     return { issueKey, caseId: it.caseId, reset: true, removed: view.removes, ...(view.done ? { reopenedTo: 'To Do' } : {}) };
@@ -896,6 +916,11 @@ const handlers = {
     return snapshot(sim);
   },
   async listReviewQueue({ projectKey } = {}) {
+    // Like the real audit job: a sample audit marks the items it was unsure about Needs review as it checks them.
+    for (const sim of runs.values()) {
+      if (sim.projectKey === 'FAC') continue;
+      for (const i of sim.items.slice(0, progress(sim).processed)) if (i.verdict === 'uncertain' && !reviewQueue.has(i.issueKey)) reviewQueue.set(i.issueKey, i);
+    }
     return [...reviewQueue.values()]
       .filter((i) => !projectKey || i.issueKey.startsWith(`${projectKey}-`))
       .map((i) => ({
@@ -935,7 +960,8 @@ const handlers = {
       at: new Date().toISOString(),
     });
     item.verdict = decision === 'approve' ? 'override_pass' : 'override_fail';
-    return { ok: true };
+    // Same shape as src/resolvers/audit.js applyReview: doneBlocked on a rejection (the demo gate is on).
+    return decision === 'reject' ? { ok: true, doneBlocked: true } : { ok: true };
   },
   async getCalibration({ projectKey }) {
     return calibration(projectKey);

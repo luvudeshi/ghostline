@@ -8,6 +8,10 @@
 //   usage:<YYYY-MM>:<shard>     -> usage of one job invocation (verify / baseline / audit item) or one
 //                                  stand-alone model call. Each shard is written once by its owner, so
 //                                  concurrent jobs never overwrite each other's counts; getUsage sums them.
+//   spend:<YYYY-MM>             -> { costUsd } running total of the month's estimated Claude spend, bumped
+//                                  when a shard is written, so the budget guard (pipeline/budget.js) needs
+//                                  one read instead of walking the shards. Best effort: a lost update only
+//                                  undercounts (the guard then allows a call it might have paused).
 //
 // Every reader degrades gracefully: when KVS is unavailable or the stored value is malformed, the
 // app behaves exactly as it did before settings existed (contracts.js THRESHOLDS / MODELS).
@@ -17,6 +21,7 @@ import { MODELS, THRESHOLDS, STATUS } from './contracts.js';
 
 export const SETTINGS_KEY = 'settings:v1';
 export const USAGE_PREFIX = 'usage:';
+export const SPEND_PREFIX = 'spend:';
 export const CALIBRATION_RESET_PREFIX = 'calibrationReset:';
 
 /** Models an admin may pick. Prices are USD per million tokens (Anthropic first-party list prices). */
@@ -37,7 +42,13 @@ export const LIMITS = {
   dhashReused: [0, 24],
   dhashRecurrence: [4, 32],
   gpsMaxMeters: [10, 5000],
+  monthlyBudgetUsd: [0, 10000], // whole USD per calendar month (UTC) for this site; 0 = no limit
+  maxAuditItems: [1, 1000], // most work items one audit run checks (the most recent ones)
 };
+
+/** Spend guard defaults: every install shares one Anthropic key, so each site gets a monthly cap. */
+export const DEFAULT_MONTHLY_BUDGET_USD = 40;
+export const DEFAULT_MAX_AUDIT_ITEMS = 150;
 
 export const DEFAULT_SETTINGS = Object.freeze({
   version: 1,
@@ -53,6 +64,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
     dhashReused: THRESHOLDS.DHASH_REUSED,
     dhashRecurrence: THRESHOLDS.DHASH_RECURRENCE_CANDIDATE,
     gpsMaxMeters: THRESHOLDS.GPS_MAX_METERS,
+    monthlyBudgetUsd: DEFAULT_MONTHLY_BUDGET_USD,
+    maxAuditItems: DEFAULT_MAX_AUDIT_ITEMS,
   },
   // null = "not chosen here": the Forge variable (GHOSTLINE_MODEL_LIVE / _AUDIT) or the Ghostline default.
   models: { live: null, audit: null },
@@ -497,11 +510,45 @@ async function writeShard(record) {
     const now = new Date();
     const value = { ...record, month: monthKey(now), updatedAt: now.toISOString() };
     await kvs.set(shardKey(now), value);
+    await addMonthSpend(num(value.costUsd), now);
     return value;
   } catch (e) {
     console.warn(`[ghostline] usage counter update skipped: ${e?.message || e}`);
     return null;
   }
+}
+
+/** Key of a month's running spend total (read by the budget guard). */
+export function spendKey(month = monthKey()) {
+  return `${SPEND_PREFIX}${month}`;
+}
+
+/**
+ * Pure: the USD amount in a stored spend:<month> value, or null when it is malformed. A missing
+ * value (nothing spent yet this month) is 0.
+ */
+export function spendFromStored(stored) {
+  if (stored === undefined || stored === null) return 0;
+  if (!isObj(stored)) return null;
+  const v = Number(stored.costUsd);
+  return Number.isFinite(v) && v >= 0 ? v : null;
+}
+
+/** Add one job's cost to the month's running total. Never throws. */
+async function addMonthSpend(costUsd, now = new Date()) {
+  if (!(costUsd > 0)) return;
+  try {
+    const key = spendKey(monthKey(now));
+    const prev = spendFromStored(await kvs.get(key)) ?? 0; // a malformed total restarts from this job
+    await kvs.set(key, { costUsd: round6(prev + costUsd), updatedAt: now.toISOString() });
+  } catch (e) {
+    console.warn(`[ghostline] monthly spend total update skipped: ${e?.message || e}`);
+  }
+}
+
+/** The current job's usage scope (null outside withUsageScope): the budget guard caches its read on it. */
+export function currentUsageScope() {
+  return usageStore.getStore() || null;
 }
 
 /**

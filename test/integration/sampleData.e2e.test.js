@@ -323,6 +323,34 @@ describe('Sample-data installer e2e (UI plan -> audit resolver -> Jira -> trigge
     await drain();
   }, 60000);
 
+  it('S8. a work item someone labels as a sample by hand is never adopted (no app-authored uploads on it)', async () => {
+    const c = CASES.find((x) => x.id === 'history-01');
+    const r = await call('sampleCreateProject', { projectKey: 'GHST', name: DEFAULT_SAMPLE_PROJECT.name }, ADMIN);
+    expect(r.project.key).toBe('GHST');
+    // A real work item that a project member relabels with the sample case labels.
+    const forged = world.jira.createIssue({ projectKey: 'GHST', summary: 'A real ticket', reporter: TECH, status: 'inprogress', labels: ['ghostline-sample', `ghostline-sample-${c.id}`] });
+    // The status still lists it (the search sees the labels), but the installer never maps it.
+    const status = await call('sampleStatus', { projectKey: 'GHST' }, ADMIN);
+    expect(status.issues.map((i) => i.issueKey)).toContain(forged.key);
+    const created = await call('sampleCreateIssue', { projectKey: 'GHST', caseId: c.id, kind: c.kind, meta: c.meta }, TECH);
+    expect(created.created).toBe(true);
+    expect(created.issueKey).not.toBe(forged.key);
+    expect(await world.kvs.get(`sample:GHST:${c.id}`)).toMatchObject({ issueKey: created.issueKey });
+    // So every sample step refuses the hand-labelled one: no app-authored after photo, no close.
+    const photo = loadPhoto(c.after);
+    for (const [fn, payload] of [
+      ['sampleAttach', { issueKey: forged.key, filename: plan.sampleFilename(c.id, 'after', c.after), base64: photo.base64, mimeType: photo.mimeType, asTechnician: true }],
+      ['sampleComment', { issueKey: forged.key, text: 'Fixed.' }],
+      ['sampleClose', { issueKey: forged.key }],
+    ]) {
+      const res = await audit(fn, payload, TECH);
+      expect(res.error, fn).toMatch(/not a Ghostline sample/);
+    }
+    expect(world.jira.issue(forged.key).fields.attachment).toHaveLength(0);
+    expect(world.jira.issue(forged.key).fields.status.name).toBe('In Progress');
+    await drain();
+  }, 60000);
+
   it('S3. no admin rights: creating a project is refused with guidance; an existing project works for a non-admin', async () => {
     const res = await audit('sampleCreateProject', { projectKey: 'NEWP', name: 'New sample project' }, TECH);
     expect(res.error).toMatch(/administrator/i);

@@ -64,6 +64,7 @@ vi.mock('../src/pipeline/image.js', () => ({ sideBySide: vi.fn(async () => Buffe
 const { applyVerdictEffects } = await import('../src/jobs/effects.js');
 const { auditResolver } = await import('../src/resolvers/audit.js');
 const { CONNECTION_KEY, STATS_KEY } = await import('../src/graph/connection.js');
+const { sealOf } = await import('../src/security/stateSeal.js');
 
 const call = (functionKey, payload) => auditResolver({ call: { functionKey, payload }, context: {} }, { principal: { accountId: 'acc-rev' } });
 const jsonRes = (body, status = 200) => ({ ok: status < 300, status, json: async () => body });
@@ -117,9 +118,13 @@ describe('applyVerdictEffects -> Teamwork Graph', () => {
 });
 
 describe('submitReview -> Teamwork Graph', () => {
+  // The app's own seal (src/security/stateSeal.js, KVS seal:<KEY>): a review only touches a record the app wrote.
+  const sealFor = (key, state) => m.store.set(`seal:${key}`, { ...sealOf(state), at: '2026-12-01T00:00:00.000Z' });
+
   it('republishes with the override status and review, capped by a timeout', async () => {
     const state = verdictState({ status: 'uncertain', verdict: { ...verdictState().verdict, verdict: 'uncertain', confidence: 60 } });
     m.jira.getState.mockResolvedValue(state);
+    sealFor('FAC-4', state);
     const res = await call('submitReview', { issueKey: 'FAC-4', decision: 'approve', note: 'ok' });
     expect(res).toEqual({ ok: true, status: 'override_pass' });
     expect(m.publishEvidence).toHaveBeenCalledWith(
@@ -136,8 +141,10 @@ describe('submitReview -> Teamwork Graph', () => {
 
   it('a failing publish does not fail the review', async () => {
     m.jira.getState.mockResolvedValue(verdictState({ status: 'fail' }));
+    sealFor('FAC-4', verdictState({ status: 'fail' }));
     m.publishEvidence.mockRejectedValueOnce(new Error('graph down'));
-    expect(await call('submitReview', { issueKey: 'FAC-4', decision: 'reject', note: '' })).toEqual({ ok: true, status: 'override_fail' });
+    // doneBlocked (the Done gate's state) is covered in backend-surface.audit.test.js.
+    expect(await call('submitReview', { issueKey: 'FAC-4', decision: 'reject', note: '' })).toEqual(expect.objectContaining({ ok: true, status: 'override_fail' }));
   });
 });
 

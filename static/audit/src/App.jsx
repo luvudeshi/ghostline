@@ -12,6 +12,7 @@ import { TeamworkGraphStatus } from './components/TeamworkGraphStatus.jsx';
 import { TrayIcon } from './components/Icons.jsx';
 import { buildSearch, parseRoute } from './lib/route.js';
 import { openRouteHistory } from './lib/routeHistory.js';
+import { onPageShown } from './lib/pageShown.js';
 
 const TABS = [
   { id: 'audit', label: 'Audit' },
@@ -56,6 +57,10 @@ export default function App() {
   const [auditNonce, setAuditNonce] = useState(0);
   // Bumped after a review decision is saved, and when the Audit tab is shown again: the audit reloads in place.
   const [reviewsSaved, setReviewsSaved] = useState(0);
+  // Bumped when the Review queue tab is opened, an audit starts or finishes, or the page is shown again: the queue
+  // (and its tab count) reloads, since an audit or a check in a work item changes it while the tab is hidden.
+  const [reviewNonce, setReviewNonce] = useState(0);
+  const bumpReview = useCallback(() => setReviewNonce((n) => n + 1), []);
   const shownTab = useRef(null);
   // Getting started guide (first run): shown by itself on a site with nothing audited, or when asked for.
   const [guideForced, setGuideForced] = useState(false);
@@ -93,7 +98,22 @@ export default function App() {
     shownTab.current = id;
     setTab(id);
     if (id === 'calibration') setCalibrationVisits((n) => n + 1);
+    if (id === 'review') setReviewNonce((n) => n + 1);
   }, []);
+
+  // Coming back to this browser tab (a guide link opened a work item in a new tab, where the fix was checked):
+  // re-read the guide, the audit and the review queue so they say what is true now.
+  useEffect(
+    () =>
+      onPageShown(document, () => {
+        setReviewsSaved((n) => n + 1);
+        setReviewNonce((n) => n + 1);
+      }),
+    [],
+  );
+  useEffect(() => {
+    if (auditNonce) setReviewNonce((n) => n + 1);
+  }, [auditNonce]);
 
   /** Applies a route (from a deep link, or back/forward): project, filters and tab. A missing project keeps the current one. */
   const applyRoute = useCallback(
@@ -174,11 +194,12 @@ export default function App() {
 
   return (
     <div className="app">
+      <div className="hero">
       <header className="masthead">
         <h1 className="wordmark">
           <GhostMark />
           Ghostline
-          <span className="gl-visually-hidden"> audit</span>
+          <span className="wordmark__screen"> audit</span>
         </h1>
         <div className="project-picker">
           <label htmlFor="project">Project</label>
@@ -254,6 +275,7 @@ export default function App() {
           </button>
         ))}
       </nav>
+      </div>
 
       <ErrorBanner error={projectsError} onRetry={loadProjects} />
 
@@ -310,11 +332,12 @@ export default function App() {
               onAssigneeChange={setAssignee}
               revealList={revealList}
               reloadToken={reviewsSaved}
+              onRunFinished={bumpReview}
             />
           )}
         </section>
         <section id="panel-review" role="tabpanel" aria-labelledby="tab-review" hidden={tab !== 'review'}>
-          <ReviewTab projectKey={projectKey} projects={projects || []} ready={projects !== null} toast={toast} onCountChange={setReviewCount} onDecided={() => setReviewsSaved((n) => n + 1)} />
+          <ReviewTab projectKey={projectKey} projects={projects || []} ready={projects !== null} toast={toast} onCountChange={setReviewCount} onDecided={() => setReviewsSaved((n) => n + 1)} reloadToken={reviewNonce} />
         </section>
         <section id="panel-calibration" role="tabpanel" aria-labelledby="tab-calibration" hidden={tab !== 'calibration'}>
           {tab === 'calibration' && <CalibrationTab projectKey={projectKey} projectName={project?.name} reloadToken={calibrationVisits} />}

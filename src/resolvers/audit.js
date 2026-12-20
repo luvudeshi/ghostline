@@ -2,7 +2,8 @@
 import ResolverModule from '@forge/resolver';
 import api, { route } from '@forge/api';
 import { STATUS, VERDICT, THRESHOLDS } from '../contracts.js';
-import { searchJql, getIssue, getState, setState, addComment, addLabels, removeLabels, adfText } from '../pipeline/jira.js';
+import { searchJql, getIssue, getState, setState, addLabels, removeLabels, adfText } from '../pipeline/jira.js';
+import { addTeamComment } from '../pipeline/teamComment.js';
 import {
   ensureSchema,
   recordReview,
@@ -33,12 +34,15 @@ import {
   hasReusedFlag,
   reusedFromKeys,
   recurrenceKeys,
+  withTruncation,
 } from '../jobs/audit.js';
 import { safe, UserError, userHasPermissions, loadImageDataUrl } from './panel.js';
 import { effectiveCalibration, decisionsSince } from '../settingsCalibration.js';
 import { SAMPLE_RESOLVERS } from './sampleData.js';
 import { registerConfluence } from './confluence.js';
 import { excludeLivecheck, isLivecheckIssue } from '../pipeline/livecheck.js';
+import { readGate, gateOffReason } from '../jobs/effects.js';
+import { readStateSeal, sealMatches } from '../security/stateSeal.js';
 
 export const REVIEW_QUEUE_LIMIT = 50;
 export const REVIEW_LABEL = 'ghostline-review';
@@ -242,7 +246,7 @@ export async function visibleAuditView(items, links = [], cache = createAccessCa
 
 export async function buildAuditReport(projectKey, { cache = createAccessCache() } = {}) {
   await ensureSchema();
-  const run = await getLatestAuditRun(projectKey);
+  const run = await withTruncation(await getLatestAuditRun(projectKey)); // + truncatedFrom when the run was capped
   if (!run) return { run: null, items: [], summary: summarizeAudit([]) };
   const [rows, allLinks] = await Promise.all([listAuditItems(run.id), recordedRecurrenceLinks(projectKey)]);
   const { items, links } = await visibleAuditView(dedupeItems(rows).map(normalizeItem), allLinks, cache);
@@ -374,6 +378,8 @@ export async function recordReviewOnAudit(projectKey, issueKey, status, review) 
  * Applies a reviewer decision: issue property, SQL calibration row, comment, labels, photo index.
  * `strictSeparation` (the Rovo / MCP decide-review action): a named reviewer is required and nobody,
  * a Jira admin included, may decide on a fix they are the assignee of or took the after photo for.
+ * @returns {Promise<{ok:true, status:string, doneBlocked?:boolean}>} doneBlocked only on a rejection:
+ *   false where Jira does not block Done (gate off, project not enforced) or the work item is closed.
  */
 export async function applyReview({ issueKey, decision, note, reviewerAccountId, strictSeparation = false }) {
   if (typeof issueKey !== 'string' || !ISSUE_KEY_RE.test(issueKey)) throw new UserError('A valid issueKey is required.');
@@ -388,12 +394,20 @@ export async function applyReview({ issueKey, decision, note, reviewerAccountId,
   if (!perms.BROWSE_PROJECTS || !(perms[REVIEWER_PERMISSION] || jiraAdmin)) {
     throw new UserError('You do not have permission to review this work item: reviews need the Administer Projects permission.');
   }
-  const [state, job, issue] = await Promise.all([
+  const [state, seal, job, issue] = await Promise.all([
     getState(issueKey),
+    readStateSeal(issueKey),
     Promise.resolve().then(() => getJob(issueKey)).catch(() => null),
-    Promise.resolve().then(() => getIssue(issueKey, ['assignee', 'attachment', 'labels', 'status'])).catch(() => null),
+    // `project`: its type decides whether the review comment is an internal note (pipeline/teamComment.js).
+    // `issuetype`: which workflow's Done gate applies to a rejected fix (same read, no extra request).
+    Promise.resolve().then(() => getIssue(issueKey, ['assignee', 'attachment', 'labels', 'status', 'project', 'issuetype'])).catch(() => null),
   ]);
   if (!state?.verdict) throw new UserError('There is no Ghostline verdict on this work item to review.');
+  // The issue property is writable by anyone with Edit work items: only review a record the app wrote
+  // (same check as the Rovo decide-review action), and never re-seal a forged one below.
+  if (!sealMatches(state, seal)) {
+    throw new UserError("The Ghostline record on this work item was changed outside Ghostline, so it can't be reviewed. Verify the fix again from the Ghostline panel first.");
+  }
   // A verification that died (consumer killed, push failed) must not lock the item out of review.
   if (state.status === STATUS.VERIFYING && !isStaleVerifying(state, job)) {
     throw new UserError('A verification is still running; review it when it finishes.');
@@ -412,6 +426,13 @@ export async function applyReview({ issueKey, decision, note, reviewerAccountId,
   if (reviewerAccountId && (!jiraAdmin || strictSeparation) && (reviewerAccountId === assignee || reviewerAccountId === uploader)) {
     throw new UserError("You can't review your own fix. Ask another reviewer: the assignee and whoever took the after photo can't approve it.");
   }
+
+  // An audited Done work item from the review queue: the Done gate has nothing left to block.
+  const closed = issue?.fields?.status?.statusCategory?.key === 'done';
+  // Only a rejection on an open work item can say "Done stays blocked", and only where Jira blocks it
+  // (src/jobs/effects.js readGate, the evidence comment's rule). Started now so the lookup (cached
+  // per project; never throws) runs alongside the SQL writes below.
+  const gateRead = decision === 'reject' && !closed ? readGate(issueKey, { issueTypeId: issue?.fields?.issuetype?.id ?? null }) : null;
 
   const at = new Date().toISOString();
   const status = decision === 'approve' ? STATUS.OVERRIDDEN_PASS : STATUS.OVERRIDDEN_FAIL;
@@ -440,8 +461,8 @@ export async function applyReview({ issueKey, decision, note, reviewerAccountId,
   await setState(issueKey, { status, review, priorStatus: null });
 
   // Side effects are best-effort: the decision itself is already stored.
-  // An audited Done work item from the review queue: the Done gate has nothing left to block.
-  const closed = issue?.fields?.status?.statusCategory?.key === 'done';
+  // Unknown gate state keeps the usual "blocked" wording (as in the evidence comment).
+  const doneBlocked = gateRead ? !gateOffReason(await gateRead) : false;
   const outcome =
     decision === 'approve'
       ? closed
@@ -449,7 +470,9 @@ export async function applyReview({ issueKey, decision, note, reviewerAccountId,
         : 'Fix approved. Done is allowed.'
       : closed
         ? 'Fix rejected. The work item is already closed: reopen it so the work is redone.'
-        : 'Fix rejected. Done stays blocked until a new after photo shows the fix.';
+        : doneBlocked
+          ? 'Fix rejected. Done stays blocked until a new after photo shows the fix.'
+          : 'Fix rejected. A new after photo is needed to show the fix.';
   const verdictWord = { [VERDICT.PASS]: 'Verified', [VERDICT.FAIL]: 'Not fixed', [VERDICT.UNCERTAIN]: 'Needs review' }[model.verdict] || 'Needs review';
   const pct = Number(model.confidence);
   const paragraphs = [
@@ -458,7 +481,8 @@ export async function applyReview({ issueKey, decision, note, reviewerAccountId,
     cleanNote ? `Reviewer note: ${cleanNote}` : null,
   ];
   const effects = [
-    addComment(issueKey, adfText(paragraphs)),
+    // The reviewer's note and the model's certainty are for the team: internal on a service project.
+    addTeamComment(issueKey, adfText(paragraphs), { issue }),
     removeLabels(issueKey, decision === 'approve' ? [REVIEW_LABEL, FAIL_LABEL] : [REVIEW_LABEL]),
     decision === 'reject' ? addLabels(issueKey, [FAIL_LABEL]) : null,
     updateIssuePhotoStatus(issueKey, status, { role: 'after' }),
@@ -472,7 +496,8 @@ export async function applyReview({ issueKey, decision, note, reviewerAccountId,
   for (const r of settled) {
     if (r.status === 'rejected') console.warn(`[ghostline] review side effect failed for ${issueKey}:`, r.reason?.message);
   }
-  return { ok: true, status };
+  // doneBlocked (rejections only): whether Jira keeps blocking Done, so the audit page and Rovo say what is true.
+  return decision === 'reject' ? { ok: true, status, doneBlocked } : { ok: true, status };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -634,6 +659,17 @@ export async function handleGetCalibration(req) {
   const [cal, recent] = await Promise.all([effectiveCalibration(key).catch(() => calibration(key)), recentReviews(key, 6)]);
   if (cal?.unavailable) throw new Error(cal.error);
   const resetAt = cal?.resetAt ?? null;
+  // Issue security (as in buildAuditReport): the project check above does not cover restricted work
+  // items, so decisions on work items the caller cannot browse are left out. The page never shows who
+  // reviewed, so the reviewer's account id is not sent either.
+  const counted = decisionsSince(recent ?? [], resetAt);
+  const cache = createAccessCache();
+  const visible = await visibleIssueKeys(counted.map((r) => r?.issueKey), cache);
+  const shown = counted
+    .filter((r) => visible.has(String(r?.issueKey ?? '').toUpperCase()))
+    .map(({ reviewerAccountId, ...r }) => r);
+  // Notes can mention other work items: hide the ones the caller cannot browse.
+  const recentVisible = await redactInvisibleKeys(shown, { cache, allow: [...visible] });
   return {
     threshold: cal?.threshold ?? THRESHOLDS.PASS_MIN_CONFIDENCE,
     agreementRate: cal?.agreementRate ?? null,
@@ -646,8 +682,8 @@ export async function handleGetCalibration(req) {
     passMinConfidence: cal?.passMinConfidence ?? THRESHOLDS.PASS_MIN_CONFIDENCE,
     calibrated: Boolean(cal?.calibrated),
     resetAt,
-    // Only decisions that still count (made after a reset).
-    recent: decisionsSince(recent ?? [], resetAt),
+    // Only decisions that still count (made after a reset) on work items the caller can browse.
+    recent: recentVisible,
   };
 }
 

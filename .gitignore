@@ -1,4 +1,4 @@
-node_modules/
+node_modules
 static/*/build/
 static/*/node_modules/
 .env

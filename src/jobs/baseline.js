@@ -2,7 +2,8 @@
 //   getIssue -> classify -> download/normalize -> dHash + EXIF -> PhotoRef -> analyzeBaseline (Claude)
 //   -> index the photo in KVS -> recurrence check against earlier verified fixes -> issue property.
 import { STATUS } from '../contracts.js';
-import { getIssue, getState, setState, addComment, linkIssues } from '../pipeline/jira.js';
+import { getIssue, getState, setState, linkIssues } from '../pipeline/jira.js';
+import { addTeamComment } from '../pipeline/teamComment.js';
 import { historyComment, siteBaseUrl } from '../pipeline/historyComment.js';
 import { listImageAttachments, classifyPhotos } from '../pipeline/attachments.js';
 import { downloadAttachmentDecodable } from '../pipeline/photoSource.js';
@@ -10,11 +11,22 @@ import { normalize } from '../pipeline/image.js';
 import { dhash } from '../pipeline/hash.js';
 import { readExif } from '../pipeline/exif.js';
 import { analyzeBaseline } from '../pipeline/analyze.js';
-import { resolveModel, hasApiKey } from '../pipeline/claude.js';
+import { resolveModel, hasApiKey, withDeadline, timeLeftMs } from '../pipeline/claude.js';
 import { modelForMode, recurrenceMaxDistance, withUsageScope } from '../settings.js';
 import { findRecurrenceCandidates, confirmRecurrences, modelSamePlaceConfirmer, recycledBeforeMatches, baselineShowsDefect } from '../pipeline/recurrence.js';
-import { indexPhoto, setJob, projectOf } from '../store/kvs.js';
+import { indexPhoto, setJob, getJob, projectOf } from '../store/kvs.js';
+import { createStageTimer, queueWaitMs, jobSummaryLine } from './timing.js';
 import { isLivecheckIssue } from '../pipeline/livecheck.js';
+
+/**
+ * Wall-clock budget of one baseline job. The baseline-job consumer times out at 300 s (manifest.yml)
+ * and Forge kills it without running any catch block, so Claude calls stop retrying well before that
+ * and the job still records its result.
+ */
+export const BASELINE_BUDGET_MS = 240 * 1000;
+
+/** Time kept back from the same-place checks so the baseline is still stored when they run long. */
+export const RECURRENCE_RESERVE_MS = 60 * 1000;
 
 /** Statuses a (re-)baseline may move back to BASELINED; later statuses are kept. */
 const PRE_VERDICT = new Set([STATUS.NONE, STATUS.BASELINED, undefined, null]);
@@ -110,7 +122,9 @@ export async function detectRecurrences({ issue, issueKey, beforeRef, beforeImag
   });
   if (!candidates.length) return [];
   const confirm = modelSamePlaceConfirmer({ issue, baseline, beforeImage, mode });
-  const confirmed = await confirmRecurrences(candidates, confirm, { defectPresent: baselineShowsDefect(baseline) });
+  // No new same-place check starts in the last minute of the job's budget (Infinity when none is set).
+  const deadline = Date.now() + Math.max(0, timeLeftMs() - RECURRENCE_RESERVE_MS);
+  const confirmed = await confirmRecurrences(candidates, confirm, { deadline, defectPresent: baselineShowsDefect(baseline) });
   if (Array.isArray(suspects)) for (const c of recycledBeforeMatches(candidates, confirmed)) suspects.push({ issueKey: c.issueKey, distance: c.distance });
   return confirmed.map(({ issueKey: k, distance }) => ({ issueKey: k, distance }));
 }
@@ -125,11 +139,13 @@ async function announceRecurrences(issue, issueKey, recurrences) {
       console.warn(`[ghostline] could not link ${issueKey} to ${k}: ${errMsg(e)}`);
     });
   }
-  await addComment(issueKey, historyComment({ kind: 'came-back', keys, base: await siteBaseUrl(issue), linked }));
+  // For the team: an internal note on a service project (pipeline/teamComment.js).
+  await addTeamComment(issueKey, historyComment({ kind: 'came-back', keys, base: await siteBaseUrl(issue), linked }), { issue });
 }
 
 async function warnRecycledBefore(issue, issueKey, suspects) {
-  await addComment(issueKey, historyComment({ kind: 'recycled', keys: suspects.map((s) => s.issueKey), base: await siteBaseUrl(issue) }));
+  // Says a photo was used before: never shown to the requester of a service project.
+  await addTeamComment(issueKey, historyComment({ kind: 'recycled', keys: suspects.map((s) => s.issueKey), base: await siteBaseUrl(issue) }), { issue });
 }
 
 const recKey = (r) => (typeof r === 'string' ? r : r?.issueKey);
@@ -153,12 +169,14 @@ export function mergeRecurrences(existing = [], detected = []) {
  *        `{kind:'verify', stage:'baseline'}` progress is not replaced by a `kind:'baseline'` record.
  * @returns {Promise<{ok:boolean, issueKey:string, state?:object, baseline?:object, recurrenceOf?:object[], skipped?:string, error?:string}>}
  */
-export async function runBaseline({ issueKey, issue: givenIssue, force = false, mode = 'live', recordJob = true } = {}) {
+export async function runBaseline({ issueKey, issue: givenIssue, force = false, mode = 'live', recordJob = true, timer } = {}) {
+  const mark = (stage) => timer?.mark(stage);
   if (!issueKey) return { ok: false, issueKey, error: 'issueKey is required' };
   const quiet = mode === 'audit';
   const record = recordJob ? (value) => setJob(issueKey, value) : async () => {};
   await record({ kind: 'baseline', state: 'running' }).catch(() => {});
   try {
+    mark('load');
     const issue = givenIssue || (await getIssue(issueKey));
     if (!issue) throw new Error(`Work item ${issueKey} was not found or the app cannot see it`);
     const current = await getState(issueKey);
@@ -174,7 +192,9 @@ export async function runBaseline({ issueKey, issue: givenIssue, force = false, 
       return { ok: true, issueKey, skipped: 'already-baselined', state: current, baseline: current.baseline, recurrenceOf: current.recurrenceOf || [] };
     }
 
+    mark('photo');
     const { ref: beforeRef, image: beforeImage } = await buildPhotoRef(before);
+    mark('analysis');
 
     let baseline;
     try {
@@ -194,6 +214,7 @@ export async function runBaseline({ issueKey, issue: givenIssue, force = false, 
     const livecheck = isLivecheckIssue(issue);
     let detected = [];
     const suspects = [];
+    mark('recurrence');
     try {
       if (!livecheck) detected = await detectRecurrences({ issue, issueKey, beforeRef: baseline.before, beforeImage, baseline, mode, suspects });
     } catch (e) {
@@ -207,6 +228,7 @@ export async function runBaseline({ issueKey, issue: givenIssue, force = false, 
     const announced = new Set((current?.recurrenceOf || []).map(recKey));
     const fresh = detected.filter((r) => !announced.has(r.issueKey));
 
+    mark('store');
     if (!livecheck) await indexPhoto({ projectKey, issueKey, attachmentId: beforeRef.attachmentId, role: 'before', dhash: baseline.before.dhash, status, created: beforeRef.created });
     const state = await setState(issueKey, { status, baseline, recurrenceOf });
 
@@ -235,5 +257,22 @@ export async function runBaseline({ issueKey, issue: givenIssue, force = false, 
 /** Queue consumer. Never throws (a retry would repeat paid model calls); failures are in the job record. */
 export const baselineJob = async (event) => {
   const { issueKey, force } = payloadOf(event);
-  return withUsageScope(() => runBaseline({ issueKey, force: Boolean(force) })); // usage written once per job
+  const startedAt = Date.now();
+  const timer = createStageTimer();
+  let queueWait = null;
+  try {
+    queueWait = queueWaitMs(await getJob(issueKey), startedAt);
+  } catch {
+    /* timing only */
+  }
+  let result;
+  try {
+    // usage written once per job; Claude calls give up before the consumer timeout
+    result = await withUsageScope(() => withDeadline(Date.now() + BASELINE_BUDGET_MS, () => runBaseline({ issueKey, force: Boolean(force), timer })));
+    return result;
+  } finally {
+    // One `[ghostline] baseline` timing line per job (#78). Inline baselines are a verify stage instead.
+    const verdict = result?.skipped ? `SKIPPED:${result.skipped}` : result?.ok ? 'BASELINED' : 'ERROR';
+    console.info(jobSummaryLine({ kind: 'baseline', issueKey, mode: 'live', queueWait, totalMs: Date.now() - startedAt, stages: timer.summary(), verdict }));
+  }
 };

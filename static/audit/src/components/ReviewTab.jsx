@@ -6,7 +6,8 @@ import { Marks } from './Marks.jsx';
 import { ConfidenceMeter, EmptyState, ErrorBanner, FlagChip, IssueKey, LoadingBlock, VerdictPill } from './ui.jsx';
 import { RefreshIcon, VerdictGlyph } from './Icons.jsx';
 import { certaintyWord, flagSentence, flagWords } from './copy.js';
-import { countersign, holdMs, prefersReducedMotion, skipsHold } from '../lib/reviewSign.js';
+import { countersign, decisionToast, holdMs, prefersReducedMotion, skipsHold } from '../lib/reviewSign.js';
+import { dropDecided, forgetDecision, markDeciding, markSaved } from '../lib/reviewDecided.js';
 import './review-sign.css';
 
 /**
@@ -30,9 +31,11 @@ const ANSWER_WORDS = {
 };
 const NOT_CHECKED = { word: 'Not checked', tone: 'skipped' };
 
-export function ReviewTab({ projectKey, projects, ready = true, toast, onCountChange, onDecided }) {
+export function ReviewTab({ projectKey, projects, ready = true, toast, onCountChange, onDecided, reloadToken = 0 }) {
   const [scope, setScope] = useState(projectKey || '');
   const reqRef = useRef(0);
+  // Items decided here, kept out of a load that may have read the queue before the decision was saved.
+  const decidedRef = useRef(new Map());
   const [queue, setQueue] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
@@ -67,7 +70,7 @@ export function ReviewTab({ projectKey, projects, ready = true, toast, onCountCh
       const rows = await api.listReviewQueue(scope || undefined);
       if (req !== reqRef.current) return; // a newer scope was requested meanwhile
       setQueue(
-        rows.map((r) => ({
+        dropDecided(rows, decidedRef.current, req).map((r) => ({
           ...normalizeItem(r),
           projectKey: r.projectKey || String(r.issueKey || '').split('-')[0],
           // false: already closed as Done (an audit item), so a decision settles the verdict and gates nothing.
@@ -97,6 +100,15 @@ export function ReviewTab({ projectKey, projects, ready = true, toast, onCountCh
   useEffect(() => {
     load();
   }, [load]);
+
+  // The queue changes outside this tab (an audit marks items Needs review, a fix is checked in a work item):
+  // reload when the token changes. Not on mount: the load above is already running.
+  const seenToken = useRef(reloadToken);
+  useEffect(() => {
+    if (reloadToken === seenToken.current) return;
+    seenToken.current = reloadToken;
+    load();
+  }, [reloadToken]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (queue) onCountChange?.(queue.length);
@@ -138,23 +150,21 @@ export function ReviewTab({ projectKey, projects, ready = true, toast, onCountCh
     leaveTimer.current = setTimeout(endHold, holdMs(reduced));
     leavingKey.current = item.issueKey;
     setPending((p) => new Set(p).add(item.issueKey));
+    markDeciding(decidedRef.current, item.issueKey);
     try {
       const res = await api.submitReview(item.issueKey, decision, note);
       if (res && res.ok === false) throw new Error('The decision was not saved.');
+      markSaved(decidedRef.current, item.issueKey, reqRef.current);
       onDecided?.(item.issueKey, decision);
       setNotes((n) => {
         const { [item.issueKey]: _drop, ...rest } = n;
         return rest;
       });
-      // Only an open work item is gated; one already closed as Done (an audit item) just gets its verdict settled.
-      const approved = decision === 'approve';
-      const then =
-        item.open === false
-          ? ` ${item.issueKey} now counts as ${approved ? 'verified' : 'still broken'}.`
-          : ` ${item.issueKey} ${approved ? 'can now move to Done' : 'stays blocked'}.`;
-      toast('success', `${approved ? 'Fix approved.' : 'Fix rejected.'}${then}`);
+      // A rejection says "stays blocked" only where Jira blocks Done (res.doneBlocked).
+      toast('success', decisionToast(item, decision, res));
     } catch (e) {
       // Not saved: no countersignature. Put the item back and open it, as before.
+      forgetDecision(decidedRef.current, item.issueKey);
       if (leavingKey.current === item.issueKey) endHold();
       setQueue((q) => {
         if (q.some((x) => x.issueKey === item.issueKey)) return q;

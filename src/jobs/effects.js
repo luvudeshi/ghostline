@@ -2,20 +2,28 @@
 // evidence card and labels that make the outcome visible (and searchable) in Jira.
 //
 //   PASS      -> "Verified" comment + evidence PNG, labels: +ghostline-verified, -ghostline-fail, -ghostline-review
-//   FAIL      -> "Not fixed" comment (Done is blocked) + PNG with the remaining defect boxed, labels: +ghostline-fail
+//   FAIL      -> "Not fixed" comment (Done is blocked, where the Done gate applies) + PNG with the remaining defect boxed, labels: +ghostline-fail
 //   UNCERTAIN -> "Needs review" comment + evidence PNG, labels: +ghostline-review
 //
 // Comment wording follows docs/design/DESIGN_SYSTEM.md (10e evidence comment, 11 microcopy).
+//
+// Jira Service Management: the requester reads public comments in the portal. On a service project the
+// evidence comment (certainty, photo checks, "Done is blocked") is posted as an internal note, and a PASS
+// also gets one short public reply with none of that in it.
 //
 // Every step is best-effort: one failing call (e.g. an image decode error) never prevents the
 // comment or labels from being written. The result lists what was done and what failed.
 import { VERDICT, ANSWER, STATUS } from '../contracts.js';
 import { addComment, addLabels, removeLabels, setState } from '../pipeline/jira.js';
+import { isServiceRequest, SERVICE_PROJECT_TYPE } from '../pipeline/teamComment.js';
+import { cleanUserText } from '../rovo/untrusted.js';
 import { getAttachmentMediaId, uploadAttachment } from '../pipeline/attachments.js';
 import { downloadAttachmentDecodable } from '../pipeline/photoSource.js';
-import { sideBySide } from '../pipeline/image.js';
+import { sideBySide, normalize } from '../pipeline/image.js';
 import { publishEvidence } from '../graph/publish.js';
 import { describeFlag, certaintyText } from '../pipeline/verdict.js';
+import { gateOn } from '../pipeline/gateStatus.js';
+import { getSettings, isEnforcedFor } from '../settings.js';
 
 export const LABELS = {
   VERIFIED: 'ghostline-verified',
@@ -79,12 +87,65 @@ const formatWhen = (value) => {
 };
 const sentence = (value) => (/[.!?]$/.test(value) ? value : `${value}.`);
 
+// What Done does here, in the panel's words (static/panel/src/lib/gateNote.js GATE_TEXT): the comment
+// and the evidence card only promise a block Jira will enforce.
+export const GATE_OFF_TEXT = {
+  notEnforced: 'Checked, never blocked: Ghostline’s settings check this project but don’t block Done on it.',
+  noRule: 'Not blocking yet: the Done gate rule isn’t on this project’s workflow, so nothing stops Done here.',
+};
+export const ALLOWED_UNSURE_TEXT = 'Done is allowed while it waits: Ghostline’s settings let unsure checks through.';
+
+/**
+ * Why Done is not blocked here at all, or null when the gate applies or is unknown (panel rule).
+ * @param {{on?:boolean|null, enforced?:boolean|null}|null} gate
+ * @returns {'notEnforced'|'noRule'|null}
+ */
+export function gateOffReason(gate) {
+  if (gate?.enforced === false) return 'notEnforced';
+  if (gate?.on === false) return 'noRule';
+  return null;
+}
+
+/**
+ * The evidence card's Done line for a verdict (src/pipeline/card.js CONSEQUENCE_DONE_NOTE), or null
+ * for the usual wording.
+ * @returns {'notEnforced'|'noRule'|'allowedUnsure'|null}
+ */
+export function doneNoteFor(verdictKind, gate) {
+  if (verdictKind === VERDICT.PASS) return null;
+  const off = gateOffReason(gate);
+  if (off) return off;
+  if (verdictKind !== VERDICT.FAIL && gate?.uncertainPolicy === 'allow') return 'allowedUnsure';
+  return null;
+}
+
+/**
+ * Whether Jira really blocks Done on this work item, with the same inputs the panel's getState uses.
+ * Never throws; null parts mean unknown (the usual wording is kept).
+ * @returns {Promise<{on:boolean|null, enforced:boolean|null, uncertainPolicy:string|null}>}
+ */
+export async function readGate(issueKey, { issueTypeId = null } = {}) {
+  const projectKey = String(issueKey ?? '').replace(/-\d+$/, '').toUpperCase();
+  try {
+    const [settings, on] = await Promise.all([getSettings().catch(() => null), gateOn(projectKey, { issueTypeId })]);
+    return {
+      on: typeof on === 'boolean' ? on : null,
+      enforced: settings ? isEnforcedFor(settings, projectKey) : null,
+      uncertainPolicy: settings?.enforcement?.uncertainPolicy ?? null,
+    };
+  } catch (e) {
+    console.warn(`[ghostline] gate status of ${issueKey} unknown: ${errMsg(e)}`);
+    return { on: null, enforced: null, uncertainPolicy: null };
+  }
+}
+
 /**
  * Build the ADF comment for a verdict.
  * @param {object} verdict   Verdict (contracts.js)
- * @param {{baseline?:object, evidenceFilename?:string|null, evidenceMediaId?:string|null}} [ctx]
+ * @param {{baseline?:object, evidenceFilename?:string|null, evidenceMediaId?:string|null, gate?:object|null}} [ctx]
+ *   gate: readGate()'s answer; null or unknown keeps the usual "Done is blocked" wording.
  */
-export function buildVerdictComment(verdict, { baseline, evidenceFilename, evidenceMediaId } = {}) {
+export function buildVerdictComment(verdict, { baseline, evidenceFilename, evidenceMediaId, gate = null } = {}) {
   const v = verdict || {};
   const kind = VERDICT_COPY[v.verdict] ? v.verdict : VERDICT.UNCERTAIN;
   const copy = VERDICT_COPY[kind];
@@ -107,8 +168,12 @@ export function buildVerdictComment(verdict, { baseline, evidenceFilename, evide
   }
 
   let gateLine;
+  const off = gateOffReason(gate);
   if (kind === VERDICT.PASS) gateLine = para(text('Done is allowed.'));
+  else if (kind === VERDICT.FAIL && off) gateLine = para(text(GATE_OFF_TEXT[off]));
   else if (kind === VERDICT.FAIL) gateLine = para(bold('Done is blocked'), text(' until a new after photo shows the fix.'));
+  else if (off) gateLine = para(bold('Sent to the review queue.'), text(` ${GATE_OFF_TEXT[off]}`));
+  else if (gate?.uncertainPolicy === 'allow') gateLine = para(bold('Sent to the review queue.'), text(` ${ALLOWED_UNSURE_TEXT}`));
   else gateLine = para(bold('Sent to the review queue.'), text(' Done stays blocked until a reviewer approves.'));
 
   const content = [panel(copy.panelType, para(bold(copy.title), text(` ${physical}`)), gateLine)];
@@ -146,6 +211,50 @@ export function buildVerdictComment(verdict, { baseline, evidenceFilename, evide
   return { type: 'doc', version: 1, content };
 }
 
+/** Longest defect label the public reply quotes. */
+const REPLY_LABEL_MAX = 80;
+/** Nothing a description of a defect needs: links, addresses, mentions, markup, work item keys, long numbers. */
+const REPLY_LABEL_UNSAFE = /https?:|www\.|[@<>{}[\]\\`|]|\b[A-Z][A-Z0-9_]+-\d+\b|\d{5,}/;
+
+/**
+ * The defect label as a requester may read it, or '' when it must not be quoted. The label is model
+ * output, read from a photo and from ticket text, so it goes through the guard Rovo results use
+ * (src/rovo/untrusted.js). It is quoted only when that guard had nothing to remove or cut and the
+ * text holds no link, address, mention, markup, work item key or long number.
+ */
+export function requesterSafeLabel(label) {
+  if (typeof label !== 'string') return '';
+  const raw = label.trim();
+  const clean = cleanUserText(raw, REPLY_LABEL_MAX);
+  if (!clean || clean !== raw || !/\p{L}/u.test(clean) || REPLY_LABEL_UNSAFE.test(clean)) return '';
+  return clean.replace(/"/g, "'");
+}
+
+/**
+ * The public reply a requester sees on a Jira Service Management request after a PASS: one plain
+ * sentence about their problem. No certainty, no photo checks, no other work item keys. A label that
+ * does not pass `requesterSafeLabel` is left out.
+ */
+export function buildRequesterReply(baseline) {
+  const label = requesterSafeLabel(baseline?.defectLabel);
+  const shows = label ? `"${label}" fixed` : 'the fix';
+  return {
+    type: 'doc',
+    version: 1,
+    content: [para(text(`Your request has been checked: the after photo shows ${shows}. The photo is attached to this request.`))],
+  };
+}
+
+/**
+ * Does this state earn the requester a public reply? Only a fresh PASS from a check. Never a FAIL,
+ * never a Needs review, never a reviewer's decision (override_pass / override_fail).
+ */
+export function repliesToRequester(state) {
+  if (state?.verdict?.verdict !== VERDICT.PASS) return false;
+  if (state.status != null && state.status !== STATUS.PASS) return false;
+  return !state.review;
+}
+
 // ---------------------------------------------------------------------------------------------
 // Evidence image
 // ---------------------------------------------------------------------------------------------
@@ -173,13 +282,16 @@ export function evidenceBoxes(verdict, baseline) {
  * Render and upload the evidence card PNG. `ctx.summary` is the work item summary for the header.
  * @returns {Promise<{id:string, filename:string}>}
  */
-export async function uploadEvidence(issueKey, state, { summary = null } = {}) {
+export async function uploadEvidence(issueKey, state, { summary = null, gate = null } = {}) {
   const { verdict, baseline } = state;
   const beforeId = baseline?.before?.attachmentId;
   const afterId = verdict?.after?.attachmentId;
   if (!beforeId || !afterId) throw new Error('missing before/after attachment for evidence');
-  // HEIC/WebP or oversized originals come back as Jira's rendered thumbnail; boxes are rescaled via analysedSize.
-  const [before, after] = await Promise.all([beforeId, afterId].map(async (id) => (await downloadAttachmentDecodable(id)).buffer));
+  // HEIC/WebP, oversized or undecodable originals come back as Jira's rendered thumbnail, the same
+  // way the analysis read them (decode check below); boxes are rescaled via analysedSize.
+  const [before, after] = await Promise.all(
+    [beforeId, afterId].map(async (id) => (await downloadAttachmentDecodable(id, { decode: (b) => normalize(b) })).buffer),
+  );
   const { beforeBoxes, afterBoxes } = evidenceBoxes(verdict, baseline);
   // Boxes live in the analysed (normalized) pixel space; sideBySide rescales them to the panels.
   const png = await sideBySide({
@@ -202,6 +314,7 @@ export async function uploadEvidence(issueKey, state, { summary = null } = {}) {
     beforeZoned: baseline?.before?.capturedAt ? baseline.before.capturedAtZoned === true : true,
     afterZoned: verdict?.after?.capturedAt ? verdict.after.capturedAtZoned === true : true,
     recurrenceOf: (state.recurrenceOf ?? []).map((r) => (typeof r === 'string' ? r : r?.issueKey)).filter(Boolean),
+    doneNote: doneNoteFor(verdict?.verdict, gate),
   });
   const kind = VERDICT_COPY[verdict?.verdict] ? verdict.verdict : VERDICT.UNCERTAIN;
   const filename = `ghostline-evidence-${issueKey}-${VERDICT_COPY[kind].evidenceSlug}-${Date.now()}.png`;
@@ -230,15 +343,25 @@ export function planEffects(state) {
   return { verdict: VERDICT.UNCERTAIN, evidence, comment: true, addLabels: [LABELS.REVIEW], removeLabels: [LABELS.VERIFIED, LABELS.FAIL] };
 }
 
+// The service-project check lives with the team-comment rule (pipeline/teamComment.js); it is still
+// exported from here for the callers and tests that import it from this file.
+export { isServiceRequest, SERVICE_PROJECT_TYPE };
+
 /**
  * Apply comment / evidence PNG / labels for the verdict in `state` (live mode only).
+ * On a Jira Service Management request the evidence comment is an internal note, and a PASS adds one
+ * short public reply (action `public-reply`; see `repliesToRequester`). When the project type can't be
+ * read the evidence comment is still marked internal (it changes nothing outside service projects) and
+ * no public reply is sent.
  * Never throws. @returns {Promise<{actions:string[], errors:string[], evidenceAttachmentId:string|null}>}
  */
-export async function applyVerdictEffects(issueKey, state, { summary = null } = {}) {
+export async function applyVerdictEffects(issueKey, state, { summary = null, issueTypeId = null } = {}) {
   const actions = [];
   const errors = [];
   let evidenceAttachmentId = null;
   if (!issueKey || !state?.verdict) return { actions, errors: ['no verdict to apply'], evidenceAttachmentId };
+  // Started now, read when the comment is ready: the lookup runs alongside the evidence upload.
+  const serviceRequest = isServiceRequest(issueKey);
 
   const plan = planEffects(state);
   const step = async (name, fn) => {
@@ -253,10 +376,12 @@ export async function applyVerdictEffects(issueKey, state, { summary = null } = 
     }
   };
 
+  // The comment and the card only say "Done is blocked" where Jira blocks it (the panel's rule).
+  const gate = await readGate(issueKey, { issueTypeId });
   let evidenceFilename = null;
   let evidenceMediaId = null;
   if (plan.evidence) {
-    const ev = await step('evidence', () => uploadEvidence(issueKey, state, { summary }));
+    const ev = await step('evidence', () => uploadEvidence(issueKey, state, { summary, gate }));
     if (ev?.id) {
       evidenceAttachmentId = ev.id;
       evidenceFilename = ev.filename;
@@ -267,9 +392,15 @@ export async function applyVerdictEffects(issueKey, state, { summary = null } = 
       evidenceMediaId = await step('evidence-media', () => getAttachmentMediaId(ev.id));
     }
   }
+  const onServiceProject = await serviceRequest;
+  const evidenceComment = buildVerdictComment(state.verdict, { baseline: state.baseline, evidenceFilename, evidenceMediaId, gate });
   await step('comment', () =>
-    addComment(issueKey, buildVerdictComment(state.verdict, { baseline: state.baseline, evidenceFilename, evidenceMediaId })),
+    // Unchanged call on software and business projects; an internal note on a service project or an unknown one.
+    onServiceProject === false ? addComment(issueKey, evidenceComment) : addComment(issueKey, evidenceComment, { internal: true }),
   );
+  if (onServiceProject === true && repliesToRequester(state)) {
+    await step('public-reply', () => addComment(issueKey, buildRequesterReply(state.baseline)));
+  }
   if (plan.removeLabels.length) await step('remove-labels', () => removeLabels(issueKey, plan.removeLabels));
   if (plan.addLabels.length) await step('add-labels', () => addLabels(issueKey, plan.addLabels));
 

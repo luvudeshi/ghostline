@@ -9,6 +9,9 @@ vi.mock('@forge/api', async (importOriginal) => {
   return { ...real, default: api, route: real.route };
 });
 
+const seal = vi.hoisted(() => ({ writeStateSeal: vi.fn(async () => {}) }));
+vi.mock('../src/security/stateSeal.js', () => seal);
+
 const jira = await import('../src/pipeline/jira.js');
 
 /** Minimal fetch-like Response. */
@@ -29,6 +32,8 @@ const pathOf = (call) => (typeof call[0] === 'string' ? call[0] : call[0].value)
 beforeEach(() => {
   appRequest.mockReset();
   userRequest.mockReset();
+  seal.writeStateSeal.mockReset();
+  seal.writeStateSeal.mockResolvedValue(undefined);
 });
 
 describe('getIssue / getIssueAsUser', () => {
@@ -37,7 +42,7 @@ describe('getIssue / getIssueAsUser', () => {
     const issue = await jira.getIssue('FAC-1');
     expect(issue.fields.summary).toBe('Leak');
     expect(pathOf(appRequest.mock.calls[0])).toBe(
-      '/rest/api/3/issue/FAC-1?fields=summary%2Cdescription%2Creporter%2Cassignee%2Ccreated%2Cresolutiondate%2Cstatus%2Cproject%2Clabels%2Cattachment%2Ccomment',
+      '/rest/api/3/issue/FAC-1?fields=summary%2Cdescription%2Creporter%2Cassignee%2Ccreated%2Cresolutiondate%2Cstatus%2Cproject%2Cissuetype%2Clabels%2Cattachment%2Ccomment',
     );
   });
 
@@ -80,6 +85,36 @@ describe('getState / setState', () => {
     expect(JSON.parse(init.body)).toEqual(next);
   });
 
+  it('seals every state it writes', async () => {
+    appRequest.mockResolvedValueOnce(res(404)).mockResolvedValueOnce(res(200));
+    const next = await jira.setState('FAC-3', { status: 'pass' });
+    expect(seal.writeStateSeal).toHaveBeenCalledTimes(1);
+    expect(seal.writeStateSeal).toHaveBeenCalledWith('FAC-3', next);
+  });
+
+  it('retries a failed seal write once, so a passing fix is not left blocked at Done', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      seal.writeStateSeal.mockRejectedValueOnce(new Error('kvs blip'));
+      appRequest.mockResolvedValueOnce(res(404)).mockResolvedValueOnce(res(200));
+      const next = await jira.setState('FAC-3', { status: 'pass' });
+      expect(seal.writeStateSeal).toHaveBeenCalledTimes(2);
+      expect(seal.writeStateSeal).toHaveBeenLastCalledWith('FAC-3', next);
+      expect(warn).not.toHaveBeenCalled();
+
+      // Both attempts fail: the write still succeeds (the gate fails closed) and the failure is logged once.
+      seal.writeStateSeal.mockReset();
+      seal.writeStateSeal.mockRejectedValue(new Error('kvs down'));
+      appRequest.mockResolvedValueOnce(res(404)).mockResolvedValueOnce(res(200));
+      await expect(jira.setState('FAC-3', { status: 'pass' })).resolves.toMatchObject({ status: 'pass' });
+      expect(seal.writeStateSeal).toHaveBeenCalledTimes(2);
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn.mock.calls[0][0]).toMatch(/could not seal the state of FAC-3/);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it('starts from an empty state and refuses values over 32 KB', async () => {
     appRequest.mockResolvedValueOnce(res(404)).mockResolvedValueOnce(res(200));
     const next = await jira.setState('FAC-2', { status: 'none' });
@@ -95,6 +130,22 @@ describe('comments, labels, links', () => {
     const doc = jira.adfText(['Hello']);
     expect(await jira.addComment('FAC-1', doc)).toEqual({ id: '10001' });
     expect(JSON.parse(appRequest.mock.calls[0][1].body)).toEqual({ body: doc });
+  });
+
+  it('addComment marks an internal note with the Jira Service Management comment property, and only when asked', async () => {
+    appRequest.mockResolvedValue(res(201, { id: '10002' }));
+    const doc = jira.adfText(['Evidence']);
+    expect(await jira.addComment('SUP-4', doc, { internal: true })).toEqual({ id: '10002' });
+    expect(pathOf(appRequest.mock.calls[0])).toBe('/rest/api/3/issue/SUP-4/comment');
+    expect(JSON.parse(appRequest.mock.calls[0][1].body)).toEqual({
+      body: doc,
+      properties: [{ key: 'sd.public.comment', value: { internal: true } }],
+    });
+    // Public by default, and with internal: false or an empty options object: the body alone, as before.
+    await jira.addComment('SUP-4', doc, { internal: false });
+    await jira.addComment('SUP-4', doc, {});
+    expect(JSON.parse(appRequest.mock.calls[1][1].body)).toEqual({ body: doc });
+    expect(JSON.parse(appRequest.mock.calls[2][1].body)).toEqual({ body: doc });
   });
 
   it('addLabels / removeLabels send update ops and sanitise label text', async () => {

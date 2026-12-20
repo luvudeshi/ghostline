@@ -17,6 +17,10 @@
 import { panelResolver as panelResolverImpl } from './resolvers/panel.js';
 // Adds sampleUseAfterPhoto ("Use the sample after photo" on open sample work items) to the panel resolver.
 import './resolvers/panelSample.js';
+// Adds getRepairHistory (the repair history of a spot that came back) to the panel resolver.
+import './resolvers/panelHistory.js';
+// Adds getRootCause and openRootCause (one linked root-cause work item for a spot that keeps coming back).
+import './resolvers/panelRootCause.js';
 import { auditResolver as auditResolverImpl } from './resolvers/audit.js';
 import { gadgetResolver as gadgetResolverImpl } from './resolvers/gadget.js';
 import { adminResolver as adminResolverImpl } from './resolvers/admin.js';

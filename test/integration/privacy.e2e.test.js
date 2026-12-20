@@ -51,7 +51,9 @@ function expectNoPersonalData(value) {
   const json = JSON.stringify(value);
   for (const id of [REPORTER, TECH, REVIEWER, ADMIN]) expect(json).not.toContain(id);
   expect(json).not.toMatch(/"gps"|authorAccountId|reviewerAccountId/);
-  expect(json).not.toContain('51.50');
+  // Strip ISO timestamps first: '02:17:51.503Z' also contains '51.50'.
+  const noTimes = json.replace(/\d{4}-\d{2}-\d{2}T[\d:.]+Z/g, '');
+  expect(noTimes).not.toMatch(/51\.5|-0\.1246/);
 }
 
 describe('#128 the ghostline issue property keeps no account IDs or GPS coordinates', () => {
@@ -176,6 +178,8 @@ describe('#128 a deleted work item leaves nothing behind in Ghostline storage', 
     const key = issue.key;
     const kvsKeys = () => [...world.kvs.store.keys()].filter((k) => k.includes(key));
     expect(kvsKeys().length).toBeGreaterThan(0);
+    const guideRecord = async () => JSON.stringify((await world.kvs.get('guide:liveverdict:PRD')) ?? null);
+    expect(await guideRecord()).toContain(`"${key}"`);
     expect(world.sql.tables.get('review_decisions').rows.some((r) => r.issue_key === key)).toBe(true);
     // A Teamwork Graph connection exists and the evidence was published.
     const objectId = `ghostline-evidence-${issue.id}`;
@@ -188,6 +192,7 @@ describe('#128 a deleted work item leaves nothing behind in Ghostline storage', 
     expect(r).toMatchObject({ ok: true, issueKey: key, graph: true });
     expect(r.kvs).toBeGreaterThan(0);
     expect(kvsKeys()).toEqual([]);
+    expect(await guideRecord()).not.toContain(`"${key}"`);
     expect(world.sql.tables.get('review_decisions').rows.some((r2) => r2.issue_key === key)).toBe(false);
     expect(world.graph.objects.has(objectId)).toBe(false);
     expect([...world.kvs.store.keys()].some((k) => k.includes(`${other.key}:`))).toBe(true);

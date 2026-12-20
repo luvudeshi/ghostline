@@ -1,11 +1,82 @@
 /*
  * Ghostline dashboard gadget, Blueline v2 (docs/design/BLUELINE_V2.md 4c; DESIGN_SYSTEM.md 8 and 10c still apply
- * where v2 is silent). Tokens come from ./styles/ghostline-tokens.css (generated from static/shared). No raw hex here.
+ * where v2 is silent). Tokens come from ./styles/ghostline-tokens.css (generated from static/shared). Raw hex only in the Blueprint palette below.
  *
  * The one bold thing is the hero pair and "the drop": the verified fill starts level with Jira's reported bar,
  * retracts to its true length and uncovers the gap, then a drafted dimension line measures that gap in points.
- * Everything else (header, months, people, the still-broken plate) stays quiet and Jira-native.
+ * The bold blueprint pass (end of file) puts the page on a blue ground, the pair on a blueprint field and every other
+ * section on a sheet with a coloured top stripe.
  */
+
+/* =====================================================================================================
+ * "Blueprint" palette, shared by the four apps (keep the values in step with panel, audit and admin).
+ * Dark values follow the same theme selectors as ./styles/ghostline-tokens.css.
+ * ===================================================================================================== */
+:root {
+  --bp-ink: #0b2f4a;
+  --bp-ink-2: #12507a;
+  --bp-grid: rgba(143, 211, 234, 0.18);
+  --bp-cyan: #22b8e6;
+  --bp-ground: #e4eef5;
+  --bp-sheet: #ffffff;
+  --bp-sheet-edge: #c9dce8;
+  --bp-pass: #0a7a63;
+  --bp-fail: #c81e45;
+  --bp-review: #b7790a;
+  --bp-violet: #6b4fd8;
+  --bp-coral: #f2643d;
+  /* text on pass, fail, violet and ink fills; ochre fills always take --bp-on-review */
+  --bp-on-fill: #ffffff;
+  --bp-on-review: #2b1d00;
+  /* the blueprint field is dark in both themes: marks on it use the bright (dark-theme) values */
+  --bp-lit-pass: #3fd1ab;
+  --bp-lit-fail: #ff6b86;
+  --bp-lit-review: #f5c04f;
+  --bp-lit-cyan: #4fd0f5;
+  --bp-on-ink-subtle: #dcebf3;
+  --bp-on-ink-subtlest: #c3d9e6;
+  --bp-field:
+    radial-gradient(120% 90% at 0% 0%, color-mix(in srgb, var(--bp-cyan) 18%, transparent), transparent 60%),
+    linear-gradient(var(--bp-grid) 1px, transparent 1px) 0 0 / 24px 24px,
+    linear-gradient(90deg, var(--bp-grid) 1px, transparent 1px) 0 0 / 24px 24px,
+    linear-gradient(135deg, var(--bp-ink), var(--bp-ink-2));
+  --bp-lift: 0 10px 28px color-mix(in srgb, var(--bp-ink) 18%, transparent);
+  --gl-focus-ring: 2px solid var(--bp-cyan);
+  --gl-focus-offset: 2px;
+}
+html[data-color-mode='dark'] {
+  --bp-ink: #071c2c;
+  --bp-ink-2: #0e3a5b;
+  --bp-cyan: #4fd0f5;
+  --bp-ground: #0a1520;
+  --bp-sheet: #12202b;
+  --bp-sheet-edge: #1f3443;
+  --bp-pass: #3fd1ab;
+  --bp-fail: #ff6b86;
+  --bp-review: #f5c04f;
+  --bp-violet: #a08cff;
+  --bp-coral: #ff8a66;
+  --bp-on-fill: #071c2c;
+  --bp-lift: 0 10px 28px rgba(0, 0, 0, 0.45);
+}
+@media (prefers-color-scheme: dark) {
+  html:not([data-color-mode]) {
+    --bp-ink: #071c2c;
+    --bp-ink-2: #0e3a5b;
+    --bp-cyan: #4fd0f5;
+    --bp-ground: #0a1520;
+    --bp-sheet: #12202b;
+    --bp-sheet-edge: #1f3443;
+    --bp-pass: #3fd1ab;
+    --bp-fail: #ff6b86;
+    --bp-review: #f5c04f;
+    --bp-violet: #a08cff;
+    --bp-coral: #ff8a66;
+    --bp-on-fill: #071c2c;
+    --bp-lift: 0 10px 28px rgba(0, 0, 0, 0.45);
+  }
+}
+
 
 html,
 body {
@@ -811,9 +882,6 @@ ul {
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .worst__when {
-    font-weight: var(--gl-weight-medium);
-  }
 }
 @container gadget (min-width: 868px) {
   .worst__list {
@@ -1228,5 +1296,923 @@ select:focus-visible {
   }
   .dim__label {
     background: Canvas;
+  }
+}
+
+/* =====================================================================================================
+ * Bold blueprint look. The page sits on a blue ground, the measured pair is the hero on a blueprint field,
+ * every other section is a sheet with a coloured top stripe. All motion is inside prefers-reduced-motion:
+ * no-preference at the end of this file; with reduce, everything renders in its final state.
+ * ===================================================================================================== */
+html,
+body {
+  background: var(--bp-ground);
+}
+.gadget {
+  padding: var(--gl-space-3) var(--gl-space-4) var(--gl-space-4);
+}
+
+/* ---------- the blueprint field: header band, the hero pair, the setup card, the config preview ---------- */
+.fr__head,
+.fr__lead,
+.state--setup,
+.config__head,
+.config__preview {
+  --gl-text: #ffffff;
+  --gl-text-subtle: var(--bp-on-ink-subtle);
+  --gl-text-subtlest: var(--bp-on-ink-subtlest);
+  --gl-text-disabled: rgba(220, 235, 243, 0.6);
+  --gl-link: #ffffff;
+  --gl-surface: var(--bp-ink);
+  --gl-border: rgba(143, 211, 234, 0.35);
+  --gl-border-bold: rgba(143, 211, 234, 0.85);
+  --gl-hover: rgba(255, 255, 255, 0.14);
+  --gl-pressed: rgba(255, 255, 255, 0.22);
+  --gl-blueline-ink: var(--bp-lit-cyan);
+  --gl-dim-line: var(--bp-lit-cyan);
+  --gl-viz-grid: rgba(143, 211, 234, 0.45);
+  --gl-viz-label: var(--bp-on-ink-subtlest);
+  --gl-viz-unchecked: rgba(143, 211, 234, 0.7);
+  --gl-viz-reported: linear-gradient(180deg, #ffffff, #cfe6f2);
+  --gl-viz-verified: linear-gradient(180deg, rgba(255, 255, 255, 0.32), rgba(255, 255, 255, 0) 60%), var(--bp-lit-pass);
+  --gl-viz-review: var(--bp-lit-review);
+  --gl-viz-broken: var(--bp-lit-fail);
+  --gl-viz-review-pattern: radial-gradient(circle, var(--bp-lit-review) 1.2px, transparent 1.5px) 0 0 / 5px 5px, rgba(245, 192, 79, 0.24);
+  --gl-viz-broken-pattern: repeating-linear-gradient(135deg, var(--bp-lit-fail) 0 2.5px, rgba(255, 107, 134, 0.22) 2.5px 6px);
+  position: relative;
+  color: var(--gl-text);
+  background: var(--bp-field);
+  box-shadow:
+    inset 0 0 0 1px rgba(143, 211, 234, 0.22),
+    0 12px 32px color-mix(in srgb, var(--bp-ink) 30%, transparent);
+}
+
+/* header band: the Ghostline mark and screen name over the scope, refresh at the right */
+.fr__head {
+  flex-wrap: wrap;
+  column-gap: var(--gl-space-2);
+  row-gap: 2px;
+  padding: var(--gl-space-3) var(--gl-space-3) var(--gl-space-3) var(--gl-space-4);
+  border-bottom: 0;
+  border-radius: 12px;
+}
+.fr__head::before {
+  content: 'Ghostline real fix rate' / '';
+  flex: 1 0 100%;
+  padding-left: 24px;
+  background: no-repeat 0 50% / 18px 18px
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke-width='1.5'%3E%3Crect x='2' y='2' width='11' height='11' stroke='%234FD0F5'/%3E%3Crect x='7' y='7' width='11' height='11' stroke='%23ffffff'/%3E%3C/svg%3E");
+  font: var(--gl-weight-semibold) var(--gl-size-14) / 20px var(--gl-family-display);
+  letter-spacing: 0.02em;
+  color: var(--bp-on-ink-subtle);
+}
+.fr__scope {
+  font: var(--gl-weight-semibold) 24px / 28px var(--gl-family-display);
+  color: #ffffff;
+}
+.fr__scope--loading {
+  color: var(--bp-on-ink-subtle);
+}
+.fr__head .icon-btn {
+  color: #ffffff;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.1);
+  box-shadow: inset 0 0 0 1px rgba(143, 211, 234, 0.4);
+}
+.fr__head .icon-btn:hover:not(:disabled) {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.2);
+  box-shadow: inset 0 0 0 1px var(--bp-lit-cyan), 0 0 16px color-mix(in srgb, var(--bp-lit-cyan) 45%, transparent);
+}
+.fr__head .icon-btn:disabled {
+  color: rgba(220, 235, 243, 0.6);
+}
+.fr__head .icon-btn:active:not(:disabled) {
+  background: rgba(255, 255, 255, 0.26);
+}
+
+/* the hero: the measured pair and the claim on the blueprint field */
+.fr__lead {
+  padding: var(--gl-space-5) var(--gl-space-5) var(--gl-space-5);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.fr__lead::after {
+  content: '';
+  position: absolute;
+  inset: auto -40px -60px auto;
+  width: 200px;
+  height: 200px;
+  border-radius: 50%;
+  background: radial-gradient(circle, color-mix(in srgb, var(--bp-lit-pass) 22%, transparent), transparent 70%);
+  pointer-events: none;
+}
+.fr__lead > * {
+  position: relative;
+  z-index: 1;
+}
+.fr__body:not(:has(> .fr__side)) .fr__lead {
+  max-width: 640px;
+}
+.fr__lead .pair__label {
+  font: var(--gl-weight-semibold) var(--gl-size-16) / 20px var(--gl-family-display);
+  letter-spacing: 0.02em;
+}
+/* bars with rounded ends and a sheen; the track is a faint groove so the 0 to 100 scale reads */
+.fr__lead .pair__track,
+.config__preview .pair__track,
+.state--setup .pair__track {
+  border-radius: 999px;
+}
+.fr__lead .pair--checked .pair__track,
+.fr__lead .pair--unchecked .pair__row--reported .pair__track {
+  background: rgba(143, 211, 234, 0.1);
+}
+.fr__lead .pair:not(.pair--draft) .bar--reported {
+  border-radius: 999px;
+  box-shadow: 0 0 18px rgba(255, 255, 255, 0.25);
+}
+.fr__lead .bar--verified {
+  border-radius: 999px 0 0 999px;
+  box-shadow: 0 0 18px color-mix(in srgb, var(--bp-lit-pass) 45%, transparent);
+}
+.fr__lead .pair__track:not(:has(.bar--broken)) .bar--verified {
+  border-radius: 999px;
+}
+.fr__lead .bar--broken {
+  border-radius: 0 999px 999px 0;
+}
+.fr__lead .bar--unchecked,
+.pair--draft .bar {
+  border-radius: 999px;
+  border-width: 1.5px;
+}
+.fr__lead .pair__value {
+  color: var(--bp-on-ink-subtle);
+  font-size: 24px;
+}
+/* the key number: verified fixed, big, in blueline cyan. Negative margins keep the bar row at the bar's height */
+.fr__lead .pair--checked .pair__value--verified {
+  min-width: 0;
+  font: var(--gl-weight-semibold) 40px / 40px var(--gl-family-display);
+  margin-block: calc((var(--gl-viz-bar-hero) - 40px) / 2);
+  color: var(--bp-cyan);
+  text-shadow: 0 0 22px color-mix(in srgb, var(--bp-lit-cyan) 45%, transparent);
+}
+@container gadget (min-width: 568px) {
+  .fr__lead .pair--checked .pair__value--verified {
+    font-size: 52px;
+    line-height: 52px;
+    margin-block: calc((var(--gl-viz-bar-hero) - 52px) / 2);
+  }
+}
+.fr__lead .pair__value--none {
+  color: var(--bp-on-ink-subtle);
+  font-size: var(--gl-size-14);
+}
+/* the gap measurement as a cyan chip in the dimension line */
+.fr__lead .dim__label,
+.config__preview .dim__label,
+.state--setup .dim__label {
+  top: calc(var(--y) - 9px);
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--bp-lit-cyan);
+  color: #071c2c;
+  font-size: var(--gl-size-12);
+  line-height: 14px;
+  box-shadow: 0 0 14px color-mix(in srgb, var(--bp-lit-cyan) 55%, transparent);
+}
+/* a narrow gap: the chip hangs centred under the dimension line, clear of the big figure at the bar end */
+.fr__lead .dim--narrow .dim__label {
+  top: calc(var(--y) + 6px);
+  left: calc((var(--v) + var(--r)) * 50%);
+  transform: translateX(-50%);
+  background: var(--bp-lit-cyan);
+}
+.fr__lead .pair--checked:has(> .dim--narrow) .ruler {
+  margin-top: calc(var(--gl-dim-offset) + 30px + var(--gl-space-2));
+}
+@container draft (max-width: 419px) {
+  .pair--draft .dim__label {
+    background: var(--bp-lit-cyan);
+  }
+}
+.fr__lead .pair:has(> .dim) .ruler,
+.fr__lead .pair--unchecked .ruler,
+.pair--draft .ruler {
+  margin-top: calc(var(--gl-dim-offset) + 12px + var(--gl-space-2));
+}
+.fr__lead .claim {
+  color: var(--bp-on-ink-subtle);
+}
+.fr__lead .claim__lead {
+  font: var(--gl-weight-semibold) 20px / 24px var(--gl-family-display);
+  letter-spacing: 0.01em;
+  color: #ffffff;
+}
+.fr__lead .impact {
+  justify-self: start;
+  margin-top: calc(var(--gl-space-1) - var(--gl-space-4));
+  padding: 4px 10px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.08);
+  box-shadow: inset 0 0 0 1px rgba(143, 211, 234, 0.3);
+  color: var(--bp-on-ink-subtle);
+}
+.fr__lead .link,
+.state--setup .link {
+  color: #ffffff;
+  text-decoration-color: var(--bp-lit-cyan);
+  text-decoration-thickness: 2px;
+}
+.fr__lead .link:hover {
+  color: var(--bp-lit-cyan);
+}
+
+/* ---------- sheets: each section on white (dark: deep slate) with a 4px stripe in its colour ---------- */
+.trend,
+.off,
+.worst,
+.gadget > .state--error,
+.config {
+  --stripe: var(--bp-ink);
+  position: relative;
+  padding: var(--gl-space-4);
+  border: 1px solid var(--bp-sheet-edge);
+  border-top: 4px solid var(--stripe);
+  border-radius: 10px;
+  background: var(--bp-sheet);
+  box-shadow: 0 2px 6px color-mix(in srgb, var(--bp-ink) 8%, transparent);
+}
+.trend {
+  --stripe: var(--bp-pass);
+}
+.off {
+  --stripe: var(--bp-review);
+  gap: var(--gl-space-2);
+}
+.worst {
+  --stripe: var(--bp-fail);
+}
+.gadget > .state--error {
+  --stripe: var(--bp-fail);
+}
+@container gadget (min-width: 868px) {
+  .fr__side {
+    padding-left: 0;
+    border-left: 0;
+  }
+}
+/* section headings: display face with a dot in the section colour */
+.sub {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--gl-space-2);
+  font: var(--gl-weight-semibold) var(--gl-size-20) / 24px var(--gl-family-display);
+  letter-spacing: 0.01em;
+}
+.sub::before {
+  content: '';
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--stripe);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--stripe) 22%, transparent);
+}
+
+/* footer: coverage and the wordmark on the ground */
+.fr__foot {
+  padding-top: var(--gl-space-1);
+  border-top: 0;
+}
+.wordmark {
+  color: var(--gl-text);
+}
+
+/* ---------- by month ---------- */
+.trend__month {
+  display: inline-block;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--bp-pass);
+  color: var(--bp-on-fill);
+}
+.months {
+  --col-h: 84px;
+  gap: 4px;
+}
+.month {
+  padding: var(--gl-space-2) 0 var(--gl-space-1);
+  border-radius: 8px;
+  background-image: linear-gradient(var(--bp-sheet-edge), var(--bp-sheet-edge));
+  background-size: 100% 2px;
+  transition:
+    background-color var(--gl-dur-quick) var(--gl-ease-out),
+    transform var(--gl-dur-quick) var(--gl-ease-out),
+    box-shadow var(--gl-dur-quick) var(--gl-ease-out);
+}
+.month.is-on {
+  background-color: color-mix(in srgb, var(--bp-pass) 12%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bp-pass) 45%, transparent);
+}
+.month__col {
+  width: 28px;
+  border-radius: 6px 6px 0 0;
+  overflow: hidden;
+}
+.month__fill {
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0.28), rgba(255, 255, 255, 0) 70%), var(--bp-pass);
+}
+.month__none {
+  border-radius: 6px 6px 0 0;
+  box-shadow: inset 0 0 0 1.5px var(--gl-viz-unchecked);
+  background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--bp-cyan) 14%, transparent) 0 3px, transparent 3px 7px);
+}
+.month.is-on .month__label {
+  color: var(--gl-text);
+}
+
+/* ---------- where the gap is ---------- */
+.off__list {
+  gap: 4px;
+  margin: 0;
+}
+.off__list li + li {
+  background: none;
+  border-top: 0;
+}
+.off__row {
+  padding: var(--gl-space-2) var(--gl-space-3);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--bp-ground) 55%, var(--bp-sheet));
+  box-shadow: inset 0 0 0 1px var(--bp-sheet-edge);
+  transition:
+    background-color var(--gl-dur-quick) var(--gl-ease-out),
+    transform var(--gl-dur-quick) var(--gl-ease-out),
+    box-shadow var(--gl-dur-quick) var(--gl-ease-out);
+}
+.off__row:hover {
+  background: var(--bp-sheet);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--bp-cyan) 70%, transparent),
+    0 8px 20px color-mix(in srgb, var(--bp-cyan) 22%, transparent);
+}
+.off__row:active {
+  background: var(--bp-sheet);
+}
+.off__count {
+  align-self: center;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-weight: var(--gl-weight-semibold);
+  background: var(--bp-pass);
+  color: var(--bp-on-fill);
+}
+.off__count--fail {
+  background: var(--bp-fail);
+}
+.off__count--review {
+  background: var(--bp-review);
+  color: var(--bp-on-review);
+}
+.off__bar {
+  height: 10px;
+  border-radius: 999px;
+  overflow: hidden;
+  box-shadow: none;
+  background: color-mix(in srgb, var(--bp-ink) 10%, transparent);
+}
+.seg--verified {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.3), rgba(255, 255, 255, 0) 60%), var(--bp-pass);
+}
+.seg--review {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.3), rgba(255, 255, 255, 0) 60%), var(--bp-review);
+  box-shadow: none;
+}
+.seg--broken {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.3), rgba(255, 255, 255, 0) 60%), var(--bp-fail);
+  box-shadow: none;
+}
+
+/* ---------- still broken: matted prints with a cyan keyline and a carmine glow ---------- */
+.worst {
+  gap: var(--gl-space-3);
+}
+.worst__list {
+  gap: var(--gl-space-3);
+  padding: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+.worst__tile {
+  gap: 2px;
+  padding: 6px 6px var(--gl-space-2);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--bp-ground) 55%, var(--bp-sheet));
+  box-shadow: inset 0 0 0 1px var(--bp-sheet-edge);
+  color: var(--gl-text);
+  transition:
+    transform var(--gl-dur-quick) var(--gl-ease-out),
+    box-shadow var(--gl-dur-quick) var(--gl-ease-out),
+    background-color var(--gl-dur-quick) var(--gl-ease-out);
+}
+.worst__tile:hover {
+  background: var(--bp-sheet);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--bp-fail) 60%, transparent),
+    0 10px 24px color-mix(in srgb, var(--bp-fail) 24%, transparent);
+}
+.worst__tile:focus-visible {
+  outline: var(--gl-focus-ring);
+  outline-offset: var(--gl-focus-offset);
+}
+.worst__photo {
+  border-radius: 8px;
+  background: var(--bp-field);
+  box-shadow: 0 8px 24px color-mix(in srgb, var(--bp-fail) 30%, transparent);
+}
+.worst__photo::after {
+  box-shadow: inset 0 0 0 1.5px var(--bp-cyan);
+}
+.worst__nophoto {
+  color: var(--bp-on-ink-subtle);
+}
+.worst__key {
+  color: var(--gl-text);
+  font-size: var(--gl-size-14);
+}
+.worst__reason {
+  color: var(--gl-text);
+}
+.worst__when {
+  color: var(--gl-text-subtle);
+}
+
+/* ---------- states ---------- */
+.gadget > .state {
+  max-width: 560px;
+  padding: var(--gl-space-5);
+}
+.state--setup {
+  border-radius: 12px;
+  overflow: hidden;
+}
+.state--setup h2 {
+  font: var(--gl-weight-semibold) 26px / 30px var(--gl-family-display);
+  color: #ffffff;
+}
+.state--setup > p {
+  color: var(--bp-on-ink-subtle);
+}
+.state--setup .state__hint {
+  justify-self: start;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--bp-lit-cyan);
+  color: #071c2c;
+  font-weight: var(--gl-weight-semibold);
+}
+.gadget > .state--error h2 {
+  display: flex;
+  align-items: center;
+  gap: var(--gl-space-2);
+}
+.fr__lead.state--error .note__glyph {
+  color: var(--bp-lit-cyan);
+}
+.fr__lead.state--error .note p {
+  color: #ffffff;
+}
+.fr__lead .btn {
+  background: #ffffff;
+  color: var(--bp-ink);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25);
+}
+.fr__lead .btn:hover:not(:disabled) {
+  background: #ffffff;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--bp-lit-cyan) 55%, transparent), 0 6px 18px rgba(0, 0, 0, 0.3);
+}
+.state__ghost .bar,
+.state__ghost .ruler__ticks {
+  opacity: 0.7;
+}
+
+/* ---------- buttons ---------- */
+.btn {
+  border-radius: 8px;
+  background: var(--bp-sheet);
+  color: var(--gl-text);
+  box-shadow: inset 0 0 0 1px var(--bp-sheet-edge);
+  transition:
+    background-color var(--gl-dur-quick) var(--gl-ease-out),
+    box-shadow var(--gl-dur-quick) var(--gl-ease-out),
+    transform var(--gl-dur-instant) var(--gl-ease-out),
+    filter var(--gl-dur-quick) var(--gl-ease-out);
+}
+.btn:hover:not(:disabled) {
+  background: var(--bp-sheet);
+  box-shadow: inset 0 0 0 1px var(--bp-cyan), 0 6px 16px color-mix(in srgb, var(--bp-cyan) 22%, transparent);
+}
+.btn:active:not(:disabled) {
+  transform: translateY(1px);
+  box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.18), inset 0 0 0 1px var(--bp-cyan);
+}
+.btn--primary,
+.btn--primary:hover:not(:disabled),
+.btn--primary:active:not(:disabled) {
+  background: linear-gradient(135deg, var(--bp-ink), var(--bp-ink-2));
+  color: #ffffff;
+}
+.btn--primary {
+  box-shadow: 0 6px 16px color-mix(in srgb, var(--bp-ink) 30%, transparent), inset 0 0 0 1px rgba(143, 211, 234, 0.3);
+}
+html[data-color-mode='dark'] .btn--primary {
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.4), inset 0 0 0 1px rgba(143, 211, 234, 0.45);
+}
+.btn--primary:hover:not(:disabled) {
+  filter: brightness(1.18);
+  box-shadow: 0 8px 22px color-mix(in srgb, var(--bp-cyan) 35%, transparent), inset 0 0 0 1px var(--bp-cyan);
+}
+.btn--primary:active:not(:disabled) {
+  filter: brightness(0.95);
+  box-shadow: inset 0 3px 6px rgba(0, 0, 0, 0.35);
+}
+
+/* ---------- edit mode ---------- */
+.config {
+  gap: var(--gl-space-4);
+  padding: 0 var(--gl-space-5) var(--gl-space-5);
+  border-top-width: 1px;
+  overflow: hidden;
+}
+.config__head {
+  box-shadow: inset 0 -1px 0 rgba(143, 211, 234, 0.22);
+  align-items: center;
+  gap: var(--gl-space-3);
+  margin: 0 calc(var(--gl-space-5) * -1);
+  padding: var(--gl-space-5);
+  border-bottom: 0;
+}
+.config__head .ghost-mark {
+  width: 28px;
+  height: 28px;
+  margin-top: 0;
+  color: #ffffff;
+}
+.config__head .ghost-mark__before {
+  stroke: var(--bp-lit-cyan);
+}
+.config__head h2 {
+  font: var(--gl-weight-semibold) 26px / 30px var(--gl-family-display);
+  color: #ffffff;
+}
+.config__head p {
+  color: var(--bp-on-ink-subtle);
+}
+select {
+  border: 1px solid var(--bp-sheet-edge);
+  border-radius: 8px;
+  background: var(--bp-sheet);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--bp-ink) 10%, transparent);
+  cursor: pointer;
+  transition: border-color var(--gl-dur-quick) var(--gl-ease-out), box-shadow var(--gl-dur-quick) var(--gl-ease-out);
+}
+html[data-color-mode='dark'] select {
+  border-color: #3a5568;
+}
+select:hover:not(:disabled) {
+  border-color: var(--bp-cyan);
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--bp-cyan) 22%, transparent);
+}
+select:focus-visible {
+  outline-offset: 2px;
+}
+/* segmented control with a sliding ink indicator under the chosen period */
+.seg-ctl {
+  position: relative;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 0;
+  height: 40px;
+  padding: 3px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--bp-ink) 9%, var(--bp-sheet));
+  box-shadow: inset 0 0 0 1px var(--bp-sheet-edge);
+}
+.seg-ctl::before {
+  content: '';
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  left: 3px;
+  width: calc((100% - 6px) / 3);
+  border-radius: 7px;
+  background: linear-gradient(135deg, var(--bp-ink), var(--bp-ink-2));
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--bp-ink) 35%, transparent), inset 0 0 0 1px rgba(143, 211, 234, 0.35);
+  opacity: 0;
+}
+.seg-ctl:has(.seg-ctl__opt.is-on)::before {
+  opacity: 1;
+}
+.seg-ctl:has(.seg-ctl__opt:nth-child(2).is-on)::before {
+  transform: translateX(100%);
+}
+.seg-ctl:has(.seg-ctl__opt:nth-child(3).is-on)::before {
+  transform: translateX(200%);
+}
+.seg-ctl__opt {
+  z-index: 1;
+  justify-content: center;
+  padding: 0 var(--gl-space-4);
+  border-radius: 7px;
+  color: var(--gl-text);
+  transition: color var(--gl-dur-quick) var(--gl-ease-out), background-color var(--gl-dur-quick) var(--gl-ease-out);
+}
+.seg-ctl__opt:hover:not(.is-on) {
+  background: color-mix(in srgb, var(--bp-cyan) 16%, transparent);
+}
+.seg-ctl__opt.is-on {
+  background: none;
+  box-shadow: none;
+  color: #ffffff;
+}
+.config__preview {
+  padding: var(--gl-space-5);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.config__scope {
+  font: var(--gl-weight-semibold) 22px / 26px var(--gl-family-display);
+  color: #ffffff;
+}
+.config__note {
+  color: var(--bp-on-ink-subtle);
+}
+
+/* ---------- the draft pair on the blueprint ---------- */
+.pair--draft .pair__label,
+.pair--draft .pair__value {
+  color: var(--gl-text-subtle);
+}
+
+/* ---------- motion: only when the reader allows it, and every element lands in its final state ---------- */
+@media (prefers-reduced-motion: no-preference) {
+  .fr__head,
+  .fr__lead,
+  .worst,
+  .trend,
+  .off,
+  .state,
+  .config,
+  .config__preview {
+    animation: bp-rise 480ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
+  }
+  .fr__lead {
+    animation-delay: 60ms;
+  }
+  .worst,
+  .config__preview {
+    animation-delay: 120ms;
+  }
+  .trend {
+    animation-delay: 160ms;
+  }
+  .off {
+    animation-delay: 200ms;
+  }
+  .fr__lead .bar--reported {
+    animation: bp-grow-x 600ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
+  }
+  .off__bar {
+    transform-origin: left center;
+    animation: bp-grow-x 600ms cubic-bezier(0.2, 0.7, 0.2, 1) 120ms both;
+  }
+  .month__col {
+    transform-origin: center bottom;
+    animation: bp-grow-y 600ms cubic-bezier(0.2, 0.7, 0.2, 1) 100ms both;
+  }
+  .seg-ctl::before {
+    transition: transform 260ms cubic-bezier(0.2, 0.7, 0.2, 1), opacity 140ms ease-out;
+  }
+  .off__row:hover,
+  .worst__tile:hover,
+  .month:hover {
+    transform: translateY(-2px);
+  }
+  .month:hover {
+    box-shadow: 0 8px 18px color-mix(in srgb, var(--bp-pass) 25%, transparent);
+  }
+  .btn:hover:not(:disabled) {
+    transform: translateY(-1px);
+  }
+  .btn:active:not(:disabled) {
+    transform: translateY(1px);
+  }
+  .worst__photo img,
+  .worst__photo .worst__marks {
+    transition: transform 320ms cubic-bezier(0.2, 0.7, 0.2, 1);
+  }
+  .worst__tile:hover .worst__photo img,
+  .worst__tile:hover .worst__photo .worst__marks {
+    transform: scale(1.05);
+  }
+  .fr__head .icon-btn svg {
+    transition: transform 320ms cubic-bezier(0.2, 0.7, 0.2, 1);
+  }
+  .fr__head .icon-btn:hover:not(:disabled) svg {
+    transform: rotate(90deg);
+  }
+  @keyframes bp-rise {
+    from {
+      opacity: 0;
+      transform: translateY(8px);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+  @keyframes bp-grow-x {
+    from {
+      transform: scaleX(0);
+    }
+    to {
+      transform: scaleX(1);
+    }
+  }
+  @keyframes bp-grow-y {
+    from {
+      transform: scaleY(0);
+    }
+    to {
+      transform: scaleY(1);
+    }
+  }
+}
+
+/* =====================================================================================================
+ * Blueprint polish: states, links and small layout fixes on top of the bold pass above.
+ * ===================================================================================================== */
+
+/* links on sheets: a blueprint blue that keeps contrast in both themes (light: deep blue, dark: pale cyan) */
+.trend,
+.off,
+.worst {
+  --gl-link: color-mix(in srgb, var(--bp-cyan) 40%, var(--gl-text));
+}
+.worst__all:hover,
+.off__row:hover .off__name {
+  color: var(--bp-cyan);
+}
+.off__row:focus-visible {
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--bp-cyan) 70%, transparent),
+    0 8px 20px color-mix(in srgb, var(--bp-cyan) 22%, transparent);
+}
+
+/* the people bars: a track that still reads on the dark sheet */
+html[data-color-mode='dark'] .off__bar {
+  background: rgba(143, 211, 234, 0.12);
+}
+@media (prefers-color-scheme: dark) {
+  html:not([data-color-mode]) .off__bar {
+    background: rgba(143, 211, 234, 0.12);
+  }
+}
+
+/* by month: wider columns so the chart fills its sheet at dashboard widths */
+@container gadget (min-width: 868px) {
+  .months {
+    --col-h: 96px;
+    grid-template-columns: repeat(var(--n), minmax(0, 112px));
+    gap: 8px;
+  }
+  .month__col {
+    width: 36px;
+  }
+}
+
+/* drafted labels use the display face, as on the loaded pair */
+.state--setup .pair__label,
+.config__preview .pair__label {
+  font: var(--gl-weight-semibold) var(--gl-size-16) / 20px var(--gl-family-display);
+  letter-spacing: 0.02em;
+}
+
+/* a narrow draft: the "? points" chip hangs centred under the dimension line (as the loaded pair does) instead of
+ * running into the value column; the ruler steps down to make room */
+@container draft (max-width: 419px) {
+  .state--setup .pair--draft .dim__label,
+  .config__preview .pair--draft .dim__label {
+    top: calc(var(--y) + 6px);
+    left: calc((var(--v) + var(--r)) * 50%);
+    transform: translateX(-50%);
+  }
+  .state--setup .pair--draft:has(> .dim) .ruler,
+  .config__preview .pair--draft:has(> .dim) .ruler {
+    margin-top: calc(var(--gl-dim-offset) + 30px + var(--gl-space-2));
+  }
+}
+
+/* setup: the Configure hint is an instruction, not a button: a tinted callout with the gadget-menu glyph */
+.state--setup .state__hint {
+  position: relative;
+  display: block;
+  padding: 7px 12px 7px 40px;
+  text-wrap: pretty;
+  border-radius: 8px;
+  background: rgba(79, 208, 245, 0.12);
+  box-shadow: inset 0 0 0 1px rgba(79, 208, 245, 0.45);
+  color: #ffffff;
+  font: var(--gl-weight-medium) var(--gl-size-14) / 20px var(--gl-family-body);
+}
+.state--setup .state__hint::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 8px;
+  margin-top: -11px;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: no-repeat 50% 50% / 14px 14px
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='%23071c2c'%3E%3Ccircle cx='3' cy='8' r='1.6'/%3E%3Ccircle cx='8' cy='8' r='1.6'/%3E%3Ccircle cx='13' cy='8' r='1.6'/%3E%3C/svg%3E"),
+    var(--bp-lit-cyan);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--bp-lit-cyan) 50%, transparent);
+}
+
+/* error on the field: the note is a carmine-edged callout, the retry a lit cyan button */
+.fr__lead.state--error .note {
+  padding: var(--gl-space-3);
+  border-radius: 10px;
+  background: rgba(255, 107, 134, 0.12);
+  box-shadow: inset 0 0 0 1px rgba(255, 107, 134, 0.5);
+}
+.fr__lead.state--error .note__glyph {
+  color: var(--bp-lit-fail);
+}
+.fr__lead .btn {
+  background: var(--bp-lit-cyan);
+  color: #071c2c;
+  font-weight: var(--gl-weight-semibold);
+  box-shadow: 0 0 14px color-mix(in srgb, var(--bp-lit-cyan) 45%, transparent);
+}
+.fr__lead .btn:hover:not(:disabled) {
+  background: #7fdef8;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--bp-lit-cyan) 35%, transparent), 0 0 20px color-mix(in srgb, var(--bp-lit-cyan) 60%, transparent);
+}
+.fr__lead .btn:focus-visible {
+  outline-color: #ffffff;
+}
+.fr__lead .btn:disabled {
+  background: rgba(79, 208, 245, 0.35);
+  color: #071c2c;
+  box-shadow: none;
+}
+
+/* an audit in progress: a live cyan dot before the claim */
+.claim--running .claim__lead::before {
+  content: '';
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin: 0 10px 0 2px;
+  border-radius: 50%;
+  vertical-align: 3px;
+  background: var(--bp-lit-cyan);
+  box-shadow: 0 0 0 3px rgba(79, 208, 245, 0.25), 0 0 10px var(--bp-lit-cyan);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .claim--running .claim__lead::before {
+    animation: bp-live 1.6s ease-in-out infinite;
+  }
+  /* the not-checked bar gets a slow scan while the audit runs */
+  .fr__lead:has(.claim--running) .bar--unchecked {
+    background: linear-gradient(90deg, transparent, rgba(79, 208, 245, 0.35), transparent) no-repeat 0 0 / 35% 100%;
+    animation: bp-scan 2.2s linear infinite;
+  }
+  @keyframes bp-live {
+    0%,
+    100% {
+      opacity: 1;
+      transform: scale(1);
+    }
+    50% {
+      opacity: 0.55;
+      transform: scale(0.85);
+    }
+  }
+  @keyframes bp-scan {
+    from {
+      background-position: -60% 0;
+    }
+    to {
+      background-position: 160% 0;
+    }
   }
 }

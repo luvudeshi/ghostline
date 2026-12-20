@@ -129,6 +129,27 @@ describe('aggregateFixRate', () => {
     expect(r.offenders).toEqual([]);
   });
 
+  it('names offenders the way the audit does: contractor label first, then assignee, then the audit row', () => {
+    const doneIssues = [
+      // Assigned to Ana, but closed by a contractor: the audit and the still-broken tiles say Brightline Facilities.
+      { key: 'FAC-1', fields: { resolutiondate: '2026-12-01T10:00:00Z', assignee: { displayName: 'Ana' }, labels: ['ghostline-contractor-brightline-facilities'] } },
+      // A sample item with no assignee, only the contractor label, verified live after the last audit.
+      { key: 'GHST-2', fields: { resolutiondate: '2026-12-02T10:00:00Z', assignee: null, labels: ['ghostline-contractor-brightline-facilities'] } },
+      // Nobody on the work item: the audit's name still applies.
+      { key: 'FAC-3', fields: { resolutiondate: '2026-12-03T10:00:00Z', assignee: null, labels: [] } },
+      { key: 'FAC-4', fields: { resolutiondate: '2026-12-04T10:00:00Z', assignee: null, labels: [] } },
+    ];
+    const live = { verified: new Set(['GHST-2']), broken: new Set(['FAC-1']), review: new Set() };
+    const auditItems = [
+      { issueKey: 'FAC-3', verdict: 'fail', assignee: 'Bo' },
+      { issueKey: 'FAC-4', verdict: 'fail', assignee: 'Bo' },
+    ];
+    const r = aggregateFixRate({ doneIssues, activeCount: 4, live, auditItems, days: 30, now: NOW });
+    expect(r.offenders.map((o) => o.name).sort()).toEqual(['Bo', 'Brightline Facilities']);
+    expect(r.offenders.find((o) => o.name === 'Brightline Facilities')).toMatchObject({ done: 2, verified: 1, broken: 1 });
+    expect(r.offenders.some((o) => o.name === 'Ana' || o.name === 'Unassigned')).toBe(false);
+  });
+
   it('keeps the active denominator at least as large as done', () => {
     const r = aggregateFixRate({ doneIssues: [issue(1, '2026-12-01T00:00:00Z')], activeCount: 0, days: 30, now: NOW });
     expect(r.reported.rate).toBe(1);
@@ -227,7 +248,7 @@ describe('worst still-broken items', () => {
   });
 
   it('says what is wrong in one short line', () => {
-    expect(worstReason({ flags: [{ code: 'after_identical_to_before', hard: true }] })).toBe('Same photo as the before photo');
+    expect(worstReason({ flags: [{ code: 'after_identical_to_before', hard: true }] })).toBe('Same photo');
     expect(
       worstReason({ issueKey: 'FAC-2', flags: [{ code: 'after_reused_from_other_issue', hard: true, detail: 'Matches the after photo of FAC-7.' }] }),
     ).toBe('Photo reused from FAC-7');

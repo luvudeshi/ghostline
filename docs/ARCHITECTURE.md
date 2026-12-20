@@ -24,7 +24,7 @@ flowchart LR
   subgraph Forge["Forge backend (nodejs24.x, 1024 MB)"]
     PR["panel-resolver ≤25s"]
     AR["audit-resolver ≤25s"]
-    RA["rovo-actions ≤55s<br/>(6 actions, asUser auth)"]
+    RA["rovo-actions ≤55s<br/>(9 actions, asUser auth)"]
     TR["triggers<br/>created / updated"]
     VG["done-gate<br/>workflow validator<br/>(reads property only)"]
     SL["status-lozenge"]
@@ -86,11 +86,16 @@ Workflow "Done" ────────▶ done-gate (reads property only)     
 | Component | Manifest module | Code |
 |---|---|---|
 | Issue panel (ghost capture, verdict, evidence) | `jira:issuePanel` `ghostline-panel` | `static/panel/`, resolver `src/resolvers/panel.js` (`panelResolver`) |
+| Repair history and root-cause work item (a spot that keeps coming back) | `jira:issuePanel` `ghostline-panel` | `src/resolvers/panelHistory.js` (read-only), `src/resolvers/panelRootCause.js`: on a confirmed click it writes to Jira as the user: one root-cause work item in the same project, labelled `ghostline-root-cause` and `ghostline-exempt` and linked to the visits. KVS keeps a create lock (`lock:rootcause:<KEY>`, with a TTL) and, when Jira did not link or label the item, its key (`rootcause:<KEY>`) |
 | Status lozenge | `jira:issueContext` `ghostline-status` | `src/validator/doneGate.js` `statusLozenge` (dynamic properties, exported via `src/index.js`) |
 | Audit page (headline, review queue, calibration) | `jira:globalPage` `ghostline-audit` | `static/audit/`, resolver `src/resolvers/audit.js` (`auditResolver`) |
+| Real fix rate gadget (Jira's resolution rate next to the share of Done work items verified as fixed, trend, worst work items) | `jira:dashboardGadget` `ghostline-fix-rate-gadget` | `static/gadget/`, resolver `src/resolvers/gadget.js` (`gadgetResolver`, read-only: JQL, the `ghostline` property and the latest audit run) |
+| Admin settings (where the gate applies, check thresholds, models, API key test, usage, calibration reset) | `jira:adminPage` `ghostline-admin`, plus `ghostline-admin-config` and `ghostline-get-started` on the same page | `static/admin/`, resolver `src/resolvers/admin.js` (`adminResolver`; every handler checks the caller is a Jira admin), settings in `src/settings.js` |
 | Done gate | `jira:workflowValidator` `ghostline-done-gate` | `src/validator/doneGate.js` (`doneGate`; label `ghostline-exempt` is the audited emergency bypass) |
 | JQL index | `jira:entityProperty` `ghostline-index` | `ghostlineStatus`, `ghostlineConfidence` |
 | Event triggers | `trigger` `ghostline-issue-created/updated` | `src/triggers/issueCreated.js`, `src/triggers/issueUpdated.js` |
+| Deleted work item cleanup (removes photo fingerprints, close-ups, SQL rows and graph evidence) | `trigger` `ghostline-issue-deleted` | `src/triggers/issueDeleted.js` (`onIssueDeleted`) |
+| Weekly personal data report (erases closed accounts) | `scheduledTrigger` `ghostline-personal-data-report` | `src/privacy/personalData.js` (`personalDataReport`) |
 | Queue consumers | `consumer` baseline / verify / audit | `src/jobs/baseline.js`, `verify.js`, `audit.js`, `effects.js`, `enqueue.js` |
 | Jira REST helpers | n/a | `src/pipeline/jira.js` |
 | Attachments + photo classification | n/a | `src/pipeline/attachments.js` |
@@ -105,10 +110,11 @@ Workflow "Done" ────────▶ done-gate (reads property only)     
 | Recurrence candidates | n/a | `src/pipeline/recurrence.js` |
 | KVS store | n/a | `src/store/kvs.js` |
 | SQL store + calibration | `sql` `main` | `src/store/sql.js` |
-| Rovo actions (6) | `action` × 6 | `src/rovo/actions.js` (`rovoActions`, dispatch on `context.moduleKey`) |
+| Rovo actions (9) | `action` × 9 | `src/rovo/actions.js` (`rovoActions`, dispatch on `context.moduleKey`) |
 | Rovo agent | `rovo:agent` `fix-auditor` | `prompts/fix-auditor.txt` |
 | Rovo skill | `rovo:skill` `ghostline-verifier` | `skills/ghostline-verifier/SKILL.md` |
-| MCP server | `rovo:mcp` `ghostline-mcp` | the same 6 actions; open-source client skill in `mcp/SKILL.md` |
+| MCP server | `rovo:mcp` `ghostline-mcp` | the same 9 actions; open-source client skill in `mcp/SKILL.md` |
+| Teamwork Graph evidence (each verdict as one `atlassian:document` tied to its work item, for Rovo Search and Chat) | `graph:connector` `ghostline-evidence-connector` | `src/graph/publish.js` (called after verdicts and reviews), `backfill.js`, `connection.js`; `connector.js` (`twgConnectionChange`) handles connect and disconnect |
 | Shared shapes | n/a | `src/contracts.js` |
 
 ## 3. Data flows
@@ -122,7 +128,8 @@ Workflow "Done" ────────▶ done-gate (reads property only)     
    - read EXIF and compute dHash;
    - call `baselinePrompt`, which uses the ticket's own summary and description as the localization prompt.
 4. The result `Baseline {defectLabel, defectBox, sceneDescription, before: PhotoRef}` is written to the issue property, and status becomes `baselined`. The photo is indexed in KVS (`hash:<project>:<issue>:<att>`, role `before`).
-5. **Recurrence check:** the BEFORE hash is compared with the AFTER hashes of earlier `pass`/`override_pass` work items in the same project (`DHASH_RECURRENCE_CANDIDATE` = 18). Matches are stored in `recurrenceOf` and linked.
+5. **Recurrence check:** the BEFORE hash is compared with the indexed AFTER hashes of earlier work items in the same project that were closed as Done, whatever their verdict, within `DHASH_RECURRENCE_CANDIDATE` (default 18, set in admin settings). Each candidate's status and resolution date are checked in Jira: it must have been resolved before the new work item was reported. Close hashes (above `DHASH_IDENTICAL`, at most `DHASH_REUSED`) count outright; looser ones count only when a Claude same-place check says yes. Matches are stored in `recurrenceOf` and linked as "Relates" (`src/pipeline/recurrence.js`).
+6. **Closed work and the sweep** (`src/jobs/recurrenceSweep.js`): when a work item is closed as Done, its photos are hashed into the KVS index with no model call, so it can be matched even if Ghostline never verified it. After a retroactive audit, open work items with a baseline are checked again against the larger index (up to 40 per sweep), so recurrences that only show up after the audit are still linked.
 
 ### 3.2 Verify (AFTER photo, live)
 1. The technician opens the panel. The BEFORE photo appears as a translucent **ghost overlay** over the camera feed, with a live alignment score.
@@ -169,9 +176,9 @@ Ghostline therefore never asks "is it fixed?" about two whole photos:
 
 We chose this over hosted segmentation (e.g. SAM) for two reasons. Segmentation would add a third external service, and it needs public image URLs, which Jira attachments don't have. The crops double as the "highlighted defect" evidence shown to humans.
 
-## 5. Deterministic forensics
+## 5. Deterministic photo checks
 
-Every check below runs before any AI call, works without an API key, and gives the same answer every time:
+Every check below (`src/pipeline/forensics.js`) runs before any model call, works without an API key, and gives the same answer every time:
 
 | Check | Flag | Hard |
 |---|---|---|
@@ -189,7 +196,7 @@ dHash is a 64-bit difference hash: 9×8 grayscale, comparing adjacent pixels. It
 
 | Limit | Value | Design response |
 |---|---|---|
-| UI resolver timeout | 25 s | Resolvers only read state, upload, and enqueue. No AI work runs in a resolver. |
+| UI resolver timeout | 25 s | Resolvers only read state, upload, and enqueue, plus the panel's one root-cause work item on a confirmed click (one create and a few links). No AI work runs in a resolver. |
 | Rovo/MCP action timeout | 55 s | `verify-fix` enqueues, then polls the property for up to 40 s and returns whatever is current. `run-fix-audit` returns a run id at once. |
 | Queue consumer timeout | up to 900 s (`timeoutSeconds`) | baseline 300 s, verify 600 s, audit 900 s, with ≤10 work items per audit event. |
 | Workflow validator | undocumented (treated as 25 s) | Reads one issue property and makes no network calls beyond Jira. |
@@ -208,6 +215,13 @@ dHash is a 64-bit difference hash: 9×8 grayscale, comparing adjacent pixels. It
 - **User-level authorization for agents.** Rovo and MCP actions check access as the calling user (`getIssueAsUser`, project browse) before they read or trigger anything. An agent can't reach work items its user can't see. MCP tools are off until a site admin enables them.
 - **Data at rest** stays inside the customer's Atlassian site and Forge storage: issue properties, attachments, Forge KVS and Forge SQL.
 - **Audits are read-only.** Retroactive audits never post comments or change workflow state on historical work items.
-- **Human override.** Every automated FAIL or UNCERTAIN can be overridden by a reviewer. Each decision is logged in Forge SQL with the reviewer's account id, note and timestamp; the work item itself shows the decision and note, not who made it.
+- **Sealed gate state.** Anyone with Edit Issues can write the `ghostline` issue property, so the Done gate does not trust it alone. Every app write also records the status and the verified after photo id in Forge KVS, which only the app can write. The gate allows a passing status only when the property still matches that seal; a hand-edited property blocks Done (`src/security/stateSeal.js`).
+- **Human override.** Every automated FAIL or UNCERTAIN can be overridden by a reviewer (a project admin or Jira admin). The assignee and whoever took the after photo can't review their own fix. Each decision is logged in Forge SQL with the reviewer's account id, note and timestamp; the work item itself shows the decision and note, not who made it.
 - **Data minimisation.** Anyone who can see a work item can read its `ghostline` property, so it keeps no account IDs and no GPS coordinates: the location check stores only the distance between the two photos (`src/privacy/minimize.js`). Panel uploads never carry a GPS position.
 - **Personal data reporting.** A weekly scheduled trigger reports the stored account IDs to Atlassian's personal data reporting API and erases closed accounts (`src/privacy/personalData.js`; needs the `report:personal-data` scope, pending). Deleting a work item removes what Ghostline kept about it in KVS, SQL and Teamwork Graph (`src/triggers/issueDeleted.js`).
+
+## 8. Operations
+
+**Timing logs.** Every baseline and verify job writes one `[ghostline] baseline` or `[ghostline] verify` line to `forge logs` when it ends, whether it worked or failed. The line has the queue wait, total time, time per stage, outcome, memory and, for verify, the confidence (`src/jobs/timing.js`). Audit items run through the same verify job, so their lines carry `mode=audit`. The Claude client adds one `[ghostline] claude` line per HTTP attempt, with model, status, time and token counts (`src/pipeline/claude.js`). These lines hold only ids, timings and verdicts, never the API key, prompt text or image bytes.
+
+**Live check.** After each `forge deploy`, `npm run live:check` (`tools/live-check/live-check.mjs`) runs an end-to-end check on the real Jira site, using only the public Jira REST API. It creates two throwaway work items with sample photos, waits for the baseline and the verdict, tries the Done transition, and checks the evidence comment, the evidence PNG and the `ghostlineStatus` JQL alias. It prints a PASS / WARN / FAIL table. Its work items carry the `ghostline-livecheck` label: Ghostline verifies and gates them like any other work item, but keeps them out of audits, the gadget, recurrence matches and other views people browse (`src/pipeline/livecheck.js`). Steps and options are in `tools/live-check/README.md`.

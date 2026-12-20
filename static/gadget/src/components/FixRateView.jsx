@@ -38,8 +38,9 @@ export function FixRateView({ data, refreshing, onRefresh }) {
       <FrHead projectKey={projectKey} days={days} refreshing={refreshing} onRefresh={onRefresh} />
 
       <div className="fr__body">
-        <section className="fr__lead" aria-label="Reported fixed compared with verified fixed">
+        <section className="fr__lead" aria-label="Marked Done compared with verified fixed">
           <PairedBars reported={reported} verified={verified} gapPts={gapPts} breakdown={breakdown} hasEvidence={hasEvidence} />
+          <FormulaNote reported={reported} days={days} />
 
           {hasEvidence ? (
             <p className="claim">
@@ -62,7 +63,7 @@ export function FixRateView({ data, refreshing, onRefresh }) {
               </button>
             </p>
           ) : (
-            <p className="claim">
+            <p className={auditBusy ? 'claim claim--running' : 'claim'}>
               {auditBusy ? (
                 <>
                   <span className="claim__lead">An audit of {projectKey} is running.</span> Results appear here as work items are
@@ -198,8 +199,8 @@ function PairedBars({ reported, verified, gapPts, breakdown, hasEvidence }) {
       style={{ '--r': r, '--v': v, '--rv': rv, '--drop': v > 0 ? r / v : 1 }}
     >
       <div className="pair__row pair__row--reported">
-        <span className="pair__label">Reported fixed</span>
-        <span className="pair__track" role="img" aria-label={`Reported fixed ${pct(reported.rate)}, ${reported.done} of ${reported.active} work items marked Done`}>
+        <span className="pair__label">Marked Done</span>
+        <span className="pair__track" role="img" aria-label={`Marked Done ${pct(reported.rate)}, ${reported.done} of ${reported.active} work items`}>
           <span className="bar bar--reported" />
         </span>
         <span className="pair__value" data-gl-numeric aria-hidden="true">
@@ -236,6 +237,21 @@ function PairedBars({ reported, verified, gapPts, breakdown, hasEvidence }) {
       {showGap && gap > 0 && <Dimension points={gap} span={span} />}
       <Ruler />
     </div>
+  );
+}
+
+/**
+ * How the two rates are worked out, in one muted line under the pair (src/resolvers/gadget.js aggregateFixRate):
+ * Marked Done is Done over every work item opened or resolved in the period; Verified fixed scales that by the share
+ * of photo-checked Done items that passed. Uses the .impact caption style (12px, subtle).
+ */
+function FormulaNote({ reported, days }) {
+  const { done = 0, active = 0 } = reported || {};
+  return (
+    <p className="impact fr__formula" data-gl-numeric>
+      Marked Done: {done} of {active} work {plural(active, 'item', 'items')} opened or resolved in the last {days} days. Verified
+      fixed: that rate times the share of checked Done items that passed.
+    </p>
   );
 }
 

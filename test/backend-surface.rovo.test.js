@@ -30,6 +30,8 @@ const m = vi.hoisted(() => ({
   },
   recurrence: { findRecurrenceCandidates: vi.fn(async () => []) },
   seal: { readStateSeal: vi.fn(async () => null) },
+  // The Done gate's state for a rejection (src/jobs/effects.js readGate); unknown unless a test says otherwise.
+  gate: { gateOn: vi.fn(async () => null) },
 }));
 
 vi.mock('@forge/api', () => {
@@ -43,9 +45,15 @@ vi.mock('../src/pipeline/jira.js', () => m.jira);
 vi.mock('../src/store/kvs.js', () => m.kvs);
 vi.mock('../src/store/sql.js', () => m.sql);
 vi.mock('../src/jobs/enqueue.js', () => m.enqueue);
-vi.mock('../src/jobs/verify.js', () => ({ runVerify: vi.fn(), pickResolutionComment: vi.fn(() => null) }));
+vi.mock('../src/jobs/verify.js', async (importOriginal) => ({
+  runVerify: vi.fn(),
+  pickResolutionComment: vi.fn(() => null),
+  // The real rule: verify-fix treats a check an outage left unfinished as never judged.
+  verdictUnfinished: (await importOriginal()).verdictUnfinished,
+}));
 vi.mock('../src/pipeline/recurrence.js', () => m.recurrence);
 vi.mock('../src/pipeline/image.js', () => ({ normalize: vi.fn(), toDataUrl: vi.fn() }));
+vi.mock('../src/pipeline/gateStatus.js', () => m.gate);
 vi.mock('../src/security/stateSeal.js', async () => ({ ...(await vi.importActual('../src/security/stateSeal.js')), readStateSeal: m.seal.readStateSeal }));
 vi.mock('../src/graph/publish.js', async () => ({ ...(await vi.importActual('../src/graph/publish.js')), publishEvidence: vi.fn(async () => ({ skipped: true })) }));
 
@@ -87,6 +95,7 @@ const verdictState = (createdAt) => ({
 
 beforeEach(() => {
   vi.clearAllMocks();
+  m.gate.gateOn.mockResolvedValue(null);
   m.kvs.getJob.mockResolvedValue(null);
   m.jira.getIssueAsUser.mockResolvedValue({ key: 'FAC-12', fields: { summary: 'Leak', project: { key: 'FAC' } } });
   m.requestJira.mockImplementation(async (r) => {
@@ -201,6 +210,21 @@ describe('verify-fix', () => {
     expect(res.message).toBe('This after photo was already checked; this is the stored result. Ask again with force=true to verify the fix again.');
     expect(m.enqueue.enqueueVerify).not.toHaveBeenCalled();
     expect(m.jira.setState).not.toHaveBeenCalled();
+  });
+
+  it('verifies again a photo whose check an outage left unfinished, though the verdict names a model', async () => {
+    vi.useFakeTimers({ now: new Date('2026-12-17T12:00:00.000Z') });
+    m.jira.getIssue.mockResolvedValue(photoIssue());
+    const unfinished = verdictState('2026-12-02T10:05:00.000Z');
+    unfinished.verdict = { ...unfinished.verdict, model: 'claude-opus-5-5', analysis: { unanswered: { defectResolved: 'model-unavailable' } } };
+    let polls = 0;
+    m.jira.getState.mockImplementation(async () => (++polls <= 1 ? unfinished : verdictState(new Date().toISOString())));
+    const promise = rovoActions({ issueKey: 'FAC-12' }, { moduleKey: 'verify-fix' });
+    await vi.advanceTimersByTimeAsync(3000);
+    const res = await promise;
+    expect(res.message).toBeUndefined();
+    expect(m.enqueue.enqueueVerify).toHaveBeenCalledWith('FAC-12', { mode: 'live', afterAttachmentId: '2' });
+    expect(res).toMatchObject({ issueKey: 'FAC-12', pending: false });
   });
 
   it('never re-runs over a reviewer decision on the same photo, even with force', async () => {
@@ -371,7 +395,7 @@ describe('human summaries, links and explain-verdict', () => {
     ]);
     const res = await rovoActions({ projectKey: 'FAC' }, { moduleKey: 'get-audit-report' });
     expect(res.headline).toBe(
-      '25% of 8 audited Done work items still show the problem (up to 37.5% including 1 needing review); worst real fix rate: Northside 33.3% (1 of 3).',
+      "25% of 8 audited Done work items still show the problem (up to 37.5% counting 1 the photos can't settle); worst real fix rate: Northside 33.3% (1 of 3).",
     );
     expect(res.worstContractor).toMatchObject({ rank: 1, name: 'Northside', realFixRatePercent: 33.3, audited: 3, stillBroken: 2 });
     expect(res.assigneeRanking.map((r) => [r.name, r.realFixRatePercent, r.lowSample])).toEqual([
@@ -411,7 +435,8 @@ describe('human summaries, links and explain-verdict', () => {
     m.jira.getIssueAsUser.mockImplementation(async (key) => ({ key, fields: { summary: `S ${key}`, project: { key: 'FAC' }, status: { name: 'Done' } } }));
     m.recurrence.findRecurrenceCandidates.mockResolvedValue([]);
     const rec = await rovoActions({ issueKey: 'FAC-12' }, { moduleKey: 'find-recurrences' });
-    expect(rec.summary).toMatch(/^FAC-12: this problem has been closed as Done before: FAC-3 \(Done\)\./);
+    // FAC-12 is tied to FAC-3 (recurrenceOf), so the summary is the repair history (#283).
+    expect(rec.summary).toMatch(/^FAC-12: visit 2 to this spot\. It was closed as fixed 1 time before\./);
     expect(rec.summary).toMatch(/Next: run get-fix-evidence on FAC-3/);
 
     m.sql.createAuditRun.mockResolvedValue({ id: 'run-8', projectKey: 'FAC', days: 180, state: 'queued' });
@@ -489,6 +514,25 @@ describe('decide-review (separation of duties enforced server-side)', () => {
     const res = await rovoActions({ issueKey: 'FAC-12', decision: 'Reject: the stain is still there' }, ctx());
     expect(res.error).toBeUndefined();
     expect(res).toMatchObject({ status: 'override_fail', decision: 'reject' });
+  });
+
+  it('#155 a rejection says "Done stays blocked" only where Jira blocks Done', async () => {
+    m.gate.gateOn.mockResolvedValue(true);
+    const on = await rovoActions({ issueKey: 'FAC-12', decision: 'reject' }, ctx());
+    expect(on.error).toBeUndefined();
+    expect(on.message).toBe('Fix rejected by reviewer. Done stays blocked until a new after photo shows the fix.');
+    expect(on.summary.split('\n')[0]).toBe('FAC-12 "Leak": Fix rejected by reviewer. Done stays blocked until a new after photo shows the fix.');
+    expect(on.doneBlocked).toBeUndefined();
+
+    current = uncertain();
+    m.gate.gateOn.mockResolvedValue(false);
+    const off = await rovoActions({ issueKey: 'FAC-12', decision: 'reject' }, ctx());
+    expect(off.error).toBeUndefined();
+    expect(off.message).toBe('Fix rejected by reviewer. A new after photo is needed to show the fix.');
+    expect(off.summary.split('\n')[0]).toBe('FAC-12 "Leak": Fix rejected by reviewer. A new after photo is needed to show the fix.');
+    expect(off.summary).not.toMatch(/blocked/);
+    // The review comment on the work item says the same.
+    expect(JSON.stringify(m.jira.addComment.mock.calls.at(-1)[1])).toContain('Fix rejected. A new after photo is needed to show the fix.');
   });
 
   it('on an already-Done work item (audit review queue): closed-aware wording, no gate or evidence claims', async () => {
@@ -644,5 +688,45 @@ describe('prompt-injection guard: user-written text in tool results', () => {
     m.jira.searchJql.mockResolvedValue([]);
     expect((await rovoActions({ projectKey: 'FAC' }, { moduleKey: 'run-fix-audit' })).untrustedFields).toEqual([]);
     expect(await rovoActions({}, { moduleKey: 'verify-fix' })).not.toHaveProperty('untrustedFields');
+  });
+});
+
+// Issue #59 (live Fix Auditor test): the audit's uncertain rows are not the review queue, and photo
+// flags are explained as what the photos show, never as what a technician did.
+describe('#59 wording: audit uncertain vs review queue, photo flags without conduct', () => {
+  const CONDUCT = /re-?photographed|nothing new was|didn't|did not|never went|\blied\b|faked|cheat/i;
+  const QUEUE = /review queue|waiting for (a )?(human )?review|needing review|needs? a reviewer/i;
+
+  it('get-audit-report never says the audit uncertain items are waiting in the review queue', async () => {
+    m.sql.getLatestAuditRun.mockResolvedValue({ id: 'run-59', state: 'done', days: 180, total: 16, eligible: 16, processed: 16 });
+    const row = (n, verdict) => ({ issueKey: `GHST-${n}`, verdict, confidence: 50, assignee: 'Tech', flags: [], reasons: [], summary: `S${n}` });
+    // No still-broken rows: the summary's "Next" line is the one that used to say "clear the review queue".
+    m.sql.listAuditItems.mockResolvedValue([row(1, 'pass'), row(2, 'pass'), row(3, 'uncertain'), row(4, 'uncertain')]);
+    const res = await rovoActions({ projectKey: 'GHST' }, { moduleKey: 'get-audit-report' });
+    expect(res.counts.uncertain).toBe(2);
+    expect(res.headline).toMatch(/counting 2 the photos can't settle/);
+    expect(res.headline).not.toMatch(QUEUE);
+    expect(res.summary).not.toMatch(QUEUE);
+    expect(res.summary).toMatch(/the photos can't settle 2, so a person would need to look/);
+    expect(res.countsMeaning.uncertain).toMatch(/^the photos can't settle it; a person would need to look\./);
+    expect(res.countsMeaning.uncertain).toMatch(/not the review queue: only list-review-queue/);
+  });
+
+  it('a reused or identical photo is explained as what the photos show, with no conduct inferred', async () => {
+    const st = verdictState('2026-12-02T10:05:00.000Z');
+    st.verdict.verdict = 'fail';
+    st.verdict.flags = [{ code: 'after_identical_to_before', hard: true, detail: '' }];
+    st.verdict.reasons = [];
+    m.jira.getState.mockResolvedValue(st);
+    const evidence = await rovoActions({ issueKey: 'FAC-12' }, { moduleKey: 'get-fix-evidence' });
+    expect(evidence.summary).toMatch(/the after photo matches the before photo's fingerprint, so it can't show a change/);
+    const explained = await rovoActions({ issueKey: 'FAC-12' }, { moduleKey: 'explain-verdict' });
+    m.sql.getLatestAuditRun.mockResolvedValue({ id: 'run-59', state: 'done', days: 180, total: 2, eligible: 2, processed: 2 });
+    m.sql.listAuditItems.mockResolvedValue([
+      { issueKey: 'GHST-9', verdict: 'fail', confidence: 95, assignee: 'Tech', reasons: [], summary: 'Door', flags: [{ code: 'after_identical_to_before', hard: true, detail: '' }] },
+      { issueKey: 'GHST-8', verdict: 'fail', confidence: 95, assignee: 'Tech', reasons: [], summary: 'Leak', flags: [{ code: 'after_reused_from_other_issue', hard: true, detail: 'GHST-15' }] },
+    ]);
+    const audit = await rovoActions({ projectKey: 'GHST' }, { moduleKey: 'get-audit-report' });
+    for (const out of [evidence, explained, audit]) expect(JSON.stringify(out)).not.toMatch(CONDUCT);
   });
 });

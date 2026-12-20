@@ -56,7 +56,7 @@ describe('security: reviewer overrides', () => {
     }
     expect(reviewRows(issue.key)).toHaveLength(1);
     // A Jira admin may overturn it; the calibration row is replaced, not added.
-    expect(await audit('submitReview', { issueKey: issue.key, decision: 'reject', note: 'not fixed' }, ADMIN)).toEqual({ ok: true, status: 'override_fail' });
+    expect(await audit('submitReview', { issueKey: issue.key, decision: 'reject', note: 'not fixed' }, ADMIN)).toMatchObject({ ok: true, status: 'override_fail' });
     const rows = reviewRows(issue.key);
     expect(rows).toHaveLength(1);
     expect(rows[0].decision).toBe('reject');
@@ -72,7 +72,7 @@ describe('security: the ghostline issue property is not trusted on its own', () 
     world.jira.issue(issue.key).properties.ghostline = { ...state(issue.key), status: 'override_pass' };
     let g = await gate(issue.key);
     expect(g.result).toBe(false);
-    expect(g.errorMessage).toMatch(/changed outside Ghostline/);
+    expect(g.errorMessage).toMatch(/couldn't confirm this work item's verification record/);
     world.jira.issue(issue.key).properties.ghostline = { status: 'pass', verdict: { after: { attachmentId: afterId } } };
     expect((await gate(issue.key)).result).toBe(false);
     const t = await world.jira.transitionAs(TECH, issue.key, 'done');

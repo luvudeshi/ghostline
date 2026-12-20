@@ -511,7 +511,9 @@ describe('Ghostline e2e (real handlers, fake Forge + Jira + Claude)', () => {
     expect(cal.error).toBeUndefined();
     expect(cal.total).toBe(1);
     expect(cal.threshold).toBe(70);
-    expect(cal.recent[0]).toMatchObject({ issueKey: issue.key, projectKey: 'REV', modelVerdict: 'uncertain', decision: 'approve', reviewerAccountId: REVIEWER });
+    expect(cal.recent[0]).toMatchObject({ issueKey: issue.key, projectKey: 'REV', modelVerdict: 'uncertain', decision: 'approve' });
+    // The calibration page never shows who reviewed: the account id stays in SQL, not in the answer.
+    expect(cal.recent[0]).not.toHaveProperty('reviewerAccountId');
     expect(await audit('listReviewQueue', { projectKey: 'REV' })).toEqual([]);
 
     // The reviewer decision is fed back as a few-shot exemplar on the next verification.

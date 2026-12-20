@@ -1,7 +1,8 @@
 /**
  * The audit page's getting-started guide for a site with nothing to audit yet (FirstRunGuide.jsx).
  * Every step's state is derived from what is already in Jira (the sample work items from sampleStatus, the
- * latest audit run, and whether the Done gate is on the sample project's workflow from sampleGateStatus).
+ * latest audit run, and whether the Done gate is on the sample project's workflow from sampleGateStatus) and
+ * from the newest verdict a live check gave in the sample project (sampleStatus liveVerdict, src/store/guide.js).
  * Only "hide the guide" and "the gate blocked a fake fix" are remembered, in this browser.
  * Pure (no React, no bridge): unit-tested from test/ui-audit.firstRun.test.js.
  */
@@ -80,20 +81,28 @@ export function blockCandidate(suggestions = []) {
   return open[0] || null;
 }
 
+/** A verdict from a live check (sampleStatus liveVerdict), or null: an audit or seeded verdict never gets here. */
+export function liveVerdictOf(value) {
+  return value && typeof value.issueKey === 'string' && value.issueKey && ['pass', 'fail', 'uncertain'].includes(value.verdict) ? value : null;
+}
+
 /**
  * The steps and what to show.
- * @param {{sampleKey:string|null, issues:object[], run:object|null, gate?:{on:true|false|null}|null, blocked?:object|null}} s
- *   gate: sampleGateStatus for the sample project (null while unknown); blocked: the stored block result
+ * @param {{sampleKey:string|null, issues:object[], run:object|null, gate?:{on:true|false|null}|null, blocked?:object|null,
+ *          liveVerdict?:{issueKey:string, verdict:string, at?:string}|null}} s
+ *   gate: sampleGateStatus for the sample project (null while unknown); blocked: the stored block result;
+ *   liveVerdict: the newest verdict a live check gave in the sample project. "Verify a fix live" is done only
+ *   with one: an after photo alone is not a verification (the check may still be running, or never started).
  * @returns {{steps:{id,state,done}[], next:string|null, doneCount:number, total:number, allDone:boolean, history:number, live:number}}
  *   state: 'done' | 'next' (the one to do now) | 'ready' (can be done already) | 'waiting' (not possible yet)
  */
-export function deriveSteps({ sampleKey = null, issues = [], run = null, gate = null, blocked = null } = {}) {
+export function deriveSteps({ sampleKey = null, issues = [], run = null, gate = null, blocked = null, liveVerdict = null } = {}) {
   const history = (issues || []).filter(isHistory).length;
   const live = (issues || []).filter(isLive).length;
   const openLive = (issues || []).filter((it) => isLive(it) && !it.done).length;
   const loaded = Boolean(sampleKey) && history + live > 0;
   const audited = loaded && Boolean(run);
-  const verified = loaded && (issues || []).some((it) => isLive(it) && hasAfterPhoto(it));
+  const verified = loaded && Boolean(liveVerdictOf(liveVerdict));
   const gateOn = loaded && gate?.on === true;
   const done = { sample: loaded, audit: audited, verify: verified, gate: gateOn, block: loaded && Boolean(blocked?.issueKey) };
   // What can be done already, out of order.

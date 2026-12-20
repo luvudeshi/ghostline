@@ -52,7 +52,7 @@ const drawnRuns = new Set();
  * `filter` / `onFilterChange`, `assignee` / `onAssigneeChange`. `revealList` changes when a deep link asks to show
  * the filtered list: the page scrolls to it once the report is in.
  */
-export function AuditTab({ projectKey, projectName, toast, onOpenReview, filter = 'all', onFilterChange, assignee = null, onAssigneeChange, revealList = 0, reloadToken = 0 }) {
+export function AuditTab({ projectKey, projectName, toast, onOpenReview, filter = 'all', onFilterChange, assignee = null, onAssigneeChange, revealList = 0, reloadToken = 0, onRunFinished }) {
   const [report, setReport] = useState(null); // { run, items, summary }
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
@@ -167,6 +167,10 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview, filter 
     const timers = [6000, 20000].map((ms) => setTimeout(() => load({ quiet: true }), ms));
     return () => timers.forEach(clearTimeout);
   }, [watchedDone, load]);
+  // The run marked items Needs review: let the review queue (and its tab count) catch up.
+  useEffect(() => {
+    if (watchedDone) onRunFinished?.();
+  }, [watchedDone]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (run?.days && WINDOWS.includes(Number(run.days))) setDays(Number(run.days));
@@ -377,6 +381,8 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview, filter 
   const visibleRows = filtered.slice(0, page * PAGE);
   const audited = headline.audited;
   const denom = Number(run.eligible) || Number(run.total) || 0;
+  // The run was capped at the admin's "most work items per audit" (src/jobs/audit.js records truncatedFrom).
+  const capped = Number(run.truncatedFrom) > Number(run.eligible) && Number(run.eligible) > 0;
   const wallDetail = openKey && openWhere === 'wall' ? itemsByKey.get(openKey) : null;
 
   let sentence;
@@ -429,7 +435,7 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview, filter 
         )}
         <div className={`headline__grid ${audited > 0 ? 'headline__grid--pair' : ''}`}>
           <h2 className="display headline__title" id="audit-headline">
-            {sentence}
+            {emphasizeCount(sentence)}
           </h2>
           {audited > 0 ? (
             <>
@@ -450,6 +456,7 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview, filter 
               {/* While a run is watched its estimate's room is held (not shown), so the page doesn't move when it lands. */}
               {active ? <RepeatVisits stillBroken={Math.max(1, counts.fail)} reserve /> : <RepeatVisits stillBroken={counts.fail} />}
               <ReportedVsVerified counts={counts} audited={audited} />
+              <StatTiles counts={counts} audited={audited} />
             </>
           ) : (
             !active &&
@@ -460,6 +467,11 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview, filter 
             ))
           )}
         </div>
+        {capped && (
+          <p className="caption headline__scope" data-gl-numeric>
+            Audited the {run.eligible} most recent of {run.truncatedFrom} Done work items with both photos.
+          </p>
+        )}
       </section>
 
       {(findings.length > 0 || active) && (
@@ -475,7 +487,7 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview, filter 
 
       {audited > 0 && (
         <div className="insights">
-          <section className="block">
+          <section className="block block--gap">
             <header className="block__head">
               <h2>Where the gap is</h2>
               <p className="block__sub">Share of each person's Done work items that the photos verify. Select a row to list their work items.</p>
@@ -483,7 +495,7 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview, filter 
             <AssigneeChart rows={assignees} selected={assignee} onSelect={pickAssignee} />
           </section>
           <div className="insights__side">
-            <section className="block">
+            <section className="block block--came-back">
               <header className="block__head">
                 <h2>
                   <LoopIcon /> Came back
@@ -491,7 +503,7 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview, filter 
               </header>
               <RecurrenceChains chains={chains} itemsByKey={itemsByKey} stubsByKey={stubsByKey} onOpen={revealItem} />
             </section>
-            <section className="block">
+            <section className="block block--reused">
               <header className="block__head">
                 <h2>
                   <StackIcon /> Reused photos
@@ -515,7 +527,7 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview, filter 
           </header>
           <div className="filters" role="group" aria-label="Show work items">
             {FILTERS.filter((f) => f.id === 'all' || filterCounts[f.id] > 0 || filter === f.id).map((f) => (
-              <button key={f.id} type="button" aria-pressed={filter === f.id} className="filter" onClick={() => setFilter(f.id)}>
+              <button key={f.id} type="button" aria-pressed={filter === f.id} className={`filter filter--${f.id}`} onClick={() => setFilter(f.id)}>
                 {f.glyph && <VerdictGlyph verdict={f.glyph} size={14} />}
                 {f.label}
                 <span className="filter__n" data-gl-numeric>
@@ -677,6 +689,41 @@ function RepeatVisits({ stillBroken, reserve = false }) {
  * end, and a drafted dimension line under it measures the gap from the verified end to the reported end.
  * Values sit at the bar ends. The dimension drawing is aria-hidden; the figure's label carries the numbers.
  */
+/** Presentational: the headline's first count picked out in the accent color. Text content is unchanged. */
+function emphasizeCount(sentence) {
+  const m = /\d+/.exec(sentence);
+  if (!m) return sentence;
+  return (
+    <>
+      {sentence.slice(0, m.index)}
+      <span className="headline__num">{m[0]}</span>
+      {sentence.slice(m.index + m[0].length)}
+    </>
+  );
+}
+
+/** Presentational: the headline counts as colored tiles. The sentence and lede carry them for screen readers. */
+function StatTiles({ counts, audited }) {
+  const tiles = [
+    { id: 'fail', n: counts.fail, label: 'Still broken' },
+    { id: 'uncertain', n: counts.uncertain, label: 'Needs review' },
+    { id: 'pass', n: counts.pass, label: 'Verified' },
+    { id: 'checked', n: audited, label: 'Checked' },
+  ];
+  return (
+    <ul className="stat-tiles headline__tiles" aria-hidden="true">
+      {tiles.map((t) => (
+        <li key={t.id} className={`stat-tile stat-tile--${t.id}`}>
+          <span className="stat-tile__n" data-gl-numeric>
+            {t.n}
+          </span>
+          <span className="stat-tile__label">{t.label}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function ReportedVsVerified({ counts, audited }) {
   const gapPoints = Math.round(((counts.fail + counts.uncertain) / audited) * 100);
   const w = (n) => `${(n / audited) * 100}%`;
