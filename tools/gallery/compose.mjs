@@ -138,7 +138,8 @@ const FRAMES = [
     slug: 'dashboard-gadget',
     app: 'gadget',
     query: 'scenario=demo',
-    clip: { x: 0, y: 0, width: 1280, height: 820 },
+    // The whole gadget, through its footer line.
+    clip: async (page) => ({ x: 0, y: 0, width: 1280, height: (await box(page, 'footer.fr__foot')).bottom + 12 }),
     caption: 'Dashboard gadget: the real fix rate, from marked Done to verified fixed',
   },
   {
@@ -146,7 +147,14 @@ const FRAMES = [
     slug: 'admin-get-started',
     app: 'admin',
     query: 'scenario=fresh&module=getstarted',
-    clip: { x: 16, y: 8, width: 848, height: 958 }, // the masthead and the whole setup checklist
+    // The masthead and the whole setup checklist (not the legal links under it).
+    clip: async (page) => {
+      const head = await box(page, '.app--getstarted .masthead');
+      const list = await box(page, 'section#setup');
+      const x = Math.min(head.x, list.x) - 16;
+      const y = head.y - 8;
+      return { x, y, width: Math.max(head.right, list.right) + 16 - x, height: list.bottom + 12 - y };
+    },
     caption: 'Get started: a setup checklist and one button that loads a sample project',
   },
 ];
