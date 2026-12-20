@@ -658,7 +658,7 @@ export function recurrenceSummary(issueKey, recurrences, history = null) {
  * 2-5 line summary of a decide-review result: the reviewer's decision, the note, what Ghostline had
  * said before, and the next step. `c` is the compact state after the decision.
  */
-export function decideReviewSummary(c, { title, decision, alreadyDecided = false, priorStatus = null, priorConfidence = null, closed = false, doneBlocked = null } = {}) {
+export function decideReviewSummary(c, { title, decision, alreadyDecided = false, priorStatus = null, priorConfidence = null, closed = false, doneBlocked = null, calibrated = true } = {}) {
   const who = `${c.issueKey}${title ? ` ${quoteUserText(title, 120)}` : ''}`;
   const approved = decision === 'approve';
   const lines = [
@@ -669,7 +669,7 @@ export function decideReviewSummary(c, { title, decision, alreadyDecided = false
   if (c?.review?.note) lines.push(`Reviewer note: ${quoteUserText(c.review.note, 160)}.`);
   if (!alreadyDecided && priorStatus) {
     const conf = certainty(priorConfidence);
-    lines.push(`Before the review, Ghostline's verdict was ${statusWord(priorStatus)}${conf ? ` (${conf})` : ''}. The decision is recorded on the work item and counts toward the project's calibration.`);
+    lines.push(`Before the review, Ghostline's verdict was ${statusWord(priorStatus)}${conf ? ` (${conf})` : ''}. The decision is recorded on the work item${calibrated ? " and counts toward the project's calibration" : "; it does not change the project's calibration, because the AI never judged these photos"}.`);
   }
   lines.push(nextStep({ ...c, closed }));
   return lines.slice(0, 5).join('\n');

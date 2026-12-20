@@ -15,7 +15,7 @@ import { decideGate, EXEMPT_LABEL } from '../validator/doneGate.js';
 import { normalizeDays } from '../jobs/audit.js';
 import { photosForIssue, queueVerify, jobInFlight, reviewerDecided, assertMayVerify, userHasPermissions } from '../resolvers/panel.js';
 import { redactInvisibleKeys, canReview } from '../security/access.js';
-import { OVERRIDE_STATUSES, settledStatus } from '../jobs/status.js';
+import { OVERRIDE_STATUSES, settledStatus, verdictNeverJudged } from '../jobs/status.js';
 import { applyReview, assertProjectAccess, buildAuditReport, fetchReviewQueue, normalizeItem, startAuditAuthorized } from '../resolvers/audit.js';
 import { loadHistory, spanDays } from '../resolvers/panelHistory.js';
 import { findRootCause } from '../resolvers/panelRootCause.js';
@@ -792,6 +792,8 @@ async function decideReview(payload, inv, context) {
     ...before,
     closed,
     doneBlocked,
+    // applyReview records no calibration row for a verdict the AI never judged: the summary must not claim one.
+    calibrated: !verdictNeverJudged(state.verdict),
     message: reviewOutcome(decision, closed, { doneBlocked }),
   };
 }
@@ -824,11 +826,11 @@ async function decorate(key, result, payload, inv) {
       }
       case 'decide-review': {
         const base = await resolveSiteBase(payload, inv.issue);
-        const { priorStatus, priorConfidence, closed, doneBlocked, ...rest } = result;
+        const { priorStatus, priorConfidence, closed, doneBlocked, calibrated, ...rest } = result;
         return {
           ...rest,
           title,
-          summary: decideReviewSummary(rest, { title, decision: result.decision, alreadyDecided: result.alreadyDecided, priorStatus, priorConfidence, closed: Boolean(closed), doneBlocked }),
+          summary: decideReviewSummary(rest, { title, decision: result.decision, alreadyDecided: result.alreadyDecided, priorStatus, priorConfidence, closed: Boolean(closed), doneBlocked, calibrated: calibrated !== false }),
           links: linksFor(base, referencedKeys(result)),
         };
       }
