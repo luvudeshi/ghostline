@@ -91,6 +91,19 @@ describe('historyComment edge cases', () => {
       expect(JSON.stringify(doc)).not.toMatch(/FAC-[23]/);
     });
 
+    it('#457 unchecked: the line says "may be restricted", in every form', () => {
+      const line = (keys, unnamed) => texts(historyComment({ keys, base: null, unnamed, unchecked: true })).at(-2);
+      expect(line(['FAC-2'], ['FAC-2'])).toBe('That work item may be restricted, so it is not named here.');
+      expect(line(['FAC-2', 'FAC-3'], ['FAC-2', 'FAC-3'])).toBe('Those work items may be restricted, so they are not named here.');
+      expect(line(['FAC-1', 'FAC-2'], ['FAC-2'])).toBe('One of them may be restricted, so it is not named here.');
+      expect(line(['FAC-1', 'FAC-2', 'FAC-3'], ['FAC-2', 'FAC-3'])).toBe('2 of them may be restricted, so they are not named here.');
+      // Nothing unnamed: `unchecked` alone adds no line.
+      expect(texts(historyComment({ keys: ['FAC-1'], base: null, unchecked: true }))).toEqual(texts(historyComment({ keys: ['FAC-1'], base: null })));
+      expect(texts(historyComment({ kind: 'recycled', keys: ['FAC-2'], base: null, unnamed: ['FAC-2'], unchecked: true })).at(-1)).toBe(
+        'That work item may be restricted, so it is not named here.',
+      );
+    });
+
     it('the recycled-photo warning leaves them unnamed the same way, and a key that is not in `keys` changes nothing', () => {
       const doc = historyComment({ kind: 'recycled', keys: ['FAC-1', 'FAC-2'], base, unnamed: ['FAC-2', 'FAC-99'] });
       expect(texts(doc)).toEqual([

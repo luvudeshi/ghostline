@@ -282,6 +282,38 @@ describe('runBaseline', () => {
     getIssue.mockReset();
   });
 
+  it('#457 the level lookup fails: the match is left unnamed in this comment, said to be only possibly restricted, and stored without a mark', async () => {
+    // A site with no security levels; Jira fails for FAC-0 while the match is stored.
+    getIssue.mockImplementation(async (key) => {
+      if (key === 'FAC-0') throw new Error('GET issue FAC-0 failed (503): Service unavailable');
+      return mkIssue();
+    });
+    findRecurrenceCandidates.mockResolvedValueOnce([{ issueKey: 'FAC-0', attachmentId: '5', distance: 6 }]);
+    const r = await runBaseline({ issueKey: 'FAC-1' });
+    expect(r.recurrenceOf).toEqual([{ issueKey: 'FAC-0', distance: 6 }]);
+    expect(db.state.get('FAC-1').recurrenceOf).toEqual([{ issueKey: 'FAC-0', distance: 6 }]);
+    expect(linkIssues).toHaveBeenCalledWith('FAC-1', 'FAC-0', 'Relates');
+    expect(addComment).toHaveBeenCalledTimes(1);
+    const body = JSON.stringify(addComment.mock.calls[0][1]);
+    expect(body).not.toContain('FAC-0');
+    expect(body).toContain('That work item may be restricted, so it is not named here.');
+    getIssue.mockReset();
+  });
+
+  it('#457 the level lookup fails for a recycled before photo: the warning leaves it unnamed and says "may be"', async () => {
+    getIssue.mockImplementation(async (key) => {
+      if (key === 'FAC-0') throw new Error('GET issue FAC-0 failed (503): Service unavailable');
+      return mkIssue();
+    });
+    findRecurrenceCandidates.mockResolvedValueOnce([{ issueKey: 'FAC-0', attachmentId: '5', distance: 2 }]);
+    await runBaseline({ issueKey: 'FAC-1' });
+    const body = JSON.stringify(addComment.mock.calls[0][1]);
+    expect(body).toContain('This before photo was used before.');
+    expect(body).toContain('That work item may be restricted, so it is not named here.');
+    expect(body).not.toContain('FAC-0');
+    getIssue.mockReset();
+  });
+
   it('#448 a before photo recycled from a restricted work item: the warning does not name it', async () => {
     getIssue.mockImplementation(withRestricted('FAC-0'));
     findRecurrenceCandidates.mockResolvedValueOnce([{ issueKey: 'FAC-0', attachmentId: '5', distance: 2 }]);
