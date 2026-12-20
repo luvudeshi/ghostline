@@ -9,7 +9,7 @@ All screens (00 to 09) are the Custom UI apps in mock mode with Ghostline's samp
 | 00 | [`00-cover.jpg`](00-cover.jpg) | Ghostline: proof of fix for Jira. "Done" should mean fixed, not "someone said it's fixed." |
 | 01 | [`01-before-photo-baseline.jpg`](01-before-photo-baseline.jpg) | The reporter's photo becomes the baseline, with the reported problem marked |
 | 02 | [`02-capture-ghost-overlay.jpg`](02-capture-ghost-overlay.jpg) | Capture with a ghost: the before photo over the live camera, and an alignment meter |
-| 03 | [`03-verdict-not-fixed.jpg`](03-verdict-not-fixed.jpg) | Not fixed: the close-ups show the leak is still there, and each answer says why |
+| 03 | [`03-verdict-not-fixed.jpg`](03-verdict-not-fixed.jpg) | Not fixed: the crack is still there, and each answer says why |
 | 04 | [`04-verdict-verified-dark.jpg`](04-verdict-verified-dark.jpg) | Verified: same place, problem gone, photo matches the comment (Jira dark mode) |
 | 05 | [`05-done-gate-refusal.jpg`](05-done-gate-refusal.jpg) | The Done gate: Jira refuses to move a work item to Done until the photo shows the fix |
 | 06 | [`06-audit-headline-photo-wall.jpg`](06-audit-headline-photo-wall.jpg) | Retroactive audit: how many Done work items still show the problem, with the photos |

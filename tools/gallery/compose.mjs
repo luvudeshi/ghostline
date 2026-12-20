@@ -43,7 +43,7 @@ const H = 1200;
 // ---------------------------------------------------------------- frames, in story (judge) order
 // clip: the region of the page to show, in CSS px, or an async (page) => region that measures it from the layout
 // (see box() below), so a re-render after a UI change still frames the same thing. clips: several regions shown side
-// by side. width: viewport width. Captions are one line each.
+// by side (stack: true shows them one above the other). width: viewport width. Captions are one line each.
 const FRAMES = [
   {
     id: '01',
@@ -72,10 +72,23 @@ const FRAMES = [
     id: '03',
     slug: 'verdict-not-fixed',
     app: 'panel',
-    query: 'scenario=fail',
-    // Through the gate note, the actions and the Why card (the Came back row below the split is frame 07's).
-    clip: async (page) => ({ x: 0, y: 0, width: 1280, height: (await box(page, '.gl-verdict-split')).bottom + 6 }),
-    caption: 'Not fixed: the close-ups show the leak is still there, and each answer says why',
+    // The judge path: the sample work item GHST-18 (the crack by meeting room 3.02) checked with its sample after
+    // photo, as in the smoke interaction 'sample after photo through the line-up review'. Same story as frame 05.
+    query: 'scenario=sample',
+    async run(page) {
+      await page.getByRole('button', { name: 'Use the sample after photo' }).click();
+      await page.getByRole('button', { name: 'Verify with this photo' }).click();
+      await page.getByRole('complementary', { name: 'Sample tour' }).getByText('Not fixed.').waitFor({ timeout: 20000 });
+      await page.locator('.gl-verdict-split').waitFor({ state: 'visible', timeout: 8000 });
+      await page.waitForTimeout(2500); // let the close-ups decode and any toast go
+    },
+    // From the panel header (the sample tour strip above it is left out) through the gate note, the actions and the
+    // Why card.
+    clip: async (page) => {
+      const top = (await box(page, 'header.gl-status')).y - 8;
+      return { x: 0, y: top, width: 1280, height: (await box(page, '.gl-verdict-split')).bottom + 6 - top };
+    },
+    caption: 'Not fixed: the crack is still there, and each answer says why',
   },
   {
     id: '04',
@@ -98,8 +111,9 @@ const FRAMES = [
       await page.getByText(/^Ghostline: Done is blocked because the after photo doesn't show the fix/).waitFor({ timeout: 10000 });
       await page.waitForTimeout(4500); // let any toast go
     },
-    // Side by side: the guide's fake-fix photo pair (without the tour line under it), and the last two guide steps:
-    // the gate is on, and Jira's refusal of GHST-18.
+    // Stacked: the guide's fake-fix photo pair (without the tour line under it) over the last two guide steps: the
+    // gate is on, and Jira's refusal of GHST-18. Stacked rather than side by side so the refusal reads at gallery size.
+    stack: true,
     clips: [
       async (page) => pad(await box(page, '.guide-specimen__prints'), 14),
       async (page) => {
@@ -230,33 +244,42 @@ body{position:relative;color:#fff;font-family:'Barlow',sans-serif;
 .mark img{display:block}
 `;
 
-function frameHtml(frame, shots, index, total) {
+function frameHtml(frame, shots, index, last) {
   return `<!DOCTYPE html><html><head><meta charset="utf-8"><style>${BASE_CSS()}
 .top{position:absolute;left:64px;right:64px;top:44px;height:40px;display:flex;align-items:center;justify-content:space-between}
 .top .mark{font-size:30px}
 .count{font-family:'Barlow Condensed';font-weight:500;font-size:26px;letter-spacing:.12em;color:#8FD3EA}
 .stage{position:absolute;left:64px;right:64px;top:112px;bottom:164px;display:flex;align-items:center;justify-content:center;gap:40px}
+.stage.stack{flex-direction:column;gap:${STACK_GAP}px}
 .stage img{min-width:0;max-width:100%;max-height:100%;display:block;border-radius:10px;
   box-shadow:0 0 0 1px rgba(143,211,234,.45),0 24px 60px rgba(0,0,0,.45),0 0 0 10px rgba(143,211,234,.07)}
 .cap{position:absolute;left:64px;right:64px;bottom:52px;height:80px;display:flex;align-items:center;gap:24px}
 .cap .rule{width:6px;align-self:stretch;background:#22B8E6;border-radius:3px}
 .cap p{font-family:'Barlow Condensed';font-weight:600;font-size:50px;line-height:1.1;white-space:nowrap}
 </style></head><body>
-<div class="top"><div class="mark"><img src="${ICON}" width="40" height="40" alt="">Ghostline</div><div class="count">${String(index).padStart(2, '0')} / ${String(total).padStart(2, '0')}</div></div>
-<div class="stage">${shots.length > 1 ? stageRow(shots) : `<img src="${dataUrl(shots[0], 'image/png')}" alt="">`}</div>
+<div class="top"><div class="mark"><img src="${ICON}" width="40" height="40" alt="">Ghostline</div><div class="count">${String(index).padStart(2, '0')} / ${String(last).padStart(2, '0')}</div></div>
+<div class="stage${frame.stack ? ' stack' : ''}">${shots.length > 1 ? stageRow(shots, frame.stack) : `<img src="${dataUrl(shots[0], 'image/png')}" alt="">`}</div>
 <div class="cap"><div class="rule"></div><p>${frame.caption}</p></div>
 </body></html>`;
 }
 
-/** Several screenshots in one row, scaled alike (same CSS px per screenshot px), as large as the stage allows. */
-function stageRow(shots) {
+const STACK_GAP = 28;
+
+/**
+ * Several screenshots in one row (or, with `stack`, one column), scaled alike (same CSS px per screenshot px), as
+ * large as the stage allows.
+ */
+function stageRow(shots, stack = false) {
   const sizes = shots.map((f) => {
     const b = fs.readFileSync(f);
     return { w: b.readUInt32BE(16), h: b.readUInt32BE(20) };
   });
-  const stageW = W - 128 - 40 * (shots.length - 1);
-  const stageH = H - 112 - 164;
-  const k = Math.min(stageW / sizes.reduce((a, s) => a + s.w, 0), stageH / Math.max(...sizes.map((s) => s.h)));
+  const sum = (k) => sizes.reduce((a, s) => a + s[k], 0);
+  const max = (k) => Math.max(...sizes.map((s) => s[k]));
+  const gaps = (shots.length - 1) * (stack ? STACK_GAP : 40);
+  const stageW = W - 128 - (stack ? 0 : gaps);
+  const stageH = H - 112 - 164 - (stack ? gaps : 0);
+  const k = stack ? Math.min(stageW / max('w'), stageH / sum('h')) : Math.min(stageW / sum('w'), stageH / max('h'));
   return shots.map((f, i) => `<img src="${dataUrl(f, 'image/png')}" width="${Math.floor(sizes[i].w * k)}" height="${Math.floor(sizes[i].h * k)}" alt="">`).join('');
 }
 
@@ -401,10 +424,13 @@ try {
     const size = await render(browser, coverHtml(before, after), path.join(OUT, '00-cover.jpg'));
     console.log(`00-cover.jpg  ${(size / 1024).toFixed(0)} KB`);
   }
+  // The counter numbers the frames like their files: 00 is the cover and the last one (after FRAMES) is the
+  // architecture diagram, 10-architecture.jpg, so the gallery is 00 to FRAMES.length + 1.
+  const last = FRAMES.length + 1;
   for (const [n, frame] of FRAMES.entries()) {
     if (!want(frame.id) || !shots[frame.id]) continue;
     const name = `${frame.id}-${frame.slug}.jpg`;
-    const size = await render(browser, frameHtml(frame, shots[frame.id], n + 1, FRAMES.length), path.join(OUT, name));
+    const size = await render(browser, frameHtml(frame, shots[frame.id], n + 1, last), path.join(OUT, name));
     console.log(`${name}  ${(size / 1024).toFixed(0)} KB${size > 600 * 1024 ? '  (over 600 KB)' : ''}`);
   }
 } finally {
