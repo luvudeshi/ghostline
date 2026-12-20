@@ -199,13 +199,14 @@ export function screenFor(data, now = Date.now()) {
 
 /**
  * The header's status while the before photo is not read yet ('needs-baseline' or 'baselining' screen):
- * 'analysing' only while a read is really running, 'unread' once it failed, was refused or timed out
+ * 'analysing' only while a read is really running, 'unread' once it failed, was refused (`refused`: the
+ * last request to read it threw, tracked apart from the dismissible banner) or timed out
  * (the body then offers Try again or Read before photo). The same conditions as PendingBaseline.
  */
-export function baselineHeaderStatus({ screen, job, banner = null, busy = false, timedOut = false }) {
+export function baselineHeaderStatus({ screen, job, refused = false, busy = false, timedOut = false }) {
   if (busy) return 'analysing';
   const failed = job?.kind === 'baseline' && job?.state === 'error';
-  if (screen === 'needs-baseline' && (failed || Boolean(banner))) return 'unread';
+  if (screen === 'needs-baseline' && (failed || refused)) return 'unread';
   if (screen === 'baselining' && timedOut) return 'unread';
   return 'analysing';
 }
