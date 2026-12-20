@@ -437,7 +437,8 @@ function ReviewDetail({ item, busy, signed = null, stillSign = false, onDecide, 
         )}
         {CHECKS.map(([field, label]) => {
           const answer = ANSWER_WORDS[item[field]] || NOT_CHECKED;
-          if (field === 'claimSupported' && !item.resolutionComment && !ANSWER_WORDS[item[field]]) return null;
+          // No repair comment: the claim check never ran (its stored 'uncertain' is a placeholder), so there is no row, as in the panel.
+          if (field === 'claimSupported' && !item.resolutionComment) return null;
           return (
             <div className="punch__row" key={field}>
               <dt>{label}</dt>

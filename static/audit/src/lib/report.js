@@ -433,6 +433,17 @@ export function thresholdFor(agreementRate, total, uncertain = { reviewed: 0, ap
   return Math.max(55, Math.min(90, t));
 }
 
+/**
+ * Where the project's mark goes on the calibration curve. The curve is drawn around the built-in PASS minimum, so the
+ * mark takes the real threshold less the admin's shift from it (`base` is the admin minimum), kept on the drawn scale.
+ */
+export function curveMarkThreshold(threshold, base = THRESHOLDS.PASS_MIN_CONFIDENCE) {
+  const b = base != null && Number.isFinite(Number(base)) ? Number(base) : THRESHOLDS.PASS_MIN_CONFIDENCE;
+  const t = Number(threshold) - (b - THRESHOLDS.PASS_MIN_CONFIDENCE);
+  if (!Number.isFinite(t)) return THRESHOLDS.PASS_MIN_CONFIDENCE;
+  return Math.max(55, Math.min(90, t));
+}
+
 /** "just now", "5 minutes ago", "2 hours ago", "3 days ago"; past 30 days, the date ("Nov 2"). */
 export function relativeTime(iso, now = Date.now()) {
   if (!iso) return '';
