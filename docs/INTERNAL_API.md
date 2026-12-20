@@ -39,7 +39,7 @@ classifyPhotos({ attachments, reporterAccountId, issueCreated, preferredAfterId?
 `classifyPhotos` rules:
 - **Excluded:** `ghostline-evidence-*` files.
 - **Filename hints:** names containing `before` or `after` win.
-- **before:** the earliest image by the reporter, or the earliest image within 15 min of issue creation. Otherwise, the earliest image.
+- **before:** the earliest image by the reporter, or the earliest image within 15 min of issue creation. Otherwise, the earliest image. Images pasted into the description (Jira names them `image-YYYYMMDD-HHMMSS.png`) are skipped unless no other image is left.
 - **after:**
   - `preferredAfterId` if given;
   - else the latest image whose name starts with `ghostline-after-`;

@@ -155,7 +155,14 @@ export async function downloadAttachmentDecodable(metaOrId, { decode, maxOrigina
       // No rendered preview: fall back to the original (old behaviour), downloading it if needed.
       const buffer = original ?? (await downloadAttachment(id));
       const out = { buffer, mimeType: meta.mimeType || 'application/octet-stream', source: 'original', exifBytes: exifBytes ?? buffer, reason: `${reason}; thumbnail unavailable: ${errMsg(err)}` };
-      if (decode) out.decoded = await decode(buffer);
+      if (decode) {
+        try {
+          out.decoded = await decode(buffer);
+        } catch (decodeErr) {
+          // e.g. a HEIC/WebP photo Jira has no preview for: name the photo, so the reason is actionable.
+          throw unreadablePhoto(meta, id, `could not be read, and Jira has no preview of it (${errMsg(decodeErr)})`, decodeErr);
+        }
+      }
       return out;
     }
     const out = { buffer: thumb.buffer, mimeType: thumb.mimeType, source: 'thumbnail', exifBytes: exifBytes ?? null, reason };
