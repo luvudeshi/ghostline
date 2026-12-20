@@ -13,32 +13,45 @@ export function ContextView({ data }) {
   const screen = screenFor(data);
   // The lozenge follows the screen, as the panel's header does: a before photo being read is not "No before photo".
   const shown = screen === 'needs-baseline' || screen === 'baselining' ? 'analysing' : status;
-  const meta = statusMeta(shown);
   // Waiting on a person (a before photo to attach, an after photo to capture): the still waiting glyph.
   // Ghostline's own work (reading the before photo, checking the after photo) keeps the pending one.
   const waitingOnPerson = screen === 'baselined' || screen === 'empty';
   // A reviewer's decision speaks for the shown status, not the model's reason or certainty.
   const review = currentReview(state);
   const verifying = screen === 'verifying';
+  // The stored verdict belongs to what is shown only on the verdict screen: a reopened item keeps its old
+  // verdict in storage but is waiting for a new after photo.
+  const onVerdict = screen === 'verdict';
+  // A pass whose verified after photo was removed (getState's afterMissing, the Done gate's rule) reads as
+  // the collapsed lozenge does, and waits for a new after photo.
+  const removed = Boolean(data?.afterMissing) && !verifying;
+  const meta = removed ? { tone: 'danger', label: 'After photo removed' } : statusMeta(shown);
   const confidence = state?.confidence ?? verdict?.confidence;
   const vstate = toneState(meta.tone);
   const next =
     screen === 'empty'
       ? 'Attach a photo of the problem to this work item.'
-      : screen === 'baselined'
-        ? 'Open the Ghostline panel to capture the after photo.'
-        : screen === 'verifying'
-          ? 'Comparing the after photo with the before photo.'
-          : screen === 'baselining'
-            ? 'Finding the reported problem in the before photo.'
-            : screen === 'needs-baseline'
-              ? 'Ghostline reads the before photo when you open the Ghostline panel.'
-              : null;
+      : removed
+        ? 'Open the Ghostline panel to capture a new after photo.'
+        : screen === 'baselined'
+          ? 'Open the Ghostline panel to capture the after photo.'
+          : screen === 'verifying'
+            ? 'Comparing the after photo with the before photo.'
+            : screen === 'baselining'
+              ? 'Finding the reported problem in the before photo.'
+              : screen === 'needs-baseline'
+                ? 'Ghostline reads the before photo when you open the Ghostline panel.'
+                : null;
   // While a new after photo is being checked, show it, without the old verdict's mark.
-  const afterId = verifying ? (data?.photos?.after?.id ?? verdict?.after?.attachmentId) : verdict?.after?.attachmentId;
+  const afterId = verifying
+    ? (data?.photos?.after?.id ?? verdict?.after?.attachmentId)
+    : onVerdict && !removed
+      ? verdict?.after?.attachmentId
+      : null;
   const beforeId = baseline?.before?.attachmentId;
-  // The previous verdict's answers do not belong to the after photo being checked now.
-  const answered = verifying ? null : verdict;
+  // The previous verdict's answers do not belong to the after photo being checked now, to a reopened item,
+  // or to an after photo that was removed.
+  const answered = onVerdict && !removed ? verdict : null;
   const lead = answered ? splitReasons(verdict.reasons, verdict.verdict, verdict.flags).lead : null;
   const kind = vstate === 'pass' ? 'pass' : vstate === 'fail' ? 'fail' : 'uncertain';
   const afterBox = (kind === 'fail' && verdict?.remainingDefectBox) || verdict?.afterRegionBox || verdict?.remainingDefectBox;
