@@ -26,6 +26,7 @@ import { cropsKey } from '../store/crops.js';
 import { forgetLiveVerdict } from '../store/guide.js';
 import { jobIsInFlight, isStaleVerifying } from '../jobs/status.js';
 import { planEffects } from '../jobs/effects.js';
+import { retractEvidence } from '../graph/publish.js';
 import { UserError } from './panel.js';
 // sampleData.js imports this file (SAMPLE_RESOLVERS): only use its bindings inside functions.
 import { SAMPLE_LABEL, caseIdFromLabels, sampleMapKey, normalizeIssueKey, normalizeProjectKey } from './sampleData.js';
@@ -37,6 +38,8 @@ const IMAGE_EXT_RE = /\.(jpe?g|png|webp|gif|heic|heif)$/i;
 const RESET_FIELDS = ['summary', 'labels', 'status', 'attachment', 'project'];
 /** sampleResetAllLive stops starting new resets after this (resolver budget 25 s). */
 const RESET_ALL_BUDGET_MS = 15 * 1000;
+/** Most time one reset waits for the Teamwork Graph to remove the old evidence document. */
+const RETRACT_TIMEOUT_MS = 3 * 1000;
 /**
  * The verify job writes job 'done' as soon as the verdict is stored, then renders and attaches the evidence
  * image, stores its id and sets the labels (src/jobs/verify.js, src/jobs/effects.js). A reset inside that
@@ -347,6 +350,8 @@ async function resetOne(loaded) {
 
   // 4. State, resealed by setState. 5. Job record, before photo's index status, labels.
   if (plan.stateDirty || !state) await setState(key, resetStatePatch(state));
+  // The Teamwork Graph document of the old verdict names deleted photos: take it down. Never throws.
+  await retractEvidence({ id: issue?.id ?? key, key }, RETRACT_TIMEOUT_MS);
   await clearJob(key).catch((e) => console.warn(`[ghostline] could not clear the job record of ${key}: ${errMsg(e)}`));
   // The audit guide's "Verify a fix live" no longer counts this work item: its verdict is gone. Never throws.
   await forgetLiveVerdict(projectKey, key);
