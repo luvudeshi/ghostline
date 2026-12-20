@@ -498,6 +498,12 @@ export async function setAuditItemEvidence(runId, issueKey, evidence) {
   );
 }
 
+/** created_at of the run's newest audit_items row (when it last recorded a work item), or null. */
+export async function latestAuditItemAt(runId) {
+  const rows = await run(`SELECT created_at AS createdAt FROM audit_items WHERE run_id = ? ORDER BY id DESC LIMIT 1`, [runId]);
+  return rows[0]?.createdAt ?? null;
+}
+
 /** One audit item of a run (with its evidence), or null. */
 export async function getAuditItem(runId, issueKey) {
   const rows = await run(`SELECT ${ITEM_COLUMNS} FROM audit_items WHERE run_id = ? AND issue_key = ? LIMIT 1`, [runId, issueKey]);

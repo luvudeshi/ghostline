@@ -81,6 +81,11 @@ describe('audit run lock', () => {
     expect(activeRun({ state: 'queued', startedAt: new Date(now - 60e3).toISOString() }, now)).toBe(true);
     expect(activeRun({ state: 'done', startedAt: new Date(now - 60e3).toISOString() }, now)).toBe(false);
     expect(activeRun({ state: 'running', startedAt: new Date(now - 3 * 3600e3).toISOString() }, now)).toBe(false);
+    // A long run that recorded a work item recently is still active; one silent for 25 min is not.
+    const old = { state: 'running', startedAt: new Date(now - 3 * 3600e3).toISOString() };
+    expect(activeRun(old, now, new Date(now - 60e3).toISOString())).toBe(true);
+    expect(activeRun(old, now, new Date(now - 25 * 60e3).toISOString())).toBe(false);
+    expect(activeRun({ ...old, state: 'done' }, now, new Date(now - 60e3).toISOString())).toBe(false);
     expect([1, 30, 31, 180, 181, 3650].map(snapAuditDays)).toEqual([30, 30, 90, 180, 365, 365]);
   });
 });
