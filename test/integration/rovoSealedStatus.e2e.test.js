@@ -9,7 +9,9 @@
  *     the reason, and nothing of the record;
  *   - a seal read that fails never throws: status `none`, `recordUnchecked`, "ask again";
  *   - a sealed record with hand-edited fields keeps its sealed status, and no field carries text where
- *     an answer prints a word, a number, a date or an id.
+ *     an answer prints a word, a number, a date or an id;
+ *   - a work item that was moved to another project since (its seal is under the key it had) is reported
+ *     like the Done gate accepts it, and a history that can't be read is "unchecked", never "changed" (#357).
  */
 import { describe, it, expect, vi } from 'vitest';
 import { scaled } from '../support/timing.js'; // time limits stretch on a busy machine: test/README.md
@@ -21,7 +23,7 @@ vi.mock('@forge/events', () => import('./fakes/forge.js').then((m) => m.forgeEve
 vi.mock('@forge/teamwork-graph', () => import('./fakes/forge.js').then((m) => m.forgeTeamworkGraphModule()));
 
 const h = await import('./harness.js');
-const { world, rovo, audit, drain, state, photosFor, baselinedIssue, uploadAfter, SAFE_SEEDS, REPORTER, TECH, DAY } = h;
+const { world, rovo, audit, gate, drain, state, photosFor, baselinedIssue, uploadAfter, SAFE_SEEDS, REPORTER, TECH, DAY } = h;
 const { FIELD_MAX } = await import('../../src/rovo/untrusted.js');
 const { REVIEW_QUEUE_MAX } = await import('../../src/rovo/actions.js');
 const { recordRecurrenceLinks } = await import('../../src/store/kvs.js');
@@ -76,6 +78,44 @@ async function withSealReadsFailing(fn) {
     return await fn();
   } finally {
     get.mockRestore();
+  }
+}
+
+/**
+ * Makes a work item one that was moved here from another project after Ghostline last wrote its record:
+ * the seal sits under the key it had (`oldKey`), and its Jira history holds the Key change. The fake Jira
+ * has no "move", and to the app this is the same thing: a record, no seal under the current key, and a
+ * history naming the earlier key.
+ */
+async function movedHereFrom(oldKey, issueKey) {
+  await world.kvs.set(`seal:${oldKey}`, await world.kvs.get(`seal:${issueKey}`));
+  await world.kvs.delete(`seal:${issueKey}`);
+  const issue = world.jira.issue(issueKey);
+  issue.changelog = [
+    ...(issue.changelog ?? []),
+    {
+      id: String((issue.changelog?.length ?? 0) + 1),
+      author: world.jira.userRef(REPORTER),
+      created: new Date().toISOString(),
+      items: [
+        { field: 'project', fieldtype: 'jira', fieldId: 'project', fromString: 'Old project', toString: 'New project' },
+        { field: 'Key', fieldtype: 'jira', fieldId: 'issuekey', fromString: oldKey, toString: issueKey },
+      ],
+    },
+  ];
+}
+
+/** Every read of a work item's history fails while `fn` runs (Jira is unreachable for it); other Jira calls work. */
+async function withHistoryReadsFailing(fn) {
+  const real = world.jira.handle.bind(world.jira);
+  const handle = vi.spyOn(world.jira, 'handle').mockImplementation(async (req) => {
+    if (/\/changelog(\?|$)/.test(String(req?.path))) throw new Error('socket hang up');
+    return real(req);
+  });
+  try {
+    return await fn();
+  } finally {
+    handle.mockRestore();
   }
 }
 
@@ -571,4 +611,46 @@ describe('Rovo / MCP: a stored result is reported only when the seal backs it (#
     expect(beforeLine).toMatch(/^Before the review, Ghostline's verdict was Needs review\. The decision /);
     expect((await queue()).count).toBe(20);
   }, scaled(240000));
+
+  it('S9. a verified work item that was moved to another project is reported as the Done gate accepts it; an edited one is not, and an unread history is "unchecked" (#357)', async () => {
+    const P = 'SEI';
+    const issue = await verified(P, 16);
+    const open = await needsReview(P, 17);
+    const k = issue.key;
+    const st = state(k);
+    await movedHereFrom('OLD-41', k);
+    await movedHereFrom('OLD-42', open.key);
+    expect(await world.kvs.get(`seal:${k}`)).toBeUndefined();
+
+    // The gate and every answer find the same seal, under the key the work item had.
+    expect(await gate(k)).toEqual({ result: true });
+    for (const action of ISSUE_ACTIONS) {
+      const r = await ask(action, k);
+      expect(r.error, action).toBeUndefined();
+      expect(r, action).toMatchObject({ issueKey: k, status: 'pass', verdict: 'pass', gateOpen: true, confidence: st.verdict.confidence });
+      expect(r.recordChanged, action).toBeUndefined();
+      expect(r.recordUnchecked, action).toBeUndefined();
+    }
+    const queue = await rovo('list-review-queue', { projectKey: P });
+    expect(queue).toMatchObject({ count: 1, items: [{ issueKey: open.key }] });
+    expect(queue.notListed).toBeUndefined();
+
+    // Jira can't be reached for the history: nobody is told the record was changed.
+    await withHistoryReadsFailing(async () => {
+      for (const action of READ_ACTIONS) {
+        const r = await ask(action, k);
+        expectWithheld(action, r, issue, { mark: 'recordUnchecked', message: uncheckedMessage(k), next: 'Next: ask again in a moment.' });
+        expect(r.recordChanged, action).toBeUndefined();
+      }
+      expect(await rovo('list-review-queue', { projectKey: P })).toMatchObject({ count: 0, items: [], notListed: [{ issueKey: open.key, reason: 'unchecked' }] });
+      // The gate fails closed, as before.
+      expect((await gate(k)).result).toBe(false);
+    });
+
+    // An editor rewrites the moved record to another result: the earlier seal no longer agrees.
+    rewrite(k, (s) => ({ ...s, status: 'fail', verdict: { ...s.verdict, verdict: 'fail' } }));
+    for (const action of READ_ACTIONS) expectWithheld(action, await ask(action, k), issue);
+    rewrite(open.key, (s) => ({ ...s, verdict: { ...s.verdict, after: { ...s.verdict.after, attachmentId: '999999' } } }));
+    expect(await rovo('list-review-queue', { projectKey: P })).toMatchObject({ count: 0, notListed: [{ issueKey: open.key, reason: 'changed' }] });
+  }, scaled(180000));
 });

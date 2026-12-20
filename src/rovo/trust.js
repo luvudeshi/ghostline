@@ -12,9 +12,13 @@
 //      (reasons, defect label, resolution comment, flag details, reviewer note) stays text and is
 //      cleaned, capped and listed in `untrustedFields` by src/rovo/untrusted.js.
 //
-// One KVS read per work item (recordProblem); no Jira read. storedState() is pure.
+// One KVS read per work item (recordProblem). The seal is stored under the key the work item had when
+// Ghostline last wrote its record, so a work item with no seal under its current key is looked up under
+// the keys it had before it was moved to another project, the lookup the Done gate uses
+// (sealUnderPreviousKeys, #357): one Jira history read, only then. storedState() is pure.
 import { ANSWER, STATUS, VERDICT } from '../contracts.js';
 import { readStateSeal, sealMatches } from '../security/stateSeal.js';
+import { sealUnderPreviousKeys } from '../validator/doneGate.js';
 
 export const KNOWN_STATUSES = new Set(Object.values(STATUS));
 const VERDICTS = new Set(Object.values(VERDICT));
@@ -30,20 +34,47 @@ export const RECORD = Object.freeze({
 });
 
 /**
- * Null when Ghostline's seal agrees with the stored record (or nothing is stored), else why the record
- * can't be reported (RECORD). Fails closed and never throws: an unknown status, a missing or different
- * seal and a failed seal read all leave the record unreported.
+ * How many moved-work-item lookups (one Jira history read each) an answer that checks many work items
+ * may make. A row past the allowance is "unchecked", never "changed".
  */
-export async function recordProblem(issueKey, state) {
-  if (state == null) return null;
-  if (typeof state !== 'object' || typeof state.status !== 'string' || !KNOWN_STATUSES.has(state.status)) return RECORD.CHANGED;
+export const MOVE_LOOKUPS_MAX = 20;
+
+/** A shared allowance of moved-work-item lookups for one answer (list-review-queue checks up to 50 rows). */
+export const moveLookups = (max = MOVE_LOOKUPS_MAX) => ({ left: max });
+
+/**
+ * Ghostline's seal for a work item: `{ seal, unread }`. A work item verified as FAC-12 and then moved to
+ * another project (now OPS-7) keeps its record, and its seal stays under FAC-12: when the current key
+ * holds no seal, the newest earlier key that holds one answers (sealUnderPreviousKeys). `unread` is true
+ * when the seal is not known either way: a read failed, or `lookups` (moveLookups) is spent.
+ * One KVS read; only when the current key has no seal, one Jira history read and one KVS read per
+ * earlier key (at most five). Never throws.
+ */
+async function sealOfWorkItem(issueKey, lookups = null) {
   let seal;
   try {
     seal = await readStateSeal(issueKey);
   } catch (err) {
     console.warn(`[ghostline] could not read the seal of ${issueKey}:`, err?.message ?? err);
-    return RECORD.UNCHECKED;
+    return { seal: null, unread: true };
   }
+  if (seal) return { seal, unread: false };
+  if (lookups && lookups.left-- <= 0) return { seal: null, unread: true };
+  return sealUnderPreviousKeys(issueKey);
+}
+
+/**
+ * Null when Ghostline's seal agrees with the stored record (or nothing is stored), else why the record
+ * can't be reported (RECORD). Fails closed and never throws: an unknown status and a missing or
+ * different seal leave the record unreported as changed; a seal, or the history of a work item with no
+ * seal under its current key, that could not be read leaves it unreported as unchecked.
+ * `lookups` (moveLookups) bounds the history reads of an answer that checks many work items.
+ */
+export async function recordProblem(issueKey, state, lookups = null) {
+  if (state == null) return null;
+  if (typeof state !== 'object' || typeof state.status !== 'string' || !KNOWN_STATUSES.has(state.status)) return RECORD.CHANGED;
+  const { seal, unread } = await sealOfWorkItem(issueKey, lookups);
+  if (unread) return RECORD.UNCHECKED;
   return sealMatches(state, seal) ? null : RECORD.CHANGED;
 }
 
@@ -63,18 +94,19 @@ export function recordMessage(issueKey, problem) {
 /**
  * The status Ghostline's own seal holds for a work item, or null (no seal, or it could not be read).
  * Only the app writes the seal, so this says what the app last recorded whatever the user-writable
- * record shows now. One KVS read; no Jira read; never throws.
+ * record shows now, also for a work item that was moved to another project since (sealOfWorkItem).
+ * One KVS read, plus one Jira history read when the current key has no seal; never throws.
  */
 export async function sealedStatus(issueKey) {
-  const seal = await readStateSeal(issueKey).catch(() => null);
-  return typeof seal?.status === 'string' && KNOWN_STATUSES.has(seal.status) ? seal.status : null;
+  const { seal, unread } = await sealOfWorkItem(issueKey);
+  return !unread && typeof seal?.status === 'string' && KNOWN_STATUSES.has(seal.status) ? seal.status : null;
 }
 
 /**
  * How Ghostline judged another work item, or null. For a caller that holds only a status (an earlier
  * visit in a repair history, #283): it counts when it is one of Ghostline's own statuses and the seal
- * holds the same status for that work item. One KVS read, or none when the caller already holds the
- * sealed status (`sealed`, from sealedStatus); no Jira read; never throws.
+ * holds the same status for that work item. The reads are sealedStatus's, or none when the caller
+ * already holds the sealed status (`sealed`, from sealedStatus); never throws.
  */
 export async function trustedVerdictStatus(visit, sealed = undefined) {
   const status = visit?.verdictStatus;
@@ -126,8 +158,9 @@ export const storedPercent = percent;
  * withRecurrenceStubs in resolvers/audit.js). Its status and photo ids are read from that work item's own
  * record, which its editors can rewrite. The status and the after photo are kept only when the seal holds
  * the same two; the before photo, which the seal does not cover, only when it has the shape of an id.
- * The title and the open flag come from Jira and stay. At most one KVS read, and none when the stub has
- * no status (no record was read for the work item) or text in its place; no Jira read; never throws.
+ * The title and the open flag come from Jira and stay. The reads are recordProblem's (one KVS read, and
+ * one Jira history read when the current key holds no seal), and none when the stub has no status (no
+ * record was read for the work item) or text in its place; never throws.
  */
 export async function sealedStub(stub) {
   if (!isObject(stub)) return null;

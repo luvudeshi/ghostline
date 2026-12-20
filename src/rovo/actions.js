@@ -20,7 +20,7 @@ import { loadHistory, spanDays } from '../resolvers/panelHistory.js';
 import { findRootCause } from '../resolvers/panelRootCause.js';
 import { publishAuditReport } from './publishReport.js';
 import { sanitizeResult, cleanAuditData, cleanStateText, cleanUserText } from './untrusted.js';
-import { RECORD, recordProblem, recordMarks, recordMessage, sealedStatus, sealedStub, storedState, storedFlags, storedPercent, storedReasons, trustedVerdictStatus } from './trust.js';
+import { RECORD, moveLookups, recordProblem, recordMarks, recordMessage, sealedStatus, sealedStub, storedState, storedFlags, storedPercent, storedReasons, trustedVerdictStatus } from './trust.js';
 import {
   resolveSiteBase,
   linksFor,
@@ -377,7 +377,8 @@ async function runFixAudit(payload) {
 /**
  * The audit report's "Came back" rows. A row can describe a work item outside the audit (`issue`, `ofIssue`)
  * from that work item's own record, so each description goes through sealedStub: one seal read per work
- * item, at most two per row.
+ * item, at most two per row. A work item with no seal under its current key also costs one Jira history
+ * read (it may have been moved to another project, #357): at most 20 for the 10 rows an answer carries.
  */
 async function sealedRecurrences(rows) {
   const checked = new Map();
@@ -461,9 +462,13 @@ async function listReviewQueue(payload) {
   // A row with no after photo and no write time has no stored record behind it: fetchReviewQueue keeps a
   // row whose record it could not read (a Jira error, or the search index ahead of the property). There
   // is nothing to hold against the seal, so such a row is unchecked, never "changed", and costs no read.
+  // A row with no seal under its current key may be a work item that was moved to another project: its
+  // history is read for its earlier keys (#357), for at most MOVE_LOOKUPS_MAX rows of one answer. A row
+  // past that is unchecked too.
   const noRecord = (q) => q.afterId == null && q.updatedAt == null;
+  const lookups = moveLookups();
   const problems = await mapLimit(queue, 10, (q) =>
-    noRecord(q) ? RECORD.UNCHECKED : recordProblem(q.issueKey, { status: STATUS.UNCERTAIN, verdict: { after: { attachmentId: q.afterId ?? null } } }),
+    noRecord(q) ? RECORD.UNCHECKED : recordProblem(q.issueKey, { status: STATUS.UNCERTAIN, verdict: { after: { attachmentId: q.afterId ?? null } } }, lookups),
   );
   const waiting = queue.filter((_, i) => !problems[i]);
   const notListed = queue.map((q, i) => (problems[i] ? { issueKey: q.issueKey, reason: problems[i] } : null)).filter(Boolean);
@@ -497,7 +502,9 @@ const LIVE_RESULT = new Set([STATUS.PASS, STATUS.FAIL, STATUS.UNCERTAIN, STATUS.
  * (`source: 'audit'`), the rule get-fix-evidence follows (liveOrAudited), so the two actions agree on
  * the same work item. The seal decides which case applies, never the user-writable record: when the
  * seal holds a live result that the record no longer shows, the status is null and no older audit row
- * stands in for it. One KVS read, plus auditedState's reads when there is no live result. Never throws.
+ * stands in for it. One KVS read (and, for a visit with no seal under its current key, one Jira history
+ * read: it may have been moved to another project since, #357), plus auditedState's reads when there is
+ * no live result. Never throws.
  */
 async function visitVerdict(visit) {
   const sealed = await sealedStatus(visit?.issueKey);
@@ -519,9 +526,10 @@ async function visitVerdict(visit) {
  * The visits are what the issue panel shows, from the same function (loadHistory, src/resolvers/panelHistory.js),
  * so the same rules hold: every earlier work item is read as the user, one they can't browse is counted
  * in `hiddenCount` and never named, and `claim` is the technician's words already cleaned and quoted.
- * The only Jira reads beyond loadHistory's walk (bounded by its own caps) are one per listed visit that
- * has no live result (auditedState checks it is still Done with the photo the audit judged), at most
- * HISTORY_MAX_VISITS. The root-cause lookup is the panel's (findRootCause), once per call, and it is not
+ * The only Jira reads beyond loadHistory's walk (bounded by its own caps) are, per listed visit that has
+ * no live result, its history (sealedStatus looks for a seal under a key it had before a move) and one
+ * by auditedState (it checks the visit is still Done with the photo the audit judged): at most two per
+ * visit and HISTORY_MAX_VISITS visits. The root-cause lookup is the panel's (findRootCause), once per call, and it is not
  * given this work item's links to the earlier work items (`earlierKeys`): none of those is a root-cause
  * item, so none is read again for its labels. Read-only.
  */
