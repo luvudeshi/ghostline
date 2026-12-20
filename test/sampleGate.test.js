@@ -127,7 +127,7 @@ describe('pure helpers', () => {
 
   it("#386 the steps name Jira's rule path as the judge guide does, and the mock preview shows the same steps", () => {
     const steps = g.manualSteps('GHST');
-    expect(steps[2]).toBe('Under Rules, in Validate details, select Add validate details rule, choose Ghostline proof-of-fix, then select Select and Add.');
+    expect(steps[2]).toBe('Under Rules, in Validate details, select Add validate details rule, choose Ghostline proof-of-fix, select Select, then select Add.');
     expect(steps[3]).toBe('Select Update workflow so the change is published.');
     // The guide's path was checked by hand on a real site (docs/JUDGES.md, section 3, step 5).
     const guide = readFileSync(new URL('../docs/JUDGES.md', import.meta.url), 'utf8');

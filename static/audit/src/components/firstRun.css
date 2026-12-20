@@ -208,6 +208,11 @@
     grid-column: 2;
     justify-items: start;
   }
+
+  /* Every sample's summary starts on its own line under the key, whatever its length. */
+  .guide-live__summary {
+    flex-basis: 100%;
+  }
 }
 
 /* ---------- open sample work items to verify ---------- */

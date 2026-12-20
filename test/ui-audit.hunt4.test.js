@@ -14,12 +14,13 @@ describe('audit: a finished run counts only the work items it could check', () =
 
   it('says "Checked N of M" with the Checked tile count when some could not be checked', () => {
     expect(start).toBeGreaterThan(0);
-    expect(line).toContain("counts.skipped > 0\n                  ? `Checked ${audited} of ${denom || run.processed || 0} work items`");
+    expect(line).toContain("counts.skipped > 0\n                    ? `Checked ${audited} of ${denom || run.processed || 0} work items`");
     expect(line).toContain('`Checked all ${denom || run.processed || 0} work items`');
   });
 
   it('shows the not-sure glyph instead of the pass glyph when some could not be checked', () => {
-    expect(line).toContain("verdict={active ? 'pending' : counts.skipped > 0 ? 'uncertain' : 'pass'}");
+    // A stalled or stopped run (partial) shows the not-sure glyph too.
+    expect(line).toContain("verdict={active ? 'pending' : partial || counts.skipped > 0 ? 'uncertain' : 'pass'}");
   });
 });
 

@@ -448,7 +448,7 @@ function ReviewDetail({ item, busy, signed = null, stillSign = false, onDecide, 
                   {answer.word}
                 </span>
                 {field === 'claimSupported' && item.resolutionComment ? (
-                  <span className="answer__quote"> &ldquo;{item.resolutionComment}&rdquo;</span>
+                  <span className="answer__quote">&ldquo;{item.resolutionComment}&rdquo;</span>
                 ) : null}
               </dd>
             </div>

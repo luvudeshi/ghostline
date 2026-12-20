@@ -805,7 +805,7 @@ export const INTERACTIONS = [
       if ((await current.innerText()).trim() !== 'FAC-161') throw new Error(`the review opened on ${await current.innerText()}, not FAC-161`);
       if ((await rows()).includes('Matches the comment?')) throw new Error('"Matches the comment?" is shown for FAC-161, which has no repair comment');
       t.step('FAC-161 (no repair comment): Same place? and Fixed? only');
-      // FAC-187 was closed with one: the row is back, with the technician's words beside the answer.
+      // FAC-187 was closed with one: the row is back, with the technician's words under the answer.
       await page.locator('#panel-review .queue-row').filter({ hasText: 'FAC-187' }).click();
       const row = page.locator('#panel-review dl.punch .punch__row').filter({ has: page.locator('dt', { hasText: 'Matches the comment?' }) });
       await row.waitFor({ timeout: 5000 });
