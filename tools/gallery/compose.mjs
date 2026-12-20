@@ -71,7 +71,7 @@ const FRAMES = [
     slug: 'verdict-not-fixed',
     app: 'panel',
     query: 'scenario=fail',
-    clip: { x: 0, y: 0, width: 1280, height: 940 },
+    clip: { x: 0, y: 0, width: 1280, height: 1074 }, // through the gate note, the actions and the Why card
     caption: 'Not fixed: the close-ups show the leak is still there, and each answer says why',
   },
   {
@@ -80,25 +80,26 @@ const FRAMES = [
     app: 'panel',
     query: 'scenario=pass',
     theme: 'dark',
-    clip: { x: 0, y: 0, width: 1280, height: 912 },
+    clip: { x: 0, y: 0, width: 1280, height: 1018 }, // through the gate note, the actions and the Why card
     caption: 'Verified: same place, problem gone, photo matches the comment (Jira dark mode)',
   },
   {
     id: '05',
     slug: 'done-gate-refusal',
     app: 'audit',
-    query: 'scenario=fresh-loaded&gate=off',
+    // Gate on, and the sample after photo already checked on GHST-18 (Still broken), so Jira refuses Done because the
+    // photo doesn't show the fix, not because there is no photo.
+    query: 'scenario=fresh-loaded&gate=on&live=checked',
     async run(page) {
-      await page.getByRole('button', { name: 'Add Done gate' }).click();
-      await page.getByText(/Jira asks Ghostline before any work item in GHST moves to Done/).waitFor({ timeout: 8000 });
       await page.getByRole('button', { name: 'Move to Done' }).click();
-      await page.getByText(/^Ghostline: Done is blocked/).waitFor({ timeout: 10000 });
-      await page.waitForTimeout(4500); // let the "gate is on" toast go
+      await page.getByText(/^Ghostline: Done is blocked because the after photo doesn't show the fix/).waitFor({ timeout: 10000 });
+      await page.waitForTimeout(4500); // let any toast go
     },
-    // Side by side: the guide's fake-fix photo pair, and Jira's refusal in the last two guide steps.
+    // Side by side: the guide's fake-fix photo pair (without the tour line under it), and the last two guide steps:
+    // the gate is on, and Jira's refusal of GHST-18.
     clips: [
-      { x: 40, y: 394, width: 681, height: 343 },
-      { x: 754, y: 918, width: 486, height: 304 },
+      { x: 666, y: 186, width: 528, height: 206 },
+      { x: 58, y: 920, width: 610, height: 238 },
     ],
     caption: 'The Done gate: Jira refuses to move a work item to Done until the photo shows the fix',
   },
@@ -136,7 +137,7 @@ const FRAMES = [
     slug: 'admin-get-started',
     app: 'admin',
     query: 'scenario=fresh&module=getstarted',
-    clip: { x: 16, y: 8, width: 848, height: 686 },
+    clip: { x: 16, y: 8, width: 848, height: 958 }, // the masthead and the whole setup checklist
     caption: 'Get started: a setup checklist and one button that loads a sample project',
   },
 ];
