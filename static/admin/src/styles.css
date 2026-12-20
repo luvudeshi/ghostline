@@ -2165,7 +2165,7 @@ label.scope__row:hover {
 /* =============================================================================================
  * Bold blueprint layer. The page sits on a blueprint-blue ground; the top of every screen is a
  * deep blueprint hero (measuring grid, cyan glow) carrying the title and the settings in force as
- * colored tiles with the sign-off stamp; each section is a sheet with a colored top stripe coding
+ * glass tiles with the sign-off stamp; each section is a sheet with a colored top stripe coding
  * what it is. Motion only under prefers-reduced-motion: no-preference; with reduce everything is static.
  * ============================================================================================= */
 
@@ -2349,7 +2349,10 @@ html[data-color-mode='dark'] .hero {
   margin-top: var(--gl-space-4);
 }
 
-/* ---------- the settings in force: colored tiles on the hero ---------- */
+/* ---------- the settings in force: glass tiles on the hero ---------- */
+/* Every setting is the same dark glass tile: green and ochre are verdict colors everywhere else in
+   Ghostline, so the only solid fill on the hero is the sign-off stamp. The top rule is cyan for the
+   settings you choose and grey for the save record. */
 .hero .title-block {
   gap: 10px;
   margin: var(--gl-space-5) 0 0;
@@ -2363,45 +2366,20 @@ html[data-color-mode='dark'] .hero {
   }
 }
 .hero .title-block__cell {
-  --tile: rgba(255, 255, 255, 0.08);
-  --tile-ink: #ffffff;
-  --tile-edge: rgba(143, 211, 234, 0.35);
+  --tile-rule: var(--bp-cyan);
   gap: 4px;
   padding: var(--gl-space-3) var(--gl-space-4) 14px;
   border-radius: 10px;
-  color: var(--tile-ink);
-  background: linear-gradient(165deg, transparent 45%, rgba(0, 0, 0, 0.14)), var(--tile);
+  color: #ffffff;
+  /* A dark base so the white text keeps its contrast wherever the hero gradient is lightest. */
+  background: linear-gradient(165deg, transparent 45%, rgba(0, 0, 0, 0.14)), rgba(7, 28, 44, 0.5);
   box-shadow:
-    inset 0 0 0 1px var(--tile-edge),
-    0 6px 18px rgba(0, 0, 0, 0.18);
-}
-/* Glass tiles over the grid: a dark base so the white text keeps its contrast wherever the gradient is lightest. */
-.hero .title-block__cell--scope,
-.hero .title-block__cell--saved {
-  --tile: rgba(7, 28, 44, 0.5);
-  box-shadow:
-    inset 0 4px 0 var(--bp-cyan),
-    inset 0 0 0 1px var(--tile-edge),
+    inset 0 4px 0 var(--tile-rule),
+    inset 0 0 0 1px rgba(143, 211, 234, 0.35),
     0 6px 18px rgba(0, 0, 0, 0.18);
 }
 .hero .title-block__cell--saved {
-  box-shadow:
-    inset 0 4px 0 #9fb8c9,
-    inset 0 0 0 1px var(--tile-edge),
-    0 6px 18px rgba(0, 0, 0, 0.18);
-}
-.hero .title-block__cell--unsure {
-  --tile: var(--bp-review-fill);
-  --tile-ink: var(--bp-on-review);
-  --tile-edge: rgba(255, 255, 255, 0.35);
-}
-.hero .title-block__cell--bar {
-  --tile: var(--bp-pass-fill);
-  --tile-edge: rgba(111, 227, 196, 0.5);
-}
-.hero .title-block__cell--model {
-  --tile: var(--bp-violet-fill);
-  --tile-edge: rgba(200, 188, 255, 0.5);
+  --tile-rule: #9fb8c9;
 }
 .hero .title-block__cell--signoff {
   padding: 0;
@@ -2410,20 +2388,14 @@ html[data-color-mode='dark'] .hero {
 }
 .hero .title-block__label,
 .hero .title-block__sub {
-  color: var(--tile-ink);
+  color: #ffffff;
 }
 .hero .title-block__label {
   font-weight: var(--gl-weight-medium);
 }
 .hero .title-block__value {
   font: var(--gl-weight-semibold) 26px / 1.1 var(--gl-family-display);
-  color: var(--tile-ink);
-}
-.hero .title-block__cell--unsure .glyph,
-.hero .title-block__cell--bar .glyph,
-.hero .title-block__cell--model .glyph {
-  color: currentColor;
-  --tint: transparent;
+  color: #ffffff;
 }
 .hero .title-block__changed {
   top: 0;
@@ -2434,14 +2406,8 @@ html[data-color-mode='dark'] .hero {
   color: var(--bp-on-review);
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
 }
-.hero .title-block__cell--unsure .title-block__changed {
-  background: #ffffff;
-}
 .hero .title-block__cell.is-changed::after {
   --cloud: #ffe7a8;
-}
-.hero .title-block__cell--unsure.is-changed::after {
-  --cloud: var(--bp-on-review);
 }
 
 /* The sign-off stamp on the hero: signed off is a solid viridian plate with a white double rule and a glow. */
