@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
 import { FLAGS } from '../src/contracts.js';
 import { flagWords } from '../static/audit/src/components/copy.js';
 import { FLAG_TEXT as CARD_FLAG_TEXT } from '../src/pipeline/card.js';
@@ -44,6 +45,20 @@ describe('photo check labels match across apps', () => {
     expect(PANEL_FLAG_TEXT.after_similar_to_other_issue.label).toBe(want);
     expect(confluenceLabel('after_similar_to_other_issue')).toBe(want);
     expect(auditReportLabel('after_similar_to_other_issue')).toBe(want);
+  });
+
+  it("tags the gadget's worst tiles with the same labels, matching its reason words", () => {
+    const src = readFileSync(new URL('../static/gadget/src/components/Worst.jsx', import.meta.url), 'utf8');
+    const tags = [...src.matchAll(/\{ kind: '(\w+)', test: \/(.+?)\/(\w*), label: '([^']+)' \}/g)].map((m) => ({ kind: m[1], re: new RegExp(m[2], m[3]), label: m[4] }));
+    expect(tags.map((t) => t.kind)).toEqual(['reused', 'same', 'time']);
+    const want = { reused: 'after_reused_from_other_issue', same: 'after_identical_to_before', time: 'after_captured_before_ticket' };
+    for (const t of tags) {
+      const code = want[t.kind];
+      expect(t.label, t.kind).toBe(canonical(code));
+      // the tile's reason (worstReason) selects this tag and no earlier one
+      const reason = worstReason({ flags: [{ code, hard: true }], evidence: { reused: { fromIssueKey: 'FAC-12' } } });
+      expect(tags.find((x) => x.re.test(reason))?.kind, `${code}: "${reason}"`).toBe(t.kind);
+    }
   });
 
   it("names a hard photo check on the gadget's worst list with the same label", () => {

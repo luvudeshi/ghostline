@@ -167,3 +167,43 @@ describe('gadget: the gap chip fits at every rate', () => {
     expect(dim).toMatch(/\{points\} \{plural\(points, 'point', 'points'\)\} not verified/);
   });
 });
+
+// Saatvik's regression hunt 3 (Dec 20): the draft chip, the edit form at 300px and the worst tiles' corner tags.
+// The smoke harness checks the first two in the page (tools/ui-smoke/lib/apps.mjs: draftChipClear, periodsFit).
+describe('gadget: hunt 3', () => {
+  const at = (re) => css.search(re);
+
+  it('the draft "? points not verified" chip hangs under the dimension line at every width', () => {
+    expect(read('static/gadget/src/components/DraftPair.jsx')).toMatch(/<span className="dim__label">\? points not verified<\/span>/);
+    const hang = at(/\n\.state--setup \.pair--draft \.dim__label,\n\.config__preview \.pair--draft \.dim__label \{\n\s*top: calc\(var\(--y\) \+ 6px\);\n\s*left: calc\(\(var\(--v\) \+ var\(--r\)\) \* 50%\);\n\s*transform: translateX\(-50%\);/);
+    const room = at(/\n\.state--setup \.pair--draft:has\(> \.dim\) \.ruler,\n\.config__preview \.pair--draft:has\(> \.dim\) \.ruler \{\n\s*margin-top: calc\(var\(--gl-dim-offset\) \+ 30px \+ var\(--gl-space-2\)\);/);
+    expect(hang).toBeGreaterThan(0);
+    expect(room).toBeGreaterThan(hang);
+    // top level, not inside a container query (it was @container draft (max-width: 419px), so wider cards set
+    // the chip in the line over both ticks), and after the in-line chip rule it overrides
+    const before = css.slice(0, hang);
+    expect(before.split('{').length).toBe(before.split('}').length);
+    expect(hang).toBeGreaterThan(css.indexOf('\n.state--setup .dim__label {'));
+    expect(css).not.toMatch(/@container draft \(max-width: 419px\) \{\s*\.state--setup/);
+  });
+
+  it('the three periods fit the edit form at the gadget\'s narrowest without changing wider widths', () => {
+    const narrow = at(/@container gadget \(max-width: 359px\) \{\s*\.seg-ctl__opt \{\s*padding: 0 var\(--gl-space-2\);\s*\}\s*\}/);
+    expect(narrow).toBeGreaterThan(0);
+    // after the blueprint .seg-ctl__opt rule (padding 0 var(--gl-space-4)) so it wins the cascade
+    const wide = at(/\n\.seg-ctl__opt \{\n\s*z-index: 1;\n\s*justify-content: center;\n\s*padding: 0 var\(--gl-space-4\);/);
+    expect(wide).toBeGreaterThan(0);
+    expect(narrow).toBeGreaterThan(wide);
+  });
+
+  it('a "Same photo" tile gets a corner tag like a reused photo and one taken before the report', () => {
+    const worst = read('static/gadget/src/components/Worst.jsx');
+    const tags = worst.slice(worst.indexOf('const REASON_TAGS'), worst.indexOf('function ReasonTag'));
+    expect(tags).toMatch(/\{ kind: 'reused', test: \/reused\/i, label: 'Reused photo' \}/);
+    expect(tags).toMatch(/\{ kind: 'same', test: \/\^same photo\\b\/i, label: 'Same photo' \}/);
+    expect(tags).toMatch(/\{ kind: 'time', test: \/before the report\|capture time\|clock\/i, label: 'Taken before the report' \}/);
+    const tag = worst.slice(worst.indexOf('function ReasonTag'), worst.indexOf('function Brackets'));
+    for (const kind of ['reused', 'same', 'time']) expect(tag).toMatch(new RegExp(`\\{tag\\.kind === '${kind}' && \\(`));
+    expect(tag).toMatch(/<span className="tag">/);
+  });
+});
