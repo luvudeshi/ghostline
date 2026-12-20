@@ -612,7 +612,12 @@ function repairHistorySummary(issueKey, recurrences, history) {
   const hidden = Number(history.hiddenCount) > 0 ? Math.floor(Number(history.hiddenCount)) : 0;
   const n = Number.isInteger(history.visitNumber) && history.visitNumber > 1 ? history.visitNumber : visits.length + hidden + 1;
   const span = Number(history.spanDays);
-  const within = history.spanDays != null && Number.isFinite(span) && span >= 1 ? ` in ${plural(Math.floor(span), 'day')}` : '';
+  // The panel's headline words (#437): the days run from the first report, not from the last repair. Left out
+  // under a day, when unknown, and when a visit is hidden (the first report may be on it).
+  const within =
+    !hidden && history.spanDays != null && Number.isFinite(span) && span >= 1
+      ? `, ${plural(Math.floor(span), 'day')} after the ${history.truncated ? 'earliest report found' : 'first report'}`
+      : '';
   let head = `${issueKey}: visit ${n}${history.truncated ? ' or more' : ''} to this spot${within}. It was closed as fixed ${history.truncated ? 'at least ' : ''}${plural(n - 1, 'time')} before.`;
   if (hidden) head += hidden === 1 ? " 1 earlier repair is on a work item you can't see." : ` ${hidden} earlier repairs are on work items you can't see.`;
   const named = new Set(visits.map((v) => v.issueKey));

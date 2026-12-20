@@ -75,7 +75,7 @@ describe('recurrenceSummary with a repair history', () => {
   it('says which visit this is, quotes each technician, and points at the cause', () => {
     const text = recurrenceSummary('FAC-12', recs, history());
     expect(lines(text)).toEqual([
-      'FAC-12: visit 3 to this spot in 46 days. It was closed as fixed 2 times before.',
+      'FAC-12: visit 3 to this spot, 46 days after the first report. It was closed as fixed 2 times before.',
       'FAC-3 (Verified), closed Nov 3, 2026 by Dana Lee, held 37 days: "Tightened the flange bolts and dried the joint."',
       'FAC-7 (Verified), closed Dec 12, 2026 by Marco Ruiz, held 6 days: "Fitted a repair clamp over the joint."',
       'Next: the last repair (FAC-7) was verified and still did not hold, so find the cause before FAC-12 is closed again. "Open a root-cause work item" in the Ghostline panel on FAC-12 creates one linked to these repairs.',
@@ -111,7 +111,8 @@ describe('recurrenceSummary with a repair history', () => {
 
   it('an earlier visit the user cannot see is counted in the panel\'s words, never named', () => {
     const one = recurrenceSummary('FAC-12', recs.slice(0, 1), history({ visits: [first], hiddenCount: 1 }));
-    expect(lines(one)[0]).toBe("FAC-12: visit 3 to this spot in 46 days. It was closed as fixed 2 times before. 1 earlier repair is on a work item you can't see.");
+    // No day count with a hidden visit: the first report may be on the work item the user can't see.
+    expect(lines(one)[0]).toBe("FAC-12: visit 3 to this spot. It was closed as fixed 2 times before. 1 earlier repair is on a work item you can't see.");
     const onlyHidden = recurrenceSummary('FAC-12', [], { visitNumber: 3, spanDays: null, visits: [], hiddenCount: 2, truncated: false, rootCause: null });
     expect(lines(onlyHidden)).toEqual([
       "FAC-12: visit 3 to this spot. It was closed as fixed 2 times before. 2 earlier repairs are on work items you can't see.",
@@ -123,7 +124,7 @@ describe('recurrenceSummary with a repair history', () => {
     const many = [1, 2, 3, 4, 5].map((i) => ({ ...first, issueKey: `FAC-${i}`, resolvedAt: D(7, i), heldDays: i }));
     const without = lines(recurrenceSummary('FAC-12', recs, history({ visitNumber: 6, visits: many })));
     expect(without).toHaveLength(5);
-    expect(without[0]).toMatch(/^FAC-12: visit 6 to this spot in 46 days\. It was closed as fixed 5 times before\.$/);
+    expect(without[0]).toBe('FAC-12: visit 6 to this spot, 46 days after the first report. It was closed as fixed 5 times before.');
     expect(without.slice(1, 4).map((l) => l.split(' ')[0])).toEqual(['FAC-3', 'FAC-4', 'FAC-5']);
     const withRoot = lines(recurrenceSummary('FAC-12', recs, history({ visitNumber: 6, visits: many, rootCause: { issueKey: 'FAC-13', statusName: 'In Progress', done: false } })));
     expect(withRoot).toHaveLength(5);
@@ -132,16 +133,16 @@ describe('recurrenceSummary with a repair history', () => {
   });
 
   it('a chain too long to walk says "or more", and an unknown span is left out', () => {
-    expect(lines(recurrenceSummary('FAC-12', recs, history({ truncated: true })))[0]).toBe('FAC-12: visit 3 or more to this spot in 46 days. It was closed as fixed at least 2 times before.');
+    expect(lines(recurrenceSummary('FAC-12', recs, history({ truncated: true })))[0]).toBe('FAC-12: visit 3 or more to this spot, 46 days after the earliest report found. It was closed as fixed at least 2 times before.');
     expect(lines(recurrenceSummary('FAC-12', recs, history({ spanDays: null })))[0]).toBe('FAC-12: visit 3 to this spot. It was closed as fixed 2 times before.');
     expect(lines(recurrenceSummary('FAC-12', recs, history({ spanDays: 0 })))[0]).toBe('FAC-12: visit 3 to this spot. It was closed as fixed 2 times before.');
-    expect(lines(recurrenceSummary('FAC-12', recs, history({ spanDays: 1, visitNumber: 2, visits: [second] })))[0]).toBe('FAC-12: visit 2 to this spot in 1 day. It was closed as fixed 1 time before.');
+    expect(lines(recurrenceSummary('FAC-12', recs, history({ spanDays: 1, visitNumber: 2, visits: [second] })))[0]).toBe('FAC-12: visit 2 to this spot, 1 day after the first report. It was closed as fixed 1 time before.');
   });
 
   it('possible matches by photo similarity alone are named after the count, three at most', () => {
     const possible = ['FAC-20', 'FAC-21', 'FAC-22', 'FAC-23'].map((issueKey) => ({ issueKey, confirmed: false }));
     const head = lines(recurrenceSummary('FAC-12', [...recs, ...possible], history()))[0];
-    expect(head).toBe('FAC-12: visit 3 to this spot in 46 days. It was closed as fixed 2 times before. 4 more possible matches by photo similarity: FAC-20, FAC-21, FAC-22.');
+    expect(head).toBe('FAC-12: visit 3 to this spot, 46 days after the first report. It was closed as fixed 2 times before. 4 more possible matches by photo similarity: FAC-20, FAC-21, FAC-22.');
     expect(lines(recurrenceSummary('FAC-12', [...recs, possible[0]], history()))[0]).toMatch(/1 more possible match by photo similarity: FAC-20\.$/);
   });
 
