@@ -11,6 +11,7 @@ import {
   screenFor,
   statusMeta,
   verificationProgress,
+  waitStep,
 } from './lib/status.js';
 import { Header } from './components/Header.jsx';
 import { Banner, Button, Skeleton } from './components/ui.jsx';
@@ -229,26 +230,12 @@ export default function App() {
     const id = setInterval(async () => {
       const next = await load({ silent: true });
       const w = waitRef.current;
-      if (!next) return;
       if (w) {
-        if (next.state?.status === STATUS.VERIFYING || jobActive(next.job)) w.sawActive = true;
-        const p = verificationProgress(next, w);
-        if (p === 'done') {
-          setWait(null);
-          if (awaitsEvidence(next.state)) startEvidenceWait(next.state.verdict);
-          const meta = statusMeta(next.state?.status);
-          flag({
-            id: `ghostline-${Date.now()}`,
-            title: `Ghostline: ${meta.title}`,
-            type: meta.tone === 'success' ? 'success' : meta.tone === 'danger' ? 'error' : 'warning',
-          });
-          return;
-        }
-        if (p === 'error') {
-          setWait(null);
-          return; // banner effect shows job.error
-        }
-        if (Date.now() - w.since > POLL_TIMEOUT_MS) setTimedOut(true);
+        if (next && (next.state?.status === STATUS.VERIFYING || jobActive(next.job))) w.sawActive = true;
+        // A failed read (offline, resolver error) still counts toward the timeout: polling never runs forever.
+        const p = waitStep(next, w);
+        if (p === 'done' || p === 'error') finishWait(next, p);
+        else if (p === 'timeout') setTimedOut(true);
       } else if (Date.now() - pollStartRef.current > POLL_TIMEOUT_MS) {
         setBaselineTimedOut(true);
         setBanner({
@@ -260,6 +247,28 @@ export default function App() {
     }, POLL_INTERVAL_MS);
     return () => clearInterval(id);
   }, [polling, load]);
+
+  /** The check the panel waited for finished ('done') or failed ('error': the banner effect shows job.error). */
+  function finishWait(next, outcome) {
+    setWait(null);
+    setTimedOut(false);
+    if (outcome !== 'done') return;
+    if (awaitsEvidence(next.state)) startEvidenceWait(next.state.verdict);
+    const meta = statusMeta(next.state?.status);
+    flag({
+      id: `ghostline-${Date.now()}`,
+      title: `Ghostline: ${meta.title}`,
+      type: meta.tone === 'success' ? 'success' : meta.tone === 'danger' ? 'error' : 'warning',
+    });
+  }
+
+  // "No result yet" stops polling, but a later read (Refresh, Ghostline's comment landing, the evidence
+  // poll) may already hold the result: show it instead of leaving the panel on "No result yet".
+  useEffect(() => {
+    if (!wait || !timedOut || !data) return;
+    const p = verificationProgress(data, wait);
+    if (p === 'done' || p === 'error') finishWait(data, p);
+  }, [data, wait, timedOut]);
 
   // The job reports done as soon as the verdict is stored; the evidence card is uploaded a few seconds later
   // (src/jobs/effects.js writes state.verdict.evidenceAttachmentId). Keep polling lightly until it lands so

@@ -560,6 +560,20 @@ describe('panel resolver', () => {
     expect(await call('closeAsVerified')).toEqual({ ok: false, error: 'no done transition' });
   });
 
+  it('closeAsVerified on a work item someone already closed answers ok instead of a transition error', async () => {
+    const issue = issueWith([att('1', 'leak.jpg', '2026-12-01T10:01:00Z'), att('2', 'fixed.jpg', '2026-12-04T10:00:00Z', 'tech')]);
+    issue.fields.status = { statusCategory: { key: 'done' } };
+    m.jira.getIssue.mockResolvedValue(issue);
+    m.jira.getState.mockResolvedValue({ status: 'pass', verdict: { verdict: 'pass', after: { attachmentId: '2' } } });
+    m.jira.transitionToDone.mockResolvedValue({ ok: false, error: 'No transition to a Done status is available from the current status' });
+    expect(await call('closeAsVerified')).toEqual({ ok: true, alreadyDone: true });
+    expect(m.jira.transitionToDone).not.toHaveBeenCalled();
+
+    // Already Done does not skip the evidence rule: a removed verified photo is still refused.
+    m.jira.getState.mockResolvedValue({ status: 'pass', verdict: { verdict: 'pass', after: { attachmentId: '9' } } });
+    expect((await call('closeAsVerified')).ok).toBe(false);
+  });
+
   it('closeAsVerified refuses when the verified after photo was removed, as the Done gate does', async () => {
     m.jira.getIssue.mockResolvedValue(issueWith([att('1', 'leak.jpg', '2026-12-01T10:01:00Z')]));
     m.jira.transitionToDone.mockResolvedValue({ ok: true });
@@ -569,7 +583,7 @@ describe('panel resolver', () => {
       expect(res.ok).toBe(false);
       expect(res.error).toMatch(/verified after photo was removed/);
     }
-    expect(m.jira.getIssue).toHaveBeenCalledWith('FAC-7', ['attachment']);
+    expect(m.jira.getIssue).toHaveBeenCalledWith('FAC-7', ['attachment', 'status']);
     expect(m.jira.transitionToDone).not.toHaveBeenCalled();
 
     // Still attached: it closes.

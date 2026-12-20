@@ -640,10 +640,13 @@ export async function handleCloseAsVerified(req) {
   }
   // The verified after photo must still be attached, as the Done gate requires: never close on a pass
   // whose evidence was removed.
-  const issue = await getIssue(issueKey, ['attachment']);
+  const issue = await getIssue(issueKey, ['attachment', 'status']);
   if (!issue) return { ok: false, error: `Work item ${issueKey} was not found.` };
   const decision = decideGate({ state, attachmentIds: attachmentIdsOf(issue) });
   if (!decision.result) return { ok: false, error: decision.errorMessage };
+  // Someone already closed it (another panel, a second tab, Jira's own status menu): Done has no
+  // transition to Done, so answer what the caller wanted instead of a transition error.
+  if (issue.fields?.status?.statusCategory?.key === 'done') return { ok: true, alreadyDone: true };
   const result = await transitionToDone(issueKey);
   return result?.ok ? { ok: true } : { ok: false, error: result?.error || 'No transition to a Done status is available.' };
 }
