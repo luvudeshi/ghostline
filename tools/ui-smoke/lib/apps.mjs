@@ -4,7 +4,7 @@
 export const APPS = {
   panel: {
     port: 6173,
-    scenarios: ['empty', 'needs-baseline', 'baselined', 'verifying', 'pass', 'fail', 'fail&gate=off', 'fail&gate=unenforced', 'uncertain', 'uncertain&unsure=allow', 'uncertain&closed=1', 'override_pass', 'cameback', 'cameback&visits=4', 'cameback&rootcause=open', 'copied', 'nokey', 'context', 'sample', 'sample-review', 'after-removed', 'after-removed&ctx=1', 'already-queued', 'fail&crops=badbox'],
+    scenarios: ['empty', 'needs-baseline', 'baselined', 'verifying', 'pass', 'fail', 'fail&gate=off', 'fail&gate=unenforced', 'uncertain', 'uncertain&unsure=allow', 'uncertain&closed=1', 'override_pass', 'cameback', 'cameback&visits=4', 'cameback&rootcause=open', 'cameback&recur=hidden', 'copied', 'nokey', 'context', 'sample', 'sample-review', 'after-removed', 'after-removed&ctx=1', 'already-queued', 'fail&crops=badbox'],
   },
   audit: {
     port: 6174,
@@ -532,6 +532,29 @@ export const INTERACTIONS = [
       t.step('FAC-3 opens from its row');
       await t.a11y('repair history');
       await t.shot('repair-history');
+    },
+  },
+  {
+    app: 'panel',
+    name: 'came back: an earlier work item this user cannot see is not named',
+    // &recur=hidden: the closest match (FAC-7) is behind issue security, so getState gives one hidden entry (#448).
+    url: 'scenario=cameback&recur=hidden',
+    async run(page, t) {
+      const block = page.locator('.gl-cameback');
+      const history = page.getByRole('region', { name: 'Repair history of this spot' });
+      await history.getByText("1 earlier repair is on a work item you can't see.").waitFor({ timeout: 8000 });
+      const note = (await page.locator('.gl-note-recur p').innerText()).replace(/\s+/g, ' ');
+      if (!/matches the spot on FAC-3 and another work item, which were closed as fixed\./.test(note)) throw new Error(`the came-back sentence reads: ${note}`);
+      // No day count: the first report may be on the work item this user can't see.
+      if (!/^Came back\. Visit 3 to this spot\. /.test(note)) throw new Error(`the headline gives a day count with a hidden visit: ${note}`);
+      t.step('sentence: "FAC-3 and another work item", visit 3, no day count');
+      // The strip leads with the closest match the user can see.
+      await block.locator('.gl-cameback-strip').getByRole('button', { name: 'FAC-3' }).waitFor({ timeout: 8000 });
+      const all = (await block.innerText()).replace(/\s+/g, ' ');
+      if (/FAC-7/.test(all)) throw new Error(`the hidden work item is named: ${all}`);
+      if (/Held \d+ days/.test(all)) throw new Error(`a repair's held days are given next to a hidden visit: ${all}`);
+      t.step('strip shows FAC-3; FAC-7 appears nowhere; no held days');
+      await t.shot('cameback-hidden-earlier');
     },
   },
   {

@@ -20,7 +20,7 @@ import { recordCapturer } from '../security/capturer.js';
 import { enqueueBaseline, enqueueVerify } from '../jobs/enqueue.js';
 import { takeVerifyLock, releaseVerifyLock } from '../store/verifyLock.js';
 import { settledStatus, OVERRIDE_STATUSES } from '../jobs/status.js';
-import { canReview, visibleIssueKeys } from '../security/access.js';
+import { canReview, visibleIssueKeys, redactInvisibleKeys, createAccessCache } from '../security/access.js';
 import { gateOn } from '../pipeline/gateStatus.js';
 import { getSettings, isEnforcedFor } from '../settings.js';
 import { verdictUnfinished } from '../jobs/verify.js';
@@ -288,6 +288,38 @@ export async function assertMayVerify(issueKey, { state, after, newestAfterId })
 // Handlers (exported individually for tests)
 // ---------------------------------------------------------------------------------------------
 
+/** What the panel reads in place of the key of a work item this user can't see. */
+const HIDDEN_WORK_ITEM = 'another work item';
+
+/**
+ * The stored record as this user may read it (#448). The record is written once, for everyone: a reused
+ * photo's source and the earlier work items this one repeats are named by key, and those may sit behind an
+ * issue security level this user is outside. Such a key is not named here:
+ *   - in any text (reasons, flag details, the quoted comment, a reviewer's note) it reads "another work
+ *     item", and it leaves `flags[].sources`;
+ *   - in `recurrenceOf` its entry becomes `{ issueKey: 'another work item', distance: null, hidden: true }`
+ *     (one entry, however many are hidden; no distance, so the closest match the user can see leads).
+ * The current work item's own key always stays. Nothing is stored: the record itself is unchanged.
+ */
+async function stateForViewer(issueKey, state) {
+  if (!state) return state;
+  const cache = createAccessCache();
+  const own = String(issueKey).toUpperCase();
+  const earlier = recurrenceKeys(state).filter((k) => k !== own);
+  const [seen, redacted] = await Promise.all([
+    earlier.length ? visibleIssueKeys(earlier, cache) : new Set(),
+    redactInvisibleKeys(state, { allow: [issueKey], placeholder: HIDDEN_WORK_ITEM, cache }),
+  ]);
+  if (!earlier.length) return redacted;
+  const keyOf = (r) => String((typeof r === 'string' ? r : r?.issueKey) ?? '').toUpperCase();
+  const shown = state.recurrenceOf.filter((r) => {
+    const k = keyOf(r);
+    return k && (k === own || seen.has(k));
+  });
+  const anyHidden = earlier.some((k) => !seen.has(k));
+  return { ...redacted, recurrenceOf: anyHidden ? [...shown, { issueKey: HIDDEN_WORK_ITEM, distance: null, hidden: true }] : shown };
+}
+
 export async function handleGetState(req) {
   const issueKey = issueKeyFromContext(req);
   // The project's gate status is cached (src/pipeline/gateStatus.js); asking by the key's prefix here
@@ -308,7 +340,8 @@ export async function handleGetState(req) {
   const settings = await settingsRead;
   return {
     issueKey,
-    state: state ?? { status: STATUS.NONE, confidence: null, baseline: null, verdict: null, review: null, recurrenceOf: [] },
+    // As this user may read it: a work item they can't see is not named (stateForViewer).
+    state: (await stateForViewer(issueKey, state)) ?? { status: STATUS.NONE, confidence: null, baseline: null, verdict: null, review: null, recurrenceOf: [] },
     photos,
     // A pass whose verified after photo was removed: Done stays blocked until a new after photo is checked.
     afterMissing: verifiedAfterMissing(state, issue),
@@ -353,6 +386,8 @@ export function recurrenceKeys(state) {
 export async function handleGetRecurrence(req) {
   const issueKey = issueKeyFromContext(req);
   const earlierKey = String(req.payload?.earlierKey ?? '').trim().toUpperCase();
+  // The entry getState gives in place of an earlier work item this user can't see (stateForViewer).
+  if (earlierKey === HIDDEN_WORK_ITEM.toUpperCase()) return { hidden: true };
   if (!ISSUE_KEY_RE.test(earlierKey)) throw new UserError("That isn't a work item key.");
   const state = await readState(issueKey);
   if (!recurrenceKeys(state).includes(earlierKey)) {
