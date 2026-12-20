@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../lib/api.js';
 import { THRESHOLDS } from '../../../../src/contracts.js';
-import { decisionOutcome, normalizeVerdict, rateToPercent, thresholdFor, toPercent } from '../lib/report.js';
+import { curveMarkThreshold, decisionOutcome, normalizeVerdict, rateToPercent, thresholdFor, toPercent } from '../lib/report.js';
 import { EmptyState, ErrorBanner, IssueKey, LoadingBlock, useNow } from './ui.jsx';
 import { VerdictGlyph } from './Icons.jsx';
 import { agoWords, certaintyWord, verdictWord } from './copy.js';
@@ -183,7 +183,7 @@ export function CalibrationTab({ projectKey, projectName, reloadToken }) {
               <dd>Verdicts at or above the threshold pass on their own. The rest come to the review queue. A reused or back-dated photo always fails.</dd>
             </div>
           </dl>
-          <ThresholdCurve agreement={agreement} active={!learning} />
+          <ThresholdCurve agreement={agreement} active={!learning} threshold={T} base={D} />
         </section>
       </div>
     </div>
@@ -274,7 +274,7 @@ function useWidth(fallback) {
  * The calibration rule as a drafted curve, with this project's position as a registration mark. Drawn at 1:1 in
  * screen pixels on the shared ruler (minor ticks every 10, major at 0, 50 and 100, 12px labels).
  */
-function ThresholdCurve({ agreement, active }) {
+function ThresholdCurve({ agreement, active, threshold, base }) {
   const [boxRef, boxW] = useWidth(420);
   const W = Math.max(260, Math.min(520, boxW));
   const H = 168;
@@ -283,11 +283,12 @@ function ThresholdCurve({ agreement, active }) {
   const y = (t) => P.t + (1 - (t - 50) / 45) * (H - P.t - P.b);
   const pts = [];
   for (let a = 0; a <= 100; a += 2) pts.push(`${x(a).toFixed(1)},${y(thresholdFor(a / 100, 99)).toFixed(1)}`);
-  const cur = agreement == null ? null : { a: agreement, t: thresholdFor(agreement / 100, 99) };
+  // The mark sits at the project's real threshold (the number in the lede), less the admin shift the curve is not drawn with.
+  const cur = agreement == null ? null : { a: agreement, t: curveMarkThreshold(threshold, base) };
 
   return (
     <figure className="curve" ref={boxRef}>
-      <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`Threshold as reviewer agreement changes${cur && active ? `. This project: ${Math.round(cur.a)}% agreement, threshold ${Math.round(cur.t)}%` : ''}`}>
+      <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`Threshold as reviewer agreement changes${cur && active ? `. This project: ${Math.round(cur.a)}% agreement, threshold ${threshold}%` : ''}`}>
         {[55, 70, 90].map((t) => (
           <g key={t}>
             <line x1={P.l} x2={W - P.r} y1={y(t)} y2={y(t)} className={`curve__grid ${t === 70 ? 'curve__grid--default' : ''}`} />
