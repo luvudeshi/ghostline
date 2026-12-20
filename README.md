@@ -2,7 +2,7 @@
 
 > "Done" should mean fixed, not "someone said it's fixed."
 
-Ghostline is an Atlassian Forge app for facilities, fleet, field-service, construction and manufacturing teams.
+Ghostline is an Atlassian Forge app that keeps a Jira work item out of **Done** until an after photo proves the repair. It is built for facilities, fleet, field-service, construction and manufacturing teams.
 - **Baseline:** the reporter's photo becomes the baseline.
 - **Done gate:** before a work item can move to **Done**, Ghostline requires an **after** photo. It is taken with a translucent "ghost" of the before photo, so the angle lines up.
 - **Checks:** Ghostline then checks three things:
@@ -19,7 +19,7 @@ A **retroactive audit** answers "how many of last quarter's Done tickets still s
 
 Built for **Codegeist 2026**:
 - **Category:** Apps for Specialized Industries.
-- **Bonus:** Atlassian MCP (`rovo:mcp`), plus a Rovo agent.
+- **Bonus:** Best app with Atlassian MCP (`rovo:mcp`), plus the Fix Auditor Rovo agent.
 
 ---
 
@@ -46,7 +46,7 @@ All screens use Ghostline's sample data. The images and their captions are in [d
 | **Install** | `<INSTALL_LINK>` (a Jira site admin installs it; no API key needed) |
 | **Watch** | The demo video, under 5 minutes: `<YOUTUBE_LINK>` |
 | **Try it in 5 minutes** | [docs/JUDGES.md](docs/JUDGES.md) starts with a fast path: load the sample data, verify one fix, watch Jira refuse Done. |
-| **Sample data** | Audit page, then **Load sample data**, then **Load sample data** in the Sample data card. That creates a `GHST` project with 24 work items covering every scenario, and turns the Done gate on for `GHST`'s own workflow. The Getting started guide ends with **Move to Done** on a sample that isn't fixed, and shows Jira's refusal. **Reset live samples** puts used live samples back to their before photo (after photos, evidence images and verdicts removed, reopened if Done) so the demo can run again. |
+| **Sample data** | Audit page, then **Load sample data**. In the Sample data card, keep **Create a sample project** selected and select **Load sample data**. That creates a `GHST` project with 24 work items covering every scenario, and turns the Done gate on for `GHST`'s own workflow. The Getting started guide ends with **Move to Done** on a sample that isn't fixed, and shows Jira's refusal. **Reset live samples** puts used live samples back to their before photo (after photos, evidence images and verdicts removed, reopened if Done) so they can be tried again. |
 | **Legal and support** | [Privacy Policy](docs/legal/PRIVACY.md) · [Terms of Use](docs/legal/TERMS.md) · [Ghostline support](https://github.com/luvudeshi/ghostline/issues) |
 
 ---
@@ -55,13 +55,13 @@ All screens use Ghostline's sample data. The images and their captions are in [d
 
 | Surface | Forge module | What it does |
 |---|---|---|
-| **Issue panel** | `jira:issuePanel` | Shows the before photo with the reported problem marked. **Capture after photo** opens a live camera with the ghost overlay and an alignment meter (file upload as fallback). After the check you get the verdict, the three answers, **Wipe** and **Ghost** compare views, and the close-up crops Ghostline compared. When the spot was closed as fixed before, the panel lists every earlier visit in the technician's own words with how long each repair held, and **Open a root-cause work item** creates one linked work item for the cause (it asks first, and creates it as you). |
+| **Issue panel** | `jira:issuePanel` | Shows the before photo with the reported problem marked. **Capture after photo** opens a live camera with the ghost overlay and an alignment meter (file upload as fallback; on an open sample work item, **Use the sample after photo** sits under the capture buttons in a **No phone at hand?** card). After the check you get the verdict, the three answers, **Wipe** and **Ghost** compare views, and the close-up crops Ghostline compared. When the spot was closed as fixed before, the panel lists every earlier visit in the technician's own words with how long each repair held, and **Open a root-cause work item** creates one linked work item for the cause (it asks first, and creates it as you). |
 | **Status lozenge** | `jira:issueContext` | Verified / Not fixed / Needs review, on every work item. |
-| **Done gate** | `jira:workflowValidator` | Blocks Done until the after photo passes, or a reviewer approves it. The `ghostline-exempt` label bypasses it in an emergency. |
+| **Done gate** | `jira:workflowValidator` | Blocks Done until the after photo passes, or a reviewer approves it. The `ghostline-exempt` label bypasses it in an emergency, unless the person whose fix is being judged added it. |
 | **JQL** | `jira:entityProperty` | `ghostlineStatus = fail` and so on, for filters and dashboards. |
 | **Audit page** | `jira:globalPage` | Retroactive audit with a sentence headline, reported-vs-verified bars, a breakdown by person, a "came back" timeline, reused-photo clusters, a photo wall that quotes what each technician wrote under the photo, an evidence view that sets the claim against the photos, the review queue and calibration. |
-| **Dashboard gadget** | `jira:dashboardGadget` | "Real fix rate" with the drop from reported to verified, and the 3 worst still-broken photos. Clicks deep-link into the audit. |
-| **Admin page** | `jira:adminPage` | Setup checklist, API connection test, which projects the Done gate applies to, the pass bar (a drag ruler that shows what would pass), photo-check thresholds, model choice and usage. Right after install, **Apps -> Manage apps -> Ghostline -> Get started** opens a welcome page with the setup checklist and one button (**Load sample data**) that opens the sample data loader and the Getting started guide (it reads **Take the tour** once sample data is loaded). |
+| **Dashboard gadget** | `jira:dashboardGadget` | "Real fix rate" with the drop from reported to verified, and the after photos of the 3 worst Not fixed work items. Clicks deep-link into the audit. |
+| **Admin page** | `jira:adminPage` | Setup checklist, API connection test, which projects the Done gate applies to, the pass bar (a drag ruler that shows what would pass), photo-check thresholds, model choice and usage. Right after install, **Apps → Manage apps → Ghostline → Get started** opens a welcome page with the setup checklist and one button (**Load sample data**) that opens the sample data loader and the Getting started guide (it reads **Take the tour** once sample data is loaded). |
 | **Rovo agent "Fix Auditor"** | `rovo:agent` and `action` ×9 | Verify a fix, read the stored evidence, explain a verdict, run or read an audit, list the review queue, find recurrences, approve or reject a review (Confluence report publishing is off on this install). 15 questions to ask it, with the facts each answer must contain: [docs/ROVO_ACCEPTANCE.md](docs/ROVO_ACCEPTANCE.md). |
 | **MCP server** | `rovo:mcp` | The same actions for Claude Code and other MCP clients. See [docs/BONUS_MCP.md](docs/BONUS_MCP.md). |
 | **Teamwork Graph** | `graph:connector` | Publishes each verdict as evidence linked to its work item. See [docs/BONUS_TWG.md](docs/BONUS_TWG.md). |

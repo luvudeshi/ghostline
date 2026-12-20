@@ -7,7 +7,7 @@ Before submitting (issue #19). Paste each section into the matching Devpost fiel
 - [ ] `<TEST_COUNT>`: the test count from `npm test` on the final `main`.
 - [ ] TODO(Luv): after a fresh sample run with the API key set (Reset live samples, Load sample data, Run audit),
       add the new audit numbers to "Accomplishments" and the Bonus section if they hold up. The old run
-      (0 verified, 13 of 16 uncertain) was on demo data from before the contractor labels and with no API key.
+      (0 verified, 13 of 16 uncertain) was on sample data from before the contractor labels and with no API key.
 - [ ] The gate refusal sentence in "Accomplishments" is only true once a live refusal is recorded (live:check row 6,
       or a screenshot on #150). Add it back with that evidence, or leave it out.
 - [ ] Re-check every number against the live site and the final `main`.
@@ -34,15 +34,15 @@ Before submitting (issue #19). Paste each section into the matching Devpost fiel
 
 ## Inspiration
 
-In maintenance work, a ticket moves to Done when someone says the job is finished. Nobody checks. A leak that was never fixed, a crack that was painted over, or an after photo copied from another job all look the same in Jira as a real repair. The problem only shows up weeks later, when the same fault comes back as a new ticket.
+Ghostline keeps a Jira work item out of Done until an after photo proves the repair. In maintenance work, a ticket moves to Done when someone says the job is finished. Nobody checks. A leak that was never fixed, a crack that was painted over, or an after photo copied from another job all look the same in Jira as a real repair. The problem only shows up weeks later, when the same fault comes back as a new ticket.
 
 The cost is real. These figures come from industry vendors, so treat them as indicative:
 - The average field-service first-time-fix rate is **77%**, and failed visits make up about **25% of service cost** at the median (Aquant 2026 benchmark, 161 organisations, about 30 million service events).
 - A missed first-time fix costs about **1.6 extra visits** (Aberdeen). Ghostline's audit uses the same figure for its estimated repeat visits.
 
-Jira can already require an attachment before Done. It cannot tell whether the attached photo shows the repair. On the Atlassian Marketplace we found only "attachment must exist" validators: no app compares the before and after photos. We wanted the Done transition to depend on evidence: the reporter's photo of the problem, the technician's photo of the fix, and a check that the two show the same place with the problem gone.
+Jira can already require an attachment before Done. It cannot tell whether the attached photo shows the repair. On the Atlassian Marketplace we found only "attachment must exist" validators, and none that compares the before and after photos. We wanted the Done transition to depend on evidence: the reporter's photo of the problem, the technician's photo of the fix, and a check that the two show the same place with the problem gone.
 
-Ghostline's audit computes your own still-broken rate, so the impact number is yours, not ours.
+Ghostline's audit measures how many of your own Done tickets still show the problem, so the impact number is yours, not ours.
 
 ## What it does
 
@@ -50,12 +50,12 @@ Ghostline is a Forge app for Jira. It turns the reporter's photo into a baseline
 
 1. **Baseline.** When a work item is reported with a photo, Ghostline asks Claude to find the problem the ticket describes ("water stain next to the light fitting") and marks it on the photo.
 2. **Capture with a ghost.** In the Ghostline issue panel, the technician opens the camera. The before photo is laid over the live view as a translucent "ghost" with an alignment meter, so the after photo is taken from the same angle. File upload is the fallback.
-3. **Photo checks first.** Before any model call, fixed rules check the photos: image fingerprints (a 64-bit difference hash) catch an after photo that is the same as the before photo or reused from another work item, capture time catches a photo taken before the ticket existed, and GPS distance catches a photo taken somewhere else. A hard flag fails the check without calling the model.
+3. **Photo checks first.** Before any model call, fixed rules check the photos: image fingerprints (a 64-bit difference hash) catch an after photo that is the same as the before photo or reused from another work item, capture time catches a photo taken before the ticket existed, and GPS flags an after photo taken far from the before photo. A hard flag (a reused or identical photo, or one taken too early) fails the check without calling the model.
 4. **Three questions.** Claude vision then answers: **Same place?** **Fixed?** **Matches the comment?** For "Fixed?", Ghostline does not compare two whole photos. It finds the problem in the before photo, finds the same region in the after photo, crops and enlarges both, and compares the close-ups.
 5. **Verdict.** The result is **Verified**, **Not fixed** or **Needs review**. Verified work items get an evidence comment and an annotated side-by-side image. Not fixed work items have the remaining problem marked. Needs review goes to a review queue.
-6. **Done gate.** A Jira workflow validator blocks the Done transition until the check passes or a reviewer approves. The `ghostline-exempt` label is an emergency bypass.
-7. **Review and calibration.** Reviewers approve or reject in the Ghostline Audit page. The assignee and whoever took the after photo cannot review their own fix. Each project's pass bar moves with how often reviewers agree with the model, and recent reviewer corrections are given to the model as examples.
-8. **Retroactive audit.** The Audit page checks past Done work items that have photos and answers "how many of last quarter's Done tickets still show the problem?" It shows a one-sentence headline, reported-vs-verified bars, a breakdown by person, a photo wall that quotes what each technician wrote, reused-photo clusters and a "came back" timeline. Audits never post comments or change history.
+6. **Done gate.** A Jira workflow validator blocks the Done transition until the check passes or a reviewer approves. The `ghostline-exempt` label is an emergency bypass, ignored when the person whose fix is being judged added it.
+7. **Review and calibration.** Reviewers need Administer Projects and approve or reject in the Ghostline Audit page. The assignee and whoever took the after photo can't review their own fix; a Jira admin is the only exception, and only on the Audit page, never through Rovo or MCP. Each project's pass bar moves with how often reviewers agree with the model, and recent reviewer corrections are given to the model as examples.
+8. **Retroactive audit.** The Audit page checks past Done work items that have photos and answers "how many of last quarter's Done tickets still show the problem?" It shows a one-sentence headline, reported-vs-verified bars, a breakdown by person, a photo wall that quotes what each technician wrote, reused-photo clusters and a "came back" timeline. Audits never comment on, relabel or attach anything to the closed work items they check.
 9. **Came back.** When a new before photo matches an earlier work item's "fixed" after photo, Ghostline links them. The panel lists every earlier visit to that spot in the technician's own words with how long each repair held, and offers to open one linked root-cause work item.
 10. **Everywhere else in Jira.** A status lozenge on every work item, a JQL field (`ghostlineStatus = fail`), a "real fix rate" dashboard gadget, an admin page with a setup checklist and a drag ruler for the pass bar, and a one-click sample data set (a `GHST` project with 24 work items covering every scenario).
 11. **Agents.** The same nine actions power a Rovo agent, **Fix Auditor**, and an Atlassian MCP server (`rovo:mcp`). Claude Code or any MCP client can ask "audit GHST and tell me which contractor has the worst real fix rate" or "is GHST-8 really fixed?", with the user's own Jira permissions.
@@ -70,7 +70,7 @@ Ghostline is a Forge app for Jira. It turns the reporter's photo into a baseline
 - **Within Forge's time limits.** UI resolvers have 25 seconds and Rovo/MCP actions 55 seconds, so they only read state and enqueue work. All model calls run in Forge queue consumers (up to 900 seconds), and queue events carry IDs, never image bytes. The workflow validator reads the stored result and its seal and makes no model call.
 - **Storage.** Per-ticket state in an indexed issue property (which also powers JQL), the photo fingerprint index and settings in Forge KVS, and audit runs, evidence and reviewer decisions in Forge SQL. Because anyone with Edit Issues can write an issue property, the Done gate also checks a seal in KVS that only the app can write.
 - **Image work in pure JavaScript** (jimp and exifr): orientation, resizing, crops, fingerprints, EXIF time and GPS, and the annotated evidence image. No native modules.
-- **Teamwork Graph.** Each verdict is published as a document linked to its work item, so Rovo Search and Chat can see the evidence.
+- **Teamwork Graph.** Once an admin connects it, each Verified, Not fixed or reviewed work item is published as a document linked to that work item, so Rovo Search and Chat can see the evidence.
 - **Testing.** Vitest unit and end-to-end tests run against fake Jira, Forge, SQL and Claude (`<TEST_COUNT>` tests on the final `main`). A headless Playwright and axe harness loads every UI scenario in light and dark mode at 1280 and 375 pixels wide. A post-deploy live check creates throwaway work items on the real site and checks the baseline, the verdict, the evidence and the Done gate. `main` only moves when the full gate is green.
 - **Design.** A shared design system ("Blueline", from draftsmen's non-photo-blue pencil) and, for the final build, a "Blueprint" look across all four apps: a deep blueprint header band with a cyan grid, colored section stripes and colored stat tiles. Verdicts are never color alone: each has its own shape, glyph and word.
 
@@ -85,11 +85,11 @@ Ghostline is a Forge app for Jira. It turns the reporter's photo into a baseline
 
 ## Accomplishments that we're proud of
 
-- The full loop works inside Jira: capture with the ghost overlay, verdict, evidence comment, and a Done transition that Jira refuses until the check passes.
+- The full loop works inside Jira: capture with the ghost overlay, verdict, evidence comment, and a Done gate that blocks the transition until the check passes.
 - The retroactive audit turns closed tickets into one sentence a manager can act on, with the photos to back it.
-- The Fix Auditor agent has an [acceptance pack](https://github.com/luvudeshi/ghostline/blob/main/docs/ROVO_ACCEPTANCE.md) of 15 questions a judge might ask on the GHST sample project, each with the facts its answer must contain and the wording it must not use. Every test run asks all 15 of the real Rovo actions over the sample data and checks those facts. An [early live run](https://github.com/luvudeshi/ghostline/blob/main/docs/rovo-transcripts.md) of its four conversation starters (development 4.3.0, #59) answered from the stored audit and evidence, and showed two wording problems that we then fixed ([#306](https://github.com/luvudeshi/ghostline/issues/306), [#307](https://github.com/luvudeshi/ghostline/issues/307)).
-- An independent MCP client (TypeScript MCP SDK 2.6.0) connected through Atlassian's remote MCP server with OAuth, listed all nine Ghostline tools, and got the same audit report and a verdict explanation back.
-- A judge can see every scenario on a fresh install with one button: **Load sample data** creates 24 work items (16 closed for the audit, 8 open to try live), and **Reset live samples** puts them back so the demo can run again.
+- The Fix Auditor agent has an [acceptance pack](https://github.com/luvudeshi/ghostline/blob/main/docs/ROVO_ACCEPTANCE.md) of 15 questions a judge might ask on the GHST sample project, each with the facts its answer must contain and the wording it must not use. Every test run puts all 15 to the real Rovo actions over the sample data and checks those facts. An [early live run](https://github.com/luvudeshi/ghostline/blob/main/docs/rovo-transcripts.md) of its four conversation starters (development 4.3.0, [#59](https://github.com/luvudeshi/ghostline/issues/59)) answered from the stored audit and evidence, and showed two wording problems that we then fixed ([#306](https://github.com/luvudeshi/ghostline/issues/306), [#307](https://github.com/luvudeshi/ghostline/issues/307)).
+- An independent MCP client (TypeScript MCP SDK 2.6.0) connected through Atlassian's remote MCP server with OAuth, listed all nine Ghostline tools, and got the stored GHST audit report and the GHST-8 verdict explanation back.
+- A judge can see every scenario on a fresh install: **Load sample data** creates 24 work items (16 closed for the audit, 8 open to try live), and **Reset live samples** puts the used open samples back to their before photo so they can be tried again.
 
 ## What we learned
 
@@ -101,7 +101,7 @@ Ghostline is a Forge app for Jira. It turns the reporter's photo into a baseline
 ## What's next for Ghostline
 
 - Real customer photos at scale, and an accuracy report per defect type.
-- Publish audits as a Confluence report (the code is in the repo, switched off because Confluence would have to be a second product on the install).
+- Publish audits to Confluence as a "Fix quality report" page (the code is in the repo, switched off because Confluence would have to be a second product on the install).
 - Field-service apps beyond Jira: the MCP server already lets other systems, such as invoicing or a maintenance system, ask "was this really fixed?" before they pay or close.
 - Marketplace listing after judging.
 
