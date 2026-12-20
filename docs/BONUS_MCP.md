@@ -22,7 +22,7 @@ A single `rovo:mcp` module (`ghostline-mcp`) publishes the same Forge `action` m
 | `publish-audit-report` | `projectKey`, `spaceKey?` | Publishes the latest audit as a Confluence page. **Off on the Jira-only install (Confluence disabled):** it returns an error there. |
 
 Every tool:
-- returns compact JSON designed for LLM reasoning: verdict codes, numbers, work item keys and short reasons, with no image bytes;
+- returns compact JSON: verdict codes, numbers, work item keys and short reasons, with no image bytes;
 - authorizes **as the calling user** (`asUser` issue/project access) before it reads or triggers anything;
 - returns `{error}` instead of failing opaquely (no access, no photos, no audit yet, or a verification job that failed). When the vision model can't be reached, that is not an error: the photo checks still run and, unless a hard flag already failed it, the verdict is `uncertain` with the reason "The visual check is unavailable right now", so a reviewer decides.
 
@@ -32,9 +32,9 @@ Jira already holds the facts: who closed what, when, and with which photos. What
 
 - **Operations analytics in natural language.** An agent in Claude Code can answer "which vendor has the worst *real* fix rate?". It combines `get-audit-report` with its own reasoning (ranking, minimum sample sizes) and can join the result with data from other MCP servers, such as contracts, invoices or a CMMS.
 - **Trust before closing.** A dispatcher agent can call `get-fix-evidence` before approving an invoice or closing a work order. A CI-style bot can block payment runs for `fail` work items.
-- **Root-cause hunting.** `find-recurrences` lets an agent link "the leak is back" to the ticket that claimed to fix it, which no text search can do.
+- **Root-cause hunting.** `find-recurrences` lets an agent link "the leak is back" to the ticket that claimed to fix it, by photo match rather than text.
 - **Human in the loop.** Uncertain cases are never silently resolved. Agents surface them through `list-review-queue` and explain them with `explain-verdict`; a reviewer decides in Jira or tells the agent to (`decide-review`). The server, not the agent, enforces separation of duties: the assignee and whoever took the after photo can't decide on their own fix, Jira admins included, and an agent never overturns a reviewer. Those decisions recalibrate the project's threshold.
-- **Safe by construction.** All calls use user-level authorization, a site admin must opt in to each tool, and photos only ever leave the site for one purpose (vision analysis at `api.anthropic.com`). Text written by Jira users (titles, comments, notes, contractor names) is stripped of control, zero-width and bidi characters and line breaks, quoted inside summaries, and listed in each result's `untrustedFields`, so a work item title can't pose as an instruction to the agent.
+- **Safety.** All calls use user-level authorization, a site admin must enable the app's tools, and photos only ever leave the site for one purpose (vision analysis at `api.anthropic.com`). Text written by Jira users (titles, comments, notes, contractor names) is stripped of control, zero-width and bidi characters and line breaks, quoted inside summaries, and listed in each result's `untrustedFields`, so a work item title can't pose as an instruction to the agent.
 
 ## Setup for a third-party agent (Claude Code)
 
@@ -50,7 +50,7 @@ Jira already holds the facts: who closed what, when, and with which photos. What
    mkdir -p ~/.claude/skills/ghostline-mcp && cp mcp/SKILL.md ~/.claude/skills/ghostline-mcp/
    ```
 
-Development connection verified with the TypeScript MCP SDK 2.6.0: OAuth succeeded, `tools/list` returned all nine actions with a `_development` suffix, and two read-only tool calls succeeded on version 4.2.0. With `projectKey: GHST`, `get-audit-report_development` returned a completed 180-day audit with 16 processed work items, 3 failed and 13 uncertain (18.8% still broken). With `issueKey: GHST-8`, `explain-verdict_development` returned `fail`. See the [sanitized live results](https://github.com/luvudeshi/ghostline/issues/15#issuecomment-7880584999). Use the names returned by the live server. For custom OAuth clients, [Atlassian requires identity and refresh scopes](https://support.atlassian.com/rovo/kb/mcp-v2-oauth-required-base-scopes-for-custom-clients/) in addition to the relevant product scopes. The Claude Code session and Rovo conversations remain pending.
+Development connection verified with the TypeScript MCP SDK 2.6.0: OAuth succeeded, `tools/list` returned all nine actions with a `_development` suffix, and two read-only tool calls succeeded on version 4.2.0. With `projectKey: GHST`, `get-audit-report_development` returned a completed 180-day audit with 16 processed work items, 3 failed and 13 uncertain (18.8% still broken). With `issueKey: GHST-8`, `explain-verdict_development` returned `fail`. See the [sanitized live results](https://github.com/luvudeshi/ghostline/issues/15#issuecomment-7880584999). Use the names returned by the live server. For custom OAuth clients, [Atlassian requires identity and refresh scopes](https://support.atlassian.com/rovo/kb/mcp-v2-oauth-required-base-scopes-for-custom-clients/) in addition to the relevant product scopes. The four Fix Auditor starters were answered live in Rovo on development 4.3.0 ([#59](https://github.com/luvudeshi/ghostline/issues/59)). A Claude Code session is still pending.
 
 ## Example prompts and expected outputs
 

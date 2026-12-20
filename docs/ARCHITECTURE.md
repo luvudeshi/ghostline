@@ -133,11 +133,11 @@ Workflow "Done" ────────▶ done-gate (reads property only)     
 
 ### 3.2 Verify (AFTER photo, live)
 1. The technician opens the panel. The BEFORE photo appears as a translucent **ghost overlay** over the camera feed, with a live alignment score.
-2. The browser downscales the capture to a JPEG of 350 KB or less and sends base64 to `uploadAfterPhoto`. The resolver posts it as `ghostline-after-<ts>.jpg`, with `X-Atlassian-Token: no-check`, and enqueues verify with `{issueKey, afterAttachmentId}`.
+2. The browser downscales the capture to a JPEG until its base64 is 350 KB or less, and sends the base64 to `uploadAfterPhoto`. The resolver posts it as `ghostline-after-<ts>.jpg`, with `X-Atlassian-Token: no-check`, and enqueues verify with `{issueKey, afterAttachmentId}`.
 3. `runVerify` → `verifyFix`:
    1. **Forensics first.** These checks are deterministic and cannot hallucinate. If there is a hard flag, the result is FAIL with confidence 95, and no model is called.
    2. **Same place?** `pairPrompt` on the full pair gives `samePlace`, a confidence, and `afterRegionBox` (the region in AFTER that corresponds to the BEFORE defect).
-   3. **Fixed?** Crop and zoom both images: BEFORE at `baseline.defectBox`, AFTER at `afterRegionBox`, with 20% padding, at 768 px. Then run `cropComparePrompt` with recent reviewer corrections as few-shot exemplars. This gives `defectResolved` and `remainingDefectBox`, which is mapped back from crop coordinates to AFTER coordinates.
+   3. **Fixed?** Crop and zoom both images: BEFORE at `baseline.defectBox`, AFTER at `afterRegionBox`, with 25% padding, at 768 px. Then run `cropComparePrompt` with recent reviewer corrections as few-shot exemplars. This gives `defectResolved` and `remainingDefectBox`, which is mapped back from crop coordinates to AFTER coordinates.
    4. **Matches the claim?** `claimPrompt` compares the resolution comment with the visual observation.
    5. `combine()` turns this into `pass | fail | uncertain`, confidence and reasons, using the project's calibrated threshold.
 4. `applyVerdictEffects`:
@@ -146,12 +146,12 @@ Workflow "Done" ────────▶ done-gate (reads property only)     
    - upload the evidence PNG: an annotated side-by-side with a verdict-coloured header, and the remaining defect boxed red on FAIL;
    - set labels;
    - index the AFTER hash in KVS.
-5. **Gate:** the `done-gate` validator only reads the property. It allows Done for `pass`/`override_pass` and otherwise returns an error message that says why.
+5. **Gate:** the `done-gate` validator reads the property and its KVS seal and makes no model call. It allows Done for `pass`/`override_pass` (while the verified after photo is still attached) and otherwise returns an error message that says why.
 
 ### 3.3 Retroactive audit
-1. `startAudit({projectKey, days})` creates an `AuditRun` in SQL. It runs JQL for work items resolved in the window, keeps the ones with a usable BEFORE+AFTER pair, and enqueues batches of ≤10 keys on `ghostline-audit`.
+1. `startAudit({projectKey, days})` creates an `AuditRun` in SQL. It runs JQL for work items resolved in the window, keeps the ones with a usable BEFORE+AFTER pair, and enqueues one event per work item on `ghostline-audit` (4 processed at a time by default).
 2. `runAuditBatch` runs the same `verifyFix` in `audit` mode, with the cheaper audit model. It does not post comments, change labels or apply gate effects, so history is never rewritten. It writes `audit_items` rows and updates the run counters.
-3. Reused-photo clusters come from the KVS hash index (distance ≤ `DHASH_REUSED` across different work items). Recurrences come from BEFORE-vs-earlier-AFTER hash matches.
+3. Reused-photo clusters group audited work items whose after photo raised the `after_reused_from_other_issue` flag (see §5). Recurrences come from BEFORE-vs-earlier-AFTER hash matches.
 4. `getAuditReport` returns:
    - the **headline still-broken rate**, which is the share of audited Done work items that are not fixed;
    - results by assignee or vendor;
@@ -161,13 +161,13 @@ Workflow "Done" ────────▶ done-gate (reads property only)     
 1. Uncertain verdicts are found with JQL `ghostlineStatus = uncertain`, which is the review queue.
 2. A reviewer approves or rejects in the Audit page. `submitReview` sets `override_pass`/`override_fail`, posts a comment, and records a `ReviewDecision` in SQL.
 3. **Calibration loop**, per project:
-   - `agreementRate` is the share of decisions where the reviewer agreed with the model. Approving a model pass and rejecting a model fail both count as agreement. An uncertain verdict counts as a disagreement.
-   - `threshold = clamp(70 + (0.8 − agreementRate) × 50, 55, 90)`, used once there are at least 3 decisions. When the model is often wrong, the bar for an automatic pass rises. When the model is reliable, it falls.
+   - `agreementRate` is the share of reviewed model pass/fail calls the reviewer agreed with. Approving a model pass and rejecting a model fail both count as agreement. Reviews of uncertain verdicts are counted separately.
+   - `threshold = clamp(70 + (0.8 − agreementRate) × 50 + (0.5 − uncertainApprovedShare) × 20, 55, 90)`, over the last 50 decisions. It stays at 70 until there are at least 3 decisions, and each term is used only once it has at least 3 decisions of its own. When the model is often wrong, the bar for an automatic pass rises. When the model is reliable, it falls (`src/store/sql.js` `computeCalibration`).
    - The most recent corrections, `{defectLabel, modelVerdict, decision, note}`, are injected as few-shot exemplars into the crop-compare prompt. The system learns site-specific judgement, such as "a temporary patch is not a fix here", without any fine-tuning.
 
 ## 4. Why localize → crop → compare
 
-Vision-language models are good at describing a scene and weak at noticing **small changes** between two whole images. In the DiffSpot benchmark (2026), the best of 13 VLMs found only **40.7%** of fine-grained changes when given whole image pairs. Maintenance defects are exactly this kind of change: a hairline crack, a drip under a pump, a missing bolt. They often take up 1 to 5% of the frame.
+Vision-language models are good at describing a scene and weak at noticing **small changes** between two whole images. In the DiffSpot benchmark (2026), the best of 13 VLMs found only **40.7%** of fine-grained changes when given whole image pairs. <!-- TODO(human): add a link to the DiffSpot source, or drop this figure; it is not checked anywhere in the repo. --> Maintenance defects are exactly this kind of change: a hairline crack, a drip under a pump, a missing bolt. They often take up 1 to 5% of the frame.
 
 Ghostline therefore never asks "is it fixed?" about two whole photos:
 1. **Localize.** At baseline, the model boxes the defect described in the ticket. At verify time, it boxes the matching region in the AFTER photo. Viewpoints differ, so this is a semantic correspondence, not a pixel offset.
@@ -183,7 +183,8 @@ Every check below (`src/pipeline/forensics.js`) runs before any model call, work
 | Check | Flag | Hard |
 |---|---|---|
 | dHash(after, before) ≤ 4 | `after_identical_to_before` | yes |
-| dHash(after, any other work item's photo) ≤ 8 | `after_reused_from_other_issue` | yes |
+| dHash(after, any other work item's photo) ≤ 4 | `after_reused_from_other_issue` | yes |
+| dHash(after, any other work item's photo) 5 to 8 | `after_similar_to_other_issue` | no |
 | EXIF capture time > 1 h before the work item was created (+14 h slack when the camera recorded no UTC offset) | `after_captured_before_ticket` | yes |
 | AFTER captured before BEFORE (14 h slack if only one photo records its UTC offset) | `after_captured_before_before` | yes |
 | GPS distance > 75 m | `gps_mismatch` | no |
@@ -198,9 +199,9 @@ dHash is a 64-bit difference hash: 9×8 grayscale, comparing adjacent pixels. It
 |---|---|---|
 | UI resolver timeout | 25 s | Resolvers only read state, upload, and enqueue, plus the panel's one root-cause work item on a confirmed click (one create and a few links). No AI work runs in a resolver. |
 | Rovo/MCP action timeout | 55 s | `verify-fix` enqueues, then polls the property for up to 40 s and returns whatever is current. `run-fix-audit` returns a run id at once. |
-| Queue consumer timeout | up to 900 s (`timeoutSeconds`) | baseline 300 s, verify 600 s, audit 900 s, with ≤10 work items per audit event. |
-| Workflow validator | undocumented (treated as 25 s) | Reads one issue property and makes no network calls beyond Jira. |
-| Browser `invoke` payload | 500 KB request | The browser downscales captures to a JPEG of 350 KB or less before base64 encoding. |
+| Queue consumer timeout | up to 900 s (`timeoutSeconds`) | baseline 300 s, verify 600 s, audit 900 s, with one work item per audit event. |
+| Workflow validator | undocumented (treated as 25 s) | Reads the issue property, its KVS seal and settings (plus the issue history when the exempt label is used). No model call. |
+| Browser `invoke` payload | 500 KB request | The browser downscales captures until the base64 JPEG is 350 KB or less. |
 | Invoke response | 5 MB | Images are returned one at a time as data URLs at ≤1024 px. |
 | Queue event | 100 KB (long-timeout consumers) | Payloads carry IDs only (`issueKey`, `attachmentId`, `auditRunId`), never image bytes. |
 | Function memory | 1024 MB | jimp (pure JS) on images normalised to ≤1568 px. No native modules. |
@@ -218,7 +219,7 @@ dHash is a 64-bit difference hash: 9×8 grayscale, comparing adjacent pixels. It
 - **Sealed gate state.** Anyone with Edit Issues can write the `ghostline` issue property, so the Done gate does not trust it alone. Every app write also records the status and the verified after photo id in Forge KVS, which only the app can write. The gate allows a passing status only when the property still matches that seal; a hand-edited property blocks Done (`src/security/stateSeal.js`).
 - **Human override.** Every automated FAIL or UNCERTAIN can be overridden by a reviewer (a project admin or Jira admin). The assignee and whoever took the after photo can't review their own fix. Each decision is logged in Forge SQL with the reviewer's account id, note and timestamp; the work item itself shows the decision and note, not who made it.
 - **Data minimisation.** Anyone who can see a work item can read its `ghostline` property, so it keeps no account IDs and no GPS coordinates: the location check stores only the distance between the two photos (`src/privacy/minimize.js`). Panel uploads never carry a GPS position.
-- **Personal data reporting.** A weekly scheduled trigger reports the stored account IDs to Atlassian's personal data reporting API and erases closed accounts (`src/privacy/personalData.js`; needs the `report:personal-data` scope, pending). Deleting a work item removes what Ghostline kept about it in KVS, SQL and Teamwork Graph (`src/triggers/issueDeleted.js`).
+- **Personal data reporting.** A weekly scheduled trigger reports the stored account IDs to Atlassian's personal data reporting API and erases closed accounts (`src/privacy/personalData.js`; uses the `report:personal-data` scope). Deleting a work item removes what Ghostline kept about it in KVS, SQL and Teamwork Graph (`src/triggers/issueDeleted.js`).
 
 ## 8. Operations
 

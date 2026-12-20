@@ -11,7 +11,7 @@
   - Keep the browser address bar, the site name, avatars, emails and the MCP OAuth screen out of frame, or blur them.
   - No API keys on screen. Skip the admin page's API key settings.
 - **Screen.** 1920×1080, browser zoom 110%, Jira light theme, notifications off. Record each shot separately and cut on the voice-over.
-- **Live calls.** The verdict in shot 3 takes a few seconds to a minute. Record it in full, then cut the wait down to the "Verifying fix" progress. Do not fake a verdict: every result on screen must come from the app.
+- **Live calls.** The verdict in shot 3 takes a few seconds to a minute. Record it in full, then cut the wait down to the "Verifying fix" progress. Do not fake a verdict: every result on screen must come from the app. <!-- TODO(human): time one live verify on the dev site and replace "a few seconds to a minute" with the measured figure. -->
 - **Claude Code.** MCP was verified live with the TypeScript MCP SDK (#15), not yet in Claude Code itself. Do a dry run of shot 10 before recording. Use the tool names the server returns (development adds a `_development` suffix).
 
 ## Shot list
