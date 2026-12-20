@@ -21,7 +21,7 @@ describe('Teamwork Graph strip', () => {
 
   it('states plainly who can read published verdicts and who can publish', () => {
     expect(WORKSPACE_READERS_NOTE).toMatch(/^Published verdicts can be read by everyone in this workspace who can see Teamwork Graph objects\./);
-    expect(ADMIN_ONLY_NOTE).toBe('Only a Jira admin can publish verdicts.');
+    expect(ADMIN_ONLY_NOTE).toBe("Only a Jira admin can publish a project's existing verdicts.");
     const src = read(`${COMPONENTS}/TeamworkGraphStatus.jsx`);
     expect(src).toContain('{WORKSPACE_READERS_NOTE}');
     // The bulk-publish note follows the project it ran for, not the one on screen.
@@ -30,6 +30,8 @@ describe('Teamwork Graph strip', () => {
     // Non-admins see no Publish button (the resolver refuses them anyway).
     expect(src).toMatch(/\{canPublish && \(\s*<button/);
     expect(src).toContain('status.canPublish !== false');
+    // Non-admins are not told to publish again: they have no button.
+    expect(src).toContain('bf.truncated && canPublish');
   });
 });
 

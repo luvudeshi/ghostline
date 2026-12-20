@@ -25,7 +25,7 @@ export function moreRemainText(backfillProjectKey, projectKey) {
 /** Who can read what is published: the objects are scoped to the whole workspace (src/graph/publish.js). */
 export const WORKSPACE_READERS_NOTE =
   'Published verdicts can be read by everyone in this workspace who can see Teamwork Graph objects. Work items under issue security are never published.';
-export const ADMIN_ONLY_NOTE = 'Only a Jira admin can publish verdicts.';
+export const ADMIN_ONLY_NOTE = "Only a Jira admin can publish a project's existing verdicts.";
 
 function ago(iso) {
   const t = Date.parse(iso || '');
@@ -117,7 +117,7 @@ export function TeamworkGraphStatus({ projectKey, toast }) {
             {bfAgo ? ` (${bfAgo})` : ''}: {bf.published ?? 0} of {bf.total ?? 0} verdicts
             {bf.failed ? `, ${bf.failed} rejected` : ''}
             {bf.restricted ? `, ${bf.restricted} under issue security kept private` : ''}.
-            {bf.truncated && (
+            {bf.truncated && canPublish && (
               <strong className="twg__more" role="note">
                 {' '}
                 {moreRemainText(bf.projectKey, projectKey)}

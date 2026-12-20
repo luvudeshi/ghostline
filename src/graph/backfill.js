@@ -269,7 +269,7 @@ const GLOBAL_ADMIN = 'ADMINISTER';
 const isAdmin = (hasPermission) =>
   hasPermission ? Promise.resolve().then(() => hasPermission({}, [GLOBAL_ADMIN])).then(Boolean, () => false) : Promise.resolve(false);
 export const PUBLISH_ADMIN_ONLY =
-  'Only a Jira admin can publish verdicts to the Teamwork Graph: published verdicts can be read by everyone in this workspace who can see Teamwork Graph objects.';
+  "Only a Jira admin can publish a project's existing verdicts to the Teamwork Graph: published verdicts can be read by everyone in this workspace who can see Teamwork Graph objects.";
 
 /**
  * `publishEvidenceToGraph` resolver: payload { projectKey }.
