@@ -13,7 +13,7 @@ vi.mock('../src/security/stateSeal.js', async (importOriginal) => ({ ...(await i
 // Who captured an after photo in the panel (#338); nobody unless a test says otherwise.
 vi.mock('../src/security/capturer.js', async (importOriginal) => ({ ...(await importOriginal()), capturerOf: vi.fn(async () => null) }));
 
-import { decideGate, doneGate, lozengeFor, statusLozenge, issueRefOf, EXEMPT_LABEL, GATE_DEADLINE_MS } from '../src/validator/doneGate.js';
+import { decideGate, doneGate, lozengeFor, statusLozenge, issueRefOf, sealUnderPreviousKeys, EXEMPT_LABEL, GATE_DEADLINE_MS } from '../src/validator/doneGate.js';
 import { getIssue, getState, requestJiraRaw } from '../src/pipeline/jira.js';
 import { getJob } from '../src/store/kvs.js';
 import { readStateSeal } from '../src/security/stateSeal.js';
@@ -265,6 +265,93 @@ describe('doneGate handler', () => {
     requestJiraRaw.mockResolvedValue({ ok: true, json: async () => ({ total: 20, values }) });
     expect((await doneGate({ issue: { key: 'Z-1' } })).result).toBe(false);
     expect(readStateSeal.mock.calls.map((c) => c[0])).toEqual(['Z-1', 'P19-1', 'P18-1', 'P17-1', 'P16-1', 'P15-1']);
+  });
+
+  it('a moved work item keeps its pass when the seal of a newer earlier key can\'t be read (unchanged by #357)', async () => {
+    // HR-3 was OPS-7 and, before that, FAC-1, where the app sealed it. The read of seal:OPS-7 fails.
+    getIssue.mockResolvedValue({ key: 'HR-3', fields: { labels: [], attachment: [{ id: '200' }] } });
+    getState.mockResolvedValue({ status: STATUS.PASS, verdict: verdict() });
+    getJob.mockResolvedValue(null);
+    readStateSeal.mockImplementation(async (k) => {
+      if (k === 'OPS-7') throw new Error('KVS unavailable');
+      return k === 'FAC-1' ? { status: STATUS.PASS, afterId: '200' } : null;
+    });
+    const move = (from, to) => ({ items: [{ field: 'Key', fieldtype: 'jira', fromString: from, toString: to }] });
+    requestJiraRaw.mockResolvedValue({ ok: true, json: async () => ({ total: 2, values: [move('FAC-1', 'OPS-7'), move('OPS-7', 'HR-3')] }) });
+    expect(await doneGate({ issue: { key: 'HR-3' } })).toEqual({ result: true });
+  });
+
+  it('a history that can\'t be read blocks a work item with no seal under its current key (unchanged by #357)', async () => {
+    getIssue.mockResolvedValue({ key: 'OPS-7', fields: { labels: [], attachment: [{ id: '200' }] } });
+    getState.mockResolvedValue({ status: STATUS.PASS, verdict: verdict() });
+    getJob.mockResolvedValue(null);
+    readStateSeal.mockImplementation(async (k) => (k === 'FAC-1' ? { status: STATUS.PASS, afterId: '200' } : null));
+    requestJiraRaw.mockRejectedValue(new Error('socket hang up'));
+    const r = await doneGate({ issue: { key: 'OPS-7' } });
+    expect(r.result).toBe(false);
+    expect(r.errorMessage).toMatch(/couldn't confirm this work item's verification record/);
+  });
+
+  describe('sealUnderPreviousKeys: the lookup the gate shares with the Rovo and MCP answers (#357)', () => {
+    const move = (from, to) => ({ items: [{ field: 'Key', fieldtype: 'jira', fieldId: 'issuekey', fromString: from, toString: to }] });
+    const history = (...moves) => ({ ok: true, json: async () => ({ total: moves.length, values: moves }) });
+    const SEAL = { status: STATUS.PASS, afterId: '200' };
+
+    it('answers with the seal of the newest earlier key that holds one', async () => {
+      requestJiraRaw.mockResolvedValue(history(move('FAC-1', 'OPS-7'), move('OPS-7', 'HR-3')));
+      readStateSeal.mockImplementation(async (k) => ({ 'FAC-1': SEAL, 'OPS-7': { status: STATUS.FAIL, afterId: '200' } })[k] ?? null);
+      expect(await sealUnderPreviousKeys('HR-3')).toEqual({ seal: { status: STATUS.FAIL, afterId: '200' }, unread: false });
+      // The current key is the caller's read, not this lookup's.
+      expect(readStateSeal.mock.calls.map((c) => c[0])).toEqual(['OPS-7', 'FAC-1']);
+    });
+
+    it('no move, or no seal under any earlier key, is a settled "no seal"', async () => {
+      readStateSeal.mockResolvedValue(null);
+      requestJiraRaw.mockResolvedValue(history());
+      expect(await sealUnderPreviousKeys('FAC-1')).toEqual({ seal: null, unread: false });
+      requestJiraRaw.mockResolvedValue(history(move('FAC-1', 'OPS-7')));
+      expect(await sealUnderPreviousKeys('OPS-7')).toEqual({ seal: null, unread: false });
+    });
+
+    it('a history that can\'t be read is "unread", and never a throw', async () => {
+      readStateSeal.mockResolvedValue(SEAL);
+      requestJiraRaw.mockRejectedValue(new Error('socket hang up'));
+      await expect(sealUnderPreviousKeys('OPS-7')).resolves.toEqual({ seal: null, unread: true });
+      requestJiraRaw.mockResolvedValue({ ok: false, status: 503 });
+      expect(await sealUnderPreviousKeys('OPS-7')).toEqual({ seal: null, unread: true });
+      expect(readStateSeal).not.toHaveBeenCalled();
+    });
+
+    it('a long history whose newest page fails: the first page still answers, marked "unread"', async () => {
+      const first = { ok: true, json: async () => ({ total: 150, values: [move('FAC-1', 'OPS-7'), ...Array.from({ length: 99 }, () => ({ items: [] }))] }) };
+      requestJiraRaw.mockResolvedValueOnce(first).mockResolvedValueOnce({ ok: false, status: 429 });
+      readStateSeal.mockImplementation(async (k) => (k === 'FAC-1' ? SEAL : null));
+      expect(await sealUnderPreviousKeys('OPS-7')).toEqual({ seal: SEAL, unread: true });
+      expect(requestJiraRaw.mock.calls.map((c) => c[0])).toEqual([
+        '/rest/api/3/issue/OPS-7/changelog?startAt=0&maxResults=100',
+        '/rest/api/3/issue/OPS-7/changelog?startAt=50&maxResults=100',
+      ]);
+    });
+
+    it('a failed seal read of a newer earlier key marks the answer "unread"; one of an older key does not', async () => {
+      requestJiraRaw.mockResolvedValue(history(move('FAC-1', 'OPS-7'), move('OPS-7', 'HR-3')));
+      readStateSeal.mockImplementation(async (k) => {
+        if (k === 'OPS-7') throw new Error('KVS unavailable');
+        return k === 'FAC-1' ? SEAL : null;
+      });
+      expect(await sealUnderPreviousKeys('HR-3')).toEqual({ seal: SEAL, unread: true });
+      readStateSeal.mockImplementation(async (k) => {
+        if (k === 'FAC-1') throw new Error('KVS unavailable');
+        return k === 'OPS-7' ? SEAL : null;
+      });
+      expect(await sealUnderPreviousKeys('HR-3')).toEqual({ seal: SEAL, unread: false });
+      // No seal found and one read failed: not settled.
+      readStateSeal.mockImplementation(async (k) => {
+        if (k === 'FAC-1') throw new Error('KVS unavailable');
+        return null;
+      });
+      expect(await sealUnderPreviousKeys('HR-3')).toEqual({ seal: null, unread: true });
+    });
   });
 
   it('blocks with a clear message when the check runs past its deadline (e.g. Jira rate limiting)', async () => {

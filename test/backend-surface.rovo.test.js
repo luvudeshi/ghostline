@@ -13,6 +13,10 @@ const m = vi.hoisted(() => ({
     removeLabels: vi.fn(),
     transitionToDone: vi.fn(),
     adfText: (p) => p,
+    // The work item's history (GET .../changelog), read for its earlier keys when its current key holds
+    // no seal (#357). A work item that was never moved, unless a test says otherwise (beforeEach).
+    requestJiraRaw: vi.fn(),
+    route: (strings, ...values) => strings.reduce((out, str, i) => out + str + (i < values.length ? values[i] : ''), ''),
   },
   kvs: { getJob: vi.fn(async () => null), setJob: vi.fn(), updateIssuePhotoStatus: vi.fn(), listRecurrenceLinks: vi.fn(async () => []) },
   enqueue: { enqueueBaseline: vi.fn(), enqueueVerify: vi.fn(async () => ({ queued: true })), enqueueAuditBatches: vi.fn(async () => ({ batches: 1 })) },
@@ -116,6 +120,7 @@ beforeEach(() => {
   m.gate.gateOn.mockResolvedValue(null);
   m.kvs.getJob.mockResolvedValue(null);
   m.jira.getIssueAsUser.mockResolvedValue({ key: 'FAC-12', fields: { summary: 'Leak', project: { key: 'FAC' } } });
+  m.jira.requestJiraRaw.mockResolvedValue(jsonRes({ startAt: 0, total: 0, values: [] }));
   m.requestJira.mockImplementation(async (r) => {
     const perms = new URLSearchParams(r.value.split('?')[1]).get('permissions')?.split(',') ?? [];
     return jsonRes({ permissions: Object.fromEntries(perms.map((p) => [p, { havePermission: true }])) });
@@ -835,6 +840,102 @@ describe('decide-review (separation of duties enforced server-side)', () => {
     const flip = await rovoActions({ issueKey: 'FAC-12', decision: 'reject' }, ctx());
     expect(flip.error).toMatch(/An agent can't overturn a reviewer's decision/);
     expect(m.jira.setState).not.toHaveBeenCalled();
+  });
+});
+
+describe('#357: a verified work item that was moved to another project', () => {
+  // FAC-12 was verified, then moved to another project: it is OPS-7 now. The ghostline record moved with
+  // it; Ghostline's seal stays under seal:FAC-12, where the Done gate finds it (backend-core.doneGate.test.js).
+  const moved = { key: 'OPS-7', fields: { summary: 'Leak', project: { key: 'OPS' } } };
+  const passState = () => ({ ...verdictState('2026-12-02T10:05:00.000Z'), status: 'pass', verdict: { ...verdictState('2026-12-02T10:05:00.000Z').verdict, verdict: 'pass', defectResolved: 'yes', claimSupported: 'yes' } });
+  const keyChange = (from, to) => ({ items: [{ field: 'Key', fieldtype: 'jira', fieldId: 'issuekey', fromString: from, toString: to }] });
+  const movedHistory = () => jsonRes({ startAt: 0, total: 1, values: [keyChange('FAC-12', 'OPS-7')] });
+  const sealedAs = (oldKey, seal) => m.seal.readStateSeal.mockImplementation(async (k) => (k === oldKey ? seal : null));
+
+  beforeEach(() => {
+    m.jira.getIssueAsUser.mockResolvedValue(moved);
+    m.jira.getState.mockResolvedValue(passState());
+    m.jira.requestJiraRaw.mockResolvedValue(movedHistory());
+    sealedAs('FAC-12', { status: 'pass', afterId: '2' });
+  });
+
+  it.each(['get-fix-evidence', 'explain-verdict'])('%s reports its sealed result, found under the key it had', async (moduleKey) => {
+    const res = await rovoActions({ issueKey: 'OPS-7' }, { moduleKey });
+    expect(res.error).toBeUndefined();
+    expect(res).toMatchObject({ issueKey: 'OPS-7', status: 'pass' });
+    expect(res.recordChanged).toBeUndefined();
+    expect(res.recordUnchecked).toBeUndefined();
+    expect(res.summary).not.toMatch(/changed outside Ghostline|could not check/);
+    expect(m.seal.readStateSeal.mock.calls.map(([k]) => k)).toEqual(['OPS-7', 'FAC-12']);
+    expect(m.jira.requestJiraRaw).toHaveBeenCalledTimes(1);
+    expect(m.jira.requestJiraRaw.mock.calls[0][0]).toBe('/rest/api/3/issue/OPS-7/changelog?startAt=0&maxResults=100');
+  });
+
+  it('verify-fix answers "already judged" from the sealed record, with no new check', async () => {
+    m.jira.getIssue.mockResolvedValue({ ...photoIssue(), key: 'OPS-7' });
+    const stored = passState();
+    stored.verdict.model = 'claude-opus-5-5';
+    m.jira.getState.mockResolvedValue(stored);
+    const res = await rovoActions({ issueKey: 'OPS-7' }, { moduleKey: 'verify-fix' });
+    expect(res.error).toBeUndefined();
+    expect(res).toMatchObject({ issueKey: 'OPS-7', status: 'pass', pending: false });
+    expect(res.recordChanged).toBeUndefined();
+    expect(res.message).toBe('This after photo was already checked; this is the stored result. Ask again with force=true to verify the fix again.');
+    expect(m.enqueue.enqueueVerify).not.toHaveBeenCalled();
+  });
+
+  it.each(['get-fix-evidence', 'explain-verdict'])('%s: a record edited after the move is still not reported', async (moduleKey) => {
+    // The seal under the earlier key says Not fixed; the record was rewritten to pass.
+    sealedAs('FAC-12', { status: 'fail', afterId: '2' });
+    const res = await rovoActions({ issueKey: 'OPS-7' }, { moduleKey });
+    expect(res).toMatchObject({ issueKey: 'OPS-7', status: 'none', gateOpen: false, recordChanged: true });
+    expect(res.message).toBe('The Ghostline record on OPS-7 was changed outside Ghostline, so its result is not reported.');
+    expect(res.verdict ?? null).toBeNull();
+  });
+
+  it.each(['get-fix-evidence', 'explain-verdict'])('%s: a history that can\'t be read is "could not check", never "changed"', async (moduleKey) => {
+    m.jira.requestJiraRaw.mockRejectedValue(new Error('socket hang up'));
+    let res = await rovoActions({ issueKey: 'OPS-7' }, { moduleKey });
+    expect(res).toMatchObject({ issueKey: 'OPS-7', status: 'none', gateOpen: false, recordUnchecked: true });
+    expect(res.recordChanged).toBeUndefined();
+    expect(res.message).toBe('Ghostline could not check its own record of OPS-7 just now, so its result is not reported.');
+    m.jira.requestJiraRaw.mockResolvedValue(jsonRes({}, 503));
+    res = await rovoActions({ issueKey: 'OPS-7' }, { moduleKey });
+    expect(res.recordUnchecked).toBe(true);
+    expect(res.recordChanged).toBeUndefined();
+  });
+
+  it('list-review-queue lists a moved row whose earlier seal holds the same Needs review result', async () => {
+    m.jira.searchJql.mockResolvedValue(['OPS-7', 'OPS-8', 'OPS-9'].map((key) => ({ key, fields: { summary: `Row ${key}`, project: { key: 'OPS' } } })));
+    const record = (key) => ({ status: 'uncertain', verdict: { verdict: 'uncertain', confidence: 50, reasons: ['angle changed'], flags: [], after: { attachmentId: key.split('-')[1] } }, updatedAt: '2026-12-02T10:00:00.000Z' });
+    m.jira.getState.mockImplementation(async (key) => record(key));
+    // OPS-7 was FAC-12 when Ghostline checked it. OPS-8 was checked where it is. OPS-9 was written by hand.
+    m.seal.readStateSeal.mockImplementation(async (k) => ({ 'FAC-12': { status: 'uncertain', afterId: '7' }, 'OPS-8': { status: 'uncertain', afterId: '8' } })[k] ?? null);
+    m.jira.requestJiraRaw.mockImplementation(async (path) => (String(path).includes('/OPS-7/') ? movedHistory() : jsonRes({ startAt: 0, total: 0, values: [] })));
+    const res = await rovoActions({ projectKey: 'OPS' }, { moduleKey: 'list-review-queue' });
+    expect(res.error).toBeUndefined();
+    expect(res.count).toBe(2);
+    expect(res.items.map((i) => i.issueKey)).toEqual(['OPS-7', 'OPS-8']);
+    expect(res.notListed).toEqual([{ issueKey: 'OPS-9', reason: 'changed' }]);
+    // A history read only for the rows with no seal under their current key.
+    expect(m.jira.requestJiraRaw.mock.calls.map(([path]) => path).sort()).toEqual([
+      '/rest/api/3/issue/OPS-7/changelog?startAt=0&maxResults=100',
+      '/rest/api/3/issue/OPS-9/changelog?startAt=0&maxResults=100',
+    ]);
+  });
+
+  it('list-review-queue reads at most 20 histories in one answer: rows past that are unchecked, not changed', async () => {
+    const keys = Array.from({ length: 25 }, (_, i) => `OPS-${i + 1}`);
+    m.jira.searchJql.mockResolvedValue(keys.map((key) => ({ key, fields: { summary: `Row ${key}`, project: { key: 'OPS' } } })));
+    m.jira.getState.mockImplementation(async (key) => ({ status: 'uncertain', verdict: { verdict: 'uncertain', confidence: 50, reasons: [], flags: [], after: { attachmentId: key.split('-')[1] } }, updatedAt: '2026-12-02T10:00:00.000Z' }));
+    // None of the 25 has a seal under its current key, and none was moved.
+    m.seal.readStateSeal.mockResolvedValue(null);
+    m.jira.requestJiraRaw.mockResolvedValue(jsonRes({ startAt: 0, total: 0, values: [] }));
+    const res = await rovoActions({ projectKey: 'OPS' }, { moduleKey: 'list-review-queue' });
+    expect(res.count).toBe(0);
+    expect(m.jira.requestJiraRaw).toHaveBeenCalledTimes(20);
+    expect(res.notListed.filter((r) => r.reason === 'changed')).toHaveLength(20);
+    expect(res.notListed.filter((r) => r.reason === 'unchecked')).toHaveLength(5);
   });
 });
 

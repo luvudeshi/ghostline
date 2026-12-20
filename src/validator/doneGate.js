@@ -168,9 +168,10 @@ const MAX_PREVIOUS_KEYS = 5;
 /**
  * Keys the work item had before it was moved to another project, newest first, from its latest 100
  * history entries, at most MAX_PREVIOUS_KEYS (Jira records each move as a "Key" change and keeps the old key as an alias).
- * Empty when the history can't be read.
+ * `{ keys, complete }`: `complete` is false when the history, or the newest page of a long one, could
+ * not be read, so a move may be missing from `keys`.
  */
-export async function previousIssueKeys(issueKey) {
+async function readPreviousKeys(issueKey) {
   const page = async (startAt) => {
     const res = await requestJiraRaw(route`/rest/api/3/issue/${issueKey}/changelog?startAt=${String(startAt)}&maxResults=${'100'}`, {
       headers: { Accept: 'application/json' },
@@ -179,9 +180,14 @@ export async function previousIssueKeys(issueKey) {
     return res.json();
   };
   let body = await page(0);
-  if (!body) return [];
+  if (!body) return { keys: [], complete: false };
+  let complete = true;
   const total = Number(body.total);
-  if (Number.isFinite(total) && total > (body.values?.length ?? 0)) body = (await page(Math.max(0, total - 100))) ?? body;
+  if (Number.isFinite(total) && total > (body.values?.length ?? 0)) {
+    const newest = await page(Math.max(0, total - 100));
+    if (newest) body = newest;
+    else complete = false;
+  }
   const keys = [];
   for (const h of [...(body.values ?? [])].reverse()) {
     for (const i of h?.items ?? []) {
@@ -192,19 +198,44 @@ export async function previousIssueKeys(issueKey) {
       if (from && from !== String(issueKey).toUpperCase() && !keys.includes(from)) keys.push(from);
     }
   }
-  return keys.slice(0, MAX_PREVIOUS_KEYS);
+  return { keys: keys.slice(0, MAX_PREVIOUS_KEYS), complete };
+}
+
+/** The earlier keys alone (readPreviousKeys). Empty when the history can't be read. */
+export async function previousIssueKeys(issueKey) {
+  return (await readPreviousKeys(issueKey)).keys;
 }
 
 /**
- * The app's seal for the work item. The seal is stored per key, so a work item verified and then moved
- * to another project (new key) finds it under the key it had when the app last wrote its state.
+ * The app's seal under a key the work item had before it was moved to another project: the newest
+ * earlier key that holds one. The seal is stored per key, so a work item verified and then moved (new
+ * key) finds it under the key it had when the app last wrote its state. For a caller that found no seal
+ * under the current key: the Done gate below, and the Rovo and MCP answers (src/rovo/trust.js), so both
+ * judge a moved work item by the same seal.
+ * `{ seal, unread }`: `unread` is true when the answer is not settled, because the history was not read
+ * in full, or the seal of an earlier key could not be read and no newer key holds one. The gate takes
+ * `seal` as it is (no seal blocks Done either way); an answer that would call the record "changed" must
+ * say "could not be checked" when `unread` is set. One Jira history read (two for a history over 100
+ * entries) and one KVS read per earlier key. Never throws.
  */
+export async function sealUnderPreviousKeys(issueKey) {
+  let found;
+  try {
+    found = await readPreviousKeys(issueKey);
+  } catch {
+    return { seal: null, unread: true };
+  }
+  const seals = await Promise.all(found.keys.map((k) => readStateSeal(k).then((seal) => ({ seal }), () => ({ failed: true }))));
+  const at = seals.findIndex((s) => s.seal);
+  const newer = at < 0 ? seals : seals.slice(0, at);
+  return { seal: at < 0 ? null : seals[at].seal, unread: !found.complete || newer.some((s) => s.failed) };
+}
+
+/** The app's seal for the work item, under its current key or, after a move, an earlier one. */
 async function readSealFollowingMoves(issueKey) {
   const seal = await readStateSeal(issueKey);
   if (seal) return seal;
-  const oldKeys = await previousIssueKeys(issueKey).catch(() => []);
-  const seals = await Promise.all(oldKeys.map((k) => readStateSeal(k).catch(() => null)));
-  return seals.find(Boolean) ?? null;
+  return (await sealUnderPreviousKeys(issueKey)).seal;
 }
 
 /** Account id of whoever last added `label` to the work item (issue history), or null. */
