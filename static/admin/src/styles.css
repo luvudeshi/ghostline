@@ -2165,12 +2165,27 @@ label.scope__row:hover {
  * what it is. Motion only under prefers-reduced-motion: no-preference; with reduce everything is static.
  * ============================================================================================= */
 
+/* Focus ring. Cyan is under 3:1 on the light sheet (2.3:1) and ground (2.0:1), so light pages ring in blueprint
+   ink (8.6:1). The dark hero and dark mode keep cyan (6:1 and up). */
+:root {
+  --bp-focus: #12507a;
+}
+html[data-color-mode='dark'],
+.hero {
+  --bp-focus: var(--bp-cyan);
+}
+@media (prefers-color-scheme: dark) {
+  html:not([data-color-mode]) {
+    --bp-focus: var(--bp-cyan);
+  }
+}
+
 html,
 body {
   background: var(--bp-ground);
 }
 :focus-visible {
-  outline: 2px solid var(--bp-cyan);
+  outline: 2px solid var(--bp-focus);
   outline-offset: 2px;
 }
 
@@ -2720,7 +2735,7 @@ html[data-color-mode='dark'] .btn--primary {
   border-color: var(--bp-cyan);
 }
 .input:focus-visible {
-  outline: 2px solid var(--bp-cyan);
+  outline: 2px solid var(--bp-focus);
   outline-offset: 2px;
   border-color: var(--bp-cyan);
   box-shadow: 0 0 0 4px color-mix(in srgb, var(--bp-cyan) 18%, transparent);
@@ -2886,7 +2901,7 @@ html[data-color-mode='dark'] .seg__opt.is-on {
   box-shadow: inset 0 0 0 1px var(--bp-cyan);
 }
 .seg__opt:has(input:focus-visible) {
-  outline: 2px solid var(--bp-cyan);
+  outline: 2px solid var(--bp-focus);
   outline-offset: 2px;
 }
 .scope__list {
@@ -2934,7 +2949,7 @@ label.scope__row:has(input:checked) {
 }
 .policy__opt:has(input:focus-visible),
 .models__opt:has(input:focus-visible) {
-  outline: 2px solid var(--bp-cyan);
+  outline: 2px solid var(--bp-focus);
   outline-offset: 2px;
 }
 .policy__verdict {
@@ -3226,4 +3241,101 @@ label.scope__row:has(input:checked) {
   .sidenav__link:hover {
     transform: none;
   }
+}
+
+/* ---------- polish: section actions, load failures, usage, tables, dark details ---------- */
+/* Section actions (Check again, Refresh, Reset, Try again, Cancel) read as buttons, not loose text. */
+.sheet .btn--subtle {
+  color: var(--gl-text);
+  background: var(--bp-sheet);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bp-settings) 35%, var(--bp-sheet-edge));
+}
+.sheet .btn--subtle:hover:not(:disabled) {
+  color: var(--gl-text);
+  background: color-mix(in srgb, var(--bp-cyan) 12%, var(--bp-sheet));
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--bp-cyan) 65%, var(--bp-sheet-edge)),
+    0 4px 12px color-mix(in srgb, var(--bp-cyan) 18%, transparent);
+}
+.sheet .btn--subtle:active:not(:disabled) {
+  background: color-mix(in srgb, var(--bp-cyan) 20%, var(--bp-sheet));
+}
+.sheet .btn--subtle:disabled {
+  background: color-mix(in srgb, var(--bp-ink-2) 4%, var(--bp-sheet));
+}
+
+/* A section that didn't load says so in a red-edged note, spaced from the rows around it. */
+.field__error--block,
+.scope__error {
+  max-width: none;
+  margin-block: 0 var(--gl-space-3);
+  padding: 10px var(--gl-space-3);
+  border: 1px solid color-mix(in srgb, var(--bp-fail) 35%, var(--bp-sheet-edge));
+  border-left: 4px solid var(--bp-fail);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--bp-fail) 7%, var(--bp-sheet));
+  color: var(--gl-text);
+}
+* + .field__error--block {
+  margin-top: var(--gl-space-2);
+}
+.field__error--block .glyph,
+.scope__error .glyph {
+  color: var(--bp-fail);
+}
+.scope__error .field__error {
+  margin: 0;
+  color: var(--gl-text);
+}
+
+/* The usage sentence spans the section and wears the section's own stripe. */
+#usage .usage__lede {
+  max-width: none;
+  background: color-mix(in srgb, var(--sec) 9%, var(--bp-sheet));
+  box-shadow: inset 4px 0 0 var(--sec);
+}
+
+/* Every table sits in the same framed sheet, captioned or not; the caption is the frame's title row. */
+.table-wrap:has(.ruled__caption:not(.gl-visually-hidden)) {
+  border: 1px solid var(--bp-sheet-edge);
+}
+.table-wrap .ruled__caption {
+  padding: 10px var(--gl-space-3);
+  border-bottom: 1px solid var(--bp-sheet-edge);
+}
+/* Wide tables scroll inside their frame on narrow pages: an edge shadow shows there is more to the side. */
+.table-wrap {
+  background:
+    linear-gradient(to right, var(--bp-sheet) 40%, transparent) left / 28px 100% no-repeat local,
+    linear-gradient(to left, var(--bp-sheet) 40%, transparent) right / 28px 100% no-repeat local,
+    radial-gradient(farthest-side at 0 50%, color-mix(in srgb, var(--bp-ink) 28%, transparent), transparent) left / 12px 100% no-repeat scroll,
+    radial-gradient(farthest-side at 100% 50%, color-mix(in srgb, var(--bp-ink) 28%, transparent), transparent) right / 12px 100% no-repeat scroll,
+    var(--bp-sheet);
+}
+@container app (width < 520px) {
+  .ruled th,
+  .ruled td {
+    padding-inline: 6px;
+  }
+  .ruled th:first-child,
+  .ruled td:first-child {
+    padding-left: 10px;
+  }
+  .ruled th:last-child,
+  .ruled td:last-child {
+    padding-right: 10px;
+  }
+}
+
+/* Dark: the chosen scope option is lit, not just outlined. */
+html[data-color-mode='dark'] .seg__opt.is-on {
+  background: linear-gradient(135deg, color-mix(in srgb, var(--bp-cyan) 32%, var(--bp-ink-2)), color-mix(in srgb, var(--bp-cyan) 16%, var(--bp-ink-2)));
+  box-shadow:
+    inset 0 0 0 1px var(--bp-cyan),
+    0 3px 12px color-mix(in srgb, var(--bp-cyan) 20%, transparent);
+}
+
+/* The footer keeps its edge on the dark ground too. */
+.foot {
+  border: 1px solid var(--bp-sheet-edge);
 }

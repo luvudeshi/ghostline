@@ -22,35 +22,35 @@ export const VERDICT_META = {
 export const FLAG_COPY = {
   [FLAGS.AFTER_IDENTICAL_TO_BEFORE.code]: {
     label: 'Same photo',
-    explain: 'The "after" photo is the same image as the "before" photo.',
+    explain: 'The after photo is the same picture as the before photo.',
   },
   [FLAGS.AFTER_REUSED_FROM_OTHER_ISSUE.code]: {
     label: 'Reused photo',
-    explain: 'The "after" photo matches a photo already attached to another work item.',
+    explain: 'The after photo is already attached to another work item.',
   },
   after_similar_to_other_issue: {
     label: 'Similar photo',
-    explain: 'The "after" photo closely resembles a photo on another work item (same asset re-shot, or a recycled photo).',
+    explain: 'The after photo closely resembles a photo on another work item. It may be the same thing photographed again, or a recycled photo.',
   },
   [FLAGS.AFTER_CAPTURED_BEFORE_TICKET.code]: {
     label: 'Taken before the report',
-    explain: 'Camera metadata says the "after" photo was taken before the ticket was opened.',
+    explain: 'The after photo was taken before this work item was reported.',
   },
   [FLAGS.AFTER_CAPTURED_BEFORE_BEFORE.code]: {
     label: 'Taken before the before photo',
-    explain: 'The "after" photo was captured earlier than the "before" photo.',
+    explain: 'The after photo was taken earlier than the before photo.',
   },
   [FLAGS.GPS_MISMATCH.code]: {
     label: 'Taken somewhere else',
-    explain: `The photos were taken more than ${THRESHOLDS.GPS_MAX_METERS} m apart.`,
+    explain: `The two photos were taken more than ${THRESHOLDS.GPS_MAX_METERS} m apart.`,
   },
   [FLAGS.NO_EXIF.code]: {
     label: 'No capture time',
-    explain: 'The "after" photo has no camera metadata (time or place), so it cannot be dated.',
+    explain: "The after photo has no capture time or location, so Ghostline can't date it.",
   },
   [FLAGS.LOW_ALIGNMENT.code]: {
     label: 'Different angle',
-    explain: 'The "after" photo was framed very differently from the "before" photo.',
+    explain: 'The after photo is framed very differently from the before photo.',
   },
 };
 

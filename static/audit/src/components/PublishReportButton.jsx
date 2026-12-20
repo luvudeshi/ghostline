@@ -26,7 +26,7 @@ async function call(name, payload) {
   try {
     res = await invoke(name, payload);
   } catch (e) {
-    throw new Error(e?.message || 'Could not reach Ghostline.');
+    throw new Error(e?.message || 'Could not reach Ghostline. Try again in a moment.');
   }
   if (res && typeof res === 'object' && typeof res.error === 'string' && res.error) throw new Error(res.error);
   return res;
@@ -82,6 +82,7 @@ export function PublishReportButton({ projectKey, disabled = false, toast }) {
   const [error, setError] = useState(null);
   const [result, setResult] = useState(null);
   const rootRef = useRef(null);
+  const triggerRef = useRef(null);
 
   const spaceKey = choice === OTHER ? customKey.trim() : choice;
   const spaceKeyValid = Boolean(spaceKey) && SPACE_KEY_RE.test(spaceKey);
@@ -131,7 +132,11 @@ export function PublishReportButton({ projectKey, disabled = false, toast }) {
   useEffect(() => {
     if (!open) return undefined;
     const onDown = (e) => rootRef.current && !rootRef.current.contains(e.target) && setOpen(false);
-    const onKey = (e) => e.key === 'Escape' && setOpen(false);
+    const onKey = (e) => {
+      if (e.key !== 'Escape') return;
+      setOpen(false);
+      triggerRef.current?.focus();
+    };
     document.addEventListener('mousedown', onDown);
     document.addEventListener('keydown', onKey);
     return () => {
@@ -167,6 +172,7 @@ export function PublishReportButton({ projectKey, disabled = false, toast }) {
   return (
     <div className="publish" ref={rootRef}>
       <button
+        ref={triggerRef}
         type="button"
         className="btn"
         aria-haspopup="dialog"
@@ -195,7 +201,7 @@ export function PublishReportButton({ projectKey, disabled = false, toast }) {
             <div className="publish__msg publish__msg--error" role="alert">
               {loadError}{' '}
               <button type="button" className="btn btn--link" onClick={retryLoad}>
-                Retry
+                Try again
               </button>
             </div>
           )}
@@ -224,7 +230,7 @@ export function PublishReportButton({ projectKey, disabled = false, toast }) {
               <input
                 className="search publish__key"
                 type="text"
-                placeholder="e.g. OPS"
+                placeholder="For example, OPS"
                 value={customKey}
                 onChange={(e) => setCustomKey(e.target.value)}
                 disabled={busy}
@@ -268,9 +274,9 @@ export function PublishReportButton({ projectKey, disabled = false, toast }) {
           )}
 
           <div className="publish__actions">
-            <span className="muted small">Same day re-publish updates the page.</span>
+            <span className="muted small">Publishing again on the same day updates the page.</span>
             <button type="button" className="btn btn--primary" onClick={publish} disabled={busy || !spaces || !!loadError || !spaceKeyValid}>
-              {busy ? 'Publishing…' : result ? 'Publish again' : 'Publish'}
+              {busy ? 'Publishing' : result ? 'Publish again' : 'Publish'}
             </button>
           </div>
         </div>

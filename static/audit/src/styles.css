@@ -4027,10 +4027,18 @@ body {
   color: #ffffff;
 }
 
-.app .filter[aria-pressed='true'] .filter__n,
-.app .filter[aria-pressed='true'] .filter__x {
+.app .filter[aria-pressed='true'] .filter__x,
+.app .filter--all[aria-pressed='true'] .filter__n,
+.app .filter--reused[aria-pressed='true'] .filter__n {
   background: rgba(255, 255, 255, 0.22);
   color: inherit;
+}
+
+/* On a colored chip the count is inverted (fill-colored text on the chip's text color): white over a lightened
+   pass, fail or violet fill fell to about 3.6:1, the inverted count stays at 5.2:1 or more in light and dark. */
+.app .filter[aria-pressed='true']:not(.filter--all):not(.filter--reused) .filter__n {
+  background: var(--f-on);
+  color: var(--f);
 }
 
 .app .filter[aria-pressed='true'] .gl-icon {
@@ -4262,4 +4270,222 @@ body {
   .app .queue-row:hover .thumb {
     transform: scale(1.05);
   }
+}
+
+/* =====================================================================================================
+ * Blueprint polish: the leftover plain pieces (table header, "show more" buttons, inputs, guide steps,
+ * Teamwork Graph note, came-back wells, sample data options) brought into the same blueprint language.
+ * ===================================================================================================== */
+
+/* Filters with no color of their own ("All", "Reused photo", a person) ink in cyan, so their edge and count
+   still read on the dark sheet (ink-2 on the dark sheet was nearly invisible). */
+.app .filter--all,
+.app .filter--reused,
+.app .filter--person {
+  --f: var(--bp-cyan);
+  --f-on: #ffffff;
+}
+
+/* Inputs and selects on sheets: a cyan-tinted edge, a cyan edge on hover. */
+.app .search,
+.app .select,
+.app textarea {
+  border-color: color-mix(in srgb, var(--bp-cyan) 30%, var(--bp-sheet-edge));
+  border-radius: 8px;
+  background-color: var(--bp-sheet);
+  transition: border-color var(--gl-dur-quick) var(--gl-ease-out), box-shadow var(--gl-dur-quick) var(--gl-ease-out);
+}
+
+.app .search:hover,
+.app .select:hover,
+.app textarea:hover {
+  border-color: var(--bp-cyan);
+}
+
+.app .search:focus-within,
+.app textarea:focus {
+  border-color: var(--bp-cyan);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--bp-cyan) 22%, transparent);
+}
+
+.app .search .gl-icon,
+.app .search > svg {
+  color: var(--bp-cyan);
+}
+
+/* The work item table: a blueprint header band instead of a plain caption row. */
+.app .worklist th {
+  padding-top: var(--gl-space-2);
+  padding-bottom: var(--gl-space-2);
+  border-bottom: 2px solid color-mix(in srgb, var(--bp-cyan) 45%, var(--bp-sheet-edge));
+  background: color-mix(in srgb, var(--bp-cyan) 7%, var(--bp-sheet));
+  font: var(--gl-weight-semibold) 11px / 16px var(--gl-family-body);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--gl-text-subtle);
+}
+
+.app .worklist th:first-child {
+  border-top-left-radius: 8px;
+}
+
+.app .worklist th:last-child {
+  border-top-right-radius: 8px;
+}
+
+/* "Show 24 more", "Show all 14", "Show all 9": blueprint pill buttons, not bare text. */
+.app .table-more {
+  padding-top: var(--gl-space-4);
+}
+
+.app .table-more > .btn,
+.app .corrections__more,
+.app .gap .btn--link,
+.app .block--gap .btn--link {
+  min-height: 32px;
+  padding: 0 var(--gl-space-4);
+  border: 1px solid color-mix(in srgb, var(--bp-cyan) 45%, var(--bp-sheet-edge));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--bp-cyan) 10%, var(--bp-sheet));
+  color: var(--gl-text);
+  font-weight: var(--gl-weight-semibold);
+  text-decoration: none;
+}
+
+.app .table-more > .btn:hover:not(:disabled),
+.app .corrections__more:hover:not(:disabled),
+.app .gap .btn--link:hover:not(:disabled),
+.app .block--gap .btn--link:hover:not(:disabled) {
+  border-color: var(--bp-cyan);
+  background: color-mix(in srgb, var(--bp-cyan) 20%, var(--bp-sheet));
+  box-shadow: 0 6px 14px -8px color-mix(in srgb, var(--bp-cyan) 80%, transparent);
+}
+
+.app .corrections__more {
+  margin-top: var(--gl-space-3);
+}
+
+.app .plate__more {
+  border-radius: 999px;
+  transition: background-color var(--gl-dur-quick) var(--gl-ease-out), box-shadow var(--gl-dur-quick) var(--gl-ease-out);
+}
+
+/* ---------- Getting started ---------- */
+/* The sheet's colored stripe is the top edge: no extra rule right under it or above the bottom edge. */
+.app .guide-steps > .guide-step:first-child {
+  border-top: 0;
+}
+
+.app .guide-steps > .guide-step:last-child {
+  border-bottom: 0;
+}
+
+/* Step state: a small chip, not a loose caption. */
+.app .guide-step__state {
+  display: inline-flex;
+  align-items: center;
+  min-height: 20px;
+  padding: 0 var(--gl-space-2);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--gl-text-subtle) 12%, var(--bp-sheet));
+  font: var(--gl-weight-semibold) 11px / 16px var(--gl-family-body);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--gl-text-subtle);
+  white-space: nowrap;
+}
+
+.app .guide-step--next .guide-step__state {
+  background: linear-gradient(135deg, var(--bp-ink), var(--bp-ink-2));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bp-cyan) 55%, transparent);
+  color: #ffffff;
+}
+
+.app .guide-step--ready .guide-step__state {
+  background: color-mix(in srgb, var(--bp-cyan) 16%, var(--bp-sheet));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bp-cyan) 45%, transparent);
+  color: var(--gl-text);
+}
+
+.app .guide-step--done .guide-step__state {
+  background: color-mix(in srgb, var(--bp-pass) 16%, var(--bp-sheet));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bp-pass) 45%, transparent);
+  color: var(--gl-text);
+}
+
+.app .guide-step__glyph--next,
+.app .guide-step__glyph--ready {
+  color: var(--bp-cyan);
+}
+
+/* "Will show: still broken": a blueprint chip. */
+.app .guide-live .pill {
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--bp-cyan) 12%, var(--bp-sheet));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bp-cyan) 40%, var(--bp-sheet-edge));
+  color: var(--gl-text);
+}
+
+/* The one-line guide above an audit: a sheet with a cyan rule, like every other section. */
+.app .guide-strip {
+  border: 1px solid var(--bp-sheet-edge);
+  border-radius: var(--bp-radius);
+  background: var(--bp-sheet);
+  box-shadow:
+    inset 4px 0 0 var(--bp-cyan),
+    0 1px 2px var(--bp-shadow),
+    0 12px 28px -20px var(--bp-shadow);
+}
+
+/* ---------- Teamwork Graph note: body-size text across the sheet, the button level with the first line ---------- */
+.app .twg {
+  align-items: center;
+  font: var(--gl-weight-regular) 13px / 20px var(--gl-family-body);
+}
+
+.app .twg > span:nth-child(2) {
+  max-width: 110ch;
+}
+
+.app .twg__dot {
+  align-self: flex-start;
+  margin-top: 5px;
+}
+
+/* ---------- Came back: each chain on a coral-tinted well, matching the section's coral stripe ---------- */
+.app .chain__line {
+  border-radius: var(--bp-radius);
+  background: color-mix(in srgb, var(--bp-coral) 7%, var(--bp-sheet));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bp-coral) 28%, var(--bp-sheet-edge));
+}
+
+.app .chain__link svg {
+  background: var(--bp-sheet);
+}
+
+/* ---------- Sample data: the two choices are blueprint option cards ---------- */
+.app .sample-target {
+  border-color: var(--bp-sheet-edge);
+  border-radius: var(--bp-radius);
+  background: var(--bp-sheet);
+  transition: border-color var(--gl-dur-quick) var(--gl-ease-out), background-color var(--gl-dur-quick) var(--gl-ease-out), box-shadow var(--gl-dur-quick) var(--gl-ease-out);
+}
+
+.app .sample-target:hover {
+  border-color: var(--bp-cyan);
+  background: color-mix(in srgb, var(--bp-cyan) 6%, var(--bp-sheet));
+}
+
+.app .sample-target.is-on {
+  border-color: var(--bp-cyan);
+  background: color-mix(in srgb, var(--bp-cyan) 10%, var(--bp-sheet));
+  box-shadow:
+    inset 4px 0 0 var(--bp-cyan),
+    0 8px 20px -14px color-mix(in srgb, var(--bp-cyan) 90%, transparent);
+}
+
+.app .sample__what {
+  border: 1px solid var(--bp-sheet-edge);
+  border-radius: var(--bp-radius);
+  background: color-mix(in srgb, var(--bp-cyan) 5%, var(--bp-sheet));
 }

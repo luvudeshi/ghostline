@@ -35,7 +35,7 @@ async function call(name, payload = {}) {
   try {
     res = await invoke(name, payload);
   } catch (e) {
-    throw new Error(e?.message || `Could not reach Ghostline (${name}).`);
+    throw new Error(e?.message || 'Could not reach Ghostline. Try again in a moment.');
   }
   if (res && typeof res === 'object' && typeof res.error === 'string' && res.error) throw new Error(res.error);
   return res;
@@ -382,6 +382,7 @@ export function SampleDataInstaller({ projects = [], currentProjectKey, onClose,
                       <span className="field__label">Key</span>
                       <input
                         className="search sample-key"
+                        aria-label="Project key"
                         value={newKey}
                         maxLength={10}
                         onChange={(e) => setNewKey(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))}
@@ -390,7 +391,7 @@ export function SampleDataInstaller({ projects = [], currentProjectKey, onClose,
                     </span>
                     <span className="field field--grow">
                       <span className="field__label">Name</span>
-                      <input className="search" value={newName} maxLength={80} onChange={(e) => setNewName(e.target.value)} />
+                      <input className="search" aria-label="Project name" value={newName} maxLength={80} onChange={(e) => setNewName(e.target.value)} />
                     </span>
                   </span>
                 )}
@@ -403,7 +404,7 @@ export function SampleDataInstaller({ projects = [], currentProjectKey, onClose,
                 <strong>Use an existing project</strong>
                 <span className="muted small">Any project where you can create work items. Sample work items are labeled ghostline-sample.</span>
                 {target === 'existing' && (
-                  <select className="select" value={existingKey} onChange={(e) => setExistingKey(e.target.value)}>
+                  <select className="select" aria-label="Project" value={existingKey} onChange={(e) => setExistingKey(e.target.value)}>
                     {projects.map((p) => (
                       <option key={p.key} value={p.key}>
                         {p.name} ({p.key})
@@ -451,9 +452,9 @@ export function SampleDataInstaller({ projects = [], currentProjectKey, onClose,
 
       {phase !== 'setup' && (
         <>
-          <div className="sample__progress" aria-live="polite">
+          <div className="sample__progress">
             <div className="sample__progress-top">
-              <strong>
+              <strong aria-live="polite">
                 {phase === 'running'
                   ? projectKey
                     ? `Loading sample data into ${projectKey}…`
@@ -559,7 +560,7 @@ function ScenarioLegend({ cases }) {
   const tally = new Map();
   for (const c of cases) tally.set(c.scenario, (tally.get(c.scenario) || 0) + 1);
   return (
-    <div className="sample-legend" aria-label="What the sample set contains">
+    <div className="sample-legend" role="group" aria-label="What the sample set contains">
       {[...tally.entries()].map(([s, n]) => {
         const m = scenarioMeta(s);
         return (
@@ -572,20 +573,22 @@ function ScenarioLegend({ cases }) {
   );
 }
 
+const ROW_STATE_WORD = { ok: 'Done', skipped: 'Already there', error: 'Failed', stopped: 'Stopped', pending: 'Waiting' };
+
 function SampleRow({ row }) {
   const m = scenarioMeta(row.case.scenario);
   const icon =
     row.state === 'running' ? (
       <Spinner label="Working" />
     ) : (
-      <span className={`sample-dot sample-dot--${row.state}`} aria-label={row.state}>
+      <span className={`sample-dot sample-dot--${row.state}`} role="img" aria-label={ROW_STATE_WORD[row.state] || row.state}>
         {row.state === 'ok' || row.state === 'skipped' ? '✓' : row.state === 'error' ? '!' : row.state === 'stopped' ? '–' : ''}
       </span>
     );
   return (
     <li className={`sample-row sample-row--${row.state}`}>
       <span className="sample-row__icon">{icon}</span>
-      <span className="sample-row__key">{row.issueKey ? <IssueKey issueKey={row.issueKey} /> : <span className="muted small" aria-label="Key not assigned yet">–</span>}</span>
+      <span className="sample-row__key">{row.issueKey ? <IssueKey issueKey={row.issueKey} /> : <span className="muted small" role="img" aria-label="Key not assigned yet">–</span>}</span>
       <span className="sample-row__summary">
         {row.case.meta.summary}
         {row.error && <span className="sample-row__error">{row.error}</span>}

@@ -23,6 +23,7 @@ html[data-color-mode='light'] {
   --bp-review-fill: color-mix(in srgb, var(--bp-review) 84%, #FFFFFF); /* ochre under small dark text: keeps it above 4.5:1 */
   --bp-violet: #6B4FD8;
   --bp-coral: #F2643D;
+  --bp-coral-text: #B15541; /* coral for small text on the sheet: 4.9:1 (the fill coral is 3.2:1) */
   --bp-on-fill: #FFFFFF;
   --bp-shadow: rgba(11, 47, 74, 0.12);
 }
@@ -39,6 +40,7 @@ html[data-color-mode='dark'] {
   --bp-review: #F5C04F;
   --bp-violet: #A08CFF;
   --bp-coral: #FF8A66;
+  --bp-coral-text: #FF8A66;
   --bp-on-fill: #071C2C;
   --bp-shadow: rgba(0, 0, 0, 0.45);
 }
@@ -56,6 +58,7 @@ html[data-color-mode='dark'] {
     --bp-review: #F5C04F;
     --bp-violet: #A08CFF;
     --bp-coral: #FF8A66;
+    --bp-coral-text: #FF8A66;
     --bp-on-fill: #071C2C;
     --bp-shadow: rgba(0, 0, 0, 0.45);
   }
@@ -3102,7 +3105,7 @@ html[data-color-mode='dark'] .gl-btn-primary:not(:disabled) {
 }
 
 .gl-history-num {
-  color: var(--bp-coral);
+  color: var(--bp-coral-text);
   font-weight: var(--gl-weight-semibold);
 }
 
@@ -3284,4 +3287,131 @@ html[data-color-mode='dark'] .gl-btn-primary:not(:disabled) {
     transform: rotate(-30deg);
     transition: transform 240ms var(--gl-ease-out), background-color 160ms var(--gl-ease-out);
   }
+}
+
+/* ==================================================================== Blueprint: polish
+ * Loose ends of the bold look: screens and pieces that still read as the plain version next to the rest.
+ */
+
+/* The pending stamp in the reported-problem sheet runs to the sheet's edges, like the sections under it. */
+.gl-baseline-split > .gl-split-detail > .gl-stamp-preview {
+  max-width: none;
+}
+
+/* The punch list's note ("Stopped before the visual check") lines up with the answers above it, and the
+   last line of the list never draws a rule against the sheet's own edge. */
+.gl-punch-note {
+  padding-left: calc(28px + var(--gl-space-3));
+  border-bottom-color: var(--bp-sheet-edge);
+}
+
+.gl-punch > :last-child {
+  border-bottom: 0;
+}
+
+/* Inline links (work item keys, setup checklist): the same cyan underline as the link buttons on hover. */
+.gl-link:hover {
+  text-decoration-color: var(--bp-cyan);
+  text-decoration-thickness: 2px;
+}
+
+/* The work item glance: one sheet, not a sheet inside a sheet. */
+.gl-context > .gl-sheet {
+  max-width: calc(2 * 320px + var(--gl-space-2));
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+/* The empty after frame waits on drafting paper, in the evidence colour. */
+.gl-after-frame {
+  border: 1px dashed color-mix(in srgb, var(--bp-cyan) 70%, transparent);
+  border-radius: 8px;
+  background:
+    linear-gradient(var(--bp-grid) 1px, transparent 1px) 0 0 / 16px 16px,
+    linear-gradient(90deg, var(--bp-grid) 1px, transparent 1px) 0 0 / 16px 16px,
+    color-mix(in srgb, var(--bp-cyan) 6%, var(--bp-sheet));
+  font-weight: var(--gl-weight-semibold);
+  color: var(--gl-text-subtle);
+}
+
+/* The empty-state drawing: a print on the sheet with a cyan keyline, not a grey box. */
+.gl-empty-print {
+  fill: var(--bp-sheet);
+  stroke: color-mix(in srgb, var(--bp-cyan) 70%, transparent);
+  stroke-width: 1.5;
+}
+
+.gl-empty-brackets path {
+  stroke: var(--bp-cyan);
+}
+
+/* Reading the before photo, on a wide panel: the photo on the left and what is being read beside it, the
+   same two columns as the screen that follows, instead of a half-empty row. */
+@container gl-app (min-width: 760px) {
+  .gl-app > section.gl-stack:has(> .gl-photo:first-child + .gl-punch) {
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    grid-template-rows: auto auto 1fr;
+    column-gap: var(--gl-space-5);
+    align-items: start;
+  }
+
+  .gl-app > section.gl-stack:has(> .gl-photo:first-child + .gl-punch) > .gl-photo:first-child {
+    grid-row: 1 / span 3;
+  }
+
+  .gl-app > section.gl-stack:has(> .gl-photo:first-child + .gl-punch) > :not(:first-child) {
+    grid-column: 2;
+  }
+}
+
+/* The capture and check screens (camera, upload, sample review) open under a blueprint band too, with the
+   Close button in the band. Phones keep the compact head: their stage is sized to the screen. */
+.gl-capture:not(.is-phone) > .gl-capture-head {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  align-items: center;
+  padding: var(--gl-space-3) var(--gl-space-4) calc(var(--gl-space-3) + 4px);
+  border-radius: 12px;
+  color: #FFFFFF;
+  background:
+    radial-gradient(120% 120% at 100% 0%, color-mix(in srgb, var(--bp-cyan) 30%, transparent), transparent 55%),
+    linear-gradient(var(--bp-grid) 1px, transparent 1px) 0 0 / 24px 24px,
+    linear-gradient(90deg, var(--bp-grid) 1px, transparent 1px) 0 0 / 24px 24px,
+    linear-gradient(135deg, var(--bp-ink), var(--bp-ink-2));
+  box-shadow:
+    0 8px 22px color-mix(in srgb, var(--bp-ink) 30%, transparent),
+    inset 0 0 0 1px color-mix(in srgb, var(--bp-cyan) 28%, transparent);
+}
+
+.gl-capture:not(.is-phone) > .gl-capture-head::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0 0;
+  z-index: -1;
+  height: 4px;
+  background: linear-gradient(90deg, var(--bp-cyan), color-mix(in srgb, var(--bp-cyan) 40%, var(--bp-violet)));
+}
+
+.gl-capture:not(.is-phone) > .gl-capture-head .gl-h2 {
+  font: 600 24px / 28px var(--gl-family-display);
+  color: #FFFFFF;
+}
+
+.gl-capture:not(.is-phone) > .gl-capture-head .gl-subtle {
+  color: rgba(255, 255, 255, 0.88);
+}
+
+.gl-capture:not(.is-phone) > .gl-capture-head .gl-btn-default:not(:disabled) {
+  color: #FFFFFF;
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(255, 255, 255, 0.3);
+  box-shadow: none;
+}
+
+.gl-capture:not(.is-phone) > .gl-capture-head .gl-btn-default:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.22);
+  border-color: var(--bp-cyan);
 }

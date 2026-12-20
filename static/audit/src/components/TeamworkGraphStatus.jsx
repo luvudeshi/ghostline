@@ -7,7 +7,7 @@ async function call(name, payload) {
   try {
     res = await invoke(name, payload);
   } catch (e) {
-    throw new Error(e?.message || 'Could not reach Ghostline.');
+    throw new Error(e?.message || 'Could not reach Ghostline. Try again in a moment.');
   }
   if (res && typeof res === 'object' && typeof res.error === 'string' && res.error) throw new Error(res.error);
   return res;

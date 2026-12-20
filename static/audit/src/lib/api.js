@@ -12,7 +12,7 @@ async function call(name, payload = {}) {
   try {
     res = await invoke(name, payload);
   } catch (e) {
-    throw new ApiError(e?.message || `Could not reach Ghostline (${name}).`);
+    throw new ApiError(e?.message || 'Could not reach Ghostline. Try again in a moment.');
   }
   if (res && typeof res === 'object' && !Array.isArray(res) && typeof res.error === 'string' && res.error) {
     throw new ApiError(res.error);

@@ -153,7 +153,7 @@ export function ReviewTab({ projectKey, projects, ready = true, toast, onCountCh
     markDeciding(decidedRef.current, item.issueKey);
     try {
       const res = await api.submitReview(item.issueKey, decision, note);
-      if (res && res.ok === false) throw new Error('The decision was not saved.');
+      if (res && res.ok === false) throw new Error('The decision was not saved. Try again.');
       markSaved(decidedRef.current, item.issueKey, reqRef.current);
       onDecided?.(item.issueKey, decision);
       setNotes((n) => {
@@ -173,7 +173,7 @@ export function ReviewTab({ projectKey, projects, ready = true, toast, onCountCh
         return copy;
       });
       setSelectedKey(item.issueKey);
-      toast('error', `${item.issueKey}: ${e.message || 'the decision was not saved'}`);
+      toast('error', `${item.issueKey}: ${e.message || 'The decision was not saved. Try again.'}`);
     } finally {
       setPending((p) => {
         const n = new Set(p);

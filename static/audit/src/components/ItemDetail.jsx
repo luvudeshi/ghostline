@@ -55,6 +55,17 @@ function ClaimRow({ item }) {
  */
 export function ItemDetail({ item, onClose, scrollOnOpen = false }) {
   const ref = useRef(null);
+  // The row or tile that opened the evidence. Close and Escape remove the focused button with the evidence, so focus
+  // goes back to the opener instead of falling to the top of the page.
+  const opener = useRef(typeof document === 'undefined' ? null : document.activeElement);
+  useEffect(
+    () => () => {
+      const el = opener.current;
+      const lost = !document.activeElement || document.activeElement === document.body;
+      if (lost && el && el !== document.body && el.isConnected && typeof el.focus === 'function') el.focus({ preventScroll: true });
+    },
+    [],
+  );
 
   useEffect(() => {
     const onKey = (e) => {

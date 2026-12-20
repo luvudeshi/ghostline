@@ -25,7 +25,7 @@ export function ConfigForm({ initial }) {
         // The sample project first (judges load it from Get started), then the team's dev project, then the first.
         setProjectKey((cur) => cur || valid.find((p) => p.key === SAMPLE_KEY)?.key || valid.find((p) => p.key === 'FAC')?.key || valid[0]?.key || '');
       })
-      .catch((e) => setLoadError(e?.message || 'Could not list projects.'));
+      .catch((e) => setLoadError(e?.message || "Couldn't load your projects. Close this and choose Configure again."));
   }, []);
 
   const submit = async (e) => {
@@ -36,7 +36,7 @@ export function ConfigForm({ initial }) {
     try {
       await view.submit({ projectKey, days });
     } catch (err) {
-      setSaveError(err?.message || 'Could not save the configuration.');
+      setSaveError(err?.message || "Couldn't save these settings. Select Save to try again.");
       setSaving(false);
     }
   };
@@ -55,7 +55,9 @@ export function ConfigForm({ initial }) {
         <label className="field">
           <span className="field__label">Project</span>
           {loadError ? (
-            <span className="field__error">{loadError}</span>
+            <span className="field__error" role="alert">
+              {loadError}
+            </span>
           ) : (
             <select
               value={projectKey}
@@ -76,7 +78,7 @@ export function ConfigForm({ initial }) {
 
         <fieldset className="field">
           <legend className="field__label">Period</legend>
-          <div className="seg-ctl" role="radiogroup" aria-label="Period">
+          <div className="seg-ctl">
             {WINDOW_OPTIONS.map((d) => (
               <label key={d} className={`seg-ctl__opt ${days === d ? 'is-on' : ''}`}>
                 <input type="radio" name="days" value={d} checked={days === d} onChange={() => setDays(d)} />

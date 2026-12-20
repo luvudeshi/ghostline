@@ -194,6 +194,25 @@ describe('transitionToDone', () => {
     expect(JSON.parse(appRequest.mock.calls[1][1].body)).toEqual({ transition: { id: '31' } });
   });
 
+  it('sends the resolution when the Done transition screen has the field (company-managed Done screen)', async () => {
+    appRequest
+      .mockResolvedValueOnce(
+        res(200, {
+          transitions: [
+            {
+              id: '31',
+              to: { statusCategory: { key: 'done' } },
+              fields: { resolution: { required: true, allowedValues: [{ id: '10001', name: "Won't Do" }, { id: '10000', name: 'Done' }] } },
+            },
+          ],
+        }),
+      )
+      .mockResolvedValueOnce(res(204));
+    expect(await jira.transitionToDone('GHST-1')).toEqual({ ok: true });
+    expect(appRequest.mock.calls[0][0].value_).toContain('expand=transitions.fields');
+    expect(JSON.parse(appRequest.mock.calls[1][1].body)).toEqual({ transition: { id: '31' }, fields: { resolution: { id: '10000' } } });
+  });
+
   it('returns {ok:false} with the validator message instead of throwing', async () => {
     appRequest
       .mockResolvedValueOnce(res(200, { transitions: [{ id: '31', to: { statusCategory: { key: 'done' } } }] }))
