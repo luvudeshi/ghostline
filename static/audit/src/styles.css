@@ -1484,8 +1484,8 @@ kbd {
   gap: var(--gl-space-1);
   max-width: calc(100% - 16px);
   height: 20px;
-  padding: var(--gl-mark-tag-pad);
-  border-radius: var(--gl-mark-tag-radius);
+  padding: 2px 8px 2px 6px;
+  border-radius: var(--gl-pill-radius); /* a pill, as the photo tags (brand v4) */
   background: var(--mark);
   color: var(--gl-mark-label-text);
   box-shadow: var(--gl-mark-tag-keyline);
@@ -1496,6 +1496,16 @@ kbd {
 .marks__tag .gl-icon {
   flex: none;
   stroke-width: 1.75;
+}
+
+/* A tag without a glyph leads with a dot, as the photo pills do (brand v4). */
+.marks__tag:not(:has(.gl-icon))::before {
+  content: '';
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
 }
 
 .marks__tag-text {
@@ -1615,19 +1625,38 @@ kbd {
   object-fit: contain;
 }
 
+/* Photo pills (brand v4, the thumbnail's BEFORE and VERIFIED labels): white on a dark pill tinted by the role's
+   mark colour (--pill), led by a dot in that colour. Before is the ghost blue, After the registered white. */
 .compare__tag {
+  --pill: var(--gl-mark-registered);
   position: absolute;
   top: var(--gl-space-2);
   z-index: var(--gl-z-photo-controls);
-  padding: var(--gl-mark-tag-pad);
-  border-radius: var(--gl-mark-tag-radius);
-  background: var(--gl-scrim);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: var(--gl-pill-pad);
+  border-radius: var(--gl-pill-radius);
+  background: color-mix(in srgb, var(--pill) 24%, var(--gl-pill-ground));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--pill) 55%, transparent);
   color: var(--gl-mark-registered);
   font: var(--gl-weight-semibold) var(--gl-size-12) / var(--gl-leading-12) var(--gl-family-body);
+  letter-spacing: 0.02em;
   pointer-events: none;
 }
 
+.compare__tag::before {
+  content: '';
+  flex: none;
+  width: var(--gl-pill-dot);
+  height: var(--gl-pill-dot);
+  border-radius: 50%;
+  background: var(--pill);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--pill) 70%, transparent);
+}
+
 .compare__tag--left {
+  --pill: var(--gl-mark-ghost);
   left: var(--gl-space-2);
 }
 
@@ -3491,7 +3520,16 @@ body {
 }
 
 .app .hero .ghost-glyph__before {
-  stroke: var(--bp-cyan);
+  stroke: var(--gl-brand-coral);
+}
+
+.app .hero .ghost-glyph__after {
+  stroke: var(--gl-brand-aqua);
+}
+
+/* The wordmark (static/shared/ghostline-brand.css), sized to the 28px masthead line. */
+.app .wordmark .gl-wordmark {
+  --gl-wordmark-size: 23px;
 }
 
 .app .wordmark__screen {

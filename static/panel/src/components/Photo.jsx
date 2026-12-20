@@ -138,7 +138,7 @@ function cloudPath({ x, y, w, h }, scale = 'mid') {
 const TAG_H = 20;
 
 function placeTag(box, text, W, H) {
-  const tw = Math.min(W - 12, Math.round(text.length * 6.6 + 14));
+  const tw = Math.min(W - 12, Math.round(text.length * 6.6 + 27)); // + padding 15, dot 6 and gap 4 (the pill), + 2
   const gap = 14;
   const m = 6;
   const cy = Math.max(m, Math.min(H - TAG_H - m, box.y + box.h / 2 - TAG_H / 2));

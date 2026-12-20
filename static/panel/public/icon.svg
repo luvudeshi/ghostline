@@ -1,7 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none">
   <title>Ghostline</title>
-  <!-- One mark everywhere (#95): the in-app two-frame wordmark glyph as an app tile. Holds on Jira light and dark. -->
-  <rect x="0.5" y="0.5" width="23" height="23" rx="4" fill="#22303A" stroke="#FFFFFF" stroke-opacity="0.14"/>
-  <rect x="5" y="5" width="10" height="10" stroke="#7CCBE6" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter"/>
-  <rect x="9" y="9" width="10" height="10" stroke="#FFFFFF" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter"/>
+  <!-- One mark everywhere (#95), in the thumbnail palette (brand v4): the two-frame glyph on a navy tile, the before
+       frame coral and the after frame aqua. The 14% white edge holds the tile on Jira dark. -->
+  <rect x="0.5" y="0.5" width="23" height="23" rx="4" fill="#0E1C36" stroke="#FFFFFF" stroke-opacity="0.14"/>
+  <rect x="5" y="5" width="10" height="10" stroke="#FF6B81" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter"/>
+  <rect x="9" y="9" width="10" height="10" stroke="#3DD8E8" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter"/>
 </svg>

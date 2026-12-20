@@ -7,7 +7,9 @@ import '@fontsource/barlow/500.css';
 import '@fontsource/barlow/600.css';
 import '@fontsource/barlow-condensed/500.css';
 import '@fontsource/barlow-condensed/600.css';
+import '@fontsource/anton/latin-400.css';
 import './styles/ghostline-tokens.css';
+import './styles/ghostline-brand.css';
 import App from './App.jsx';
 import './styles.css';
 

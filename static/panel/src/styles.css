@@ -1010,17 +1010,29 @@ body {
   to { opacity: 1; }
 }
 
+/* Callout tags: pills in the mark colour (brand v4), led by a small dark dot. Photo.jsx's placeTag allows for the dot. */
 .gl-mark-tag {
   position: absolute;
   height: 20px;
-  padding: var(--gl-mark-tag-pad);
-  border-radius: var(--gl-mark-tag-radius);
+  padding: 2px 8px 2px 7px;
+  border-radius: var(--gl-pill-radius);
   font: var(--gl-weight-semibold) var(--gl-size-12) / var(--gl-leading-12) var(--gl-family-body);
   color: var(--gl-mark-label-text);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   box-shadow: var(--gl-mark-tag-keyline);
+}
+
+.gl-mark-tag::before {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 4px;
+  border-radius: 50%;
+  vertical-align: 1px;
+  background: currentColor;
 }
 
 .gl-mark-tag-reported,
@@ -1540,19 +1552,24 @@ body {
   transition: opacity var(--gl-dur-quick) linear;
 }
 
-/* Role tags on the print ("Before" top-left, "After" top-right): white on the scrim, with a key in the role's
-   mark color so the tag matches the rule along the print's top edge. */
+/* Role tags on the print ("Before" top-left, "After" top-right): photo pills (brand v4, the thumbnail's BEFORE
+   and VERIFIED labels). White on a dark pill tinted by the role's mark colour (--pill), with a key in that colour so
+   the tag matches the rule along the print's top edge. The after key takes the verdict glyph's shape: a circle for
+   verified, a square for not fixed, a diamond for needs review. */
 .gl-onphoto-tag {
+  --pill: var(--gl-mark-registered);
   position: absolute;
   top: calc(var(--gl-role-rule) + var(--gl-space-1-5, 6px));
   z-index: 3;
   display: inline-flex;
   align-items: center;
-  gap: var(--gl-space-1);
-  padding: var(--gl-mark-tag-pad);
-  border-radius: var(--gl-mark-tag-radius);
-  background: var(--gl-scrim);
+  gap: 5px;
+  padding: var(--gl-pill-pad);
+  border-radius: var(--gl-pill-radius);
+  background: color-mix(in srgb, var(--pill) 24%, var(--gl-pill-ground));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--pill) 55%, transparent);
   font: var(--gl-weight-semibold) var(--gl-size-12) / var(--gl-leading-12) var(--gl-family-body);
+  letter-spacing: 0.02em;
   color: var(--gl-mark-registered);
   pointer-events: none;
   transition: opacity var(--gl-dur-quick) linear;
@@ -1560,26 +1577,28 @@ body {
 
 .gl-onphoto-tag::before {
   content: '';
-  width: 6px;
-  height: 6px;
-  background: var(--gl-mark-registered);
+  flex: none;
+  width: var(--gl-pill-dot);
+  height: var(--gl-pill-dot);
+  border-radius: 50%;
+  background: var(--pill);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--pill) 70%, transparent);
 }
 
 .gl-onphoto-before {
+  --pill: var(--gl-mark-ghost);
   left: var(--gl-space-1-5, 6px);
-}
-
-.gl-onphoto-before::before {
-  background: var(--gl-mark-ghost);
 }
 
 .gl-onphoto-after {
   right: var(--gl-space-1-5, 6px);
 }
 
-.gl-rule-pass .gl-onphoto-after::before { background: var(--gl-mark-pass); }
-.gl-rule-fail .gl-onphoto-after::before { background: var(--gl-mark-fail); }
-.gl-rule-uncertain .gl-onphoto-after::before { background: var(--gl-mark-uncertain); }
+.gl-rule-pass .gl-onphoto-after { --pill: var(--gl-mark-pass); }
+.gl-rule-fail .gl-onphoto-after { --pill: var(--gl-mark-fail); }
+.gl-rule-uncertain .gl-onphoto-after { --pill: var(--gl-mark-uncertain); }
+.gl-rule-fail .gl-onphoto-after::before { border-radius: 1px; }
+.gl-rule-uncertain .gl-onphoto-after::before { width: 6px; height: 6px; margin: 0 1px; border-radius: 1px; transform: rotate(45deg); }
 
 .gl-wipe-handle {
   position: absolute;
@@ -2632,12 +2651,18 @@ body {
   font: 600 24px / 28px var(--gl-family-display);
   letter-spacing: 0.01em;
   color: #FFFFFF;
-  --gl-blueline: var(--bp-cyan);
+  /* The GhostMark in the thumbnail palette: the before frame coral, the after frame aqua (brand v4). */
+  --gl-blueline: var(--gl-brand-coral);
 }
 
 .gl-band-brand svg {
   flex: 0 0 auto;
-  color: #FFFFFF;
+  color: var(--gl-brand-aqua);
+}
+
+/* The wordmark (static/shared/ghostline-brand.css), sized to the 28px brand row. */
+.gl-band-name {
+  --gl-wordmark-size: 23px;
 }
 
 /* The screen pill: the same sentence-case pill the audit, admin and gadget wordmarks carry. */
@@ -3294,6 +3319,10 @@ html[data-color-mode='dark'] .gl-btn-primary:not(:disabled) {
 
   .gl-band-brand {
     font-size: 22px;
+  }
+
+  .gl-band-name {
+    --gl-wordmark-size: 21px;
   }
 
   .gl-band-screen {

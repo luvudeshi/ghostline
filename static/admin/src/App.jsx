@@ -361,7 +361,7 @@ function Settings() {
         <header className="masthead">
           <p className="hero__brand" aria-hidden="true">
             <GhostMark size={22} />
-            <span>Ghostline</span>
+            <span className="gl-wordmark"><span className="gl-wordmark__word">Ghostline</span></span>
             <span className="hero__screen">Settings</span>
           </p>
           <h1 className="masthead__title">Ghostline settings</h1>

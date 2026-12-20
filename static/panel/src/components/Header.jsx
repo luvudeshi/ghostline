@@ -26,7 +26,7 @@ export function Header({ status, refreshing, onRefresh, subtitle, checkedAt, rev
       <div className="gl-band-top">
         <span className="gl-band-brand">
           <GhostMark size={22} />
-          <span className="gl-band-name">Ghostline</span>
+          <span className="gl-band-name gl-wordmark"><span className="gl-wordmark__word">Ghostline</span></span>
           <span className="gl-band-screen">Proof of fix</span>
         </span>
         {onRefresh ? (

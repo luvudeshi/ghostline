@@ -66,7 +66,7 @@ export default function GetStarted() {
       <header className="masthead hero">
         <p className="hero__brand" aria-hidden="true">
           <GhostMark size={22} />
-          <span>Ghostline</span>
+          <span className="gl-wordmark"><span className="gl-wordmark__word">Ghostline</span></span>
           <span className="hero__screen">Get started</span>
         </p>
         <h1 className="masthead__title">Get started with Ghostline</h1>

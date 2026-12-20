@@ -4,7 +4,7 @@ Owner: design director (#16). Status: v1, Dec 17 2026. Tokens: [static/shared/gh
 
 **v2 elevation plan:** [BLUELINE_V2.md](BLUELINE_V2.md) adds one signature graphic per surface and a shared kit. Where it and this doc differ, v2 wins.
 
-**Current look: Blueprint (v3).** [Section 13](#13-blueprint-v3) describes what ships on `main` today. Where it differs from this doc or from v2, v3 wins.
+**Current look: Blueprint (v3).** [Section 13](#13-blueprint-v3) describes what ships on `main` today. Where it differs from this doc or from v2, v3 wins. The brand marks (wordmark, photo pills, app icons) follow [section 14](#14-thumbnail-brand-v4), the Devpost thumbnail.
 
 This is the brief for every agent redesigning a Ghostline surface. Read sections 0 to 2 before touching CSS. Then read the section for your surface in 10, and the glossary in 11.
 
@@ -885,3 +885,54 @@ These are notes for the consolidation PR, not changes made here:
 7. Keep the component-scoped overrides local (the dark-ground `--bp-focus` rules, `--bp-state`, `--bp-stripe`, `--bp-row`, `--bp-ink-stripe`, `--bp-radius`, `--bp-sheet-radius`, `--bp-sheet-pad`). The acceptance line on #305 says "no `--bp-*` definitions left in `static/*/src/styles.css`". That needs either renaming these to an unprefixed name, or narrowing the acceptance to the palette tokens.
 8. Take after screenshots and compare them with the before set. They must match pixel for pixel. Link both sets in the PR.
 9. Run the full gate: `npm test`, `npm run build:ui`, `npm run validate:manifest -- --strict-build` and `npm run smoke:ui` (229 checks at `d9f11d6`). Fix the header comments listed in 13.6 in the same PR.
+
+---
+
+## 14. Thumbnail brand (v4)
+
+Status: Dec 20 2026, branch `t/brand-thumbnail`. The apps' logo, wordmark and photo labels now match the Devpost thumbnail. Everything else in section 13 holds: layouts, spacing, the navy header bands, body type (Barlow), verdict colours and copy are unchanged. Boldness goes in the wordmark. The rest stays quiet.
+
+Source: [static/shared/ghostline-brand.css](../../static/shared/ghostline-brand.css). `sync-tokens.mjs` copies it to `static/<app>/src/styles/ghostline-brand.css`, the same way it copies the tokens, and each `main.jsx` imports it after the tokens.
+
+### 14.1 The wordmark
+
+| Part | Value |
+|---|---|
+| Font | **Anton** 400, `@fontsource/anton`, latin subset only (`latin-400.css`, one 20 KB woff2), OFL. Token `--gl-family-wordmark`. |
+| Case | Capitals by `text-transform: uppercase`. The DOM text stays "Ghostline", so screen readers and smoke checks read the word. This is the one exception to "no ALL CAPS": it is a logo. |
+| Fill | `--gl-brand-gradient`, 90deg, clipped to the text: coral `#ff6b81` 0%, peach `#ffa86b` 27%, cream `#fff2e0` 50%, mint `#c4f5e1` 70%, aqua `#3dd8e8` 100%. |
+| Ghost | The word again as a 0.75px outline in `rgba(143, 221, 245, 0.5)`, offset 0.07em left and 0.12em up, behind the fill. It is a pseudo-element with empty alt text (`content: 'Ghostline' / ''`), so it is never read. |
+| Shadow | A hard drop shadow, 0.05em right and 0.06em down, `rgba(2, 8, 20, 0.78)`. |
+| Sparkle | A four-point star after the word, 0.38em, cream. |
+| Size | `--gl-wordmark-size`: 23px in the panel band (21px under 420px), the audit masthead and the admin heroes; 17px in the gadget's brand line. |
+
+Markup: `<span class="gl-wordmark"><span class="gl-wordmark__word">Ghostline</span></span>`, next to the GhostMark and before the screen pill. Used in the panel's `Header.jsx`, the audit masthead (`App.jsx`), the admin hero on settings and Get started, and the gadget's `Brand`.
+
+Why Anton: the thumbnail's wordmark is a heavy, tall, condensed grotesque with tight counters and a spurred G. Bungee, Titan One, Lilita One, Rubik 900 and Archivo Black were compared at the same size with the same fill. They are rounder or wider, and they read as a different word shape. Anton matches the letter widths, the weight and the G. Being condensed, it also fits "Ghostline" plus the screen pill on one line at 375px.
+
+The wordmark only sits on the navy bands, which stay dark in both themes. The darkest stop is coral. It is about 5:1 on `--bp-ink`, where the wordmark sits, and 3.1:1 even on `--bp-ink-2` at the far end of the band. It is large display text, so 3:1 is the floor. Under `forced-colors` it drops the gradient, ghost and sparkle and uses `CanvasText`.
+
+**GhostMark.** In the bands, the before frame is coral (`--gl-brand-coral`) and the after frame is aqua (`--gl-brand-aqua`), the two ends of the gradient. Footers and light grounds keep the v3 colours.
+
+### 14.2 Photo pills
+
+The role tags on photos ("Before", "After", "Before, traced") and the verdict callouts ("Still visible", "Crack in wall") are pills like the thumbnail's BEFORE and VERIFIED labels. Their words are unchanged.
+
+| Part | Role tags (panel `.gl-onphoto-tag`, `.gl-vtrace-tag`; audit `.compare__tag`, `.guide-specimen__role`) | Verdict callouts (panel `.gl-mark-tag`, audit `.marks__tag`) |
+|---|---|---|
+| Shape | `--gl-pill-radius` (999px), padding `--gl-pill-pad` (3px 9px 3px 7px) | 999px, 20px high |
+| Fill | `color-mix(in srgb, var(--pill) 24%, var(--gl-pill-ground))`, where `--pill` is the role's mark colour and the ground is `rgba(8, 12, 18, 0.86)`. A 1px inset rim of `--pill` at 55% | The mark colour, as before |
+| Text | Barlow 600, 12px, `--gl-mark-registered` (white), tracking 0.02em. 6:1 or more on any photo | Barlow 600, 12px, `--gl-mark-label-text` |
+| Lead | A 7px dot in `--pill` with a soft glow. Before is ghost blue. After is white, or the verdict's mark colour where the print has a verdict rule. Its shape follows the verdict glyph: a circle for verified, a square for not fixed, a diamond for needs review | The verdict glyph where the audit draws one, otherwise a 6px dot in the text colour |
+
+The panel's `placeTag` in `Photo.jsx` allows 13px more per callout for the dot and the wider padding.
+
+### 14.3 App icons
+
+`static/*/public/icon.svg` keep the two-frame mark on a tile. The tile is navy `#0E1C36` with the 14% white edge, the before frame is coral `#FF6B81` and the after frame is aqua `#3DD8E8`. The gadget thumbnail's reported bar is cream `#FFF2E0` and its dimension line is aqua. The verified bar stays green.
+
+### 14.4 Not done
+
+- No script tagline. The thumbnail's handwritten "Done should mean" has no matching line in the apps. The admin Get started hero and the audit fresh-site hero only have a full-sentence headline and lede, and a script face there would hurt reading. It would also need a second new font.
+- The footers keep the v3 wordmark. They sit on the light ground, where the gradient would not hold contrast.
+
