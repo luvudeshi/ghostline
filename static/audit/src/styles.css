@@ -1080,12 +1080,26 @@ kbd {
   white-space: nowrap;
 }
 
-/* A narrow gap takes its measurement outside, to the left of the verified end. */
+/* A narrow gap takes its measurement outside (DimensionLine measures which fits, and the label's width as --lw). */
 .dim--narrow .dim__label {
-  left: auto;
-  right: calc(100% - var(--from) + var(--gl-space-2));
   padding: 0;
+}
+
+/* to the left of the verified end, when it fits there */
+.dim--left .dim__label {
+  left: max(0px, calc(var(--from) - var(--gl-space-2) - var(--lw, 0px)));
   transform: translateY(-50%);
+}
+
+/* else hanging under the line, centred on the gap and clamped inside the track */
+.dim--below {
+  height: calc(var(--dim-y) + 22px);
+}
+
+.dim--below .dim__label {
+  top: calc(var(--dim-y) + 4px);
+  left: clamp(calc(var(--lw, 0px) / 2), calc((var(--from) + 100%) / 2), calc(100% - var(--lw, 0px) / 2));
+  transform: translateX(-50%);
 }
 
 /* ---------- The lightbox plate (v2 2.1): the backlit inspection surface ---------- */
@@ -1935,9 +1949,21 @@ kbd {
 }
 
 /* ---------- Where the gap is ---------- */
+/* The chart is its own size container: in the two-column insights at about 760-900px it gets a narrow column, and the
+ * name and value columns would leave the bars 40px wide (hunt 1, item 3). */
 .gap {
   --name-w: 11rem;
-  --value-w: 8.5rem;
+  --value-w: 7.25rem;
+  container: gap / inline-size;
+}
+
+/* A narrow chart narrows the name column (names ellipsize) so the bars keep a readable length. Set on the children:
+ * a container query cannot style its own container. */
+@container gap (max-width: 459px) {
+  .gap__rows,
+  .gap__ruler {
+    --name-w: 9rem;
+  }
 }
 
 .gap__legend {
@@ -2029,6 +2055,11 @@ kbd {
 .gap__sub {
   font: var(--gl-font-caption);
   color: var(--gl-fail);
+}
+
+/* A clean record ("0 not fixed") is not an alarm: the subtle text colour, red only when something is not fixed. */
+.gap__sub--none {
+  color: var(--gl-text-subtle);
 }
 
 .gap__ruler {

@@ -69,7 +69,7 @@ export function AssigneeChart({ rows, selected, onSelect, limit = 8 }) {
                 </span>
                 <span className="gap__value" data-gl-numeric>
                   {`${share(r.pass, r.total)} verified`}
-                  <span className="gap__sub">
+                  <span className={r.fail > 0 ? "gap__sub" : "gap__sub gap__sub--none"}>
                     {`${r.fail} not fixed`}
                   </span>
                 </span>

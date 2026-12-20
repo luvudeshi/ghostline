@@ -5,7 +5,7 @@ import { openIssue } from '../lib/api.js';
 import { CloseIcon, LoopIcon, OpenIcon, VerdictGlyph } from './Icons.jsx';
 import { agoWords, flagSentence, flagWords } from './copy.js';
 import { detailRegions } from '../lib/regions.js';
-import { dateTimeWords } from '../lib/dates.js';
+import { fullDateTimeWords } from '../lib/dates.js';
 
 /** The "Matches the comment?" answer as a glyph and a word (the same words as the review queue). */
 const CLAIM_ANSWERS = {
@@ -182,7 +182,7 @@ export function ItemDetail({ item, onClose, scrollOnOpen = false }) {
               </dt>
               <dd>
                 {closed ? (
-                  <time dateTime={item.resolvedAt} title={dateTimeWords(item.resolvedAt) || undefined}>
+                  <time dateTime={item.resolvedAt} title={fullDateTimeWords(item.resolvedAt) || undefined}>
                     {closed}, by {item.assignee}
                   </time>
                 ) : (

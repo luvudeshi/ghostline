@@ -10,10 +10,11 @@
  *   - an empty #root (no visible text)
  *   - a scenario's key sentence missing from #root (EXPECT_TEXT in lib/apps.mjs)
  *   - horizontal overflow at 375px
- *   - a scenario's layout checks (PAGE_CHECKS in lib/apps.mjs, e.g. the gadget's gap chip inside its track)
+ *   - a scenario's layout checks (PAGE_CHECKS in lib/apps.mjs, e.g. the gadget's gap chip inside its track, the
+ *     Audit headline's gap label, its gap bars' length and a neutral "0 not fixed")
  *   - axe-core violations of serious/critical impact
  * and runs key interactions (wipe slider keyboard, fake-camera capture, photo upload, audit tabs + review approve,
- * admin invalid save, gadget edit-mode save).
+ * audit gap label and bars at 320-1280px, admin invalid save, gadget edit-mode save).
  *
  * Usage (from the repo root):  npm run smoke:ui -- [--app panel,audit] [--scenario pass] [--quick] [--no-build]
  *                              [--no-axe] [--no-interactions] [--out <dir>] [--concurrency 6] [--verbose]

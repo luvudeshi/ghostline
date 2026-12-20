@@ -67,10 +67,66 @@ const chipFits = (fit) => !fit || (fit.left >= 0 && fit.right >= 0);
 export const PAGE_CHECKS = {
   'gadget:demo': [gapChipInTrack],
   'gadget:lowrate': [gapChipInTrack],
+  'audit:done': [auditGapLabelFits, auditGapBarsReadable],
+  'audit:running': [auditZeroNotFixedNeutral],
 };
 async function gapChipInTrack(page) {
   const fit = await gapChipFit(page);
   return chipFits(fit) ? [] : [`gap chip "${fit.text}" sticks out of the ${fit.trackWidth}px track (left ${fit.left}, right ${fit.right})`];
+}
+
+/**
+ * The Audit headline's dimension line label ("N points not verified") against the track it measures, in px, or null
+ * when there is no gap. `overTick`: a label set in the line that covers a tick at either end (#344 made it ~125px).
+ */
+export function auditGapLabelFit(page) {
+  return page.evaluate(() => {
+    const dim = document.querySelector('.pair-bars .dim');
+    const label = dim?.querySelector('.dim__label');
+    if (!label) return null;
+    const l = label.getBoundingClientRect();
+    const d = dim.getBoundingClientRect();
+    const fromX = d.left + (d.width * parseFloat(dim.style.getPropertyValue('--from'))) / 100;
+    const inLine = !dim.classList.contains('dim--narrow');
+    const overTick = inLine && (l.left < fromX + 4 || l.right > d.right - 4);
+    return { text: label.textContent, place: dim.className, left: Math.round(l.left - d.left), right: Math.round(d.right - l.right), trackWidth: Math.round(d.width), overTick };
+  });
+}
+async function auditGapLabelFits(page) {
+  const fit = await auditGapLabelFit(page);
+  if (!fit || (fit.left >= 0 && fit.right >= 0 && !fit.overTick)) return [];
+  return [`headline label "${fit.text}" (${fit.place}) does not fit the ${fit.trackWidth}px track (left ${fit.left}, right ${fit.right}${fit.overTick ? ', covers a tick' : ''})`];
+}
+
+/** The shortest "Where the gap is" bar beside its name (the side-by-side layout), or null when stacked or absent. */
+export function auditGapBarMin(page) {
+  return page.evaluate(() => {
+    const rows = [...document.querySelectorAll('.gap__row')];
+    if (!rows.length) return null;
+    const bar = rows[0].querySelector('.gap__bar').getBoundingClientRect();
+    const name = rows[0].querySelector('.gap__name').getBoundingClientRect();
+    if (bar.top >= name.bottom) return null; // stacked: the bar has its own full-width row
+    return Math.round(Math.min(...rows.map((r) => r.querySelector('.gap__bar').getBoundingClientRect().width)));
+  });
+}
+async function auditGapBarsReadable(page) {
+  const min = await auditGapBarMin(page);
+  return min === null || min >= 80 ? [] : [`"Where the gap is" bars are ${min}px wide`];
+}
+
+/** "0 not fixed" (a clean record) in the fail colour reads as an alarm on every row of a running audit (#349). */
+async function auditZeroNotFixedNeutral(page) {
+  const red = await page.evaluate(() => {
+    const zero = [...document.querySelectorAll('.gap__sub')].filter((s) => s.textContent.trim() === '0 not fixed');
+    if (!zero.length) return 0;
+    const probe = document.createElement('span');
+    probe.style.color = 'var(--gl-fail)';
+    zero[0].parentElement.append(probe);
+    const fail = getComputedStyle(probe).color;
+    probe.remove();
+    return zero.filter((s) => getComputedStyle(s).color === fail).length;
+  });
+  return red ? [`${red} "0 not fixed" rows are in the fail colour`] : [];
 }
 
 /**
@@ -643,6 +699,34 @@ export const INTERACTIONS = [
       await page.getByRole('button', { name: 'Refresh' }).waitFor({ timeout: 8000 });
       t.step(`saved project ${pick}; back in view mode`);
       await t.shot('edit-saved');
+    },
+  },
+  {
+    app: 'audit',
+    name: 'gap label and gap bars fit at every width',
+    url: 'scenario=done',
+    async run(page, t) {
+      // The headline's "31 points not verified" label (#344) and the "Where the gap is" bars (#349), 320px to desktop,
+      // including the 824-880px band where the insights go two-column and the bars shrank to 40px.
+      const bad = [];
+      let labels = 0;
+      let bars = 0;
+      for (const width of [320, 375, 600, 760, 824, 830, 880, 1024, 1280]) {
+        await page.setViewportSize({ width, height: 900 });
+        await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+        await page.waitForTimeout(150); // DimensionLine re-measures in a ResizeObserver
+        const fit = await auditGapLabelFit(page);
+        if (fit) labels++;
+        if (fit && (fit.left < 0 || fit.right < 0 || fit.overTick)) bad.push(`${width}px: "${fit.text}" (${fit.place}) left ${fit.left} right ${fit.right}${fit.overTick ? ' covers a tick' : ''}`);
+        const min = await auditGapBarMin(page);
+        if (min !== null) bars++;
+        if (min !== null && min < 80) bad.push(`${width}px: gap bars ${min}px`);
+        if (width === 830 || width === 375) await t.shot(`gap-${width}`);
+      }
+      if (labels < 9) throw new Error(`the headline gap label drew at only ${labels} of 9 widths`);
+      if (bars < 5) throw new Error(`the gap bars sat beside the names at only ${bars} widths`);
+      if (bad.length) throw new Error(bad.join('; '));
+      t.step(`gap label fits at 9 widths (320-1280px); bars at least 80px at ${bars} side-by-side widths`);
     },
   },
   {
