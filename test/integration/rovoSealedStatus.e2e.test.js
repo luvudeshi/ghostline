@@ -481,7 +481,7 @@ describe('Rovo / MCP: a stored result is reported only when the seal backs it (#
     expect(described(await report(), fixedAgain.key)).toEqual({ ...asWritten[fixedAgain.key], beforeId: null });
   }, scaled(240000));
 
-  it('S8. list-review-queue counts only sealed rows when more wait than it lists, and decide-review holds the confidence to a number (#310 review)', async () => {
+  it('S8. list-review-queue counts only sealed rows when more wait than it lists, a failed read is not a changed record, and decide-review holds the confidence to a number (#330)', async () => {
     const P = 'SEH';
     // One Needs review result from the real pipeline, and 24 more work items carrying the same record.
     // The app's own writer puts the property and the seal down together, the way every verdict is stored.
@@ -531,6 +531,34 @@ describe('Rovo / MCP: a stored result is reported only when the seal backs it (#
     for (const i of q.items) expect(byHand).not.toContain(i.issueKey);
     expect(q.notListed.map((n) => n.issueKey).sort()).toEqual([...byHand].sort());
     expect(q.summary.split('\n')[0]).toBe(`21 verifications waiting for a human reviewer in ${P}. This answer lists the first 20.`);
+
+    // Jira fails to return one listed row's record (a 503). Nobody changed it: the row is named as
+    // unchecked, the answer never says "changed outside Ghostline" for it, and its seal is not read.
+    const flaky = q.items[1].issueKey;
+    const realHandle = world.jira.handle.bind(world.jira);
+    const handle = vi.spyOn(world.jira, 'handle').mockImplementation(async (req) => {
+      const isRead = !req.init?.method || req.init.method === 'GET';
+      if (isRead && req.path === `/rest/api/3/issue/${flaky}/properties/ghostline`) {
+        return new Response(JSON.stringify({ errorMessages: ['Service unavailable'], errors: {} }), { status: 503, headers: { 'content-type': 'application/json' } });
+      }
+      return realHandle(req);
+    });
+    let duringOutage;
+    try {
+      duringOutage = await sealReads(flaky, queue);
+    } finally {
+      handle.mockRestore();
+    }
+    expect(duringOutage.result.error).toBeUndefined();
+    expect(duringOutage.reads).toBe(0);
+    expect(duringOutage.result.count).toBe(20);
+    expect(duringOutage.result.items.map((i) => i.issueKey)).not.toContain(flaky);
+    expect(duringOutage.result.notListed).toContainEqual({ issueKey: flaky, reason: 'unchecked' });
+    expect(duringOutage.result.summary).toMatch(new RegExp(`Not listed: ${flaky}, because Ghostline could not check its own record of it just now\\. Ask again in a moment\\.`));
+    // Asked again once Jira answers: the row is back, counted and listed.
+    q = await queue();
+    expect(q.count).toBe(21);
+    expect(q.notListed.map((n) => n.issueKey)).not.toContain(flaky);
 
     // decide-review on a sealed record whose confidence was hand-edited (the seal does not cover it): the
     // decision goes through, and the sentence about the earlier verdict carries no number.

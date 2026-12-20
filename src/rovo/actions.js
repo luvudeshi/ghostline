@@ -458,7 +458,13 @@ async function listReviewQueue(payload) {
   // is checked, not only the 20 this answer lists (one KVS read per row; fetchReviewQueue returns at
   // most REVIEW_QUEUE_LIMIT), so `count` never includes a row nobody checked. The others are named in
   // `notListed` with the reason, so a hand-written "Needs review" never reaches a reviewer as a real one.
-  const problems = await mapLimit(queue, 10, (q) => recordProblem(q.issueKey, { status: STATUS.UNCERTAIN, verdict: { after: { attachmentId: q.afterId ?? null } } }));
+  // A row with no after photo and no write time has no stored record behind it: fetchReviewQueue keeps a
+  // row whose record it could not read (a Jira error, or the search index ahead of the property). There
+  // is nothing to hold against the seal, so such a row is unchecked, never "changed", and costs no read.
+  const noRecord = (q) => q.afterId == null && q.updatedAt == null;
+  const problems = await mapLimit(queue, 10, (q) =>
+    noRecord(q) ? RECORD.UNCHECKED : recordProblem(q.issueKey, { status: STATUS.UNCERTAIN, verdict: { after: { attachmentId: q.afterId ?? null } } }),
+  );
   const waiting = queue.filter((_, i) => !problems[i]);
   const notListed = queue.map((q, i) => (problems[i] ? { issueKey: q.issueKey, reason: problems[i] } : null)).filter(Boolean);
   return {
