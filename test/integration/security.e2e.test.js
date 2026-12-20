@@ -133,12 +133,14 @@ describe('security: issue-level visibility (issue security levels)', () => {
     const secret = world.jira.createIssue({ projectKey: 'SECQ', summary: 'Vault lock', reporter: h.REPORTER, status: 'inprogress' });
     world.jira.restrictIssue(secret.key, [REVIEWER, ADMIN]);
     const unsure = { status: 'uncertain', verdict: { verdict: 'uncertain', confidence: 60, reasons: ['glare'], flags: [] } };
-    world.jira.issue(secret.key).properties.ghostline = unsure;
-    world.jira.issue(pub.key).properties.ghostline = {
+    // Written through the app's own writer, so each record is sealed: the queue lists only records Ghostline wrote.
+    const { setState } = await import('../../src/pipeline/jira.js');
+    await setState(secret.key, unsure);
+    await setState(pub.key, {
       ...unsure,
       recurrenceOf: [{ issueKey: secret.key }],
       verdict: { ...unsure.verdict, flags: [{ code: 'after_similar_to_other_issue', hard: false, detail: `Looks like the photo on ${secret.key}` }] },
-    };
+    });
     world.jira.reindex?.();
     const q = await audit('listReviewQueue', { projectKey: 'SECQ' }, TECH);
     expect(q.map((r) => r.issueKey)).toEqual([pub.key]);
