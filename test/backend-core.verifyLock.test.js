@@ -115,3 +115,72 @@ describe('Done JQL is locale-independent', () => {
     expect(where({ ...done('Fertig'), fields: { ...done('Fertig').fields, status: { name: 'Offen', statusCategory: { id: 2, key: 'new', name: 'Zu erledigen' } } } })).toBe(false);
   });
 });
+
+describe('verify enqueue lock: takeover and degraded KVS', () => {
+  const iso = (ms) => new Date(ms).toISOString();
+
+  it('of two requests racing for an expired, unpurged lock exactly one takes it over', async () => {
+    const { lock: stale } = await takeVerifyLock('FAC-7', '42');
+    offset = VERIFY_LOCK_MS + 1000;
+    const results = await Promise.all([takeVerifyLock('FAC-7', '42'), takeVerifyLock('FAC-7', '42'), takeVerifyLock('FAC-7', '42')]);
+    const winners = results.filter((r) => r.held === false && r.lock);
+    expect(winners).toHaveLength(1);
+    expect(results.filter((r) => r.held === true)).toHaveLength(2);
+    expect(winners[0].lock.token).not.toBe(stale.token);
+    // What stays stored is a live lock of this race (a losing swap may have replaced the winner's
+    // value; it then expires on its own), never the stale one: a fourth request still stands back.
+    expect(store.get(KEY).token).not.toBe(stale.token);
+    expect(Date.parse(store.get(KEY).until)).toBeGreaterThan(Date.now());
+    expect(await takeVerifyLock('FAC-7', '42')).toEqual({ held: true });
+  });
+
+  it('a lock written without `until` counts for VERIFY_LOCK_MS from `at`; one without a token never counts', async () => {
+    store.set(KEY, { token: 'legacy', at: iso(Date.now()) });
+    expect(await takeVerifyLock('FAC-7', '42')).toEqual({ held: true });
+    offset = VERIFY_LOCK_MS - 1000;
+    expect(await takeVerifyLock('FAC-7', '42')).toEqual({ held: true });
+    offset = VERIFY_LOCK_MS + 1000;
+    const taken = await takeVerifyLock('FAC-7', '42');
+    expect(taken.held).toBe(false);
+    expect(store.get(KEY).token).toBe(taken.lock.token);
+
+    // No token: nobody could ever release it, so it must not block a verification for its whole TTL.
+    store.set(KEY, { at: iso(Date.now()), until: iso(Date.now() + VERIFY_LOCK_MS) });
+    const next = await takeVerifyLock('FAC-7', '42');
+    expect(next.held).toBe(false);
+    expect(next.lock.token).toEqual(expect.any(String));
+  });
+
+  it('a refused create with nothing held falls back to the atomic swap; a refused swap goes ahead without a lock', async () => {
+    fakeKvs.set.mockImplementationOnce(async () => {
+      throw new Error('KVS 500');
+    });
+    const r = await takeVerifyLock('FAC-7', '42');
+    expect(r.held).toBe(false);
+    expect(r.lock).toEqual(expect.objectContaining({ token: expect.any(String) }));
+    expect(fakeKvs.set).toHaveBeenLastCalledWith(KEY, r.lock, expect.objectContaining({ keyPolicy: 'OVERRIDE', returnValue: 'PREVIOUS' }));
+
+    store.clear();
+    fakeKvs.set.mockImplementation(async () => {
+      throw new Error('KVS 500');
+    });
+    expect(await takeVerifyLock('FAC-7', '42')).toEqual({ held: false, lock: null });
+  });
+
+  it('a lock held by another request found on the second read is answered "held", never swapped', async () => {
+    // Between this request's first read and its create, another request took the lock.
+    const other = { token: 'other', at: iso(Date.now()), until: iso(Date.now() + VERIFY_LOCK_MS) };
+    fakeKvs.get.mockImplementationOnce(async () => undefined);
+    store.set(KEY, other);
+    expect(await takeVerifyLock('FAC-7', '42')).toEqual({ held: true });
+    expect(store.get(KEY)).toEqual(other);
+    expect(fakeKvs.set.mock.calls.filter(([, , o]) => o?.keyPolicy === 'OVERRIDE')).toHaveLength(0);
+  });
+
+  it('a lock taken without `until` is released by its owner while it has time left', async () => {
+    const mine = { token: 'mine', at: iso(Date.now()) };
+    store.set(KEY, mine);
+    await releaseVerifyLock('FAC-7', '42', mine);
+    expect(store.has(KEY)).toBe(false);
+  });
+});
