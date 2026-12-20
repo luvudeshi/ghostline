@@ -22,6 +22,8 @@ If either server is missing from `/mcp` or not signed in, say which one and stop
 3. **No write before an explicit yes.** Steps 1 to 3 only read, apart from starting an audit, which needs its own yes (step 1). Nothing is created until the user answers the plan in step 3 with "yes". Anything else, including silence or "maybe", means stop.
 4. Do not call Ghostline's `publish-audit-report` (it is disabled on the Jira-only install), `verify-fix` or `decide-review`. This command does not re-run any checks or decide any review.
 5. If a tool returns `{ "error": ... }`, report it and stop that item. Do not retry in a loop.
+6. **Say what the photos show, never what anyone did or meant.** Write "the after photo is already attached to GHST-1", never "faked", "fraud", "cheated" or "never went back": a photo check is not proof of intent. Do not say why a contractor's results are poor, and recommend nothing about a person or a contractor. That judgment is the manager's.
+7. **Write results in Ghostline's words, never as a raw status.** `fail` is "Not fixed", `uncertain` is "Needs review" and `override_fail` is "Rejected by a reviewer". Give the certainty in words then the number, as `explain-verdict` does at the end of its `summary` ("Final: Not fixed (sure, 95%)."): the `<result>` in the templates below is that text after "Final:", for example `Not fixed (sure, 95%)`.
 
 ## Step 1: get the audit
 
@@ -42,8 +44,8 @@ For each `worstOffenders` item, note from the audit row: `issueKey`, `title`, `a
 
 - `pass` or `override_pass`: a later result says the fix is there. Skip the item and list it in the plan as skipped, with its status.
 - `verifying`: a check is running on it right now. Skip it and list it as skipped.
-- `fail`, `override_fail` or `uncertain`: keep it. Use that `status`, its `decisionRule` and the first two `reviewerChecklist` lines.
-- `none` or `baselined`: keep it. The work item has no live verdict of its own (sample items are closed around the gate), so the audit row is the evidence: the status is `fail` and there is no decision rule or checklist.
+- `fail`, `override_fail` or `uncertain`: keep it. Use its `<result>` (ground rule 7), its `decisionRule` and the first two `reviewerChecklist` lines.
+- `none` or `baselined`: keep it. The work item has no live verdict of its own (sample items are closed around the gate), so the audit row is the evidence: the `<result>` is `Not fixed (<confidence>%)` with the audit row's `confidence`, and there is no decision rule or checklist.
 
 Keep the item's browse URL from `links`.
 
@@ -57,8 +59,8 @@ Then, on **atlassian**:
 
 Start with the "<K> of <counts.fail> failed items" line from step 1. Then show one table, then the exact text you will write:
 
-| Original | Closed by | Status | Confidence | Main reason | Will create |
-|---|---|---|---|---|---|
+| Original | Closed by | Result | Main reason | Will create |
+|---|---|---|---|---|
 
 Under it:
 - the summary and description of each new work item (template below);
@@ -84,7 +86,7 @@ For each kept item, in order, on **atlassian**:
 
      Original: <browse URL>
      Closed by: <Closed by name>
-     Verdict: <status>, confidence <confidence>
+     Result: <result>
      Reason: <reason>
      Flags: <flag codes, or "none">
      How it was decided: <decisionRule>
@@ -98,7 +100,7 @@ For each kept item, in order, on **atlassian**:
 2. Link the new item to the original: `discover` the issue link tool, then run `createJiraIssueLink` through `executeWrite` with the link type from step 2.
 3. Comment on the original with `addOrEditJiraIssueComment`:
    ```
-   Ghostline: the fix audit could not confirm this fix (<status>, confidence <confidence>): <reason>. Follow-up for a re-inspection: <new key>.
+   Ghostline: the fix audit could not confirm this fix. Result: <result>. <reason>. Follow-up for a re-inspection: <new key>.
    ```
    Keep the leading "Ghostline:". Ghostline skips a comment that starts with it when it looks for the technician's own words, so this comment is never quoted as the technician's.
 
@@ -110,7 +112,7 @@ Skip this step unless the user passed `space=<KEY>`.
 
 Call `createConfluenceContent` on **atlassian** in that space, titled `Fix quality report: <PROJECT_KEY> <YYYY-MM-DD>`, with:
 - the `headline` and `counts`;
-- one row per follow-up: original key and link, closed by, status, confidence, reason, new key;
+- one row per follow-up: original key and link, closed by, result, reason, new key;
 - the skipped items and why.
 
 This page was in the plan the user approved in step 3. Do not create one otherwise.
