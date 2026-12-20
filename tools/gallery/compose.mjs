@@ -41,14 +41,16 @@ const W = 1800;
 const H = 1200;
 
 // ---------------------------------------------------------------- frames, in story (judge) order
-// clip: the region of the page to show, in CSS px. width: viewport width. Captions are one line each.
+// clip: the region of the page to show, in CSS px, or an async (page) => region that measures it from the layout
+// (see box() below), so a re-render after a UI change still frames the same thing. clips: several regions shown side
+// by side. width: viewport width. Captions are one line each.
 const FRAMES = [
   {
     id: '01',
     slug: 'before-photo-baseline',
     app: 'panel',
     query: 'scenario=baselined',
-    clip: { x: 0, y: 0, width: 1280, height: 772 },
+    clip: async (page) => ({ x: 0, y: 0, width: 1280, height: (await box(page, 'section.gl-stack')).bottom + 8 }),
     caption: 'The reporter’s photo becomes the baseline, with the reported problem marked',
   },
   {
@@ -71,7 +73,8 @@ const FRAMES = [
     slug: 'verdict-not-fixed',
     app: 'panel',
     query: 'scenario=fail',
-    clip: { x: 0, y: 0, width: 1280, height: 1074 }, // through the gate note, the actions and the Why card
+    // Through the gate note, the actions and the Why card (the Came back row below the split is frame 07's).
+    clip: async (page) => ({ x: 0, y: 0, width: 1280, height: (await box(page, '.gl-verdict-split')).bottom + 6 }),
     caption: 'Not fixed: the close-ups show the leak is still there, and each answer says why',
   },
   {
@@ -80,7 +83,7 @@ const FRAMES = [
     app: 'panel',
     query: 'scenario=pass',
     theme: 'dark',
-    clip: { x: 0, y: 0, width: 1280, height: 1018 }, // through the gate note, the actions and the Why card
+    clip: async (page) => ({ x: 0, y: 0, width: 1280, height: (await box(page, '.gl-verdict-split')).bottom + 6 }),
     caption: 'Verified: same place, problem gone, photo matches the comment (Jira dark mode)',
   },
   {
@@ -98,8 +101,13 @@ const FRAMES = [
     // Side by side: the guide's fake-fix photo pair (without the tour line under it), and the last two guide steps:
     // the gate is on, and Jira's refusal of GHST-18.
     clips: [
-      { x: 666, y: 186, width: 528, height: 206 },
-      { x: 58, y: 920, width: 610, height: 238 },
+      async (page) => pad(await box(page, '.guide-specimen__prints'), 14),
+      async (page) => {
+        const gate = await box(page, 'li.guide-step', { hasText: 'Turn on the Done gate' });
+        const block = await box(page, 'li.guide-step', { hasText: 'See the gate block a fake fix' });
+        const right = (await box(page, '.guide-refusal')).right + 36; // the text column, not the empty row to the right
+        return { x: gate.x - 7, y: gate.y + 8, width: right - gate.x + 7, height: block.bottom - gate.y - 12 };
+      },
     ],
     caption: 'The Done gate: Jira refuses to move a work item to Done until the photo shows the fix',
   },
@@ -109,7 +117,7 @@ const FRAMES = [
     app: 'audit',
     query: 'scenario=done',
     photos: true,
-    clip: { x: 0, y: 0, width: 1280, height: 1140 },
+    clip: async (page) => ({ x: 0, y: 0, width: 1280, height: (await box(page, '.wall-section')).bottom + 12 }),
     caption: 'Retroactive audit: how many Done work items still show the problem, with the photos',
   },
   {
@@ -117,11 +125,12 @@ const FRAMES = [
     slug: 'came-back-repair-history',
     app: 'panel',
     query: 'scenario=cameback',
-    // The before photo, and the panel's "Came back" card with the repair history of the spot.
-    clips: [
-      { x: 34, y: 163, width: 693, height: 520 },
-      { x: 784, y: 497, width: 480, height: 590 },
-    ],
+    // The before photo of the spot, and under it the full-width "Came back" row: the earlier fix and the photo that
+    // reported it again, and the repair history in the technicians' words with how long each repair held.
+    clip: async (page) => {
+      const top = (await box(page, '.gl-baseline-split')).y - 8;
+      return { x: 0, y: top, width: 1280, height: (await box(page, '.gl-cameback')).bottom + 8 - top };
+    },
     caption: 'Came back: every earlier visit to this spot, in the technician’s words, and how long it held',
   },
   {
@@ -143,6 +152,21 @@ const FRAMES = [
 ];
 
 // ---------------------------------------------------------------- helpers
+/** The CSS px box of the first element matching `selector` (optionally with `hasText`), in page coordinates. */
+async function box(page, selector, { hasText } = {}) {
+  const loc = page.locator(selector, hasText ? { hasText } : {}).first();
+  await loc.waitFor({ state: 'visible', timeout: 8000 });
+  await loc.scrollIntoViewIfNeeded();
+  const b = await loc.boundingBox();
+  const sy = await page.evaluate(() => window.scrollY);
+  await page.evaluate(() => window.scrollTo(0, 0));
+  if (!b) throw new Error(`no box for ${selector}`);
+  const r = { x: Math.round(b.x), y: Math.round(b.y + sy), width: Math.round(b.width), height: Math.round(b.height) };
+  return { ...r, right: r.x + r.width, bottom: r.y + r.height };
+}
+
+const pad = (b, p) => ({ x: b.x - p, y: b.y - p, width: b.width + 2 * p, height: b.height + 2 * p });
+
 function build(app, dir) {
   const appDir = path.join(ROOT, 'static', app);
   const vite = path.join(appDir, 'node_modules', '.bin', 'vite');
@@ -305,7 +329,7 @@ async function capture(browser, frame) {
     await page.waitForTimeout(400);
     const files = [];
     for (const [k, c] of (frame.clips || [frame.clip]).entries()) {
-      const clip = { ...c };
+      const clip = typeof c === 'function' ? await c(page) : { ...c };
       if (clip.height === 'content') clip.height = await page.evaluate(() => Math.ceil(document.getElementById('root').getBoundingClientRect().bottom) + 8);
       const file = path.join(RAW, `${frame.id}-${frame.slug}${k ? `-${k + 1}` : ''}.png`);
       await page.screenshot({ path: file, clip, fullPage: true, animations: 'disabled' });
@@ -360,11 +384,11 @@ try {
     await page.goto(`http://127.0.0.1:${PORTS.panel}/index.html?scenario=fail`, { waitUntil: 'load' });
     await page.waitForTimeout(2500);
     const after = path.join(RAW, '00-after.png');
-    await page.screenshot({ path: after, clip: { x: 34, y: 207, width: 693, height: 520 } });
+    await page.screenshot({ path: after, clip: pad(await box(page, '.gl-compare-stage'), 0) });
     await page.goto(`http://127.0.0.1:${PORTS.panel}/index.html?scenario=baselined`, { waitUntil: 'load' });
     await page.waitForTimeout(2500);
     const before = path.join(RAW, '00-before.png');
-    await page.screenshot({ path: before, clip: { x: 34, y: 163, width: 693, height: 520 } });
+    await page.screenshot({ path: before, clip: pad(await box(page, '.gl-baseline-split .gl-photo-frame'), 0) });
     await page.close();
     const size = await render(browser, coverHtml(before, after), path.join(OUT, '00-cover.jpg'));
     console.log(`00-cover.jpg  ${(size / 1024).toFixed(0)} KB`);
