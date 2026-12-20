@@ -5,7 +5,7 @@ import { STATUS } from '../contracts.js';
 import { getIssue, getState, setState, linkIssues } from '../pipeline/jira.js';
 import { addTeamComment } from '../pipeline/teamComment.js';
 import { historyComment, siteBaseUrl } from '../pipeline/historyComment.js';
-import { markRestricted, matchLevels, unnamedNow } from '../security/restricted.js';
+import { markRestricted, matchLevels, nameable } from '../security/restricted.js';
 import { listImageAttachments, classifyPhotos } from '../pipeline/attachments.js';
 import { downloadAttachmentDecodable } from '../pipeline/photoSource.js';
 import { normalize } from '../pipeline/image.js';
@@ -130,12 +130,8 @@ export async function detectRecurrences({ issue, issueKey, beforeRef, beforeImag
   return confirmed.map(({ issueKey: k, distance }) => ({ issueKey: k, distance }));
 }
 
-/**
- * Link the earlier work items ('Relates'), then post the history comment that says so. `unsure` are the
- * keys whose security level could not be read (markRestricted): unnamed in this comment, like the
- * restricted ones, but said to be only possibly restricted.
- */
-async function announceRecurrences(issue, issueKey, recurrences, unsure = null) {
+/** Link the earlier work items ('Relates'), then post the history comment that says so. */
+async function announceRecurrences(issue, issueKey, recurrences) {
   const keys = recurrences.map((r) => r.issueKey);
   let linked = true;
   for (const k of keys) {
@@ -145,8 +141,9 @@ async function announceRecurrences(issue, issueKey, recurrences, unsure = null) 
     });
   }
   // For the team: an internal note on a service project (pipeline/teamComment.js). An earlier work item
-  // behind a security level this one doesn't share is linked (Jira hides the link) but not named (#448).
-  const { unnamed, unchecked } = unnamedNow(recurrences, unsure);
+  // behind a security level this one doesn't share is linked (Jira hides the link) but not named (#448);
+  // so is one whose level could not be read, which the comment then says is only possibly restricted (#457).
+  const { unnamed, unchecked } = nameable(recurrences);
   await addTeamComment(issueKey, historyComment({ kind: 'came-back', keys, base: await siteBaseUrl(issue), linked, unnamed, unchecked }), { issue });
 }
 
@@ -227,15 +224,14 @@ export async function runBaseline({ issueKey, issue: givenIssue, force = false, 
     const livecheck = isLivecheckIssue(issue);
     let detected = [];
     const suspects = [];
-    let unsure = null;
     mark('recurrence');
     try {
       if (!livecheck) detected = await detectRecurrences({ issue, issueKey, beforeRef: baseline.before, beforeImage, baseline, mode, suspects });
       // #448: a match behind a security level this work item doesn't share is stored with
       // `restricted: true`, so nothing written for everyone on this work item names it. A match whose
-      // level could not be read (`unsure`) gets no mark, and is left unnamed in the comment below (#457).
-      // Never throws.
-      ({ entries: detected, unsure } = await markRestricted(issueKey, detected));
+      // level could not be read is stored with `unchecked: true` and left unnamed the same way, unless
+      // the record already had it as restricted, which it then stays (#457). Never throws.
+      detected = await markRestricted(issueKey, detected, current?.recurrenceOf);
     } catch (e) {
       console.warn(`[ghostline] recurrence check failed for ${issueKey}: ${errMsg(e)}`);
     }
@@ -252,7 +248,7 @@ export async function runBaseline({ issueKey, issue: givenIssue, force = false, 
     const state = await setState(issueKey, { status, baseline, recurrenceOf });
 
     if (fresh.length && !quiet) {
-      await announceRecurrences(issue, issueKey, fresh, unsure).catch((e) =>
+      await announceRecurrences(issue, issueKey, fresh).catch((e) =>
         console.warn(`[ghostline] could not announce recurrence on ${issueKey}: ${errMsg(e)}`),
       );
     }

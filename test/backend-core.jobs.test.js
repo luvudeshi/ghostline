@@ -282,7 +282,7 @@ describe('runBaseline', () => {
     getIssue.mockReset();
   });
 
-  it('#457 the level lookup fails: the match is left unnamed in this comment, said to be only possibly restricted, and stored without a mark', async () => {
+  it('#457 the level lookup fails: the match is stored as unchecked, left unnamed in the comment, and said to be only possibly restricted', async () => {
     // A site with no security levels; Jira fails for FAC-0 while the match is stored.
     getIssue.mockImplementation(async (key) => {
       if (key === 'FAC-0') throw new Error('GET issue FAC-0 failed (503): Service unavailable');
@@ -290,13 +290,54 @@ describe('runBaseline', () => {
     });
     findRecurrenceCandidates.mockResolvedValueOnce([{ issueKey: 'FAC-0', attachmentId: '5', distance: 6 }]);
     const r = await runBaseline({ issueKey: 'FAC-1' });
-    expect(r.recurrenceOf).toEqual([{ issueKey: 'FAC-0', distance: 6 }]);
-    expect(db.state.get('FAC-1').recurrenceOf).toEqual([{ issueKey: 'FAC-0', distance: 6 }]);
+    // Not `restricted: true`: nothing is known. And not unmarked: a later card or graph write would name it.
+    expect(r.recurrenceOf).toEqual([{ issueKey: 'FAC-0', distance: 6, unchecked: true }]);
+    expect(db.state.get('FAC-1').recurrenceOf).toEqual([{ issueKey: 'FAC-0', distance: 6, unchecked: true }]);
     expect(linkIssues).toHaveBeenCalledWith('FAC-1', 'FAC-0', 'Relates');
     expect(addComment).toHaveBeenCalledTimes(1);
     const body = JSON.stringify(addComment.mock.calls[0][1]);
     expect(body).not.toContain('FAC-0');
     expect(body).toContain('That work item may be restricted, so it is not named here.');
+
+    // The next baseline looks it up again. Jira answers: no level, so the mark goes and nothing new is announced.
+    getIssue.mockImplementation(async () => mkIssue());
+    findRecurrenceCandidates.mockResolvedValueOnce([{ issueKey: 'FAC-0', attachmentId: '5', distance: 6 }]);
+    const again = await runBaseline({ issueKey: 'FAC-1', force: true });
+    expect(again.recurrenceOf).toEqual([{ issueKey: 'FAC-0', distance: 6 }]);
+    expect(addComment).toHaveBeenCalledTimes(1);
+    getIssue.mockReset();
+  });
+
+  it('#457 a later baseline whose lookups fail keeps the restriction the record already has', async () => {
+    // FAC-0 is on a security level, FAC-1 has none: the first baseline stores the match as restricted.
+    getIssue.mockImplementation(withRestricted('FAC-0'));
+    const matches = [
+      { issueKey: 'FAC-0', attachmentId: '5', distance: 6 },
+      { issueKey: 'FAC-8', attachmentId: '6', distance: 7 },
+    ];
+    findRecurrenceCandidates.mockResolvedValueOnce(matches);
+    await runBaseline({ issueKey: 'FAC-1' });
+    expect(db.state.get('FAC-1').recurrenceOf).toEqual([{ issueKey: 'FAC-0', distance: 6, restricted: true }, { issueKey: 'FAC-8', distance: 7 }]);
+
+    // The baseline runs again, and every read of a security level fails (a 5xx, or a 429 past the retries).
+    getIssue.mockImplementation(async (key, fields) => {
+      if (Array.isArray(fields) && fields.join() === 'security') throw new Error(`GET issue ${key} failed (503): Service unavailable`);
+      return mkIssue();
+    });
+    findRecurrenceCandidates.mockResolvedValueOnce(matches);
+    const r = await runBaseline({ issueKey: 'FAC-1', force: true });
+    // FAC-0 stays restricted. FAC-8, known as open before, is unchecked until a lookup answers: unnamed meanwhile.
+    expect(r.recurrenceOf).toEqual([{ issueKey: 'FAC-0', distance: 6, restricted: true }, { issueKey: 'FAC-8', distance: 7, unchecked: true }]);
+    expect(db.state.get('FAC-1').recurrenceOf).toEqual(r.recurrenceOf);
+
+    // Only this work item's own lookup fails: whether it shares FAC-0's level is not known, so FAC-0 stays restricted.
+    getIssue.mockImplementation(async (key, fields) => {
+      if (key === 'FAC-1' && Array.isArray(fields) && fields.join() === 'security') throw new Error('GET issue FAC-1 failed (503): Service unavailable');
+      return withRestricted('FAC-0')(key);
+    });
+    findRecurrenceCandidates.mockResolvedValueOnce(matches);
+    const third = await runBaseline({ issueKey: 'FAC-1', force: true });
+    expect(third.recurrenceOf).toEqual([{ issueKey: 'FAC-0', distance: 6, restricted: true }, { issueKey: 'FAC-8', distance: 7 }]);
     getIssue.mockReset();
   });
 
@@ -480,6 +521,66 @@ describe('runVerify', () => {
     // The audit guide's "Verify a fix live" learns that a live check gave a verdict.
     expect(recordLiveVerdict).toHaveBeenCalledTimes(1);
     expect(recordLiveVerdict).toHaveBeenCalledWith({ projectKey: 'FAC', issueKey: 'FAC-1', verdict: 'pass', at: 'y' });
+  });
+
+  it('#457 a match stored as unchecked is looked up again before the card is written; one that is not costs no lookup', async () => {
+    const securityReads = () => getIssue.mock.calls.filter(([, f]) => Array.isArray(f) && f.join() === 'security').map(([k]) => k);
+    const stored = (recurrenceOf) => db.state.set('FAC-1', { status: 'baselined', baseline: baselineResult, recurrenceOf });
+
+    // Nothing unchecked: the verify job reads no security level for the stored matches.
+    getIssue.mockResolvedValue(mkIssue());
+    stored([{ issueKey: 'FAC-0', distance: 6 }, { issueKey: 'FAC-5', distance: 3, restricted: true }]);
+    expect((await runVerify({ issueKey: 'FAC-1' })).ok).toBe(true);
+    expect(securityReads()).toEqual([]);
+    expect(db.state.get('FAC-1').recurrenceOf).toEqual([{ issueKey: 'FAC-0', distance: 6 }, { issueKey: 'FAC-5', distance: 3, restricted: true }]);
+
+    // FAC-0 was stored during an outage. Jira answers now: FAC-0 is restricted, FAC-8 is not.
+    vi.clearAllMocks();
+    getIssue.mockImplementation(async (key) => (key === 'FAC-0' ? { key, fields: { security: { id: '10000', name: 'Restricted' } } } : mkIssue()));
+    stored([{ issueKey: 'FAC-0', distance: 6, unchecked: true }, { issueKey: 'FAC-8', distance: 7, unchecked: true }, { issueKey: 'FAC-5', distance: 3, restricted: true }]);
+    expect((await runVerify({ issueKey: 'FAC-1' })).ok).toBe(true);
+    expect(securityReads().sort()).toEqual(['FAC-0', 'FAC-1', 'FAC-8']);
+    const settled = [{ issueKey: 'FAC-0', distance: 6, restricted: true }, { issueKey: 'FAC-8', distance: 7 }, { issueKey: 'FAC-5', distance: 3, restricted: true }];
+    expect(db.state.get('FAC-1')).toMatchObject({ status: 'pass', recurrenceOf: settled });
+    // The card and the graph text are written from the settled list.
+    expect(applyVerdictEffects).toHaveBeenCalledWith('FAC-1', expect.objectContaining({ status: 'pass', recurrenceOf: settled }), expect.anything());
+
+    // The lookups fail again: the verdict stands, nothing is rewritten, and the entry stays unchecked.
+    vi.clearAllMocks();
+    getIssue.mockImplementation(async (key, fields) => {
+      if (Array.isArray(fields) && fields.join() === 'security') throw new Error(`GET issue ${key} failed (503): Service unavailable`);
+      return mkIssue();
+    });
+    stored([{ issueKey: 'FAC-0', distance: 6, unchecked: true }]);
+    const r = await runVerify({ issueKey: 'FAC-1' });
+    expect(r.ok).toBe(true);
+    expect(setState.mock.calls.some(([, patch]) => Object.keys(patch).join() === 'recurrenceOf')).toBe(false);
+    expect(db.state.get('FAC-1')).toMatchObject({ status: 'pass', recurrenceOf: [{ issueKey: 'FAC-0', distance: 6, unchecked: true }] });
+    expect(applyVerdictEffects).toHaveBeenCalledTimes(1);
+    getIssue.mockReset();
+  });
+
+  it('#457 the re-check of unchecked matches never fails a verification, and an audit run makes none', async () => {
+    getIssue.mockResolvedValue(mkIssue());
+    db.state.set('FAC-1', { status: 'baselined', baseline: baselineResult, recurrenceOf: [{ issueKey: 'FAC-0', distance: 6, unchecked: true }] });
+    // The write of the settled list fails (the last setState of the run).
+    const real = setState.getMockImplementation();
+    setState.mockImplementation(async (k, patch) => {
+      if (Object.keys(patch).join() === 'recurrenceOf') throw new Error('PUT property failed (500)');
+      return real(k, patch);
+    });
+    const r = await runVerify({ issueKey: 'FAC-1' });
+    setState.mockImplementation(real);
+    expect(r.ok).toBe(true);
+    expect(db.state.get('FAC-1')).toMatchObject({ status: 'pass', recurrenceOf: [{ issueKey: 'FAC-0', distance: 6, unchecked: true }] });
+    expect(applyVerdictEffects).toHaveBeenCalledTimes(1);
+
+    // Audit mode writes no card and no graph text, so it looks nothing up.
+    vi.clearAllMocks();
+    db.state.set('FAC-1', { status: 'baselined', baseline: baselineResult, recurrenceOf: [{ issueKey: 'FAC-0', distance: 6, unchecked: true }] });
+    await runVerify({ issueKey: 'FAC-1', mode: 'audit', auditRunId: 'run1' });
+    expect(getIssue.mock.calls.filter(([, f]) => Array.isArray(f) && f.join() === 'security')).toEqual([]);
+    getIssue.mockReset();
   });
 
   it('only a finished live check records a live verdict for the guide (not an error, an audit, a skip or a live-check work item)', async () => {

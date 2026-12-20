@@ -145,7 +145,8 @@ export function buildEvidenceText(issue, state) {
     lines.push(`Reviewer decision: ${r.decision === 'approve' ? 'approved' : 'rejected'}${r.at ? ` on ${r.at.slice(0, 10)}` : ''}${r.note ? `. Note: "${clip(r.note, 300)}"` : ''}.`);
   }
   // A match stored as restricted (#448) is counted, never named: this text is read by everyone who can
-  // see this work item, and the earlier one sits behind a security level this one doesn't share.
+  // see this work item, and the earlier one sits behind a security level this one doesn't share. So is
+  // one stored as unchecked, whose level could not be read (#457).
   const rec = nameable((state?.recurrenceOf || []).filter((x) => x && x.issueKey));
   const earlier = [rec.keys.join(', '), rec.unnamed.length ? unnamedPhrase(rec.unnamed.length) : ''].filter(Boolean).join(' and ');
   if (earlier) {

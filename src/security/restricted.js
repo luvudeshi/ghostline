@@ -10,20 +10,25 @@
 //   unnameKeys            a copy of a value with those keys taken out of its text
 //   unnameRestrictedMatches  the two together, for a verdict's reused-photo and similar-photo flags
 //   matchLevels           the same, with the keys whose lookup failed kept apart
-//   markRestricted        `recurrenceOf` entries, the restricted ones carrying `restricted: true`
-//   unnamedNow            the keys a comment written right now leaves unnamed
+//   markRestricted        `recurrenceOf` entries carrying `restricted: true` or `unchecked: true`
+//   settleUnchecked       a stored list with its unchecked entries looked up again
 //   nameable              what a writer may say about a `recurrenceOf` list: the keys to name, and how
 //                         many entries go unnamed
 //
-// `restricted: true` is set when the match is stored, from the levels as they are then. Writers that
-// run later (the evidence card, the Teamwork Graph text) read the mark and make no lookup of their own.
+// The mark is set when the match is stored, from the levels as they are then. Writers that run later
+// (the evidence card, the Teamwork Graph text) read the mark and make no lookup of their own.
 //
 // The levels are read as the app, because the job that writes has no user. Three answers per match:
-//   named       no level, or the level this work item is on too
-//   restricted  a level this work item is not confirmed to share, or a work item the app can't read at all
-//               (Jira answers 404: deleted, or behind a level the app is outside)
-//   unsure      the lookup failed. It is left unnamed in what is written right then (the safe side), but
-//               nothing is stored about it: a passing Jira error must not mark a work item for good (#457).
+//   named       no level, or the level this work item is confirmed to be on too
+//   restricted  a level this work item is confirmed not to share, or a work item the app can't read at all
+//               (Jira answers 404: deleted, or behind a level the app is outside). Stored as
+//               `restricted: true`.
+//   unsure      a lookup failed (the match's, or this work item's own when the match has a level). The
+//               match is stored as `unchecked: true`, unless it was already stored as restricted, which
+//               it then stays. An unchecked match is left unnamed by every writer, like a restricted
+//               one, and is said to be only possibly restricted. It is checked again at the next
+//               baseline or verify of the work item (markRestricted, settleUnchecked), so a passing
+//               Jira error neither names a hidden work item nor marks an open one for good (#457).
 import { getIssue } from '../pipeline/jira.js';
 import { FLAGS } from '../contracts.js';
 import { AFTER_SIMILAR_TO_OTHER_ISSUE } from '../pipeline/forensics.js';
@@ -70,9 +75,13 @@ export async function matchLevels(issueKey, keys) {
   const [mine, ...theirs] = await Promise.all([levelOf(own), ...wanted.map(levelOf)]);
   wanted.forEach((k, i) => {
     const level = theirs[i];
-    if (level === FAILED) unsure.add(k);
-    // A level this work item is not confirmed to be on as well (its own lookup may have failed: still the safe side).
-    else if (level === MISSING || (level !== null && level !== mine)) restricted.add(k);
+    if (level === MISSING) restricted.add(k);
+    else if (level === FAILED) unsure.add(k);
+    else if (level !== null) {
+      // The match has a level. Whether this work item shares it is only known when its own lookup answered.
+      if (mine === FAILED || mine === MISSING) unsure.add(k);
+      else if (level !== mine) restricted.add(k);
+    }
   });
   return { restricted, unsure };
 }
@@ -160,29 +169,59 @@ export async function unnameRestrictedMatches(issueKey, verdict, matchedKeys) {
   return unnameKeys(withSources, restricted);
 }
 
-/**
- * `entries` ({issueKey, distance} matches about to be stored in `recurrenceOf`), the restricted ones
- * carrying `restricted: true` (`entries` itself when none is). `unsure` are the upper-cased keys whose
- * lookup failed: they get no mark, and the caller leaves them unnamed in what it writes right then.
- * Never throws.
- * @returns {Promise<{entries:object[], unsure:Set<string>}>}
- */
-export async function markRestricted(issueKey, entries) {
-  const list = Array.isArray(entries) ? entries : [];
-  if (!list.length) return { entries: list, unsure: new Set() };
-  const { restricted, unsure } = await matchLevels(issueKey, list.map((r) => r?.issueKey));
-  return { entries: restricted.size ? list.map((r) => (r && restricted.has(upper(r.issueKey)) ? { ...r, restricted: true } : r)) : list, unsure };
+const isEntry = (r) => Boolean(r && typeof r === 'object' && typeof r.issueKey === 'string' && r.issueKey);
+
+/** `entry` carrying exactly the mark `mark` ('restricted', 'unchecked' or null); itself when it already does. */
+function withMark(entry, mark) {
+  const has = entry.restricted === true ? 'restricted' : entry.unchecked === true ? 'unchecked' : null;
+  if (has === mark && !(entry.restricted === true && entry.unchecked === true)) return entry;
+  const { restricted: _r, unchecked: _u, ...rest } = entry;
+  return mark ? { ...rest, [mark]: true } : rest;
 }
 
 /**
- * The keys of `entries` a comment written right now leaves unnamed: the ones stored as restricted, and
- * the ones in `unsure` (markRestricted). `unchecked` says whether any of them is only unsure.
- * @returns {{unnamed:string[], unchecked:boolean}}
+ * `entries` ({issueKey, distance} matches about to be stored in `recurrenceOf`) with the mark the levels
+ * give each one right now: `restricted: true`, `unchecked: true` (the lookup failed), or none. A match
+ * whose lookup failed keeps `restricted: true` when `previous` (the list stored so far) already had it:
+ * what is known is not lost to a failed lookup. Returns `entries` itself when nothing changes. Never throws.
  */
-export function unnamedNow(entries, unsure) {
-  const marked = nameable(entries);
-  const notChecked = marked.keys.filter((k) => unsure?.has(upper(k)));
-  return { unnamed: [...marked.unnamed, ...notChecked], unchecked: notChecked.length > 0 };
+export async function markRestricted(issueKey, entries, previous = null) {
+  const list = Array.isArray(entries) ? entries : [];
+  if (!list.some(isEntry)) return list;
+  const { restricted, unsure } = await matchLevels(issueKey, list.filter(isEntry).map((r) => r.issueKey));
+  const known = new Set((Array.isArray(previous) ? previous : []).filter((r) => isEntry(r) && r.restricted === true).map((r) => upper(r.issueKey)));
+  let changed = false;
+  const out = list.map((r) => {
+    if (!isEntry(r)) return r;
+    const k = upper(r.issueKey);
+    const marked = withMark(r, restricted.has(k) || (unsure.has(k) && known.has(k)) ? 'restricted' : unsure.has(k) ? 'unchecked' : null);
+    if (marked !== r) changed = true;
+    return marked;
+  });
+  return changed ? out : list;
+}
+
+/**
+ * The `unchecked` entries of a stored `recurrenceOf` list, looked up again: each becomes restricted or
+ * named, or stays unchecked when the lookup fails again. Returns the list to store, or null when there
+ * is nothing to change (no lookup is made for a list with no unchecked entry). `latest`, when given,
+ * reads the stored list again after the lookups, and the answer is built on that, so a match another job
+ * added meanwhile is kept. Throws only if `latest` does.
+ */
+export async function settleUnchecked(issueKey, recurrenceOf, latest = null) {
+  const isOpen = (r) => isEntry(r) && r.unchecked === true;
+  const asked = new Set((Array.isArray(recurrenceOf) ? recurrenceOf : []).filter(isOpen).map((r) => upper(r.issueKey)));
+  if (!asked.size) return null;
+  const { restricted, unsure } = await matchLevels(issueKey, [...asked]);
+  const list = latest ? await latest() : recurrenceOf;
+  let changed = false;
+  const out = (Array.isArray(list) ? list : []).map((r) => {
+    const k = isOpen(r) ? upper(r.issueKey) : null;
+    if (!k || !asked.has(k) || unsure.has(k)) return r;
+    changed = true;
+    return withMark(r, restricted.has(k) ? 'restricted' : null);
+  });
+  return changed ? out : null;
 }
 
 /** "another work item" for one unnamed work item, "3 other work items" for more. */
@@ -190,19 +229,23 @@ export const unnamedPhrase = (n) => (n === 1 ? UNNAMED_WORK_ITEM : `${n} other w
 
 /**
  * What may be written about a stored `recurrenceOf` list: `keys` are the earlier work items to name
- * (deduped, in order), `unnamed` the keys marked `restricted: true`, which are counted and never named.
- * Legacy string entries carry no mark and are named, as before.
- * @returns {{keys:string[], unnamed:string[]}}
+ * (deduped, in order); `unnamed` the keys marked `restricted: true` or `unchecked: true`, which are
+ * counted and never named; `unchecked` says whether any of those is only unchecked (so a sentence about
+ * them says "may be restricted"). Legacy string entries carry no mark and are named, as before.
+ * @returns {{keys:string[], unnamed:string[], unchecked:boolean}}
  */
 export function nameable(recurrenceOf) {
   const keys = [];
   const unnamed = [];
+  let unchecked = false;
   const seen = new Set();
   for (const r of Array.isArray(recurrenceOf) ? recurrenceOf : []) {
     const k = typeof r === 'string' ? r : r?.issueKey;
     if (typeof k !== 'string' || !k || seen.has(upper(k))) continue;
     seen.add(upper(k));
-    (typeof r === 'object' && r.restricted === true ? unnamed : keys).push(k);
+    const marked = typeof r === 'object' && (r.restricted === true || r.unchecked === true);
+    if (marked && r.restricted !== true) unchecked = true;
+    (marked ? unnamed : keys).push(k);
   }
-  return { keys, unnamed };
+  return { keys, unnamed, unchecked };
 }

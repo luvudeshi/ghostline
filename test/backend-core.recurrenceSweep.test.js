@@ -172,7 +172,7 @@ describe('sweepRecurrences (after an audit run)', () => {
     ]);
   });
 
-  it('#457 the level lookup fails: the match is stored without a mark, and this one comment leaves it unnamed', async () => {
+  it('#457 the level lookup fails: the match is stored as unchecked, and the comment leaves it unnamed', async () => {
     m.kvs.index = [
       { issueKey: 'FAC-20', attachmentId: '50', role: 'before', dhash: H, status: 'baselined' },
       { issueKey: 'FAC-3', attachmentId: '7', role: 'after', dhash: near, status: 'uncertain', created: '2026-10-30T00:00:00.000Z' },
@@ -184,7 +184,7 @@ describe('sweepRecurrences (after an audit run)', () => {
     });
     m.jira.getState.mockResolvedValue(baselined());
     await sweepRecurrences({ projectKey: 'FAC' });
-    expect(m.jira.setState).toHaveBeenCalledWith('FAC-20', { recurrenceOf: [{ issueKey: 'FAC-3', distance: 6 }] });
+    expect(m.jira.setState).toHaveBeenCalledWith('FAC-20', { recurrenceOf: [{ issueKey: 'FAC-3', distance: 6, unchecked: true }] });
     expect(m.jira.linkIssues).toHaveBeenCalledWith('FAC-20', 'FAC-3', 'Relates');
     const body = m.jira.addComment.mock.calls[0][1];
     expect(JSON.stringify(body)).not.toContain('FAC-3');

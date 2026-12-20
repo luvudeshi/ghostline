@@ -293,8 +293,9 @@ export function evidenceBoxes(verdict, baseline) {
 
 /**
  * The earlier work items for the evidence card's "Came back" note. The card is an attachment everyone
- * who sees this work item can open, so a match stored as restricted (#448) is counted, never named: the
- * keys that may be named, then one `{ unnamed: n }` entry for the rest (card.js recurrenceNote).
+ * who sees this work item can open, so a match stored as restricted (#448), or as unchecked because its
+ * security level could not be read (#457), is counted, never named: the keys that may be named, then one
+ * `{ unnamed: n }` entry for the rest (card.js recurrenceNote).
  */
 export function cardRecurrences(recurrenceOf) {
   const { keys, unnamed } = nameable(recurrenceOf);

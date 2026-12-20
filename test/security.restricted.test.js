@@ -10,7 +10,7 @@ vi.mock('@forge/api', () => {
   return { default: api, route };
 });
 
-const { UNNAMED_WORK_ITEM, restrictedKeys, matchLevels, unnameKeys, unnameRestrictedMatches, markRestricted, unnamedNow, nameable, unnamedPhrase } = await import('../src/security/restricted.js');
+const { UNNAMED_WORK_ITEM, restrictedKeys, matchLevels, unnameKeys, unnameRestrictedMatches, markRestricted, settleUnchecked, nameable, unnamedPhrase } = await import('../src/security/restricted.js');
 const { FLAGS } = await import('../src/contracts.js');
 const { AFTER_SIMILAR_TO_OTHER_ISSUE } = await import('../src/pipeline/forensics.js');
 
@@ -78,9 +78,12 @@ describe('restrictedKeys', () => {
     expect(asked().filter((k) => k === 'FAC-1')).toHaveLength(2);
   });
 
-  it('#457 this work item\'s own lookup failing: a match with a level stays restricted, one without is named', async () => {
-    site({ 'FAC-9': 'broken', 'FAC-1': '10000', 'FAC-2': null });
-    expect(await matchLevels('FAC-9', ['FAC-1', 'FAC-2'])).toEqual({ restricted: new Set(['FAC-1']), unsure: new Set() });
+  it('#457 this work item\'s own lookup failing: a match with a level is unsure, not restricted for good; one without is named', async () => {
+    // FAC-1 has a level, and so may this work item: whether they share it is not known.
+    site({ 'FAC-9': 'broken', 'FAC-1': '10000', 'FAC-2': null, 'FAC-3': 'missing' });
+    expect(await matchLevels('FAC-9', ['FAC-1', 'FAC-2', 'FAC-3'])).toEqual({ restricted: new Set(['FAC-3']), unsure: new Set(['FAC-1']) });
+    // Not written while unknown, either.
+    expect([...(await restrictedKeys('FAC-9', ['FAC-1', 'FAC-2']))]).toEqual(['FAC-1']);
   });
 
   it('this work item itself is never in the answer, keys are read once each, and nothing is asked for an empty list', async () => {
@@ -201,49 +204,109 @@ describe('unnameRestrictedMatches', () => {
   });
 });
 
-describe('markRestricted, nameable, unnamedPhrase', () => {
+describe('markRestricted, settleUnchecked, nameable, unnamedPhrase', () => {
   it('marks the entries behind an unshared level and returns the list itself when none is', async () => {
     site({ 'FAC-2': '10000' });
     const list = [{ issueKey: 'FAC-1', distance: 3 }, { issueKey: 'FAC-2', distance: 5 }];
-    expect(await markRestricted('FAC-9', list)).toEqual({ entries: [{ issueKey: 'FAC-1', distance: 3 }, { issueKey: 'FAC-2', distance: 5, restricted: true }], unsure: new Set() });
+    expect(await markRestricted('FAC-9', list)).toEqual([{ issueKey: 'FAC-1', distance: 3 }, { issueKey: 'FAC-2', distance: 5, restricted: true }]);
     expect(list[1]).toEqual({ issueKey: 'FAC-2', distance: 5 });
     site({});
-    expect((await markRestricted('FAC-9', list)).entries).toBe(list);
+    expect(await markRestricted('FAC-9', list)).toBe(list);
     vi.clearAllMocks();
-    expect(await markRestricted('FAC-9', [])).toEqual({ entries: [], unsure: new Set() });
-    expect(await markRestricted('FAC-9', null)).toEqual({ entries: [], unsure: new Set() });
+    expect(await markRestricted('FAC-9', [])).toEqual([]);
+    expect(await markRestricted('FAC-9', null)).toEqual([]);
     expect(m.requestJira).not.toHaveBeenCalled();
   });
 
-  it('#457 a failed lookup is never stored as restricted: the entry keeps no mark and its key comes back as unsure', async () => {
+  it('#457 a failed lookup is stored as unchecked, never as restricted, and every writer leaves it unnamed', async () => {
     // A site with no security levels at all, and Jira failing for FAC-2 while the match is stored.
     site({ 'FAC-2': 'down' });
     const list = [{ issueKey: 'FAC-1', distance: 3 }, { issueKey: 'FAC-2', distance: 5 }];
     const marked = await markRestricted('FAC-9', list);
-    expect(marked.entries).toBe(list);
-    expect(JSON.stringify(marked.entries)).not.toContain('restricted');
-    expect([...marked.unsure]).toEqual(['FAC-2']);
-    // The comment written right then still leaves it unnamed, and says it was not checked.
-    expect(unnamedNow(marked.entries, marked.unsure)).toEqual({ unnamed: ['FAC-2'], unchecked: true });
-    // A work item the app can't read at all is a definite answer, and is stored.
+    expect(marked).toEqual([{ issueKey: 'FAC-1', distance: 3 }, { issueKey: 'FAC-2', distance: 5, unchecked: true }]);
+    expect(JSON.stringify(marked)).not.toContain('restricted');
+    // What is written from the stored list leaves it unnamed, and says it is only possibly restricted.
+    expect(nameable(marked)).toEqual({ keys: ['FAC-1'], unnamed: ['FAC-2'], unchecked: true });
+    // A work item the app can't read at all is a definite answer.
     site({ 'FAC-2': 'missing' });
-    expect((await markRestricted('FAC-9', list)).entries[1]).toEqual({ issueKey: 'FAC-2', distance: 5, restricted: true });
+    expect((await markRestricted('FAC-9', list))[1]).toEqual({ issueKey: 'FAC-2', distance: 5, restricted: true });
   });
 
-  it('unnamedNow: the stored marks, plus the keys that were not checked', () => {
-    const entries = [{ issueKey: 'FAC-1', distance: 3 }, { issueKey: 'FAC-2', distance: 5, restricted: true }, { issueKey: 'fac-3', distance: 6 }];
-    expect(unnamedNow(entries, new Set())).toEqual({ unnamed: ['FAC-2'], unchecked: false });
-    expect(unnamedNow(entries, null)).toEqual({ unnamed: ['FAC-2'], unchecked: false });
-    expect(unnamedNow(entries, new Set(['FAC-3']))).toEqual({ unnamed: ['FAC-2', 'fac-3'], unchecked: true });
-    expect(unnamedNow([], new Set(['FAC-3']))).toEqual({ unnamed: [], unchecked: false });
+  it('#457 a failed lookup never drops a restriction the record already has', async () => {
+    // Stored earlier, when the lookups answered: FAC-2 is restricted, FAC-3 is not.
+    const stored = [{ issueKey: 'FAC-2', distance: 5, restricted: true }, { issueKey: 'FAC-3', distance: 6 }];
+    // Detected again while Jira is failing for both.
+    site({ 'FAC-2': 'down', 'FAC-3': 'broken' });
+    const again = [{ issueKey: 'fac-2', distance: 4 }, { issueKey: 'FAC-3', distance: 6 }];
+    expect(await markRestricted('FAC-9', again, stored)).toEqual([{ issueKey: 'fac-2', distance: 4, restricted: true }, { issueKey: 'FAC-3', distance: 6, unchecked: true }]);
+    // This work item's own lookup failing does the same for a match that has a level.
+    site({ 'FAC-9': 'down', 'FAC-2': '10000' });
+    expect(await markRestricted('FAC-9', [{ issueKey: 'FAC-2', distance: 4 }], stored)).toEqual([{ issueKey: 'FAC-2', distance: 4, restricted: true }]);
+    expect(await markRestricted('FAC-9', [{ issueKey: 'FAC-2', distance: 4 }], [])).toEqual([{ issueKey: 'FAC-2', distance: 4, unchecked: true }]);
+  });
+
+  it('#457 a lookup that answers replaces the mark an entry came with', async () => {
+    // A re-detected match arrives with whatever the caller passed; only the levels as they are now count.
+    site({ 'FAC-1': null, 'FAC-2': '10000' });
+    expect(await markRestricted('FAC-9', [{ issueKey: 'FAC-1', distance: 3, unchecked: true }, { issueKey: 'FAC-2', distance: 5, unchecked: true }])).toEqual([
+      { issueKey: 'FAC-1', distance: 3 },
+      { issueKey: 'FAC-2', distance: 5, restricted: true },
+    ]);
+  });
+
+  it('#457 settleUnchecked looks the unchecked entries up again, and only those', async () => {
+    const stored = [
+      { issueKey: 'FAC-1', distance: 3 },
+      { issueKey: 'FAC-2', distance: 5, restricted: true },
+      { issueKey: 'FAC-3', distance: 6, unchecked: true },
+      { issueKey: 'FAC-4', distance: 7, unchecked: true },
+      { issueKey: 'FAC-5', distance: 8, unchecked: true },
+    ];
+    site({ 'FAC-3': null, 'FAC-4': '10000', 'FAC-5': 'down' });
+    expect(await settleUnchecked('FAC-9', stored)).toEqual([
+      { issueKey: 'FAC-1', distance: 3 },
+      { issueKey: 'FAC-2', distance: 5, restricted: true },
+      { issueKey: 'FAC-3', distance: 6 },
+      { issueKey: 'FAC-4', distance: 7, restricted: true },
+      { issueKey: 'FAC-5', distance: 8, unchecked: true },
+    ]);
+    expect([...new Set(asked())].sort()).toEqual(['FAC-3', 'FAC-4', 'FAC-5', 'FAC-9']);
+    expect(stored[2]).toEqual({ issueKey: 'FAC-3', distance: 6, unchecked: true });
+  });
+
+  it('#457 settleUnchecked answers null, with no lookup, when nothing is unchecked, and null when nothing settles', async () => {
+    site({});
+    expect(await settleUnchecked('FAC-9', [{ issueKey: 'FAC-1', distance: 3 }, { issueKey: 'FAC-2', distance: 5, restricted: true }, 'FAC-3'])).toBeNull();
+    expect(await settleUnchecked('FAC-9', null)).toBeNull();
+    expect(m.requestJira).not.toHaveBeenCalled();
+    site({ 'FAC-3': 'down' });
+    expect(await settleUnchecked('FAC-9', [{ issueKey: 'FAC-3', distance: 6, unchecked: true }])).toBeNull();
+  });
+
+  it('#457 settleUnchecked builds on the list as stored after the lookups, so a match added meanwhile is kept', async () => {
+    site({ 'FAC-3': null });
+    const read = [{ issueKey: 'FAC-3', distance: 6, unchecked: true }];
+    // Another job (the sweep) added FAC-7 as unchecked while the lookups ran: it was not asked about, so it stays.
+    const latest = vi.fn(async () => [{ issueKey: 'FAC-3', distance: 6, unchecked: true }, { issueKey: 'FAC-7', distance: 2, unchecked: true }]);
+    expect(await settleUnchecked('FAC-9', read, latest)).toEqual([{ issueKey: 'FAC-3', distance: 6 }, { issueKey: 'FAC-7', distance: 2, unchecked: true }]);
+    expect(latest).toHaveBeenCalledTimes(1);
+    // The record was cleared meanwhile: nothing to write.
+    expect(await settleUnchecked('FAC-9', read, async () => undefined)).toBeNull();
   });
 
   it('nameable splits a stored list into the keys to name and the ones to count', () => {
     expect(nameable([{ issueKey: 'FAC-1', distance: 3 }, { issueKey: 'FAC-2', distance: 5, restricted: true }, 'FAC-3', { issueKey: 'fac-1' }, null, {}])).toEqual({
       keys: ['FAC-1', 'FAC-3'],
       unnamed: ['FAC-2'],
+      unchecked: false,
     });
-    expect(nameable(null)).toEqual({ keys: [], unnamed: [] });
+    // An unchecked entry is counted with the restricted ones, and the caller is told one is only possibly restricted.
+    expect(nameable([{ issueKey: 'FAC-1', distance: 3 }, { issueKey: 'FAC-2', distance: 5, restricted: true }, { issueKey: 'FAC-4', distance: 2, unchecked: true }])).toEqual({
+      keys: ['FAC-1'],
+      unnamed: ['FAC-2', 'FAC-4'],
+      unchecked: true,
+    });
+    expect(nameable(null)).toEqual({ keys: [], unnamed: [], unchecked: false });
   });
 
   it('unnamedPhrase reads as part of a sentence', () => {
