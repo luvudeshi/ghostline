@@ -189,9 +189,10 @@ const keptKey = (issueKey) => `rootcause:${String(issueKey).toUpperCase()}`;
 /**
  * The root-cause item linked to this work item: `{ issueKey, summary, statusName, done }`, `{ hidden: true }`
  * when one exists that this user can't browse, or null. Read from the links (not from search, which can
- * miss a work item created seconds ago), then from the key kept when a link was refused.
+ * miss a work item created seconds ago), then from the key kept when a link was refused. `current` is
+ * the work item with its `issuelinks`. Read-only; also used by the Rovo find-recurrences action.
  */
-async function findRootCause(issueKey, current) {
+export async function findRootCause(issueKey, current) {
   const keys = linkedKeys(current).slice(0, MAX_LINKS);
   const linked = await Promise.all(keys.map((k) => getIssue(k, ROOT_FIELDS).catch(() => null)));
   const roots = linked
