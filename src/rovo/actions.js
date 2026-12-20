@@ -17,6 +17,8 @@ import { redactInvisibleKeys, canReview } from '../security/access.js';
 import { readStateSeal, sealMatches } from '../security/stateSeal.js';
 import { OVERRIDE_STATUSES, settledStatus } from '../jobs/status.js';
 import { applyReview, assertProjectAccess, buildAuditReport, fetchReviewQueue, normalizeItem, startAuditAuthorized } from '../resolvers/audit.js';
+import { loadHistory, spanDays } from '../resolvers/panelHistory.js';
+import { findRootCause } from '../resolvers/panelRootCause.js';
 import { publishAuditReport } from './publishReport.js';
 import { sanitizeResult, cleanAuditData, cleanStateText, cleanUserText } from './untrusted.js';
 import {
@@ -396,6 +398,57 @@ async function listReviewQueue(payload) {
   };
 }
 
+/** Earlier visits the find-recurrences answer lists: the latest ones, which say what was tried last. */
+export const HISTORY_MAX_VISITS = 5;
+
+/**
+ * The repair history of the spot behind a work item that repeats earlier ones (#283), or null when it
+ * repeats nothing or the history can't be read (the answer then stays the list of matches).
+ *   { visitNumber, spanDays, visits: [{ issueKey, summary, reportedAt, resolvedAt, assignee, verdictStatus,
+ *     heldDays, claim }], hiddenCount, truncated, rootCause: { issueKey, summary, statusName, done } |
+ *     { hidden: true } | null }
+ * It is what the issue panel shows, from the same function (loadHistory, src/resolvers/panelHistory.js),
+ * so the same rules hold: every earlier work item is read as the user, one they can't browse is counted
+ * in `hiddenCount` and never named, and `claim` is the technician's words already cleaned and quoted.
+ * No Jira read is added per recurrence beyond loadHistory, which is the only walk (bounded by its own
+ * caps). The root-cause lookup is the panel's (findRootCause), once per call, and it is not given this
+ * work item's links to the earlier work items (`earlierKeys`): none of those is a root-cause item, so
+ * none is read again for its labels. Read-only.
+ */
+async function repairHistory(issueKey, earlierKeys = []) {
+  try {
+    const h = await loadHistory(issueKey, ['created', 'issuelinks']);
+    if (!h?.current || (!h.visits.length && !h.hiddenCount)) return null;
+    const earlier = new Set(earlierKeys.map((k) => String(k).toUpperCase()));
+    const otherLinks = (h.current.fields?.issuelinks ?? []).filter((l) => !earlier.has(String(l?.outwardIssue?.key ?? l?.inwardIssue?.key ?? '').toUpperCase()));
+    const rootCause = await findRootCause(issueKey, { ...h.current, fields: { ...h.current.fields, issuelinks: otherLinks } }).catch((err) => {
+      console.warn(`[ghostline] find-recurrences ${issueKey}: root-cause lookup failed:`, err?.message ?? err);
+      return null;
+    });
+    return {
+      // Every earlier visit, shown or hidden, plus this one: the number the panel shows.
+      visitNumber: h.visits.length + h.hiddenCount + 1,
+      spanDays: spanDays(h.visits, h.current.fields?.created ?? null),
+      visits: h.visits.slice(-HISTORY_MAX_VISITS).map((v) => ({
+        issueKey: v.issueKey,
+        summary: v.summary ?? '',
+        reportedAt: v.reportedAt ?? null,
+        resolvedAt: v.resolvedAt ?? null,
+        assignee: v.assignee ?? null,
+        verdictStatus: v.verdictStatus ?? null,
+        heldDays: v.heldDays ?? null,
+        claim: v.claim ?? null,
+      })),
+      hiddenCount: h.hiddenCount,
+      truncated: Boolean(h.truncated),
+      rootCause: rootCause ?? null,
+    };
+  } catch (err) {
+    console.warn(`[ghostline] find-recurrences ${issueKey}: repair history not read:`, err?.message ?? err);
+    return null;
+  }
+}
+
 async function findRecurrences(payload, inv) {
   const issueKey = issueKeyFrom(payload);
   const issue = await authorizeIssue(issueKey, inv);
@@ -403,10 +456,24 @@ async function findRecurrences(payload, inv) {
   const state = await getState(issueKey);
   const beforeHash = state?.baseline?.before?.dhash;
   const known = (state?.recurrenceOf ?? []).map((r) => ({ issueKey: r.issueKey ?? r, distance: r.distance ?? null, confirmed: true }));
+  // Only a work item Ghostline has tied to earlier ones has a history; nothing more is read otherwise.
+  const history = known.length ? await repairHistory(issueKey, known.map((k) => k.issueKey)) : null;
+  // Only reveal earlier work items the caller can see.
+  const visibleOnly = async (list) => {
+    const out = [];
+    for (const r of list) {
+      const other = await getIssueAsUser(r.issueKey).catch(() => null);
+      if (other) out.push({ ...r, summary: other.fields?.summary ?? '', status: other.fields?.status?.name ?? null });
+    }
+    return out;
+  };
   if (!beforeHash) {
     return {
       issueKey,
-      recurrences: known,
+      // The earlier work items on record are checked as the user here too: a key the caller can't
+      // browse was returned unchecked on this path before #283.
+      recurrences: await visibleOnly(known.slice(0, 10)),
+      ...(history ? { history } : {}),
       message: 'Ghostline has not read the before photo on this work item yet, so it cannot look for earlier work items with a matching photo.',
     };
   }
@@ -416,15 +483,11 @@ async function findRecurrences(payload, inv) {
   for (const c of candidates) {
     if (!merged.has(c.issueKey)) merged.set(c.issueKey, { issueKey: c.issueKey, distance: c.distance, confirmed: false });
   }
-  // Only reveal earlier work items the caller can see.
-  const visible = [];
-  for (const r of [...merged.values()].sort((a, b) => (a.distance ?? 0) - (b.distance ?? 0)).slice(0, 10)) {
-    const other = await getIssueAsUser(r.issueKey).catch(() => null);
-    if (other) visible.push({ ...r, summary: other.fields?.summary ?? '', status: other.fields?.status?.name ?? null });
-  }
+  const visible = await visibleOnly([...merged.values()].sort((a, b) => (a.distance ?? 0) - (b.distance ?? 0)).slice(0, 10));
   return {
     issueKey,
     recurrences: visible,
+    ...(history ? { history } : {}),
     message: visible.length
       ? `Found ${visible.length} earlier Done work item(s) whose after photo resembles this work item's before photo: the problem may have come back.`
       : 'No earlier Done work items with a similar photo were found.',
@@ -561,7 +624,14 @@ async function decorate(key, result, payload, inv) {
       }
       case 'find-recurrences': {
         const base = await resolveSiteBase(payload, inv.issue);
-        return { ...result, title, summary: recurrenceSummary(result.issueKey, result.recurrences ?? []), links: linksFor(base, referencedKeys(result)) };
+        // The repair history names its own work items (each already checked as the user) and the root cause.
+        const historyKeys = [...(result.history?.visits ?? []).map((v) => v.issueKey), result.history?.rootCause?.issueKey].filter(Boolean);
+        return {
+          ...result,
+          title,
+          summary: recurrenceSummary(result.issueKey, result.recurrences ?? [], result.history ?? null),
+          links: linksFor(base, [...referencedKeys(result), ...historyKeys]),
+        };
       }
       case 'list-review-queue': {
         const base = await resolveSiteBase(payload);

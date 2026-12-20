@@ -415,7 +415,8 @@ describe('human summaries, links and explain-verdict', () => {
     m.jira.getIssueAsUser.mockImplementation(async (key) => ({ key, fields: { summary: `S ${key}`, project: { key: 'FAC' }, status: { name: 'Done' } } }));
     m.recurrence.findRecurrenceCandidates.mockResolvedValue([]);
     const rec = await rovoActions({ issueKey: 'FAC-12' }, { moduleKey: 'find-recurrences' });
-    expect(rec.summary).toMatch(/^FAC-12: this problem has been closed as Done before: FAC-3 \(Done\)\./);
+    // FAC-12 is tied to FAC-3 (recurrenceOf), so the summary is the repair history (#283).
+    expect(rec.summary).toMatch(/^FAC-12: visit 2 to this spot\. It was closed as fixed 1 time before\./);
     expect(rec.summary).toMatch(/Next: run get-fix-evidence on FAC-3/);
 
     m.sql.createAuditRun.mockResolvedValue({ id: 'run-8', projectKey: 'FAC', days: 180, state: 'queued' });
