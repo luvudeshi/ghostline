@@ -32,6 +32,8 @@ const m = vi.hoisted(() => ({
   seal: { readStateSeal: vi.fn(async () => null) },
   // The Done gate's state for a rejection (src/jobs/effects.js readGate); unknown unless a test says otherwise.
   gate: { gateOn: vi.fn(async () => null) },
+  // Who captured an after photo in the panel (src/security/capturer.js); nobody unless a test says otherwise.
+  capturer: { wasCapturedBy: vi.fn(async () => false) },
 }));
 
 vi.mock('@forge/api', () => {
@@ -55,6 +57,7 @@ vi.mock('../src/pipeline/recurrence.js', () => m.recurrence);
 vi.mock('../src/pipeline/image.js', () => ({ normalize: vi.fn(), toDataUrl: vi.fn() }));
 vi.mock('../src/pipeline/gateStatus.js', () => m.gate);
 vi.mock('../src/security/stateSeal.js', async () => ({ ...(await vi.importActual('../src/security/stateSeal.js')), readStateSeal: m.seal.readStateSeal }));
+vi.mock('../src/security/capturer.js', async () => ({ ...(await vi.importActual('../src/security/capturer.js')), wasCapturedBy: m.capturer.wasCapturedBy }));
 vi.mock('../src/graph/publish.js', async () => ({ ...(await vi.importActual('../src/graph/publish.js')), publishEvidence: vi.fn(async () => ({ skipped: true })) }));
 
 const { rovoActions, resolveActionKey, compactState } = await import('../src/rovo/actions.js');
@@ -763,6 +766,21 @@ describe('decide-review (separation of duties enforced server-side)', () => {
     }
     expect(m.jira.setState).not.toHaveBeenCalled();
     expect(m.sql.recordReview).not.toHaveBeenCalled();
+  });
+
+  it('refuses whoever captured the after photo in the panel, where Jira names the app as its author (#338)', async () => {
+    // The panel uploads as the app: no assignee, and the attachment author is not a person.
+    m.jira.getIssue.mockResolvedValue({ ...photoIssue(), fields: { ...photoIssue().fields, assignee: null, attachment: [att('2', 'ghostline-after-1.jpg', 'x', 'app')] } });
+    m.capturer.wasCapturedBy.mockImplementation(async (key, filename, accountId) => accountId === 'cap');
+    const own = await rovoActions({ issueKey: 'FAC-12', decision: 'approve' }, ctx('cap'));
+    expect(own.error).toBe("You can't review your own fix: you are its assignee or you took its after photo. Ask another reviewer to approve or reject it.");
+    expect(m.capturer.wasCapturedBy).toHaveBeenCalledWith('FAC-12', 'ghostline-after-1.jpg', 'cap');
+    expect(m.jira.setState).not.toHaveBeenCalled();
+    expect(m.sql.recordReview).not.toHaveBeenCalled();
+    // Someone else reviews it as before.
+    const other = await rovoActions({ issueKey: 'FAC-12', decision: 'approve' }, ctx('rev'));
+    expect(other.error).toBeUndefined();
+    expect(other.status).toBe('override_pass');
   });
 
   it('refuses a record changed outside Ghostline (seal mismatch) and items not waiting for review', async () => {

@@ -53,7 +53,7 @@ Open each work item from the GHST project and verify it with **Use the sample af
 | Crack in wall next to meeting room 3.02 door | **Not fixed** | The crack is still visible. The panel explains why, and the Done gate blocks Done. |
 | Crack in plaster by electrical cupboard E2 | **Needs review** | The after photo is unclear. The work item goes to **Ghostline Audit → Review queue**, where a reviewer selects **Approve fix** or **Reject fix**. Done stays blocked until a reviewer approves. |
 
-Verdicts come from a model reading real photos, so a borderline case can land on a neighbouring verdict. Reviews need the Administer Projects permission. The assignee and whoever took the after photo can't review their own fix unless they are a Jira admin.
+Verdicts come from a model reading real photos, so a borderline case can land on a neighbouring verdict. Reviews need the Administer Projects permission. The assignee and whoever took the after photo can't review their own fix unless they are a Jira admin. You took the after photo of a work item you verified in its panel, sample photo included. Through the Fix Auditor agent or MCP (section 4) there is no admin exception: ask the agent to approve a fix you verified yourself and it answers "You can't review your own fix", then tells you to ask another reviewer. That is the rule working. Approve it on the Ghostline Audit page as a Jira admin, or ask the agent from a second account.
 
 ## 3. Optional: gate your own project
 

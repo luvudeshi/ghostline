@@ -371,6 +371,10 @@ describe('B. open work: after photos captured in the panel', () => {
   it(`Q11. ${Q[11]}`, async () => {
     const k = key('live-05');
     const note = 'Checked the plaster on site, the crack is filled.';
+    // The technician who captured this after photo in the panel asks first: refused, and told what to do (#338).
+    const own = await ask('decide-review', { issueKey: k, decision: 'approve', note }, TECH);
+    expect(own.error).toBe("You can't review your own fix: you are its assignee or you took its after photo. Ask another reviewer to approve or reject it.");
+    expect(state(k).status).toBe('uncertain');
     const r = await ask('decide-review', { issueKey: k, decision: 'approve', note });
     expect(r).toMatchObject({ issueKey: k, status: 'override_pass', gateOpen: true, decision: 'approve', alreadyDecided: false });
     // The reviewer approved it. Ghostline's own verdict stays what it was: Needs review, never "Verified".

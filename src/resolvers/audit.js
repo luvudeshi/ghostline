@@ -44,6 +44,7 @@ import { registerConfluence } from './confluence.js';
 import { excludeLivecheck, isLivecheckIssue } from '../pipeline/livecheck.js';
 import { readGate, gateOffReason } from '../jobs/effects.js';
 import { readStateSeal, sealMatches } from '../security/stateSeal.js';
+import { wasCapturedBy } from '../security/capturer.js';
 
 export const REVIEW_QUEUE_LIMIT = 50;
 export const REVIEW_LABEL = 'ghostline-review';
@@ -422,10 +423,14 @@ export async function applyReview({ issueKey, decision, note, reviewerAccountId,
   }
   // Separation of duties: the assignee or the person who took the AFTER photo cannot review it.
   const afterId = String(state.verdict?.after?.attachmentId ?? '');
-  const uploader = afterId ? (issue?.fields?.attachment ?? []).find((a) => String(a?.id) === afterId)?.author?.accountId : null;
+  const afterPhoto = afterId ? (issue?.fields?.attachment ?? []).find((a) => String(a?.id) === afterId) : null;
+  // A photo attached in Jira names its author. One captured in the Ghostline panel is uploaded by the
+  // app, so its author is the app: the capture record says whether this reviewer took it (#338).
+  const uploader = afterPhoto?.author?.accountId ?? null;
   const assignee = issue?.fields?.assignee?.accountId ?? null;
-  if (reviewerAccountId && (!jiraAdmin || strictSeparation) && (reviewerAccountId === assignee || reviewerAccountId === uploader)) {
-    throw new UserError("You can't review your own fix. Ask another reviewer: the assignee and whoever took the after photo can't approve it.");
+  if (reviewerAccountId && (!jiraAdmin || strictSeparation)) {
+    const own = reviewerAccountId === assignee || reviewerAccountId === uploader || (afterPhoto?.filename ? await wasCapturedBy(issueKey, afterPhoto.filename, reviewerAccountId) : false);
+    if (own) throw new UserError("You can't review your own fix: you are its assignee or you took its after photo. Ask another reviewer to approve or reject it.");
   }
 
   // An audited Done work item from the review queue: the Done gate has nothing left to block.

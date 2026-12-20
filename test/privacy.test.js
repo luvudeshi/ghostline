@@ -117,9 +117,11 @@ describe('personal data report helpers', () => {
 describe('deleted work item cleanup keys', () => {
   it('scopes every key to the work item (FAC-1 never matches FAC-10)', () => {
     const { prefixes, keys } = issueKeys('FAC-1');
-    expect(prefixes).toEqual(['hash:FAC:FAC-1:', 'crops:FAC-1:']);
+    expect(prefixes).toEqual(['hash:FAC:FAC-1:', 'crops:FAC-1:', 'capturer:FAC-1:']);
     expect(keys).toEqual(['job:FAC-1', 'seal:FAC-1', 'upload:FAC-1', 'rootcause:FAC-1']);
     expect('crops:FAC-10:5'.startsWith(prefixes[1])).toBe(false);
+    // The record of who captured an after photo (#338) goes with its work item, and only with it.
+    expect('capturer:FAC-10:ghostline-after-1.jpg'.startsWith(prefixes[2])).toBe(false);
   });
 
   it('forgets the root-cause key kept for the work item, under the key panelRootCause.js writes', () => {

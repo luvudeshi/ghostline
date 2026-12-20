@@ -3,7 +3,8 @@
  * src/resolvers/audit.js) on verdicts produced by the real pipeline. Separation of duties is
  * enforced server-side: reviewer authority (Administer Projects), no decision on your own fix (no
  * Jira admin exception for an agent), only records the app wrote (state seal), only Needs review
- * items, and an agent never overturns a reviewer's decision.
+ * items, and an agent never overturns a reviewer's decision. "Your own fix" includes an after photo
+ * you captured in the panel, which Jira files under the app's name (#338).
  */
 import { describe, it, expect, vi } from 'vitest';
 import { scaled } from '../support/timing.js'; // time limits stretch on a busy machine: test/README.md
@@ -16,6 +17,7 @@ vi.mock('@forge/teamwork-graph', () => import('./fakes/forge.js').then((m) => m.
 
 const h = await import('./harness.js');
 const { world, rovo, audit, drain, gate, state, photosFor, baselinedIssue, uploadAfter, asUserContext, app, SAFE_SEEDS, REPORTER, TECH, REVIEWER, ADMIN, DAY } = h;
+const { APP_ACCOUNT_ID } = await import('./fakes/jira.js');
 
 h.installLifecycle();
 
@@ -169,4 +171,65 @@ describe('Rovo decide-review e2e', () => {
     expect(item.reasons[0]).toBe('Reviewer rejected this fix: "Crack still visible at the top edge"');
     expect((await rovo('list-review-queue', { projectKey: 'DEA' })).count).toBe(0);
   }, scaled(90000));
+
+  it('D4. whoever captured the after photo in the panel cannot review it, though Jira names the app as its author (#338)', async () => {
+    const refusal = "You can't review your own fix: you are its assignee or you took its after photo. Ask another reviewer to approve or reject it.";
+    const afterPhoto = (key) => world.jira.issue(key).fields.attachment.find((a) => a.filename.startsWith('ghostline-after-'));
+    const captures = (key) => [...world.kvs.store.keys()].filter((x) => x.startsWith(`capturer:${key}:`));
+
+    // The technician captured the after photo in the panel, and someone else is the assignee:
+    // nothing in Jira says whose photo it is.
+    const issue = await uncertainIssue('DEP', 13);
+    const k = issue.key;
+    world.jira.issue(k).fields.assignee = world.jira.userRef(REPORTER);
+    expect(afterPhoto(k).author.accountId).toBe(APP_ACCOUNT_ID);
+    const before = state(k);
+    const unchanged = () => {
+      expect(state(k)).toEqual(before);
+      expect(reviewRows(k)).toHaveLength(0);
+    };
+
+    // Refused through the agent and in the Audit page, with what to do instead.
+    let r = await decide(k, 'approve', TECH);
+    expect(r.error).toBe(refusal);
+    unchanged();
+    r = await audit('submitReview', { issueKey: k, decision: 'approve', note: 'Looks fine to me.' }, TECH);
+    expect(r.error).toBe(refusal);
+    expect(r.ok).toBeUndefined();
+    unchanged();
+    expect((await decide(k, 'reject', TECH)).error).toBe(refusal);
+    unchanged();
+
+    // Who captured it is kept once, in app-only storage, under the photo's own file name. The work
+    // item's property, which anyone who can see the work item can read, still names nobody (#128).
+    expect(captures(k)).toEqual([`capturer:${k}:${afterPhoto(k).filename}`]);
+    expect(await world.kvs.get(captures(k)[0])).toEqual({ by: TECH, at: expect.any(String) });
+    expect(JSON.stringify(state(k))).not.toContain(TECH);
+
+    // Another reviewer decides it as before.
+    r = await decide(k, 'approve', REVIEWER, 'Checked on site.');
+    expect(r.error).toBeUndefined();
+    expect(r).toMatchObject({ status: 'override_pass', gateOpen: true });
+    expect(reviewRows(k)).toHaveLength(1);
+
+    // A Jira admin who captured the photo: never through an agent; the Audit page keeps the same
+    // exception it has for an assignee who is a Jira admin.
+    const marker = 'mkdec14dep';
+    world.claude.when(marker, { compare: { defectResolved: 'yes', resolvedConfidence: 55 } });
+    const own = await baselinedIssue('DEP', SAFE_SEEDS[14], { summary: `Cracked panel ${marker}` });
+    world.jira.issue(own.key).fields.assignee = world.jira.userRef(REPORTER);
+    await h.panel('uploadAfterPhoto', { base64: Buffer.from((await photosFor(SAFE_SEEDS[14])).afterFixed).toString('base64'), mimeType: 'image/jpeg', alignmentScore: 0.82, source: 'camera' }, own.key, ADMIN);
+    await drain();
+    expect(state(own.key).status).toBe('uncertain');
+    expect(afterPhoto(own.key).author.accountId).toBe(APP_ACCOUNT_ID);
+    expect((await decide(own.key, 'approve', ADMIN)).error).toBe(refusal);
+    expect(state(own.key).status).toBe('uncertain');
+    expect(await audit('submitReview', { issueKey: own.key, decision: 'approve', note: 'Admin sign-off.' }, ADMIN)).toEqual({ ok: true, status: 'override_pass' });
+
+    // The capture record goes with its work item, and only with it.
+    expect(captures(own.key)).toHaveLength(1);
+    await app.onIssueDeleted({ eventType: 'avi:jira:deleted:issue', issue: { id: issue.id, key: k, fields: { project: { key: 'DEP' } } } });
+    expect(captures(k)).toEqual([]);
+    expect(captures(own.key)).toHaveLength(1);
+  }, scaled(120000));
 });

@@ -4,12 +4,14 @@
 //         crops:<KEY>:*           the compared close-ups ("What the AI saw")
 //         job:<KEY>, seal:<KEY>, upload:<KEY>
 //         rootcause:<KEY>         the root-cause work item's key, kept when Jira did not link or label it
+//         capturer:<KEY>:*        who captured each after photo in the panel (#338)
 //         reclinks:<PROJECT>      recurrence links to or from it
 //         guide:liveverdict:<PROJECT>  its live verdict in the audit guide's record
 //   SQL   review_decisions row, audit_items + audit_item_evidence rows (audit runs are recounted)
 //   Teamwork Graph evidence object (when a connection exists)
 // Every step is best-effort and independent: one failure never stops the others. Never throws.
 import { kvs, WhereConditions } from '@forge/kvs';
+import { capturerPrefix } from '../security/capturer.js';
 import { projectOf, forgetRecurrenceLinks } from '../store/kvs.js';
 import { forgetLiveVerdict } from '../store/guide.js';
 import { deleteIssueRows } from '../store/sql.js';
@@ -38,7 +40,7 @@ async function deletePrefix(prefix) {
 /** The keys a deleted work item leaves behind (pure; exported for tests). */
 export function issueKeys(issueKey, projectKey = projectOf(issueKey)) {
   return {
-    prefixes: [`hash:${projectKey}:${issueKey}:`, `crops:${issueKey}:`],
+    prefixes: [`hash:${projectKey}:${issueKey}:`, `crops:${issueKey}:`, capturerPrefix(issueKey)],
     keys: [`job:${issueKey}`, `seal:${issueKey.toUpperCase()}`, `upload:${issueKey}`, `rootcause:${issueKey.toUpperCase()}`],
   };
 }
