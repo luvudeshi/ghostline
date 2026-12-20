@@ -50,7 +50,7 @@ Jira already holds the facts: who closed what, when, and with which photos. What
    mkdir -p ~/.claude/skills/ghostline-mcp && cp mcp/SKILL.md ~/.claude/skills/ghostline-mcp/
    ```
 
-Development connection verified with the TypeScript MCP SDK 2.6.0: OAuth succeeded, `tools/list` returned all nine actions with a `_development` suffix, and two read-only tool calls succeeded on version 4.2.0. With `projectKey: GHST`, `get-audit-report_development` returned a completed 180-day audit with 16 processed work items, 3 failed and 13 uncertain (18.8% still broken). With `issueKey: GHST-8`, `explain-verdict_development` returned `fail`. See the [sanitized live results](https://github.com/luvudeshi/ghostline/issues/15#issuecomment-7880584999). Use the names returned by the live server. For custom OAuth clients, [Atlassian requires identity and refresh scopes](https://support.atlassian.com/rovo/kb/mcp-v2-oauth-required-base-scopes-for-custom-clients/) in addition to the relevant product scopes. The Claude Code session and Rovo conversations remain pending.
+Development connection verified with the TypeScript MCP SDK 2.6.0: OAuth succeeded, `tools/list` returned all nine actions with a `_development` suffix, and two read-only tool calls succeeded on version 4.2.0. With `projectKey: GHST`, `get-audit-report_development` returned a completed 180-day audit with 16 processed work items, 3 failed and 13 uncertain (18.8% still broken). With `issueKey: GHST-8`, `explain-verdict_development` returned `fail`. See the [sanitized live results](https://github.com/luvudeshi/ghostline/issues/15#issuecomment-7880584999). Use the names returned by the live server. For custom OAuth clients, [Atlassian requires identity and refresh scopes](https://support.atlassian.com/rovo/kb/mcp-v2-oauth-required-base-scopes-for-custom-clients/) in addition to the relevant product scopes. The Claude Code session remains pending.
 
 ## Example prompts and expected outputs
 
@@ -85,6 +85,8 @@ Tool calls: `find-recurrences {issueKey:"GHST-<n>"}`, then `get-fix-evidence` on
 - a consistent answer format: key + verdict + confidence, reasons, then one next step.
 
 ## Secondary: Best Rovo Agents
+
+All four conversation starters returned live answers from Fix Auditor on development 4.3.0. Read the [sanitized transcripts and follow-up findings](rovo-transcripts.md).
 
 Inside Jira, the same actions power the Rovo agent **Fix Auditor** (`rovo:agent` `fix-auditor`), with:
 - a **skeptical QA persona** ([`prompts/fix-auditor.txt`](../prompts/fix-auditor.txt)). It never calls a fix verified without a `pass`/`override_pass`, it always cites keys, verdicts and reasons, and it explains uncertain cases with concrete next steps such as re-capturing with the ghost overlay or sending to review;
