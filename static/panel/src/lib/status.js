@@ -45,13 +45,13 @@ export function statusMeta(status) {
 
 /** Friendly copy for forensic flags (codes from FLAGS in src/contracts.js). */
 export const FLAG_TEXT = {
-  after_identical_to_before: { label: 'Same photo as before', help: 'The after photo is the before photo again.' },
+  after_identical_to_before: { label: 'Same photo', help: 'The after photo is the before photo again.' },
   after_reused_from_other_issue: {
     label: 'Reused photo',
     help: 'This after photo already appears on another work item.',
   },
   after_similar_to_other_issue: {
-    label: 'Looks like another work item’s photo',
+    label: 'Similar photo',
     help: 'This after photo closely resembles a photo on another work item. A reviewer should check it is a new photo.',
   },
   after_captured_before_ticket: {
@@ -59,12 +59,12 @@ export const FLAG_TEXT = {
     help: 'The camera time is earlier than when the problem was reported.',
   },
   after_captured_before_before: {
-    label: 'Older than the before photo',
+    label: 'Taken before the before photo',
     help: 'The after photo was taken before the before photo.',
   },
-  gps_mismatch: { label: 'Different location', help: 'The two photos were taken far apart.' },
-  no_exif: { label: 'No camera metadata', help: 'No capture time or location could be read from the photo.' },
-  low_alignment: { label: 'Angle differs', help: 'The after photo was not lined up with the ghost of the before photo.' },
+  gps_mismatch: { label: 'Taken somewhere else', help: 'The two photos were taken far apart.' },
+  no_exif: { label: 'No capture time', help: 'No capture time or location could be read from the photo.' },
+  low_alignment: { label: 'Different angle', help: 'The after photo was not lined up with the ghost of the before photo.' },
 };
 
 export function flagText(flag) {

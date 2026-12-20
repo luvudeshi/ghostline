@@ -212,7 +212,7 @@ export function aggregateFixRate({ doneIssues = [], doneCount, activeCount, live
 // ---------------------------------------------------------------------------------------------
 
 const HARD_FLAG_SHORT = {
-  [FLAGS.AFTER_IDENTICAL_TO_BEFORE.code]: 'Same photo as the before photo',
+  [FLAGS.AFTER_IDENTICAL_TO_BEFORE.code]: 'Same photo',
   [FLAGS.AFTER_CAPTURED_BEFORE_TICKET.code]: 'Taken before the report',
   [FLAGS.AFTER_CAPTURED_BEFORE_BEFORE.code]: 'Taken before the before photo',
 };

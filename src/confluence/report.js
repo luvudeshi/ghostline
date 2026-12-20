@@ -12,13 +12,13 @@ export const MAX_RECURRENCES = 50;
 export const WARN_RATE = 0.1;
 
 const FLAG_COPY = {
-  after_identical_to_before: ['After photo same as before photo', 'The after photo is the same picture as the before photo.'],
+  after_identical_to_before: ['Same photo', 'The after photo is the same picture as the before photo.'],
   after_reused_from_other_issue: ['Reused photo', 'The after photo is already attached to another work item.'],
-  after_similar_to_other_issue: ['Looks like a photo on another work item', 'The after photo closely resembles a photo on another work item.'],
+  after_similar_to_other_issue: ['Similar photo', 'The after photo closely resembles a photo on another work item.'],
   after_captured_before_ticket: ['Taken before the report', 'The after photo was taken before this work item was reported.'],
-  after_captured_before_before: ['After photo older than before photo', 'The after photo was taken earlier than the before photo.'],
-  gps_mismatch: ['Taken far apart', 'The before and after photos were taken far apart.'],
-  no_exif: ['No capture time or location', "The after photo has no capture time or location (a screenshot, an edited photo, or one sent through a messaging app), so Ghostline can't date it."],
+  after_captured_before_before: ['Taken before the before photo', 'The after photo was taken earlier than the before photo.'],
+  gps_mismatch: ['Taken somewhere else', 'The before and after photos were taken far apart.'],
+  no_exif: ['No capture time', "The after photo has no capture time or location (a screenshot, an edited photo, or one sent through a messaging app), so Ghostline can't date it."],
   low_alignment: ['Different angle', 'The after photo was not lined up with the ghost of the before photo.'],
 };
 
