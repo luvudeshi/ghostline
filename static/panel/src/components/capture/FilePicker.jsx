@@ -94,7 +94,7 @@ export function FilePicker({ ghost, mode, opacity, defectBox, defectSpace, reaso
           opacity={opacity}
           defectBox={defectBox}
           defectSpace={defectSpace}
-          rail={viewport?.landscape ? null : controls}
+          rail={viewport?.phone ? null : controls}
           showTarget={false}
           maxHeight={viewport?.maxHeight}
           overlay={
@@ -116,7 +116,7 @@ export function FilePicker({ ghost, mode, opacity, defectBox, defectSpace, reaso
         </GhostStage>
       </div>
       <div className="gl-capture-side">
-        {viewport?.landscape ? <div className="gl-rail gl-rail-docked">{controls}</div> : null}
+        {viewport?.phone ? <div className="gl-rail gl-rail-docked">{controls}</div> : null}
         <AlignmentMeter
           score={null}
           emptyText="No photo yet"

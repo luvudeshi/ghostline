@@ -81,7 +81,7 @@ export function ConfirmStep({
           defectBox={defectBox}
           defectSpace={defectSpace}
           score={score}
-          rail={viewport?.landscape ? null : controls}
+          rail={viewport?.phone ? null : controls}
           showTarget={false}
           maxHeight={viewport?.maxHeight}
         >
@@ -90,7 +90,7 @@ export function ConfirmStep({
         {caption ? <p className="gl-subtle gl-confirm-caption">{caption}</p> : null}
       </div>
       <div className="gl-capture-side">
-        {viewport?.landscape ? <div className="gl-rail gl-rail-docked">{controls}</div> : null}
+        {viewport?.phone ? <div className="gl-rail gl-rail-docked">{controls}</div> : null}
         <AlignmentMeter score={score} hint={hint} live={false} />
         {aspectDiffers ? (
           <p className="gl-subtle">The preview is cropped to the before photo&rsquo;s framing. The whole photo is uploaded.</p>
