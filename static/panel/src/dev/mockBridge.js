@@ -3,7 +3,8 @@
  * Simulates the panel resolver contract from docs/INTERNAL_API.md with the photographic sample photos (the ones
  * "Load sample data" installs, static/audit/public/sample) so every screen can be
  * exercised outside Jira:  http://localhost:5173/?scenario=baselined   (empty | needs-baseline | baselined |
- * verifying | pass | fail | uncertain | override_pass | copied | cameback | nokey | context | sample | sample-review)
+ * verifying | pass | fail | uncertain | override_pass | copied | cameback | nokey | context | sample | sample-review |
+ * after-removed | already-queued)
  *
  *   copied  a hard photo-check fail (the after photo is a copy of the before photo): the real verify job
  *           stops before the visual check, so the answers are unasked and no box is located
@@ -27,6 +28,17 @@
  *             confirmation step. &rootcause=open | closed | hidden shows one already linked, &rootcause=denied
  *             a user who may not create work items (no button), &rootcause=error a create that Jira refuses,
  *             &rootcause=warn one that Jira would not label, &rootcause=slow holds the lookup for 20 s.
+ *
+ *   after-removed  a verified fix whose after photo was later removed from the work item: getState no longer
+ *           lists it (`photos.after` null, `afterMissing` true) and getImage can't find it, while the stored
+ *           close-ups remain. The panel says so and offers a new capture instead of "Close as verified".
+ *   already-queued  "Verify fix again" on a verified fix while another request holds the check of that photo
+ *           and is just finishing: requestVerify answers `alreadyQueued`, no check is in flight and the verdict
+ *           is unchanged, so the panel shows "No new check was started" instead of waiting. The button is
+ *           pressed once as soon as it is on screen (mock only), so the note has a URL of its own.
+ *   &crops=badbox  on a verdict scenario: getCrops answers a `reportedBox` with two coordinates missing (a
+ *           malformed box from the server), e.g. ?scenario=fail&crops=badbox. The before close-up then shows
+ *           the whole stored crop with no mark.
  *
  *   empty   no photos yet: what to do next, and the link to the sample data on the Ghostline Audit page
  *   sample  an open sample work item from "Load sample data" (live-02, the real sample photos) waiting for its
@@ -90,6 +102,11 @@ const images = {
   // uncertain: the repaired joint, shot in the dark
   1005: () => photo(pipeFixedUrl, { dark: true }),
 };
+
+/** Attachments that were removed from the work item after Ghostline checked them (after-removed). */
+const removedIds = new Set(scenario === 'after-removed' ? ['1002'] : []);
+/** already-queued: another request holds the check, so requestVerify starts none. */
+const verifyHeld = scenario === 'already-queued';
 
 let uploadAttempts = 0;
 // Like src/store/uploads.js: uploadId -> stored result, and the ids whose first send is still running.
@@ -298,6 +315,8 @@ if (['pass', 'fail', 'uncertain'].includes(scenario)) {
   Object.assign(sim, { status: scenario, verdict: verdictFor(scenario) });
 }
 if (scenario === 'copied') Object.assign(sim, { status: 'fail', verdict: verdictFor('copied', '1004') });
+// Both start from a verified fix: the first lost its after photo (removedIds), the second can't be re-checked (verifyHeld).
+if (scenario === 'after-removed' || scenario === 'already-queued') Object.assign(sim, { status: 'pass', verdict: verdictFor('pass') });
 if (scenario === 'fail') sim.recurrenceOf = [{ issueKey: 'FAC-7', distance: 9 }];
 if (scenario === 'cameback') {
   // The pipe is leaking again under the clamp fitted on FAC-7 (live-06 repeats history-04 in the sample set).
@@ -422,7 +441,8 @@ const delay = (ms) => new Promise((r) => setTimeout(r, ms));
 function photos() {
   if (scenario === 'empty') return { before: null, after: null };
   const b = { id: '1001', filename: before.filename, mimeType: 'image/jpeg', size: 1, created: before.created };
-  const afterId = sim.verdict?.after?.attachmentId || sim.photosAfter;
+  // Like classifyPhotos over the work item's attachments: a removed photo is not among them.
+  const afterId = [sim.verdict?.after?.attachmentId, sim.photosAfter].find((id) => id && !removedIds.has(String(id)));
   return { before: b, after: afterId ? { id: afterId, filename: `ghostline-after-${afterId}.jpg` } : null };
 }
 
@@ -441,6 +461,8 @@ const handlers = {
         updatedAt: new Date().toISOString(),
       },
       photos: photos(),
+      // A pass whose verified after photo is no longer attached (src/resolvers/panel.js verifiedAfterMissing).
+      afterMissing: ['pass', 'override_pass'].includes(sim.status) && removedIds.has(String(sim.verdict?.after?.attachmentId)),
       job: sim.job,
       hasApiKey: sim.hasApiKey,
       sampleCase,
@@ -452,7 +474,7 @@ const handlers = {
     await delay(250);
     if (uploads.has(attachmentId)) return uploads.get(attachmentId);
     const make = images[attachmentId];
-    if (!make) return { error: "The photo wasn't found, or you don't have access to it." };
+    if (!make || removedIds.has(String(attachmentId))) return { error: "The photo wasn't found, or you don't have access to it." };
     try {
       return { dataUrl: await make(), width: W, height: H };
     } catch (err) {
@@ -538,7 +560,8 @@ const handlers = {
         afterAttachmentId: afterId,
         before: b.image,
         after: a.image,
-        reportedBox: b.frac(reported),
+        // &crops=badbox: a box that lost two coordinates on the way (the panel falls back to the whole crop).
+        reportedBox: params.get('crops') === 'badbox' ? { x1: 0.3, y1: 0.25 } : b.frac(reported),
         remainingDefectBox: v.verdict === 'fail' && v.remainingDefectBox ? a.frac(v.remainingDefectBox) : null,
         createdAt: v.createdAt,
       },
@@ -631,6 +654,8 @@ const handlers = {
     if (['override_pass', 'override_fail'].includes(sim.status) && (afterAttachmentId == null || String(afterAttachmentId) === String(decidedOn))) {
       return { error: 'A reviewer already decided on this after photo. Capture a new after photo to verify the fix again.' };
     }
+    // already-queued: the other request's check is just finishing, so nothing new starts and nothing changes.
+    if (verifyHeld) return { queued: true, alreadyQueued: true };
     Object.assign(sim, { status: 'verifying', job: { kind: 'verify', state: 'queued', at: new Date().toISOString() } });
     const kind = sim.verdict?.verdict || 'pass';
     const v = { ...verdictFor(kind), createdAt: new Date().toISOString() };
@@ -639,6 +664,13 @@ const handlers = {
   },
   async closeAsVerified() {
     await delay(500);
+    // Like the resolver: never close on a pass whose evidence was removed (the Done gate's own sentence).
+    if (removedIds.has(String(sim.verdict?.after?.attachmentId))) {
+      return {
+        ok: false,
+        error: 'Ghostline: Done is blocked because the verified after photo was removed from this work item. Open the Ghostline panel to capture a new after photo.',
+      };
+    }
     return ['pass', 'override_pass'].includes(sim.status)
       ? { ok: true }
       : { ok: false, error: "This fix hasn't been verified yet, so it can't be closed as verified." };
@@ -651,6 +683,17 @@ if (scenario === 'sample-review' && typeof document !== 'undefined') {
   const started = Date.now();
   const id = setInterval(() => {
     const btn = [...document.querySelectorAll('button')].find((b) => /Use the sample after photo/.test(b.textContent || ''));
+    if (btn && !btn.disabled) btn.click();
+    if (btn || Date.now() - started > 10000) clearInterval(id);
+  }, 100);
+}
+
+// already-queued: press "Verify fix again" once, as soon as it is on screen (mock only), so the note the panel
+// shows for an `alreadyQueued` answer has a URL of its own.
+if (verifyHeld && typeof document !== 'undefined') {
+  const started = Date.now();
+  const id = setInterval(() => {
+    const btn = [...document.querySelectorAll('button')].find((b) => /Verify fix again/.test(b.textContent || ''));
     if (btn && !btn.disabled) btn.click();
     if (btn || Date.now() - started > 10000) clearInterval(id);
   }, 100);
