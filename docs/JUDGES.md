@@ -1,67 +1,97 @@
-# Judge setup
+# Judge guide
 
-**Install:** [installation link pending]
+Ghostline checks that a repair closed as Done really is fixed, by comparing the before and after photos on the Jira work item.
 
-A Jira site administrator opens the installation link, selects the Jira site, reviews the permissions and installs Ghostline. You do not need to supply an Anthropic API key on your site. The Ghostline operator manages the connection.
+## 1. Install
 
-- **Jira access.** Ghostline reads work items and users, writes repair evidence and status, uses Forge storage, manages Jira workflow configuration, and creates the demo space when requested. The personal-data reporting scope supports Atlassian account reporting for retained reviewer and administrator identifiers.
-- **Sent to the Anthropic API.** Ghostline sends re-encoded before/after photos and close-up crops, relevant work-item text (summary, description and repair comment), model findings, and recent reviewer decisions and notes to the Anthropic API (api.anthropic.com) for repair verification. Recurrence checks can also send an earlier work item's after photo with the current before photo and relevant summary and baseline details.
-- **Optional Teamwork Graph.** The connector uses workspace-level access controls for evidence text. Enable it only where that visibility is appropriate.
+**Install link: `<INSTALL_LINK>` (placeholder, added when the production link is ready)**
 
-[Privacy Policy](legal/PRIVACY.md) · [Terms of Use](legal/TERMS.md) · [Support](https://github.com/luvudeshi/ghostline/issues)
+- **Who installs.** A Jira site admin opens the link, picks the Jira site, reviews the permissions and installs. Loading the sample data and adding the Done gate also need Jira admin rights, so use an admin account for the whole tour.
+- **No API key setup.** You don't need an Anthropic API key on your site. The Ghostline team manages it.
+- **Jira access.** Ghostline reads and writes work items, reads users, stores its results in Forge storage, edits workflows (to add the Done gate) and creates projects (only when you load the sample data). It also reports personal data for Atlassian's account-closure process.
+- **Sent to api.anthropic.com.** This is the only outside address the app can reach. It sends re-encoded before and after photos and close-up crops, the work item's summary, description and repair comment, and recent reviewer decisions and notes. Recurrence checks also send an earlier work item's after photo.
+- **Optional Teamwork Graph.** The connector shares evidence text at workspace level. Turn it on only where that is fine.
 
-## Take the five-step sample tour
+[Privacy policy](legal/PRIVACY.md) · [Terms of use](legal/TERMS.md) · [Support](https://github.com/luvudeshi/ghostline/issues)
 
-After installation, open **Manage apps → Ghostline → Get started**. Select **Load sample data** or **Take the tour**, depending on whether the samples already exist. You can also open **Apps → Ghostline Audit → Getting started**.
+## 2. Try it in 5 minutes
 
-1. **Load sample data.** Choose **Create a demo project** and keep the key `GHST` and name **Ghostline Demo — Facilities**. Leave the history and live cases selected and click **Load sample data**. It creates 24 work items (16 closed and 8 open). If some rows fail, select **Retry N unfinished**. An existing space is also supported.
-2. **Run the audit.** Select **Run audit** and wait for the report below. The history includes reused after photos and a recurrence. Open a still-broken work item to inspect the marked evidence. Try **Side by side**, **Wipe**, **Ghost**, and **Line up photos** when alignment is available.
-3. **Verify a fix live.** Open a suggested sample work item and find **Ghostline proof of fix**. Select **Use the sample after photo**, review the line-up with the before photo, and select **Verify fix**. The panel posts the repair note and shows the verdict when ready.
-4. **Turn on the Done gate.** Select **Add Done gate** for the dedicated sample space. If Jira cannot add it automatically (for example, a shared workflow or insufficient administrator permissions), the guide shows the manual steps. Follow them, then select **Check again**.
-5. **See the gate block a fake fix.** Select **Move to Done** in the tour for the suggested unverified or failed sample work item. The tour shows Jira's actual refusal and the work item should stay in its current status.
+1. In Jira, open **Apps → Manage apps**, find **Ghostline** and select **Get started**. Jira also shows this page right after install.
+2. Select **Load sample data**. It opens the Ghostline Audit page with the sample loader.
+3. In the **Sample data** card, keep **Create a demo project** with the key `GHST`, and press **Load sample data**. It creates the GHST project with 24 work items (16 closed as Done, 8 open), all with photos, and turns the Done gate on for GHST. If some rows fail, select **Retry … unfinished**.
+4. Follow the **Getting started** guide on the same page. It has five steps:
+   - **Load sample data.** Done after step 3.
+   - **Run the audit.** Select **Run audit**. It takes about a minute. The sample history includes reused after photos and a recurrence. Open a still-broken work item and try **Side by side**, **Wipe** and **Ghost**.
+   - **Verify a fix live.** Open one of the suggested work items. In its **Ghostline proof of fix** panel, either select **Capture after photo**, or select **Use the sample after photo**, check the line-up with the before photo and select **Verify with this photo**. If an after photo is already attached, select **Verify attached photo**. The verdict appears in under a minute.
+   - **Turn on the Done gate.** Loading the sample data normally turns it on, and the step shows as done. If not, select **Add Done gate**.
+   - **See the gate block a fake fix.** Select **Move to Done**. Ghostline tries to close an open sample whose fix isn't proven, and the guide shows Jira's refusal.
 
-## Try the three verdicts
+If you close the guide, **Getting started** at the top of the Ghostline Audit page brings it back.
 
-Repeat step 3 for the following open samples. When using your own photos, select **Capture after photo**, line up the view using the ghost overlay and capture hints, review the image, and select **Verify fix**. The file picker is available if the camera cannot open.
+### Test script: one sample per verdict
 
-| Sample work item | Expected result | What to check |
+Open each work item from the GHST project and verify it with **Use the sample after photo**, then **Verify with this photo**.
+
+| Work item | Expected verdict | What you should see |
 | --- | --- | --- |
-| Water stain on ceiling above reception sofa | Verified (pass) | The after photo shows a repair. The panel presents evidence and, with the gate enabled, **Close as verified** can move the work item to Done. |
-| Crack in wall next to meeting room 3.02 door | Not fixed (fail) | The defect remains visible. The panel explains the result and the Done gate blocks closure. |
-| Crack in plaster by electrical cupboard E2 | Needs review (uncertain) | Open **Ghostline Audit → Review queue**. Compare both photos. An authorized reviewer can approve or reject the fix. Approval allows the gate to pass. |
+| Water stain on ceiling above reception sofa | **Verified** | The panel shows the evidence and offers **Close as verified**, which moves the work item to Done. |
+| Crack in wall next to meeting room 3.02 door | **Not fixed** | The crack is still visible. The panel explains why, and the Done gate blocks Done. |
+| Crack in plaster by electrical cupboard E2 | **Needs review** | The after photo is unclear. The work item goes to **Ghostline Audit → Review queue**, where a reviewer selects **Approve fix** or **Reject fix**. Done stays blocked until a reviewer approves. |
 
-Results depend on the model response and photo evidence. If the AI connection is unavailable, Ghostline asks for human review.
+Verdicts come from a model reading real photos, so a borderline case can land on a neighbouring verdict. Reviews need the Administer Projects permission. The assignee and whoever took the after photo can't review their own fix unless they are a Jira admin.
 
-## Add the Done gate to your own space
+## 3. Optional: gate your own project
 
-Use a Jira administrator account and a workflow dedicated to your test space. The sample tour offers the same manual workflow instructions when automatic installation is unavailable.
+The Done gate is a workflow validator called **Ghostline proof-of-fix**. Use a Jira admin account and a workflow that only your test project uses. By default, Ghostline blocks Done in every project whose workflow has the rule. You can limit it to chosen projects under **Ghostline settings → Done gate**.
 
-1. Open the space. Select **More actions** next to its name, then **Space settings**.
-2. In a company-managed Jira Service Management space, open **Request management → Workflows**. Find the workflow assigned to the work type, such as **Task**, and select **Edit workflow**. In a company-managed Jira space, use its workflow settings.
-3. Check **Used in** to confirm which spaces share the workflow. Choose a workflow dedicated to the intended space.
-4. Switch to **Text** in the workflow editor and select each transition that leads to **Done**. A shared transition needs the rule only once.
-5. Under **Rules → Validate details**, select **Add validate details rule**, choose **Ghostline proof-of-fix**, then select **Select → Add**. The rule needs no additional configuration.
-6. In Jira Service Management, keep **Customers can make this transition** cleared on the gated transition because workflow rules do not run on customer transitions.
-7. Select **Update workflow** and wait for Jira's confirmation. In **Ghostline settings → Done gate**, confirm enforcement applies to the space.
+**Company-managed space**
 
-For a team-managed Jira space, use **Space settings → Work types**, select the work type and select **Edit workflow**. For a team-managed service space, use **Space settings → Request types**, select the request type and select **Edit workflow**. Follow steps 4–7 if the validator is available in that editor. See the [Jira workflow editor](https://support.atlassian.com/jira-cloud-administration/docs/edit-an-issue-workflow/) and [team-managed service workflow guidance](https://support.atlassian.com/jira-service-management-cloud/docs/add-or-remove-workflow-rules-in-team-managed-service-projects/).
+1. Open the space, select **More actions** next to its name, then **Space settings**.
+2. Open **Workflows** (in a service space, **Request management → Workflows**). Find the workflow used by your work type and select **Edit workflow**.
+3. Check **Used in** to see which spaces share the workflow.
+4. Select each transition that leads to **Done**. A transition shared by several statuses needs the rule only once.
+5. Under **Rules → Validate details**, select **Add validate details rule**, choose **Ghostline proof-of-fix**, then select **Select** and **Add**. It needs no configuration.
+6. In a service space, keep **Customers can make this transition** cleared on that transition. Workflow rules don't run on customer transitions.
+7. Select **Update workflow** and wait for Jira's confirmation.
 
-To confirm the gate, create a disposable Task with no verification evidence attached and attempt to move it to Done. Ghostline should reject the transition with `Ghostline: Done is blocked because there is no before photo yet. Attach a photo of the problem, then capture an after photo of the repair in the Ghostline panel.` Reload the work item to confirm its original status.
+**Team-managed space**
 
-## Run an audit on your own space
+1. Open **Space settings → Work types** (in a service space, **Space settings → Request types**).
+2. Pick the work type or request type and select **Edit workflow**.
+3. Follow steps 4 to 7 above.
 
-In **Ghostline Audit**, select the space and set a look-back period, then select **Run audit**. The audit checks Done work items with before and after photos in the background. Inspect the verdicts, reused photos, recurrences and evidence, or open the review queue for uncertain cases. For custom fixtures, see the [optional Jira seed script](../scripts/README.md).
+**Check it works.** Create a test work item with no photos and move it to Done. If Jira shows a transition screen, select the **Done** resolution and submit it. Jira should refuse with:
 
-## Try Fix Auditor and MCP
+`Ghostline: Done is blocked because there is no before photo yet. Attach a photo of the problem, then capture an after photo of the repair in the Ghostline panel.`
 
-Open Jira's **Ask Rovo**, choose **Fix Auditor**, and select a GHST conversation starter. Ask for the latest audit of GHST, the evidence behind a failed fix, or the review queue.
+Reload the work item to confirm it kept its status. A transition dialog can show the Done status for a moment before Jira refuses the change.
 
-A site administrator enables MCP tools in **Atlassian Administration → Apps → Sites → your site → Connected apps → Ghostline → Tools**. Connect Claude Code using the [MCP setup instructions](BONUS_MCP.md#setup-for-a-third-party-agent-claude-code), then complete Atlassian OAuth. The endpoint is `https://mcp.atlassian.com/forge/48cba205-2753-4edb-90e6-8dad3a7321b4`. Ask for the latest audit and the evidence for a sample work item.
+### Run an audit on your own project
+
+Open **Apps → Ghostline Audit**, pick your project under **Project**, choose a period (30 days, 90 days, 180 days or 1 year) and select **Run audit**. The audit checks work items closed as Done that have both a before and an after photo. Uncertain cases go to the **Review queue** tab.
+
+### Optional seed script
+
+To load your own photo fixtures instead of the built-in sample data, use `scripts/seed-demo.mjs`. Run it with `--dry-run` first. The [scripts README](../scripts/README.md) lists the environment variables and flags. Keep API tokens out of git.
+
+## 4. Rovo agent and MCP
+
+**Admin step (once per site).** In [Atlassian Administration](https://admin.atlassian.com/), make sure Rovo is on for the site. Then open **Apps → Sites →** your site **→ Connected apps → Ghostline → View app details → Details**. Scroll to **Tools**, select **Enable tools**, confirm **Enable**, and check that **Expose tools to MCP-compatible apps** shows **Enabled**.
+
+**Rovo.** In Jira, open **Ask Rovo**, pick the **Fix Auditor** agent and choose a conversation starter, such as "What's waiting in the Ghostline review queue?".
+
+**MCP in Claude Code.**
+
+```sh
+claude mcp add --transport http ghostline https://mcp.atlassian.com/forge/48cba205-2753-4edb-90e6-8dad3a7321b4
+```
+
+Run `/mcp` in Claude Code, select `ghostline` and sign in with Atlassian for your site. Then ask for the latest audit of GHST, or call `get-audit-report` with `{"projectKey":"GHST"}`. Use the tool names the server returns. More prompts are in [BONUS_MCP.md](BONUS_MCP.md#setup-for-a-third-party-agent-claude-code).
 
 ## Troubleshooting
 
-- **No before photo yet.** Confirm an image is attached to the work item (a filename containing "before" helps), then reopen the Ghostline panel. Jira attachment events can take up to three minutes.
-- **Camera preview unavailable.** Use the file picker in the capture flow.
-- **Audit has no eligible work items.** Confirm the history cases finished loading and allow time for Jira search indexing.
-- **Verification needs review.** Open **Ghostline Audit → Review queue** to review the evidence. Reopen the work item panel after a decision.
-- **AI connection unavailable or access denied.** Check the setup checklist under **Manage apps → Ghostline → Get started** or contact [Ghostline support](https://github.com/luvudeshi/ghostline/issues). Keep account credentials and work-item data out of public issues.
+- **The panel says no before photo yet.** Check that an image is attached to the work item (a filename with "before" in it helps), then select **Refresh** in the Ghostline panel or reopen it. Opening the panel starts the check. Jira's attachment events can lag up to 3 minutes.
+- **Check the panel.** On any work item, the **Ghostline proof of fix** panel shows the current state: no before photo, waiting for an after photo, verifying, or the verdict with its reasons.
+- **Run audit finds nothing.** Make sure the sample history finished loading, then wait a minute for Jira search to index the closed work items.
+- **No camera.** Select **Upload a photo instead** in the panel.
+- **Everything goes to review.** The AI connection is down or not set. Check the setup list on **Get started**, or ask on [Ghostline support](https://github.com/luvudeshi/ghostline/issues). Keep credentials and work item data out of public issues.
