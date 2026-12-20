@@ -13,6 +13,23 @@ export const VERIFYING_STALE_MS = 15 * 60 * 1000;
 
 export const OVERRIDE_STATUSES = new Set([STATUS.OVERRIDDEN_PASS, STATUS.OVERRIDDEN_FAIL]);
 
+/**
+ * True when the check behind a verdict never finished: a question was left unanswered because the model
+ * could not be reached (no key, outage, budget) or the visual check errored part-way. Such a verdict can
+ * still carry a model name (an earlier call of the same run answered), but it is not a model's final
+ * answer: it is never reused, and re-verifying the same AFTER photo is not a re-judge.
+ */
+export const verdictUnfinished = (v) =>
+  Object.values(v?.analysis?.unanswered ?? {}).some((u) => u === 'model-unavailable' || u === 'check-failed');
+
+/**
+ * True for a Needs review verdict the AI never judged: no model answered (no key, budget paused, outage,
+ * a failed check, no before photo, an unreadable photo). A reviewer's decision on it says nothing about
+ * the model, so it never moves calibration.
+ */
+export const verdictNeverJudged = (v) =>
+  v?.verdict === VERDICT.UNCERTAIN && (!v.model || v.model === 'none' || verdictUnfinished(v));
+
 /** Status a model verdict maps to. */
 export function statusOfVerdict(verdict) {
   if (verdict === VERDICT.PASS) return STATUS.PASS;

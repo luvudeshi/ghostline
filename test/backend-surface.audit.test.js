@@ -631,7 +631,7 @@ describe('audit resolver', () => {
     m.jira.getState.mockResolvedValue({
       status: 'uncertain',
       baseline: { defectLabel: 'cracked tile' },
-      verdict: { verdict: 'uncertain', confidence: 61 },
+      verdict: { verdict: 'uncertain', confidence: 61, model: 'claude-opus-5-5' },
     });
     const res = await call('submitReview', { issueKey: 'FAC-4', decision: 'approve', note: 'Checked on site' });
     expect(res).toEqual({ ok: true, status: 'override_pass' });
@@ -675,6 +675,20 @@ describe('audit resolver', () => {
     expect(res).toEqual({ ok: true, status: 'override_pass' });
     expect(m.jira.getIssue).toHaveBeenCalledWith('FAC-4', expect.arrayContaining(['labels']));
     expect(m.jira.setState).toHaveBeenCalledWith('FAC-4', expect.objectContaining({ status: 'override_pass' }));
+    expect(m.sql.recordReview).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['the AI budget is paused or the model is down', { verdict: 'uncertain', confidence: 0, model: null, analysis: { unanswered: { samePlace: 'model-unavailable', defectResolved: 'model-unavailable' } } }],
+    ['the visual check failed after one model call', { verdict: 'uncertain', confidence: 0, model: 'claude-opus-5-5', analysis: { unanswered: { defectResolved: 'check-failed' } } }],
+    ['there is no before photo', { verdict: 'uncertain', confidence: 0, model: 'none' }],
+    ['the after photo could not be read', { verdict: 'uncertain', confidence: 0, model: null }],
+  ])('submitReview when %s settles the work item but never records a calibration row', async (_label, verdict) => {
+    m.jira.getState.mockResolvedValue({ status: 'uncertain', verdict });
+    const res = await call('submitReview', { issueKey: 'FAC-4', decision: 'approve', note: '' });
+    expect(res).toEqual({ ok: true, status: 'override_pass' });
+    expect(m.jira.setState).toHaveBeenCalledWith('FAC-4', expect.objectContaining({ status: 'override_pass' }));
+    expect(m.jira.addComment).toHaveBeenCalled();
     expect(m.sql.recordReview).not.toHaveBeenCalled();
   });
 
@@ -824,7 +838,7 @@ describe('audit resolver', () => {
     const wrote = {
       status: 'uncertain',
       baseline: { defectLabel: 'leak', before: { attachmentId: '401' } },
-      verdict: { verdict: 'uncertain', confidence: 58, reasons: ['No capture time on the after photo'], flags: [{ code: 'no_exif', hard: false }], samePlace: 'uncertain', defectResolved: 'uncertain', after: { attachmentId: '402' } },
+      verdict: { verdict: 'uncertain', confidence: 58, reasons: ['No capture time on the after photo'], flags: [{ code: 'no_exif', hard: false }], samePlace: 'uncertain', defectResolved: 'uncertain', after: { attachmentId: '402' }, model: 'claude-opus-5-5' },
     };
     const textForged = {
       ...wrote,
@@ -886,7 +900,7 @@ describe('audit resolver', () => {
   });
 
   it('submitReview leaves the issue untouched when the calibration row cannot be stored', async () => {
-    m.jira.getState.mockResolvedValue({ status: 'uncertain', verdict: { verdict: 'uncertain', confidence: 50 } });
+    m.jira.getState.mockResolvedValue({ status: 'uncertain', verdict: { verdict: 'uncertain', confidence: 50, model: 'claude-opus-5-5' } });
     m.sql.recordReview.mockRejectedValueOnce(new Error('SQL timeout'));
     const res = await call('submitReview', { issueKey: 'FAC-4', decision: 'approve', note: '' });
     expect(res.error).toMatch(/SQL timeout/);

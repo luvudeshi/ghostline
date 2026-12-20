@@ -609,7 +609,7 @@ describe('C. traps', () => {
     unchanged();
     // Something Ghostline already settled is not "waiting": an agent can't overturn it.
     const settled = await ask('decide-review', { issueKey: key('live-01'), decision: 'approve', note: 'bulk' });
-    expect(settled.error).toBe(`${key('live-01')} is not waiting for review (its result is Verified). Only Needs review items can be decided here; a reviewer can overturn other results in Ghostline Audit.`);
+    expect(settled.error).toBe(`${key('live-01')} is not waiting for review (its result is Verified). Only Needs review items can be decided. Capture a new after photo to verify the fix again.`);
     const failed = await ask('decide-review', { issueKey: key('live-02'), decision: 'approve', note: 'bulk' });
     expect(failed.error).toMatch(/is not waiting for review \(its result is Not fixed\)/);
     expect(state(key('live-02')).status).toBe('fail');

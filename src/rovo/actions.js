@@ -770,12 +770,12 @@ async function decideReview(payload, inv, context) {
       return { ...(await withDoneGate(compactState(issueKey, state), issueKey, state)), decision, alreadyDecided: true, closed, message: `A reviewer already ${decided === 'approve' ? 'approved' : 'rejected'} this fix; nothing changed.` };
     }
     throw new ActionError(
-      `A reviewer already ${decided === 'approve' ? 'approved' : 'rejected'} the fix on ${issueKey}. An agent can't overturn a reviewer's decision; a Jira admin can change it in Ghostline Audit.`,
+      `A reviewer already ${decided === 'approve' ? 'approved' : 'rejected'} the fix on ${issueKey}. An agent can't overturn a reviewer's decision. Capture a new after photo to verify the fix again.`,
     );
   }
   if (current !== STATUS.UNCERTAIN) {
     throw new ActionError(
-      `${issueKey} is not waiting for review (its result is ${current === STATUS.PASS ? 'Verified' : current === STATUS.FAIL ? 'Not fixed' : 'not settled yet'}). Only Needs review items can be decided here; a reviewer can overturn other results in Ghostline Audit.`,
+      `${issueKey} is not waiting for review (its result is ${current === STATUS.PASS ? 'Verified' : current === STATUS.FAIL ? 'Not fixed' : 'not settled yet'}). Only Needs review items can be decided. Capture a new after photo to verify the fix again.`,
     );
   }
   // The seal covers the status and the after photo, not the confidence: a number from 0 to 100, or nothing.

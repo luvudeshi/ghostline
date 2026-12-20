@@ -725,7 +725,7 @@ describe('decide-review (separation of duties enforced server-side)', () => {
     status: 'uncertain',
     confidence: 55,
     baseline: { defectLabel: 'water leak', before: { attachmentId: '1' } },
-    verdict: { verdict: 'uncertain', confidence: 55, samePlace: 'yes', defectResolved: 'uncertain', claimSupported: 'yes', reasons: ['angle changed'], flags: [], after: { attachmentId: '2' }, createdAt: 'x' },
+    verdict: { verdict: 'uncertain', confidence: 55, samePlace: 'yes', defectResolved: 'uncertain', claimSupported: 'yes', reasons: ['angle changed'], flags: [], after: { attachmentId: '2' }, model: 'claude-opus-5-5', createdAt: 'x' },
     updatedAt: 'x',
   });
   const sealOf = (st) => ({ status: st.status, afterId: String(st.verdict.after.attachmentId) });
@@ -916,7 +916,8 @@ describe('decide-review (separation of duties enforced server-side)', () => {
     const same = await rovoActions({ issueKey: 'FAC-12', decision: 'approve' }, ctx());
     expect(same).toMatchObject({ status: 'override_pass', alreadyDecided: true });
     const flip = await rovoActions({ issueKey: 'FAC-12', decision: 'reject' }, ctx());
-    expect(flip.error).toMatch(/An agent can't overturn a reviewer's decision/);
+    // It points to the one way that exists: no Ghostline Audit control changes a decided result.
+    expect(flip.error).toBe("A reviewer already approved the fix on FAC-12. An agent can't overturn a reviewer's decision. Capture a new after photo to verify the fix again.");
     expect(m.jira.setState).not.toHaveBeenCalled();
   });
 });
