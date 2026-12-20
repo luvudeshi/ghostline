@@ -206,6 +206,7 @@ describe('audit views', () => {
     expect(lines.length).toBeLessThanOrEqual(5);
     expect(lines[0]).toMatch(/^FAC, last 180 days: 32% of 25 audited/);
     expect(lines[1]).toBe('Worst real fix rates: Northside Plumbing 33.3% (3/9), Rapid HVAC 62.5% (5/8), Priya 87.5% (7/8).');
+    expect(lines[2]).toBe('Not fixed: FAC-31 (Northside Plumbing: still cracked).'); // #374 the status as the apps name it
     expect(text).toMatch(/Patterns: 1 reused photo \(FAC-7\+FAC-19\); 1 problem that came back \(FAC-9 > FAC-22 > FAC-40\)\./);
     expect(lines.at(-1)).toMatch(/^Next: reopen FAC-31/);
   });

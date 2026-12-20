@@ -148,7 +148,12 @@ describe('confluence/report (pure)', () => {
     expect(xhtml).toContain('<h2>Real fix rate by assignee</h2>');
     expect(xhtml).toContain('<strong>50%</strong>');
     // still-broken list with links, highest confidence first, escaped summaries, flags
-    expect(xhtml).toContain('<h2>Still broken (3)</h2>');
+    expect(xhtml).toContain('<h2>Not fixed (3)</h2>');
+    // #374 the status is named as the apps name it, in the lozenge, the tables, the heading and the method note
+    expect(lozenge('fail')).toContain('<ac:parameter ac:name="title">Not fixed</ac:parameter>');
+    expect(xhtml).toContain('<th><p><strong>Not fixed</strong></p></th>');
+    expect(xhtml).toContain('Not-fixed rate = not fixed ÷ audited (verified + not fixed + needs review).');
+    expect(xhtml).not.toMatch(/still.broken/i);
     expect(xhtml.indexOf('browse/FAC-1')).toBeLessThan(xhtml.indexOf('browse/FAC-2'));
     expect(xhtml).toContain('Cracked tile &lt;lobby&gt; &amp; &quot;entrance&quot;');
     expect(xhtml).toContain('<em>Reused photo</em>');
