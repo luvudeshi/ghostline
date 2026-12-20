@@ -266,6 +266,7 @@ describe('panel resolver', () => {
       attachmentId: '99',
       queued: false,
       queueError: 'Photo attached. Someone who can edit this work item needs to run the check.',
+      needsEditor: true,
     });
     expect(m.att.uploadAttachment).toHaveBeenCalledTimes(1);
     expect(m.enqueue.enqueueVerify).not.toHaveBeenCalled();

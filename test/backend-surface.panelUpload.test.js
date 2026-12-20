@@ -148,13 +148,13 @@ describe('uploadAfterPhoto idempotency (uploadId)', () => {
       const perms = new URLSearchParams(r.value.split('?')[1]).get('permissions').split(',');
       return jsonRes({ permissions: Object.fromEntries(perms.filter((p) => p !== 'EDIT_ISSUES').map((p) => [p, { havePermission: true }])) });
     });
-    expect(await upload(ID_A)).toEqual({ attachmentId: '100', queued: false, queueError: NEEDS_EDITOR, uploadId: ID_A });
+    expect(await upload(ID_A)).toEqual({ attachmentId: '100', queued: false, queueError: NEEDS_EDITOR, needsEditor: true, uploadId: ID_A });
     // The repeat answers from the record: no second photo, still no check.
-    expect(await upload(ID_A)).toEqual({ attachmentId: '100', queued: false, queueError: NEEDS_EDITOR, uploadId: ID_A, duplicate: true });
+    expect(await upload(ID_A)).toEqual({ attachmentId: '100', queued: false, queueError: NEEDS_EDITOR, needsEditor: true, uploadId: ID_A, duplicate: true });
 
     // A photo that landed without a record (the first call ran out of time).
     m.jira.getIssue.mockResolvedValue({ key: 'FAC-7', fields: { attachment: [{ id: '77', filename: `ghostline-after-1-${ID_B}.jpg` }] } });
-    expect(await upload(ID_B)).toEqual({ attachmentId: '77', queued: false, queueError: NEEDS_EDITOR, uploadId: ID_B, duplicate: true });
+    expect(await upload(ID_B)).toEqual({ attachmentId: '77', queued: false, queueError: NEEDS_EDITOR, needsEditor: true, uploadId: ID_B, duplicate: true });
 
     expect(m.att.uploadAttachment).toHaveBeenCalledTimes(1);
     expect(m.enqueue.enqueueVerify).not.toHaveBeenCalled();

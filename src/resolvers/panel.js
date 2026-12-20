@@ -472,7 +472,7 @@ async function queueAfterPhotoVerify(issueKey, attachmentId, { alignmentScore, c
   const capture = { attachmentId, alignmentScore, source: captureSource, at: new Date().toISOString() };
   try {
     if (!(await userHasPermissions({ issueKey }, ['EDIT_ISSUES']))) {
-      return { attachmentId, queued: false, queueError: NEEDS_EDITOR_TO_VERIFY };
+      return { attachmentId, queued: false, queueError: NEEDS_EDITOR_TO_VERIFY, needsEditor: true };
     }
     await queueVerify(
       issueKey,
@@ -553,6 +553,7 @@ export async function handleUploadAfterPhoto(req) {
         attachmentId: String(prior.attachmentId),
         queued: prior.queued !== false,
         ...(prior.queued === false && prior.queueError ? { queueError: prior.queueError } : {}),
+        ...(prior.queued === false && prior.needsEditor ? { needsEditor: true } : {}),
         uploadId,
         duplicate: true,
       };

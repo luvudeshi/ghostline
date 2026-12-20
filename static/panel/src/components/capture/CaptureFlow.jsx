@@ -282,14 +282,24 @@ export function CaptureFlow({ state, photos, onCancel, onUploaded, initialStep =
       uploadedRef.current = true;
       let queueError = null;
       if (res.queued === false) {
-        // Attached, but the verification was not queued: ask for it once more, never re-upload.
-        try {
-          await api.requestVerify(res.attachmentId);
-        } catch (err) {
-          queueError = err?.message || res.queueError || 'The verification could not be started.';
+        if (res.needsEditor) {
+          // This person may attach photos but not start the check: asking again would only be refused.
+          queueError = res.queueError;
+        } else {
+          // Attached, but the verification was not queued: ask for it once more, never re-upload.
+          try {
+            await api.requestVerify(res.attachmentId);
+          } catch (err) {
+            queueError = err?.message || res.queueError || 'The verification could not be started.';
+          }
         }
       }
-      onUploaded({ attachmentId: String(res.attachmentId), previewUrl: shot.previewUrl, queueError });
+      onUploaded({
+        attachmentId: String(res.attachmentId),
+        previewUrl: shot.previewUrl,
+        queueError,
+        needsEditor: Boolean(res?.needsEditor),
+      });
     } catch (err) {
       if (!signal.alive) return;
       const offline = isOffline();
