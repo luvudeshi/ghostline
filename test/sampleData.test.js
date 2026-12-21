@@ -381,6 +381,10 @@ describe('sampleAttach / sampleComment / sampleClose', () => {
   it('security F3: closing a sample needs Administer Projects and refuses an item Ghostline already judged', async () => {
     m.jira.getIssue.mockResolvedValue(sampleIssue());
     m.perm.mockImplementation(async (_scope, perms) => !perms.includes('ADMINISTER_PROJECTS'));
+    // Not a Jira admin either (a real answer, not a failed request): still refused (#464).
+    m.user.mockImplementation(async (path) =>
+      String(path?.value ?? path).startsWith('/rest/api/3/mypermissions') ? res(200, { permissions: { ADMINISTER: { havePermission: false } } }) : undefined,
+    );
     let r = await sd.SAMPLE_RESOLVERS.sampleClose({ payload: { issueKey: 'GHST-1' } });
     expect(r.error).toMatch(/Administer Projects/);
     m.perm.mockResolvedValue(true);
