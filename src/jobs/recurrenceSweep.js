@@ -121,10 +121,11 @@ function linkedKeys(issue) {
   return out;
 }
 
-async function announce(issue, issueKey, keys, linked = true, unnamed = []) {
+async function announce(issue, issueKey, keys, linked = true, { unnamed = [], unchecked = false } = {}) {
   // For the team: an internal note on a service project (pipeline/teamComment.js). `unnamed` are the
-  // keys that are linked but not named: behind a security level this work item doesn't share (#448).
-  await addTeamComment(issueKey, historyComment({ kind: 'came-back', keys, base: await siteBaseUrl(issue), linked, unnamed }), { issue });
+  // keys that are linked but not named: behind a security level this work item doesn't share (#448),
+  // or, with `unchecked`, stored as unchecked because the lookup failed (#457).
+  await addTeamComment(issueKey, historyComment({ kind: 'came-back', keys, base: await siteBaseUrl(issue), linked, unnamed, unchecked }), { issue });
 }
 
 /** A model same-place check is only started with at least this long left before the deadline. */
@@ -218,7 +219,8 @@ export async function sweepRecurrences({ projectKey, deadline = Infinity, announ
         }
         if (confirmed.length) {
           // #448: matches behind a security level this work item doesn't share are stored with
-          // `restricted: true`. Looked up before the re-read below, so that read stays right before the write.
+          // `restricted: true`; one whose level could not be read, with `unchecked: true` (#457).
+          // Looked up before the re-read below, so that read stays right before the write.
           const marked = await markRestricted(issueKey, confirmed.map(({ issueKey: k, distance }) => ({ issueKey: k, distance })));
           // Re-read right before the write: a live baseline/verify may have changed recurrenceOf
           // since the read above (several model calls ago). Pairs already there are not re-added.
@@ -247,7 +249,7 @@ export async function sweepRecurrences({ projectKey, deadline = Infinity, announ
                 issueKey,
                 added.map((c) => c.issueKey),
                 allLinked,
-                nameable(stored).unnamed,
+                nameable(stored),
               ).catch((e) => console.warn(`[ghostline] could not announce recurrence on ${issueKey}: ${errMsg(e)}`));
             }
           }

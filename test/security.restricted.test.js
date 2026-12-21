@@ -10,23 +10,34 @@ vi.mock('@forge/api', () => {
   return { default: api, route };
 });
 
-const { UNNAMED_WORK_ITEM, restrictedKeys, unnameKeys, unnameRestrictedMatches, markRestricted, nameable, unnamedPhrase } = await import('../src/security/restricted.js');
+const { UNNAMED_WORK_ITEM, restrictedKeys, matchLevels, unnameKeys, unnameRestrictedMatches, markRestricted, nameable, unnamedPhrase } = await import('../src/security/restricted.js');
 const { FLAGS } = await import('../src/contracts.js');
 const { AFTER_SIMILAR_TO_OTHER_ISSUE } = await import('../src/pipeline/forensics.js');
 
 const res = (body, status = 200) => ({ ok: status < 300, status, text: async () => JSON.stringify(body), json: async () => body });
 
 /**
- * The site as the app reads it. `levels`: key -> security level id, null (no level), 'missing' (404) or
- * 'broken' (the request fails). A key that is not listed has no level.
+ * The site as the app reads it. `levels`: key -> security level id, null (no level), 'missing' (404),
+ * 'broken' (the request fails every time), 'down' (Jira answers 503 every time) or 'flaky' (fails once,
+ * then answers: no level). A key that is not listed has no level.
  */
 function site(levels = {}) {
+  const failedOnce = new Set();
   m.requestJira.mockImplementation(async (r) => {
     const hit = r.value.match(/^\/rest\/api\/3\/issue\/([^?]+)\?fields=security$/);
     if (!hit) return res({}, 404);
-    const level = levels[decodeURIComponent(hit[1])];
+    const key = decodeURIComponent(hit[1]);
+    let level = levels[key];
     if (level === 'missing') return res({}, 404);
     if (level === 'broken') throw new Error('socket hang up');
+    if (level === 'down') return res({ errorMessages: ['Service unavailable'] }, 503);
+    if (level === 'flaky') {
+      if (!failedOnce.has(key)) {
+        failedOnce.add(key);
+        throw new Error('socket hang up');
+      }
+      level = null;
+    }
     return res({ key: hit[1], fields: { security: level ? { id: level, name: `Level ${level}` } : null } });
   });
 }
@@ -51,6 +62,28 @@ describe('restrictedKeys', () => {
   it('a work item the app cannot read, or a lookup that fails, counts as restricted', async () => {
     site({ 'FAC-1': 'missing', 'FAC-2': 'broken' });
     expect([...(await restrictedKeys('FAC-9', ['FAC-1', 'FAC-2', 'FAC-3']))].sort()).toEqual(['FAC-1', 'FAC-2']);
+  });
+
+  it('#457 matchLevels keeps a failed lookup apart from a confirmed restriction', async () => {
+    // FAC-1: a level this work item is not on. FAC-2: the app can't read it. FAC-3, FAC-4: the lookup fails.
+    site({ 'FAC-1': '10000', 'FAC-2': 'missing', 'FAC-3': 'broken', 'FAC-4': 'down', 'FAC-5': null });
+    const { restricted, unsure } = await matchLevels('FAC-9', ['FAC-1', 'FAC-2', 'FAC-3', 'FAC-4', 'FAC-5']);
+    expect([...restricted].sort()).toEqual(['FAC-1', 'FAC-2']);
+    expect([...unsure].sort()).toEqual(['FAC-3', 'FAC-4']);
+  });
+
+  it('#457 a lookup that fails once is tried once more, and then answers', async () => {
+    site({ 'FAC-1': 'flaky' });
+    expect(await matchLevels('FAC-9', ['FAC-1'])).toEqual({ restricted: new Set(), unsure: new Set() });
+    expect(asked().filter((k) => k === 'FAC-1')).toHaveLength(2);
+  });
+
+  it('#457 this work item\'s own lookup failing: a match with a level is unsure, not restricted for good; one without is named', async () => {
+    // FAC-1 has a level, and so may this work item: whether they share it is not known.
+    site({ 'FAC-9': 'broken', 'FAC-1': '10000', 'FAC-2': null, 'FAC-3': 'missing' });
+    expect(await matchLevels('FAC-9', ['FAC-1', 'FAC-2', 'FAC-3'])).toEqual({ restricted: new Set(['FAC-3']), unsure: new Set(['FAC-1']) });
+    // Not written while unknown, either.
+    expect([...(await restrictedKeys('FAC-9', ['FAC-1', 'FAC-2']))]).toEqual(['FAC-1']);
   });
 
   it('this work item itself is never in the answer, keys are read once each, and nothing is asked for an empty list', async () => {
@@ -185,12 +218,55 @@ describe('markRestricted, nameable, unnamedPhrase', () => {
     expect(m.requestJira).not.toHaveBeenCalled();
   });
 
+  it('#457 a failed lookup is stored as unchecked, never as restricted, and every writer leaves it unnamed', async () => {
+    // A site with no security levels at all, and Jira failing for FAC-2 while the match is stored.
+    site({ 'FAC-2': 'down' });
+    const list = [{ issueKey: 'FAC-1', distance: 3 }, { issueKey: 'FAC-2', distance: 5 }];
+    const marked = await markRestricted('FAC-9', list);
+    expect(marked).toEqual([{ issueKey: 'FAC-1', distance: 3 }, { issueKey: 'FAC-2', distance: 5, unchecked: true }]);
+    expect(JSON.stringify(marked)).not.toContain('restricted');
+    // What is written from the stored list leaves it unnamed, and says it is only possibly restricted.
+    expect(nameable(marked)).toEqual({ keys: ['FAC-1'], unnamed: ['FAC-2'], unchecked: true });
+    // A work item the app can't read at all is a definite answer.
+    site({ 'FAC-2': 'missing' });
+    expect((await markRestricted('FAC-9', list))[1]).toEqual({ issueKey: 'FAC-2', distance: 5, restricted: true });
+  });
+
+  it('#457 a failed lookup never drops a restriction the record already has', async () => {
+    // Stored earlier, when the lookups answered: FAC-2 is restricted, FAC-3 is not.
+    const stored = [{ issueKey: 'FAC-2', distance: 5, restricted: true }, { issueKey: 'FAC-3', distance: 6 }];
+    // Detected again while Jira is failing for both.
+    site({ 'FAC-2': 'down', 'FAC-3': 'broken' });
+    const again = [{ issueKey: 'fac-2', distance: 4 }, { issueKey: 'FAC-3', distance: 6 }];
+    expect(await markRestricted('FAC-9', again, stored)).toEqual([{ issueKey: 'fac-2', distance: 4, restricted: true }, { issueKey: 'FAC-3', distance: 6, unchecked: true }]);
+    // This work item's own lookup failing does the same for a match that has a level.
+    site({ 'FAC-9': 'down', 'FAC-2': '10000' });
+    expect(await markRestricted('FAC-9', [{ issueKey: 'FAC-2', distance: 4 }], stored)).toEqual([{ issueKey: 'FAC-2', distance: 4, restricted: true }]);
+    expect(await markRestricted('FAC-9', [{ issueKey: 'FAC-2', distance: 4 }], [])).toEqual([{ issueKey: 'FAC-2', distance: 4, unchecked: true }]);
+  });
+
+  it('#457 a lookup that answers replaces the mark an entry came with', async () => {
+    // A re-detected match arrives with whatever the caller passed; only the levels as they are now count.
+    site({ 'FAC-1': null, 'FAC-2': '10000' });
+    expect(await markRestricted('FAC-9', [{ issueKey: 'FAC-1', distance: 3, unchecked: true }, { issueKey: 'FAC-2', distance: 5, unchecked: true }])).toEqual([
+      { issueKey: 'FAC-1', distance: 3 },
+      { issueKey: 'FAC-2', distance: 5, restricted: true },
+    ]);
+  });
+
   it('nameable splits a stored list into the keys to name and the ones to count', () => {
     expect(nameable([{ issueKey: 'FAC-1', distance: 3 }, { issueKey: 'FAC-2', distance: 5, restricted: true }, 'FAC-3', { issueKey: 'fac-1' }, null, {}])).toEqual({
       keys: ['FAC-1', 'FAC-3'],
       unnamed: ['FAC-2'],
+      unchecked: false,
     });
-    expect(nameable(null)).toEqual({ keys: [], unnamed: [] });
+    // An unchecked entry is counted with the restricted ones, and the caller is told one is only possibly restricted.
+    expect(nameable([{ issueKey: 'FAC-1', distance: 3 }, { issueKey: 'FAC-2', distance: 5, restricted: true }, { issueKey: 'FAC-4', distance: 2, unchecked: true }])).toEqual({
+      keys: ['FAC-1'],
+      unnamed: ['FAC-2', 'FAC-4'],
+      unchecked: true,
+    });
+    expect(nameable(null)).toEqual({ keys: [], unnamed: [], unchecked: false });
   });
 
   it('unnamedPhrase reads as part of a sentence', () => {

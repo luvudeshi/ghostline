@@ -188,6 +188,11 @@ describe('buildEvidenceText', () => {
       'Came back: this problem was closed as Done before in 2 other work items (same asset, matched by photo similarity).',
     );
     expect(buildEvidenceText(issue, mkState({ recurrenceOf: [{ issueKey: 'FAC-5', distance: 4, restricted: true }] }))).not.toContain('FAC-5');
+    // #457: a match whose security level could not be read when it was stored is counted the same way.
+    expect(cameBack([{ issueKey: 'FAC-3', distance: 10 }, { issueKey: 'FAC-5', distance: 4, unchecked: true }])).toBe(
+      'Came back: this problem was closed as Done before in FAC-3 and another work item (same asset, matched by photo similarity).',
+    );
+    expect(buildEvidenceText(issue, mkState({ recurrenceOf: [{ issueKey: 'FAC-5', distance: 4, unchecked: true }] }))).not.toContain('FAC-5');
   });
   it('never claims Done is blocked outright: the gate may be off for the project or workflow', () => {
     for (const status of ['fail', 'uncertain', 'override_fail']) {

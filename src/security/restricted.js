@@ -9,15 +9,25 @@
 //   restrictedKeys        which of these keys sit behind a security level this work item doesn't share
 //   unnameKeys            a copy of a value with those keys taken out of its text
 //   unnameRestrictedMatches  the two together, for a verdict's reused-photo and similar-photo flags
-//   markRestricted        `recurrenceOf` entries, the restricted ones carrying `restricted: true`
+//   matchLevels           the same, with the keys whose lookup failed kept apart
+//   markRestricted        `recurrenceOf` entries carrying `restricted: true` or `unchecked: true`
 //   nameable              what a writer may say about a `recurrenceOf` list: the keys to name, and how
 //                         many entries go unnamed
 //
-// `restricted: true` is set when the match is stored, from the levels as they are then. Writers that
-// run later (the evidence card, the Teamwork Graph text) read the mark and make no lookup of their own.
+// The mark is set when the match is stored, from the levels as they are then. Writers that run later
+// (the evidence card, the Teamwork Graph text) read the mark and make no lookup of their own.
 //
-// The levels are read as the app, because the job that writes has no user. A work item the app can't
-// read, or a lookup that fails, counts as restricted: the safe side.
+// The levels are read as the app, because the job that writes has no user. Three answers per match:
+//   named       no level, or the level this work item is confirmed to be on too
+//   restricted  a level this work item is confirmed not to share, or a work item the app can't read at all
+//               (Jira answers 404: deleted, or behind a level the app is outside). Stored as
+//               `restricted: true`.
+//   unsure      a lookup failed (the match's, or this work item's own when the match has a level). The
+//               match is stored as `unchecked: true`, unless it was already stored as restricted, which
+//               it then stays. An unchecked match is left unnamed by every writer, like a restricted
+//               one, and is said to be only possibly restricted. It is checked again the next time
+//               the work item is baselined (markRestricted), so a passing Jira error neither names a
+//               hidden work item nor marks an open one for good (#457).
 import { getIssue } from '../pipeline/jira.js';
 import { FLAGS } from '../contracts.js';
 import { AFTER_SIMILAR_TO_OTHER_ISSUE } from '../pipeline/forensics.js';
@@ -28,31 +38,62 @@ export const UNNAMED_WORK_ITEM = 'another work item';
 const KEY_IN_TEXT_RE = /\b[A-Z][A-Z0-9_]+-\d+\b/g;
 const upper = (k) => String(k ?? '').trim().toUpperCase();
 
-/** The security level id of a work item, null when it has none, undefined when it can't be read. */
+/** The app can't read the work item at all (Jira answered 404). */
+const MISSING = Symbol('missing');
+/** The lookup failed (an error, a 5xx, a 429 that outlasted the retries): nothing is known. */
+const FAILED = Symbol('failed');
+
+async function readLevel(issueKey) {
+  const issue = await getIssue(issueKey, ['security']);
+  if (!issue) return MISSING;
+  const sec = issue.fields?.security;
+  if (sec == null) return null;
+  return String(sec.id ?? sec.name ?? sec);
+}
+
+/** A work item's security level id, null when it has none, MISSING or FAILED (after one more try). Never throws. */
 async function levelOf(issueKey) {
   try {
-    const issue = await getIssue(issueKey, ['security']);
-    if (!issue) return undefined;
-    const sec = issue.fields?.security;
-    if (sec == null) return null;
-    return String(sec.id ?? sec.name ?? sec);
+    return await readLevel(issueKey);
   } catch {
-    return undefined;
+    return readLevel(issueKey).catch(() => FAILED);
   }
 }
 
 /**
- * The keys among `keys` that sit behind an issue security level `issueKey` does not share. A work item
- * with no level is never restricted; one on the same level as `issueKey` is not either (everyone who sees
- * the one sees the other). Unreadable counts as restricted. Never throws.
+ * How each of `keys` stands to `issueKey` (see the top of this file): `restricted` and `unsure` hold the
+ * upper-cased keys that are not to be named; a key in neither is named. Never throws.
+ * @returns {Promise<{restricted:Set<string>, unsure:Set<string>}>}
+ */
+export async function matchLevels(issueKey, keys) {
+  const restricted = new Set();
+  const unsure = new Set();
+  const own = upper(issueKey);
+  const wanted = [...new Set((keys ?? []).map(upper))].filter((k) => k && k !== own);
+  if (!wanted.length) return { restricted, unsure };
+  const [mine, ...theirs] = await Promise.all([levelOf(own), ...wanted.map(levelOf)]);
+  wanted.forEach((k, i) => {
+    const level = theirs[i];
+    if (level === MISSING) restricted.add(k);
+    else if (level === FAILED) unsure.add(k);
+    else if (level !== null) {
+      // The match has a level. Whether this work item shares it is only known when its own lookup answered.
+      if (mine === FAILED || mine === MISSING) unsure.add(k);
+      else if (level !== mine) restricted.add(k);
+    }
+  });
+  return { restricted, unsure };
+}
+
+/**
+ * The keys among `keys` that are not to be named on `issueKey` in what is written right now: behind an
+ * issue security level `issueKey` does not share, unreadable, or not checked because the lookup failed.
+ * Never throws.
  * @returns {Promise<Set<string>>} upper-cased keys
  */
 export async function restrictedKeys(issueKey, keys) {
-  const own = upper(issueKey);
-  const wanted = [...new Set((keys ?? []).map(upper))].filter((k) => k && k !== own);
-  if (!wanted.length) return new Set();
-  const [mine, ...theirs] = await Promise.all([levelOf(own), ...wanted.map(levelOf)]);
-  return new Set(wanted.filter((k, i) => theirs[i] === undefined || (theirs[i] !== null && theirs[i] !== mine)));
+  const { restricted, unsure } = await matchLevels(issueKey, keys);
+  return new Set([...restricted, ...unsure]);
 }
 
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -127,17 +168,36 @@ export async function unnameRestrictedMatches(issueKey, verdict, matchedKeys) {
   return unnameKeys(withSources, restricted);
 }
 
+const isEntry = (r) => Boolean(r && typeof r === 'object' && typeof r.issueKey === 'string' && r.issueKey);
+
+/** `entry` carrying exactly the mark `mark` ('restricted', 'unchecked' or null); itself when it already does. */
+function withMark(entry, mark) {
+  const has = entry.restricted === true ? 'restricted' : entry.unchecked === true ? 'unchecked' : null;
+  if (has === mark && !(entry.restricted === true && entry.unchecked === true)) return entry;
+  const { restricted: _r, unchecked: _u, ...rest } = entry;
+  return mark ? { ...rest, [mark]: true } : rest;
+}
+
 /**
- * `entries` ({issueKey, distance} matches about to be stored in `recurrenceOf`), the ones behind a
- * security level `issueKey` doesn't share carrying `restricted: true`. Returns `entries` itself when
- * none is. Never throws.
+ * `entries` ({issueKey, distance} matches about to be stored in `recurrenceOf`) with the mark the levels
+ * give each one right now: `restricted: true`, `unchecked: true` (the lookup failed), or none. A match
+ * whose lookup failed keeps `restricted: true` when `previous` (the list stored so far) already had it:
+ * what is known is not lost to a failed lookup. Returns `entries` itself when nothing changes. Never throws.
  */
-export async function markRestricted(issueKey, entries) {
+export async function markRestricted(issueKey, entries, previous = null) {
   const list = Array.isArray(entries) ? entries : [];
-  if (!list.length) return list;
-  const restricted = await restrictedKeys(issueKey, list.map((r) => r?.issueKey));
-  if (!restricted.size) return list;
-  return list.map((r) => (r && restricted.has(upper(r.issueKey)) ? { ...r, restricted: true } : r));
+  if (!list.some(isEntry)) return list;
+  const { restricted, unsure } = await matchLevels(issueKey, list.filter(isEntry).map((r) => r.issueKey));
+  const known = new Set((Array.isArray(previous) ? previous : []).filter((r) => isEntry(r) && r.restricted === true).map((r) => upper(r.issueKey)));
+  let changed = false;
+  const out = list.map((r) => {
+    if (!isEntry(r)) return r;
+    const k = upper(r.issueKey);
+    const marked = withMark(r, restricted.has(k) || (unsure.has(k) && known.has(k)) ? 'restricted' : unsure.has(k) ? 'unchecked' : null);
+    if (marked !== r) changed = true;
+    return marked;
+  });
+  return changed ? out : list;
 }
 
 /** "another work item" for one unnamed work item, "3 other work items" for more. */
@@ -145,19 +205,23 @@ export const unnamedPhrase = (n) => (n === 1 ? UNNAMED_WORK_ITEM : `${n} other w
 
 /**
  * What may be written about a stored `recurrenceOf` list: `keys` are the earlier work items to name
- * (deduped, in order), `unnamed` the keys marked `restricted: true`, which are counted and never named.
- * Legacy string entries carry no mark and are named, as before.
- * @returns {{keys:string[], unnamed:string[]}}
+ * (deduped, in order); `unnamed` the keys marked `restricted: true` or `unchecked: true`, which are
+ * counted and never named; `unchecked` says whether any of those is only unchecked (so a sentence about
+ * them says "may be restricted"). Legacy string entries carry no mark and are named, as before.
+ * @returns {{keys:string[], unnamed:string[], unchecked:boolean}}
  */
 export function nameable(recurrenceOf) {
   const keys = [];
   const unnamed = [];
+  let unchecked = false;
   const seen = new Set();
   for (const r of Array.isArray(recurrenceOf) ? recurrenceOf : []) {
     const k = typeof r === 'string' ? r : r?.issueKey;
     if (typeof k !== 'string' || !k || seen.has(upper(k))) continue;
     seen.add(upper(k));
-    (typeof r === 'object' && r.restricted === true ? unnamed : keys).push(k);
+    const marked = typeof r === 'object' && (r.restricted === true || r.unchecked === true);
+    if (marked && r.restricted !== true) unchecked = true;
+    (marked ? unnamed : keys).push(k);
   }
-  return { keys, unnamed };
+  return { keys, unnamed, unchecked };
 }

@@ -466,6 +466,11 @@ describe('applyVerdictEffects', () => {
     await applyVerdictEffects('FAC-1', { ...mkState(), recurrenceOf: [{ issueKey: 'FAC-5', distance: 3, restricted: true }, { issueKey: 'FAC-6', distance: 3, restricted: true }] });
     // #457: one entry that carries the count, so the card's "+n more" counts each of them.
     expect(sideBySide).toHaveBeenCalledWith(expect.objectContaining({ recurrenceOf: [{ unnamed: 2 }] }));
+    // #457: so is one whose security level could not be read when it was stored (`unchecked`).
+    vi.clearAllMocks();
+    await applyVerdictEffects('FAC-1', { ...mkState(), recurrenceOf: [{ issueKey: 'FAC-0', distance: 6 }, { issueKey: 'FAC-5', distance: 3, unchecked: true }, { issueKey: 'FAC-6', distance: 3, restricted: true }] });
+    expect(sideBySide).toHaveBeenCalledWith(expect.objectContaining({ recurrenceOf: ['FAC-0', { unnamed: 2 }] }));
+    expect(JSON.stringify(sideBySide.mock.calls[0][0].recurrenceOf)).not.toContain('FAC-5');
   });
 
   it('the evidence card uses the original photos when they decode', async () => {

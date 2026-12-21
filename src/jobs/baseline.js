@@ -5,7 +5,7 @@ import { STATUS } from '../contracts.js';
 import { getIssue, getState, setState, linkIssues } from '../pipeline/jira.js';
 import { addTeamComment } from '../pipeline/teamComment.js';
 import { historyComment, siteBaseUrl } from '../pipeline/historyComment.js';
-import { markRestricted, nameable, restrictedKeys } from '../security/restricted.js';
+import { markRestricted, matchLevels, nameable } from '../security/restricted.js';
 import { listImageAttachments, classifyPhotos } from '../pipeline/attachments.js';
 import { downloadAttachmentDecodable } from '../pipeline/photoSource.js';
 import { normalize } from '../pipeline/image.js';
@@ -141,16 +141,21 @@ async function announceRecurrences(issue, issueKey, recurrences) {
     });
   }
   // For the team: an internal note on a service project (pipeline/teamComment.js). An earlier work item
-  // behind a security level this one doesn't share is linked (Jira hides the link) but not named (#448).
-  const { unnamed } = nameable(recurrences);
-  await addTeamComment(issueKey, historyComment({ kind: 'came-back', keys, base: await siteBaseUrl(issue), linked, unnamed }), { issue });
+  // behind a security level this one doesn't share is linked (Jira hides the link) but not named (#448);
+  // so is one whose level could not be read, which the comment then says is only possibly restricted (#457).
+  const { unnamed, unchecked } = nameable(recurrences);
+  await addTeamComment(issueKey, historyComment({ kind: 'came-back', keys, base: await siteBaseUrl(issue), linked, unnamed, unchecked }), { issue });
 }
 
 async function warnRecycledBefore(issue, issueKey, suspects) {
   const keys = suspects.map((s) => s.issueKey);
-  const unnamed = await restrictedKeys(issueKey, keys); // #448; never throws
+  const { restricted, unsure } = await matchLevels(issueKey, keys); // #448; never throws
   // Says a photo was used before: never shown to the requester of a service project.
-  await addTeamComment(issueKey, historyComment({ kind: 'recycled', keys, base: await siteBaseUrl(issue), unnamed }), { issue });
+  await addTeamComment(
+    issueKey,
+    historyComment({ kind: 'recycled', keys, base: await siteBaseUrl(issue), unnamed: [...restricted, ...unsure], unchecked: unsure.size > 0 }),
+    { issue },
+  );
 }
 
 const recKey = (r) => (typeof r === 'string' ? r : r?.issueKey);
@@ -223,8 +228,10 @@ export async function runBaseline({ issueKey, issue: givenIssue, force = false, 
     try {
       if (!livecheck) detected = await detectRecurrences({ issue, issueKey, beforeRef: baseline.before, beforeImage, baseline, mode, suspects });
       // #448: a match behind a security level this work item doesn't share is stored with
-      // `restricted: true`, so nothing written for everyone on this work item names it. Never throws.
-      detected = await markRestricted(issueKey, detected);
+      // `restricted: true`, so nothing written for everyone on this work item names it. A match whose
+      // level could not be read is stored with `unchecked: true` and left unnamed the same way, unless
+      // the record already had it as restricted, which it then stays (#457). Never throws.
+      detected = await markRestricted(issueKey, detected, current?.recurrenceOf);
     } catch (e) {
       console.warn(`[ghostline] recurrence check failed for ${issueKey}: ${errMsg(e)}`);
     }

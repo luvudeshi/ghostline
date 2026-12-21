@@ -172,6 +172,30 @@ describe('sweepRecurrences (after an audit run)', () => {
     ]);
   });
 
+  it('#457 the level lookup fails: the match is stored as unchecked, and the comment leaves it unnamed', async () => {
+    m.kvs.index = [
+      { issueKey: 'FAC-20', attachmentId: '50', role: 'before', dhash: H, status: 'baselined' },
+      { issueKey: 'FAC-3', attachmentId: '7', role: 'after', dhash: near, status: 'uncertain', created: '2026-10-30T00:00:00.000Z' },
+    ];
+    // The sweep's own reads of FAC-3 work; the read of its security level fails, twice.
+    m.jira.getIssue.mockImplementation(async (k, fields) => {
+      if (k === 'FAC-3' && Array.isArray(fields) && fields.join() === 'security') throw new Error('GET issue FAC-3 failed (503): Service unavailable');
+      return k === 'FAC-20' ? open('FAC-20') : done();
+    });
+    m.jira.getState.mockResolvedValue(baselined());
+    await sweepRecurrences({ projectKey: 'FAC' });
+    expect(m.jira.setState).toHaveBeenCalledWith('FAC-20', { recurrenceOf: [{ issueKey: 'FAC-3', distance: 6, unchecked: true }] });
+    expect(m.jira.linkIssues).toHaveBeenCalledWith('FAC-20', 'FAC-3', 'Relates');
+    const body = m.jira.addComment.mock.calls[0][1];
+    expect(JSON.stringify(body)).not.toContain('FAC-3');
+    expect(body.content[0].content.map((p) => p.content[0].text ?? p.content[0].attrs.url)).toEqual([
+      'This problem came back.',
+      'The before photo matches the after photo of a work item that was closed as fixed.',
+      'That work item may be restricted, so it is not named here.',
+      'Linked as Relates, so the history stays together.',
+    ]);
+  });
+
   it.each([
     ['service_desk', { internal: true }],
     ['software', undefined],

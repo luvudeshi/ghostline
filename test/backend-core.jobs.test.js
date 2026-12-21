@@ -282,6 +282,79 @@ describe('runBaseline', () => {
     getIssue.mockReset();
   });
 
+  it('#457 the level lookup fails: the match is stored as unchecked, left unnamed in the comment, and said to be only possibly restricted', async () => {
+    // A site with no security levels; Jira fails for FAC-0 while the match is stored.
+    getIssue.mockImplementation(async (key) => {
+      if (key === 'FAC-0') throw new Error('GET issue FAC-0 failed (503): Service unavailable');
+      return mkIssue();
+    });
+    findRecurrenceCandidates.mockResolvedValueOnce([{ issueKey: 'FAC-0', attachmentId: '5', distance: 6 }]);
+    const r = await runBaseline({ issueKey: 'FAC-1' });
+    // Not `restricted: true`: nothing is known. And not unmarked: a later card or graph write would name it.
+    expect(r.recurrenceOf).toEqual([{ issueKey: 'FAC-0', distance: 6, unchecked: true }]);
+    expect(db.state.get('FAC-1').recurrenceOf).toEqual([{ issueKey: 'FAC-0', distance: 6, unchecked: true }]);
+    expect(linkIssues).toHaveBeenCalledWith('FAC-1', 'FAC-0', 'Relates');
+    expect(addComment).toHaveBeenCalledTimes(1);
+    const body = JSON.stringify(addComment.mock.calls[0][1]);
+    expect(body).not.toContain('FAC-0');
+    expect(body).toContain('That work item may be restricted, so it is not named here.');
+
+    // The next baseline looks it up again. Jira answers: no level, so the mark goes and nothing new is announced.
+    getIssue.mockImplementation(async () => mkIssue());
+    findRecurrenceCandidates.mockResolvedValueOnce([{ issueKey: 'FAC-0', attachmentId: '5', distance: 6 }]);
+    const again = await runBaseline({ issueKey: 'FAC-1', force: true });
+    expect(again.recurrenceOf).toEqual([{ issueKey: 'FAC-0', distance: 6 }]);
+    expect(addComment).toHaveBeenCalledTimes(1);
+    getIssue.mockReset();
+  });
+
+  it('#457 a later baseline whose lookups fail keeps the restriction the record already has', async () => {
+    // FAC-0 is on a security level, FAC-1 has none: the first baseline stores the match as restricted.
+    getIssue.mockImplementation(withRestricted('FAC-0'));
+    const matches = [
+      { issueKey: 'FAC-0', attachmentId: '5', distance: 6 },
+      { issueKey: 'FAC-8', attachmentId: '6', distance: 7 },
+    ];
+    findRecurrenceCandidates.mockResolvedValueOnce(matches);
+    await runBaseline({ issueKey: 'FAC-1' });
+    expect(db.state.get('FAC-1').recurrenceOf).toEqual([{ issueKey: 'FAC-0', distance: 6, restricted: true }, { issueKey: 'FAC-8', distance: 7 }]);
+
+    // The baseline runs again, and every read of a security level fails (a 5xx, or a 429 past the retries).
+    getIssue.mockImplementation(async (key, fields) => {
+      if (Array.isArray(fields) && fields.join() === 'security') throw new Error(`GET issue ${key} failed (503): Service unavailable`);
+      return mkIssue();
+    });
+    findRecurrenceCandidates.mockResolvedValueOnce(matches);
+    const r = await runBaseline({ issueKey: 'FAC-1', force: true });
+    // FAC-0 stays restricted. FAC-8, known as open before, is unchecked until a lookup answers: unnamed meanwhile.
+    expect(r.recurrenceOf).toEqual([{ issueKey: 'FAC-0', distance: 6, restricted: true }, { issueKey: 'FAC-8', distance: 7, unchecked: true }]);
+    expect(db.state.get('FAC-1').recurrenceOf).toEqual(r.recurrenceOf);
+
+    // Only this work item's own lookup fails: whether it shares FAC-0's level is not known, so FAC-0 stays restricted.
+    getIssue.mockImplementation(async (key, fields) => {
+      if (key === 'FAC-1' && Array.isArray(fields) && fields.join() === 'security') throw new Error('GET issue FAC-1 failed (503): Service unavailable');
+      return withRestricted('FAC-0')(key);
+    });
+    findRecurrenceCandidates.mockResolvedValueOnce(matches);
+    const third = await runBaseline({ issueKey: 'FAC-1', force: true });
+    expect(third.recurrenceOf).toEqual([{ issueKey: 'FAC-0', distance: 6, restricted: true }, { issueKey: 'FAC-8', distance: 7 }]);
+    getIssue.mockReset();
+  });
+
+  it('#457 the level lookup fails for a recycled before photo: the warning leaves it unnamed and says "may be"', async () => {
+    getIssue.mockImplementation(async (key) => {
+      if (key === 'FAC-0') throw new Error('GET issue FAC-0 failed (503): Service unavailable');
+      return mkIssue();
+    });
+    findRecurrenceCandidates.mockResolvedValueOnce([{ issueKey: 'FAC-0', attachmentId: '5', distance: 2 }]);
+    await runBaseline({ issueKey: 'FAC-1' });
+    const body = JSON.stringify(addComment.mock.calls[0][1]);
+    expect(body).toContain('This before photo was used before.');
+    expect(body).toContain('That work item may be restricted, so it is not named here.');
+    expect(body).not.toContain('FAC-0');
+    getIssue.mockReset();
+  });
+
   it('#448 a before photo recycled from a restricted work item: the warning does not name it', async () => {
     getIssue.mockImplementation(withRestricted('FAC-0'));
     findRecurrenceCandidates.mockResolvedValueOnce([{ issueKey: 'FAC-0', attachmentId: '5', distance: 2 }]);
