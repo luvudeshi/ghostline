@@ -50,8 +50,8 @@ describe('panel: the context lozenge waits without tracing when a person is next
   const ctx = src('components/ContextView.jsx');
   const ui = src('components/ui.jsx');
 
-  it('baselined and empty use the waiting glyph; Ghostline’s own work keeps the pending one', () => {
-    expect(ctx).toContain("const waitingOnPerson = screen === 'baselined' || screen === 'empty';");
+  it('baselined, empty and a photo nobody has read use the waiting glyph; Ghostline’s own work keeps the pending one', () => {
+    expect(ctx).toContain("const waitingOnPerson = screen === 'baselined' || screen === 'empty' || screen === 'needs-baseline';");
     expect(ctx).toMatch(/<Lozenge tone=\{meta\.tone\} glyph=\{waitingOnPerson \? 'waiting' : null\}>/);
   });
 
