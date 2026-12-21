@@ -478,11 +478,12 @@ export async function handleSampleStatus(req) {
 export const PANEL_MODULE_KEY = 'ghostline-panel';
 
 /**
- * Puts the Ghostline proof of fix panel on a sample work item up front.
+ * Puts the Ghostline proof of fix panel on a sample work item up front (#479).
  *
  * Jira shows an app's issue panel on a work item only after someone picks it from the work item's app buttons,
  * and records that choice as an issue property: the panel's extension key, holding `[{ added, id, collapsed }]`
- * (read off a real site, where opened sample work items carry it and unopened ones carry nothing). Only the
+ * (read off a real site, where opened sample work items carry it and unopened ones carry nothing; a work item
+ * given the property over REST showed the panel at once, one without it did not). Only the
  * panel starts the before-photo read, so on a fresh site a person who opens a sample work item and doesn't
  * find that button sees no panel and waits on a read that never starts. Writing the same property when the
  * sample work item is created puts the panel there from the first open.

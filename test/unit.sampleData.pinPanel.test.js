@@ -1,4 +1,4 @@
-// "Load sample data" puts the Ghostline proof of fix panel on each sample work item when it creates it
+// #479: "Load sample data" puts the Ghostline proof of fix panel on each sample work item when it creates it
 // (pinSamplePanel in src/resolvers/sampleData.js). Jira shows an issue panel only after someone picks it from
 // the work item's app buttons and records that as an issue property keyed by the panel's extension key; on a
 // fresh site a person who doesn't find the button sees no panel, and only the panel starts the before-photo read.
