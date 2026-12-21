@@ -177,6 +177,32 @@ describe('sampleEnableGate', () => {
     m.settings = { enforcement: { allProjects: true, projects: [] } };
   });
 
+  it('#464: a Jira admin without Administer Projects on the project gets past the admin check; anyone else does not', async () => {
+    const j = jira([
+      [/^GET \/rest\/api\/3\/project\/GHST$/, projectReply()],
+      [/^POST \/rest\/api\/3\/workflows$/, readReply()],
+      [/^GET \/rest\/api\/3\/workflow\/wf-1\/projectUsages/, res(200, { workflowId: 'wf-1', projects: { values: [{ id: '100' }, { id: '200' }] } })],
+    ]);
+    m.app.mockImplementation(j.handler);
+    m.perm.mockImplementation(async (_scope, perms) => !perms.includes('ADMINISTER_PROJECTS'));
+    // Jira admin (the beforeEach mypermissions answer): past the check, stopped later for an unrelated reason.
+    let out = await g.handleSampleEnableGate(req());
+    expect(out.manual.reason).not.toMatch(/needs a Jira administrator/);
+    expect(out.manual.reason).toMatch(/also used by other projects/);
+    // Not a Jira admin either: the manual steps, as before.
+    m.kv.clear();
+    m.app.mockImplementation(jira([
+      [/^GET \/rest\/api\/3\/project\/GHST$/, projectReply()],
+      [/^POST \/rest\/api\/3\/workflows$/, readReply()],
+    ]).handler);
+    m.user.mockReset().mockImplementation(async (r) => {
+      if (r.value.startsWith('/rest/api/3/mypermissions')) return res(200, { permissions: { ADMINISTER: { havePermission: false } } });
+      throw new Error(`unexpected user call ${r.value}`);
+    });
+    out = await g.handleSampleEnableGate(req());
+    expect(out.manual.reason).toMatch(/needs a Jira administrator/);
+  });
+
   it('never modifies a workflow used by two projects', async () => {
     const j = jira([
       [/^GET \/rest\/api\/3\/project\/GHST$/, projectReply()],

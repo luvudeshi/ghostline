@@ -431,7 +431,8 @@ export async function handleSampleEnableGate(req) {
   if (g.rulesOn) {
     return g.enforced ? { ...gateView(key, g), added: 0 } : { ...manual(key, g, notEnforcedReason(key), 'enforce'), added: 0 };
   }
-  if (!(await userHasPermissions({ projectKey: key }, ['ADMINISTER_PROJECTS']))) {
+  // A Jira admin counts as well: the sample project's installing admin is its lead but in no project role (#464).
+  if (!(await userHasPermissions({ projectKey: key }, ['ADMINISTER_PROJECTS'])) && !(await hasGlobalAdmin().catch(() => false))) {
     return manual(key, g, `Adding the Done gate to ${key} needs a Jira administrator.`);
   }
 

@@ -641,8 +641,10 @@ export async function handleSampleClose(req) {
   const key = issue.key;
   const labels = issue.fields?.labels ?? [];
   // Closing goes past the proof-of-fix gate, so it needs project-admin rights (security review) and
-  // never applies to a work item Ghostline has already judged (a real fix awaiting proof).
-  if (!(await userHasPermissions({ issueKey: key }, ['ADMINISTER_PROJECTS']))) {
+  // never applies to a work item Ghostline has already judged (a real fix awaiting proof). A Jira admin
+  // counts too, as for sample reset: the project the loader creates has its installing admin as lead but
+  // in no project role, so they don't have Administer Projects on it (#464).
+  if (!(await userHasPermissions({ issueKey: key }, ['ADMINISTER_PROJECTS'])) && !(await hasGlobalAdmin().catch(() => false))) {
     throw new UserError(`Closing sample work items needs the Administer Projects permission on ${key.split('-')[0]}.`);
   }
   const ghost = await Promise.resolve().then(() => getState(key)).catch(() => null);

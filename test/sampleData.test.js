@@ -391,6 +391,18 @@ describe('sampleAttach / sampleComment / sampleClose', () => {
     expect(m.jira.addLabels).not.toHaveBeenCalled();
   });
 
+  it('#464: a Jira admin without Administer Projects on the sample project can still close a sample', async () => {
+    m.jira.getIssue.mockResolvedValue(sampleIssue());
+    m.perm.mockImplementation(async (_scope, perms) => !perms.includes('ADMINISTER_PROJECTS'));
+    m.user.mockImplementation(async (path) =>
+      String(path?.value ?? path).startsWith('/rest/api/3/mypermissions') ? res(200, { permissions: { ADMINISTER: { havePermission: true } } }) : undefined,
+    );
+    m.app.mockResolvedValue(res(204, {}));
+    const r = await sd.SAMPLE_RESOLVERS.sampleClose({ payload: { issueKey: 'GHST-1' } });
+    expect(r.error ?? '').not.toMatch(/Administer Projects/); // past the permission check
+    expect(m.jira.addLabels).toHaveBeenCalled(); // and on to closing it
+  });
+
   it('only touches ghostline-sample work items', async () => {
     m.jira.getIssue.mockResolvedValueOnce({ key: 'FAC-1', fields: { labels: [] } });
     const r = await sd.SAMPLE_RESOLVERS.sampleAttach({ payload: { issueKey: 'FAC-1', filename: 'before-x.jpg', base64: small, mimeType: 'image/jpeg' } });
