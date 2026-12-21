@@ -81,7 +81,7 @@ Use a Jira admin account on the site with the production install (the first inst
 
 | # | Do this | Expect |
 | --- | --- | --- |
-| 1 | **Apps → Manage apps → Ghostline → Get started**. Select **Test connection**. | The **Claude API key** row shows as done. If not, go back to step 2: without the key every verdict is **Needs review**. |
+| 1 | **Apps → Manage apps → Ghostline → Get started**. Select **Test connection**. | The **Claude API key** row shows **Done**. If not, go back to step 2: without the key every verdict is **Needs review**. |
 | 2 | **Sample load.** Select **Load sample data**, keep **Create a sample project** with the key `GHST`, and select **Load sample data** in the **Sample data** card. On a site that already has it, the button reads **Take the tour**: skip to row 3. | A `GHST` project with 24 work items, 16 closed as Done and 8 open, and the Done gate on for GHST. If some rows fail, select **Retry … unfinished**. |
 | 3 | **One live verify.** Open the GHST work item **Crack in wall next to meeting room 3.02 door**. In its **Ghostline proof of fix** panel, select **Use the sample after photo**, then **Verify with this photo**. | **Verifying fix**, then **Not fixed** in under a minute, with the close-ups that show the crack. |
 | 4 | **Gate refusal.** Change that work item's status to **Done**. | Jira refuses. The message starts `Ghostline: Done is blocked because the after photo doesn't show the fix yet.` Reload: it is still open. |
