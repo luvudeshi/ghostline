@@ -8,9 +8,9 @@ Ghostline checks that a repair closed as Done really is fixed, by comparing the 
 
 | Do this | Expect |
 | --- | --- |
-| 1. **Apps → Manage apps → Ghostline → Get started**, then select **Load sample data**. | The Ghostline Audit page opens with the **Sample data** card. |
+| 1. In the Jira sidebar, open **Apps → Ghostline Audit**, then select **Load sample data** in the page header. | The **Sample data** card opens. |
 | 2. In the **Sample data** card, select **Load sample data**. | A `GHST` project with 24 work items, and the Done gate turned on for GHST. |
-| 3. When the card reads **Sample data ready in GHST**, find **Crack in wall next to meeting room 3.02 door** under **Try a live verification** and select **Open**. In its **Ghostline proof of fix** panel, select **Use the sample after photo**, then **Verify with this photo**. | **Verifying fix**, then the verdict **Not fixed**, with the close-ups that show the crack is still there. |
+| 3. When the card reads **Sample data ready in GHST**, find **Crack in wall next to meeting room 3.02 door** under **Try a live verification** and select **Open**. If the work item doesn't show the **Ghostline proof of fix** panel, select **View app actions** (the hexagon icon under the title), then **Ghostline proof of fix**. In that panel, select **Use the sample after photo**, then **Verify with this photo**. | **Verifying fix**, then the verdict **Not fixed**, with the close-ups that show the crack is still there. |
 | 4. Change the same work item's status to **Done**. | Jira refuses. The message starts `Ghostline: Done is blocked because the after photo doesn't show the fix yet.` Reload: the work item is still open. |
 
 <!-- TODO(Luv): add the measured times for loading the sample data, a live verify and the audit (#37). -->
@@ -32,13 +32,13 @@ The full tour, with the audit, the review queue and a verdict of each kind, is i
 
 ## 2. Try it in 5 minutes
 
-1. In Jira, open **Apps → Manage apps**, find **Ghostline** and select **Get started**. Jira also shows this page right after install.
-2. Select **Load sample data**. It opens the Ghostline Audit page with the sample loader. Once the sample data is loaded, this button reads **Take the tour** and opens the guide in step 4.
+1. In the Jira sidebar, open **Apps → Ghostline Audit**. (Jira also shows Ghostline's welcome page right after install, and a Jira admin can reach it from **Apps → Manage apps → Ghostline → Get started**. Its **Load sample data** button opens the same audit page.)
+2. Select **Load sample data** in the page header. It opens the sample loader.
 3. In the **Sample data** card, keep **Create a sample project** with the key `GHST`, and press **Load sample data**. It creates the GHST project with 24 work items (16 closed as Done, 8 open), all with photos, and turns the Done gate on for GHST. If some rows fail, select **Retry … unfinished**.
 4. When the card reads **Sample data ready in GHST**, select **Close**. The **Getting started** guide is on the same page. It has five steps:
    - **Load sample data.** Done after step 3.
    - **Run the audit.** Select **Run audit**. It takes about a minute. The sample history includes reused after photos and a recurrence. Open a work item marked **Not fixed** and try **Side by side**, **Wipe** and **Ghost**.
-   - **Verify a fix live.** Open one of the suggested work items. In its **Ghostline proof of fix** panel, either select **Capture after photo**, or select **Use the sample after photo**, check the line-up with the before photo and select **Verify with this photo**. If an after photo is already attached, select **Verify attached photo**. The verdict appears in under a minute.
+   - **Verify a fix live.** Open one of the suggested work items. If it doesn't show the **Ghostline proof of fix** panel, select **View app actions** (the hexagon icon under its title), then **Ghostline proof of fix**. In that panel, either select **Capture after photo**, or select **Use the sample after photo**, check the line-up with the before photo and select **Verify with this photo**. If an after photo is already attached, select **Verify attached photo**. The verdict appears in under a minute.
    - **Turn on the Done gate.** Loading the sample data normally turns it on, and the step shows **Done**. If not, select **Add Done gate**.
    - **See the gate block a fake fix.** Select **Move to Done**. Ghostline tries to close an open sample whose fix isn't proven, and the guide shows Jira's refusal.
 
@@ -72,9 +72,14 @@ The Done gate is a workflow validator called **Ghostline proof-of-fix**. Use a J
 
 **Team-managed space**
 
+The space's admin can do this; it doesn't need a Jira admin. The rule goes in through the workflow diagram, so there is no separate *Validate details* page.
+
 1. Open **Space settings → Work types** (in a service space, **Space settings → Request types**).
-2. Pick the work type or request type and select **Edit workflow**.
-3. Follow steps 4 to 7 above.
+2. Pick the work type or request type, for example **Task**, and select **Edit workflow**.
+3. In the diagram, select the transition into **Done**. In a new Kanban space it is the **Any** transition.
+4. In the side panel, under **Rules → Validate details**, select **+**. In the dialog that opens, choose **Ghostline proof-of-fix** (it is also listed under **Marketplace rules → Ghostline**), then **Select**.
+5. The next screen reads "This rule requires no configuration." Select **Add**.
+6. Select **Update workflow**. The save dialog lists every work type that uses this workflow; select **Save** and wait for "Workflow updated".
 
 **Check it works.** Create a test work item with no photos and move it to Done. If Jira shows a transition screen, select the **Done** resolution and submit it. Jira should refuse with:
 
@@ -106,8 +111,10 @@ Run `/mcp` in Claude Code, select `ghostline` and sign in with Atlassian for you
 
 ## Troubleshooting
 
-- **The panel says No before photo.** Check that an image is attached to the work item (a filename with "before" in it helps), then select **Refresh** in the Ghostline panel or reopen it. Opening the panel starts the check. Jira's attachment events can lag up to 3 minutes.
+- **Can't find the panel, or the sidebar never gets past the before photo.** The **Ghostline** group in the work item's right-hand details is a summary. It doesn't start a check. The panel is **Ghostline proof of fix**. If a work item doesn't show it, select **View app actions** (the hexagon icon under the work item's title), then **Ghostline proof of fix**. If the icon isn't there, widen the browser window or look under **Apps**. Jira adds the panel to that work item, and the panel reads the before photo in about 10 seconds.
+- **The panel says No before photo.** Check that an image is attached to the work item (a filename with "before" in it helps), then select **Refresh** in the Ghostline panel or reopen it. Opening the panel starts the check. If nobody opens the panel, Ghostline picks the photo up from Jira's attachment event. That took 8 to 11 seconds in our live checks, and Jira's events can lag up to 3 minutes.
 - **Check the panel.** On any work item, the **Ghostline proof of fix** panel shows the current state: no before photo, waiting for an after photo, verifying, or the verdict with its reasons.
+- **No verdict yet.** A check takes a little while. In our live checks, a work item with both photos that was moved to Done had its verdict 16 to 26 seconds later, and the comment, evidence card and label about 5 seconds after that. Select **Refresh** in the panel if it still shows the earlier state.
 - **Run audit finds nothing.** Make sure the sample history finished loading, then wait a minute for Jira search to index the closed work items.
 - **No camera.** Select **Upload a photo instead** in the panel.
 - **Everything goes to review.** The AI connection is down or not set. Check the **Setup checklist** on **Get started**, or ask on [Ghostline support](https://github.com/luvudeshi/ghostline/issues). Keep credentials and work item data out of public issues.

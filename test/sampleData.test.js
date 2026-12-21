@@ -43,7 +43,9 @@ vi.mock('@forge/kvs', () => {
 vi.mock('@forge/api', () => {
   const route = (strings, ...vals) => ({ value: strings.reduce((a, s, i) => a + s + (i < vals.length ? encodeURIComponent(vals[i]) : ''), '') });
   const api = { asUser: () => ({ requestJira: m.user }), asApp: () => ({ requestJira: m.app }) };
-  return { default: api, route, asUser: api.asUser, asApp: api.asApp };
+  // No app identity here: the step that puts the panel on a new sample work item is skipped (it has its own
+  // tests in unit.sampleData.pinPanel.test.js), so the call counts below are the create's alone.
+  return { default: api, route, asUser: api.asUser, asApp: api.asApp, getAppContext: () => null };
 });
 vi.mock('../src/pipeline/jira.js', () => m.jira);
 vi.mock('../src/pipeline/attachments.js', () => ({

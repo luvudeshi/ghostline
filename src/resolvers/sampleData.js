@@ -17,7 +17,8 @@ import { indexClosedIssueWithin } from '../jobs/recurrenceSweep.js';
 import { latestLiveVerdict } from '../store/guide.js';
 import { visibleIssueKeys } from '../security/access.js';
 import { contractorLabel, SAMPLE_CONTRACTORS } from '../pipeline/contractor.js';
-import { handleSampleGateStatus, handleSampleEnableGate, handleSampleTryDone } from './sampleGate.js';
+import { handleSampleGateStatus, handleSampleEnableGate, handleSampleTryDone, appIdentity, extensionKey } from './sampleGate.js';
+import { randomBytes } from 'node:crypto';
 
 export const SAMPLE_LABEL = 'ghostline-sample';
 export const SAMPLE_CASE_LABEL_PREFIX = 'ghostline-sample-';
@@ -473,6 +474,44 @@ export async function handleSampleStatus(req) {
   return indexOnly ? out : { ...out, liveVerdict: shownVerdict };
 }
 
+/** The `jira:issuePanel` module in manifest.yml, titled "Ghostline proof of fix". */
+export const PANEL_MODULE_KEY = 'ghostline-panel';
+
+/**
+ * Puts the Ghostline proof of fix panel on a sample work item up front (#479).
+ *
+ * Jira shows an app's issue panel on a work item only after someone picks it from the work item's app buttons,
+ * and records that choice as an issue property: the panel's extension key, holding `[{ added, id, collapsed }]`
+ * (read off a real site, where opened sample work items carry it and unopened ones carry nothing; a work item
+ * given the property over REST showed the panel at once, one without it did not). Only the
+ * panel starts the before-photo read, so on a fresh site a person who opens a sample work item and doesn't
+ * find that button sees no panel and waits on a read that never starts. Writing the same property when the
+ * sample work item is created puts the panel there from the first open.
+ *
+ * Best effort: without the app's identity, or if Jira refuses, the panel is added by hand as before.
+ * @returns {Promise<boolean>} whether the property was written
+ */
+export async function pinSamplePanel(issueKey, { ident, now = Date.now() } = {}) {
+  try {
+    // Inside the try: nothing here may fail the create that has just succeeded.
+    const who = ident === undefined ? appIdentity() : ident;
+    if (!who) return false;
+    // The key holds ":" and "/", which Forge's route() refuses in a path parameter, so it goes in encoded.
+    const prop = encodeURIComponent(extensionKey(who, PANEL_MODULE_KEY));
+    const value = [{ added: now, id: randomBytes(4).toString('hex'), collapsed: false }];
+    const { res } = await asUserThenApp(route`/rest/api/3/issue/${issueKey}/properties/${prop}`, {
+      method: 'PUT',
+      headers: JSON_HEADERS,
+      body: JSON.stringify(value),
+    });
+    if (!res.ok) console.warn(`[ghostline] sample: the panel was not added to ${issueKey} (HTTP ${res.status})`);
+    return res.ok;
+  } catch (err) {
+    console.warn(`[ghostline] sample: the panel was not added to ${issueKey} (${err?.message || err})`);
+    return false;
+  }
+}
+
 /** {projectKey, caseId, kind:'history'|'live', meta} -> {issueKey, created} */
 export async function handleSampleCreateIssue(req) {
   const p = req?.payload ?? {};
@@ -519,6 +558,7 @@ export async function handleSampleCreateIssue(req) {
   const created = (await readJson(res)) ?? {};
   if (!created.key) throw new Error("Jira created the work item but didn't say which one. Look in the project before trying again.");
   await writeMapping(projectKey, caseId, { issueKey: created.key, id: created.id ?? null });
+  await pinSamplePanel(created.key);
   return { issueKey: created.key, created: true, issueType: type.name };
 }
 
