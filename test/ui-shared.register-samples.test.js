@@ -30,7 +30,7 @@ const manifest = JSON.parse(readFileSync(join(publicDir, 'sample', 'manifest.jso
 
 const LINE_UP = new Set(['pass', 'fail', 'recurrence', 'identical']);
 const KEEP_AS_TAKEN = new Set(['reused', 'uncertain', 'wrong-place']);
-const ALIASES = { 'history-07': 'neighbouring tile of the same floor', 'live-07': 'floor perspective, one tile off' };
+const ALIASES = { 'history-07': 'neighbouring tile of the same floor' };
 
 async function gray(rel) {
   const img = await Jimp.read(join(publicDir, rel));
@@ -78,11 +78,10 @@ describe('photo registration on the photographic sample pairs', () => {
     expect(r.transform.scale).toBeLessThan(0.85);
   });
 
-  it('known grid aliases stay documented: history-07 barely moves, live-07 is not lined up', () => {
+  it('known grid aliases stay documented: history-07 barely moves', () => {
     const wrongPlace = results.get('history-07').transform;
     expect(Math.abs(wrongPlace.scale - 1)).toBeLessThan(0.06);
     expect(Math.hypot(wrongPlace.tx, wrongPlace.ty)).toBeLessThan(0.05);
-    expect(results.get('live-07').confidence).toBeLessThan(GOOD_REGISTRATION);
   });
 
   it("a before photo paired with another ticket's after photo is never lined up", () => {

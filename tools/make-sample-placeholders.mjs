@@ -13,8 +13,9 @@
  *      under the visit's own light (direction, colour temperature, light pools);
  *   3. a camera: perspective (keystone / tilt), roll, shift and zoom per shot, supersampled;
  *   4. a phone pipeline: auto exposure, vignette, highlight roll-off, sharpening, sensor noise, JPEG.
- * The before and after photo of a case share the scene and differ by a realistic camera move
- * (2-6 %) and a different light, except the deliberate copies (identical / reused), which are
+ * The before and after photo of a case share the scene and differ by a small camera move (about
+ * 1-2 % when lined up with the ghost; more for uncertain) and another light direction at a similar
+ * white balance, except the deliberate copies (identical / reused), which are
  * byte-identical. JPEGs carry a minimal EXIF block (camera make/model, orientation, capture-time
  * fields with an unset clock) that the installer stamps with real capture times at upload
  * (static/audit/src/lib/samplePlan.js stampCaptureTime). Deterministic: same input -> same bytes.
@@ -767,11 +768,12 @@ function ceilingScene(S, c) {
     const lx = x - offX - ti * s;
     const ly = y - offY - tj * s;
     const fresh = freshTiles.has(`${ti},${tj}`);
-    const base = fresh ? rgb(246, 246, 243) : mul(tileBase, tint(ti, tj));
+    // a new tile of the same range: whiter than the aged ones, same speckle, not a different product
+    const base = fresh ? mix(tileBase, rgb(246, 246, 243), 0.6) : mul(tileBase, tint(ti, tj));
     const f = fiss(x + (fresh ? 977 : 0), y) * 0.6 + fiss2(x, y + (fresh ? 311 : 0)) * 0.4;
     const pit = f > 0.38 ? (f - 0.38) * 2.2 : 0;
     const p = pin(x, y) > 0.82 ? 0.5 : 0;
-    S.set(i, mul(base, (1 - 0.32 * pit - 0.18 * p) * (1 + (fresh ? 0 : 0.03 * big(x, y)))));
+    S.set(i, mul(base, (1 - 0.32 * pit - 0.18 * p) * (1 + 0.03 * big(x, y))));
     // tegular edge: the tile face steps down to the grid
     const e = Math.min(lx, ly, s - lx, s - ly);
     S.hgt[i] = -0.8 * pit - 0.4 * p + 3 * smooth(gw / 2, gw / 2 + 7, e);
@@ -1427,15 +1429,17 @@ const RENDERERS = { wall: wallScene, ceiling: ceilingScene, tile: tileScene, pip
 // ---------------------------------------------------------------------------------------------
 
 /** The visit's light: direction (from above), colour temperature, a soft daylight gradient. */
-function lightFor(seed, scene, placeSeed = seed, turn = 0) {
+function lightFor(seed, scene, placeSeed = seed, turn = 0, warmTo = null) {
   const r = rngFrom(seed);
   const place = rngFrom(placeSeed ^ 0x9a9a);
   const ang = scene === 'tile' || scene === 'ceiling' ? r.range(0, Math.PI * 2) : -Math.PI / 2 + r.range(-0.9, 0.9);
   const s = r.range(0.35, 0.65);
   const d = [Math.cos(ang) * s, Math.sin(ang) * s, 1];
   const n = Math.hypot(...d);
-  const warm = r();
+  const drawn = r(); // always drawn, so the rest of this visit's light is unchanged by warmTo
+  const warm = warmTo == null ? drawn : clamp(warmTo);
   return {
+    warm,
     dir: d.map((v) => v / n),
     ambient: r.range(0.42, 0.52),
     diffuse: r.range(0.55, 0.65),
@@ -1776,7 +1780,9 @@ export async function encodeJpeg(img, maxBytes = MAX_BYTES) {
 export async function renderPhoto({ scene, seed, matSeed, state, tag, look, defectSeed, W, H, shot }) {
   await loadAssets();
   const S = new Surface(TEX.w, TEX.h);
-  const light = lightFor(shot.lightSeed ?? shot.grainSeed, scene, seed, shot.lightTurn ?? 0);
+  // Same-place repair visits keep roughly the reporter's white balance (shot.warmOf = the before shot's light seed).
+  const warmTo = shot.warmOf == null ? null : lightFor(shot.warmOf, scene, seed).warm + (shot.warmShift ?? 0);
+  const light = lightFor(shot.lightSeed ?? shot.grainSeed, scene, seed, shot.lightTurn ?? 0, warmTo);
   const res = RENDERERS[scene](S, { seed, matSeed: matSeed ?? seed, state, tag, look, defectSeed, light });
   const rad = shadeSurface(S, light, res.pools || []);
   const quad = viewQuad(res.view, shot, W, H);
@@ -1804,7 +1810,7 @@ export function planPhotos(cases, variants = {}) {
   const byId = new Map(cases.map((c) => [c.id, c]));
   const seedOf = (id) => hashSeed(variants[id] ? `${id}~${variants[id]}` : id);
   // The repair visit: another time of day (light), a step to the side, a little closer, a slight
-  // tilt: a 2-6 % camera move, like a technician lining up with the reporter's photo.
+  // tilt: a 2-6 % camera move before lineUp() below brings same-place visits within about 1-2 %.
   const repairShot = (id) => {
     const sd = seedOf(id);
     const r = rngFrom(sd ^ 0xa5a5);
@@ -1821,6 +1827,8 @@ export function planPhotos(cases, variants = {}) {
       lightSeed: sd ^ 0xb00b,
     };
   };
+  // A repair visit lined up with the ghost of the before photo: a third of the step, half the zoom, less tilt.
+  const lineUp = (j) => ({ ...j, dx: j.dx * 0.35, dy: j.dy * 0.35, zoom: 1 + (j.zoom - 1) * 0.5, rot: j.rot * 0.4, tv: j.tv * 0.4, th: j.th * 0.4 });
   return cases.map((c) => {
     const seed = seedOf(c.id);
     const tag = c.meta.assetTag || c.id.toUpperCase();
@@ -1840,24 +1848,31 @@ export function planPhotos(cases, variants = {}) {
     // Came back: the earlier repair is in the photo and the problem is back, shot from about where
     // the earlier repair photo was taken, so it matches that ticket.
     if (src) {
-      const prev = repairShot(src.id);
+      const prev = lineUp(repairShot(src.id)); // where the earlier (lined-up) repair photo was taken
       before.state = 'recurred';
       before.shot = { ...prev, dx: prev.dx + 12, dy: prev.dy - 8, rot: prev.rot * 0.5, gain: 0.97, grainSeed: seed ^ 3, lightSeed: seed ^ 0x1e1e };
     }
     const jitter = repairShot(c.id);
     const r = rngFrom(seed ^ 0x5a5a);
+    // Same-place after photos are lined up (above) and keep the reporter's white balance within a few
+    // hundred kelvin; the light direction still changes with the time of day (#53: live-01 read as elsewhere).
+    const lined = (j) => ({
+      ...lineUp(j),
+      warmOf: before.shot.lightSeed,
+      warmShift: rngFrom(seed ^ 0xc01d).range(-0.12, 0.12),
+    });
     let after;
     switch (c.scenario) {
       case 'pass':
-        after = { render: { ...before, state: 'repaired', shot: jitter } };
+        after = { render: { ...before, state: 'repaired', shot: lined(jitter) } };
         break;
       case 'recurrence':
         // A closer, recentred shot of the new coupling: must not look like a copy of the earlier ticket's after photo.
-        after = { render: { ...before, state: 'repaired2', shot: { ...jitter, dx: -Math.sign(before.shot.dx || 1) * 40, zoom: 1.28 } } };
+        after = { render: { ...before, state: 'repaired2', shot: { ...lined(jitter), dx: before.shot.dx - Math.sign(before.shot.dx || 1) * 14, dy: before.shot.dy, zoom: 1.12 } } };
         break;
       case 'fail':
         // Partial repair (paint over part of the crack / filler in the broken tile), a step closer.
-        after = { render: { ...before, state: 'still', shot: { ...jitter, zoom: jitter.zoom + 0.08 } } };
+        after = { render: { ...before, state: 'still', shot: { ...lined(jitter), zoom: lined(jitter).zoom + 0.04 } } };
         break;
       case 'wrong-place':
         // The neighbouring asset: same materials, different spot and fittings, a different plate.
@@ -1869,7 +1884,7 @@ export function planPhotos(cases, variants = {}) {
           render: {
             ...before,
             state: 'repaired',
-            shot: { ...jitter, dx: r.sign() * r.range(260, 320), dy: r.sign() * r.range(150, 200), zoom: 1.7, rot: r.pick([-24, 21, 27]), gain: 0.4, motion: [r.range(14, 22), r.range(-8, 8)], blur: 2 },
+            shot: { ...jitter, warmOf: before.shot.lightSeed, dx: r.sign() * r.range(260, 320), dy: r.sign() * r.range(150, 200), zoom: 1.7, rot: r.pick([-24, 21, 27]), gain: 0.4, motion: [r.range(14, 22), r.range(-8, 8)], blur: 2 },
           },
         };
         break;
