@@ -1083,9 +1083,11 @@ function tileScene(S, c) {
     });
   }
 
-  // floor marker with the asset number, nearer the camera than the defect
+  // floor marker with the asset number, nearer the camera than the defect; its own RNG, because the
+  // defect drawing above uses dr only in some states and the plate must not move between visits (#53)
   const plateW = textWidth(c.tag, 34) + 62;
-  const px = clamp(x0 + sz / 2 - plateW / 2 + dr.sign() * dr.range(40, 140), cx - hw + 40, cx + hw - plateW - 40);
+  const pr = rngFrom((c.defectSeed ^ 0x0b1a7e) >>> 0);
+  const px = clamp(x0 + sz / 2 - plateW / 2 + pr.sign() * pr.range(40, 140), cx - hw + 40, cx + hw - plateW - 40);
   const py = clamp(y0 + sz + 50, cy + 40, cy + hh - 110);
   assetPlate(S, L, px, py, c.tag, { capH: 34, style: 'yellow' });
 

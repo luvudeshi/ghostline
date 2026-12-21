@@ -13,9 +13,8 @@
  *  - history-07 (wrong place): the neighbouring tile of the same floor, shot with the same framing. The tile grid
  *    lines up for real and only the asset plate differs, which pixel registration cannot read; the asset-tag check
  *    in the verifier flags it. The fit is close to "no change", so lining up moves the photo only slightly.
- *  - live-07 (pass): the after photo is shot from a different height, so the floor's perspective changes; the best
- *    similarity fit lands one tile off. Its confidence must stay low so the photos are shown as taken instead of
- *    lined up wrongly.
+ *  (live-07 used to land one tile off; since the same-place after photos are lined up with the before photo and
+ *  the floor plate stays put between visits, #53, it lines up like the other pass pairs.)
  */
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
