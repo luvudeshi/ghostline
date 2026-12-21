@@ -18,9 +18,11 @@ vi.mock('@forge/teamwork-graph', () => import('./fakes/forge.js').then((m) => m.
 
 const h = await import('./harness.js');
 const { world, audit, drain, gate, state, labels, ADMIN, REVIEWER, TECH } = h;
-const { APP_ACCOUNT_ID, adfText } = await import('./fakes/jira.js');
+const { APP_ACCOUNT_ID, FAKE_APP_ID, FAKE_ENVIRONMENT_ID, adfText } = await import('./fakes/jira.js');
 const plan = await import('../../static/audit/src/lib/samplePlan.js');
 const { NO_RESOLUTION_WARNING, DEFAULT_SAMPLE_PROJECT } = await import('../../src/resolvers/sampleData.js');
+/** The issue property Jira keeps when the "Ghostline proof of fix" panel is on a work item. */
+const PANEL_PROPERTY = `ari:cloud:ecosystem::extension/${FAKE_APP_ID}/${FAKE_ENVIRONMENT_ID}/static/ghostline-panel`;
 
 h.installLifecycle();
 
@@ -134,6 +136,11 @@ describe('Sample-data installer e2e (UI plan -> audit resolver -> Jira -> trigge
       const desc = adfText(i.fields.description);
       if (c.meta.location) expect(desc).toContain(c.meta.location);
       expect(desc).toContain(`case ${c.id}`);
+
+      // The panel is on every sample work item from the first open: nobody has to find its button.
+      expect(i.properties[PANEL_PROPERTY], `${c.id} has the panel`).toEqual([
+        { added: expect.any(Number), id: expect.stringMatching(/^[0-9a-f]{8}$/), collapsed: false },
+      ]);
 
       const before = i.fields.attachment.find((a) => a.filename === plan.sampleFilename(c.id, 'before', c.before));
       expect(before?.author.accountId, `${c.id} before photo by the user`).toBe(ADMIN);
