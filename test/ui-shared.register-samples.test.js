@@ -13,9 +13,8 @@
  *  - history-07 (wrong place): the neighbouring tile of the same floor, shot with the same framing. The tile grid
  *    lines up for real and only the asset plate differs, which pixel registration cannot read; the asset-tag check
  *    in the verifier flags it. The fit is close to "no change", so lining up moves the photo only slightly.
- *  - live-07 (pass): the after photo is shot from a different height, so the floor's perspective changes; the best
- *    similarity fit lands one tile off. Its confidence must stay low so the photos are shown as taken instead of
- *    lined up wrongly.
+ *  (live-07 used to land one tile off; since the same-place after photos are lined up with the before photo and
+ *  the floor plate stays put between visits, #53, it lines up like the other pass pairs.)
  */
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -30,7 +29,7 @@ const manifest = JSON.parse(readFileSync(join(publicDir, 'sample', 'manifest.jso
 
 const LINE_UP = new Set(['pass', 'fail', 'recurrence', 'identical']);
 const KEEP_AS_TAKEN = new Set(['reused', 'uncertain', 'wrong-place']);
-const ALIASES = { 'history-07': 'neighbouring tile of the same floor', 'live-07': 'floor perspective, one tile off' };
+const ALIASES = { 'history-07': 'neighbouring tile of the same floor' };
 
 async function gray(rel) {
   const img = await Jimp.read(join(publicDir, rel));
@@ -78,11 +77,10 @@ describe('photo registration on the photographic sample pairs', () => {
     expect(r.transform.scale).toBeLessThan(0.85);
   });
 
-  it('known grid aliases stay documented: history-07 barely moves, live-07 is not lined up', () => {
+  it('known grid aliases stay documented: history-07 barely moves', () => {
     const wrongPlace = results.get('history-07').transform;
     expect(Math.abs(wrongPlace.scale - 1)).toBeLessThan(0.06);
     expect(Math.hypot(wrongPlace.tx, wrongPlace.ty)).toBeLessThan(0.05);
-    expect(results.get('live-07').confidence).toBeLessThan(GOOD_REGISTRATION);
   });
 
   it("a before photo paired with another ticket's after photo is never lined up", () => {
