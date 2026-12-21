@@ -10,7 +10,7 @@ vi.mock('@forge/api', () => {
   return { default: api, route };
 });
 
-const { UNNAMED_WORK_ITEM, restrictedKeys, matchLevels, unnameKeys, unnameRestrictedMatches, markRestricted, settleUnchecked, nameable, unnamedPhrase } = await import('../src/security/restricted.js');
+const { UNNAMED_WORK_ITEM, restrictedKeys, matchLevels, unnameKeys, unnameRestrictedMatches, markRestricted, nameable, unnamedPhrase } = await import('../src/security/restricted.js');
 const { FLAGS } = await import('../src/contracts.js');
 const { AFTER_SIMILAR_TO_OTHER_ISSUE } = await import('../src/pipeline/forensics.js');
 
@@ -204,7 +204,7 @@ describe('unnameRestrictedMatches', () => {
   });
 });
 
-describe('markRestricted, settleUnchecked, nameable, unnamedPhrase', () => {
+describe('markRestricted, nameable, unnamedPhrase', () => {
   it('marks the entries behind an unshared level and returns the list itself when none is', async () => {
     site({ 'FAC-2': '10000' });
     const list = [{ issueKey: 'FAC-1', distance: 3 }, { issueKey: 'FAC-2', distance: 5 }];
@@ -252,46 +252,6 @@ describe('markRestricted, settleUnchecked, nameable, unnamedPhrase', () => {
       { issueKey: 'FAC-1', distance: 3 },
       { issueKey: 'FAC-2', distance: 5, restricted: true },
     ]);
-  });
-
-  it('#457 settleUnchecked looks the unchecked entries up again, and only those', async () => {
-    const stored = [
-      { issueKey: 'FAC-1', distance: 3 },
-      { issueKey: 'FAC-2', distance: 5, restricted: true },
-      { issueKey: 'FAC-3', distance: 6, unchecked: true },
-      { issueKey: 'FAC-4', distance: 7, unchecked: true },
-      { issueKey: 'FAC-5', distance: 8, unchecked: true },
-    ];
-    site({ 'FAC-3': null, 'FAC-4': '10000', 'FAC-5': 'down' });
-    expect(await settleUnchecked('FAC-9', stored)).toEqual([
-      { issueKey: 'FAC-1', distance: 3 },
-      { issueKey: 'FAC-2', distance: 5, restricted: true },
-      { issueKey: 'FAC-3', distance: 6 },
-      { issueKey: 'FAC-4', distance: 7, restricted: true },
-      { issueKey: 'FAC-5', distance: 8, unchecked: true },
-    ]);
-    expect([...new Set(asked())].sort()).toEqual(['FAC-3', 'FAC-4', 'FAC-5', 'FAC-9']);
-    expect(stored[2]).toEqual({ issueKey: 'FAC-3', distance: 6, unchecked: true });
-  });
-
-  it('#457 settleUnchecked answers null, with no lookup, when nothing is unchecked, and null when nothing settles', async () => {
-    site({});
-    expect(await settleUnchecked('FAC-9', [{ issueKey: 'FAC-1', distance: 3 }, { issueKey: 'FAC-2', distance: 5, restricted: true }, 'FAC-3'])).toBeNull();
-    expect(await settleUnchecked('FAC-9', null)).toBeNull();
-    expect(m.requestJira).not.toHaveBeenCalled();
-    site({ 'FAC-3': 'down' });
-    expect(await settleUnchecked('FAC-9', [{ issueKey: 'FAC-3', distance: 6, unchecked: true }])).toBeNull();
-  });
-
-  it('#457 settleUnchecked builds on the list as stored after the lookups, so a match added meanwhile is kept', async () => {
-    site({ 'FAC-3': null });
-    const read = [{ issueKey: 'FAC-3', distance: 6, unchecked: true }];
-    // Another job (the sweep) added FAC-7 as unchecked while the lookups ran: it was not asked about, so it stays.
-    const latest = vi.fn(async () => [{ issueKey: 'FAC-3', distance: 6, unchecked: true }, { issueKey: 'FAC-7', distance: 2, unchecked: true }]);
-    expect(await settleUnchecked('FAC-9', read, latest)).toEqual([{ issueKey: 'FAC-3', distance: 6 }, { issueKey: 'FAC-7', distance: 2, unchecked: true }]);
-    expect(latest).toHaveBeenCalledTimes(1);
-    // The record was cleared meanwhile: nothing to write.
-    expect(await settleUnchecked('FAC-9', read, async () => undefined)).toBeNull();
   });
 
   it('nameable splits a stored list into the keys to name and the ones to count', () => {

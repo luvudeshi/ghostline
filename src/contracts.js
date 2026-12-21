@@ -118,7 +118,7 @@ export const FLAGS = {
  *           `restricted: true` when the earlier one sat behind an issue security level this one doesn't share
  *           at the time it was matched: it is linked, and nothing written on this work item names it (#448).
  *           `unchecked: true` when its level could not be read then: unnamed the same way until a later
- *           baseline or verification reads it (#457). An entry carries at most one of the two
+ *           baseline reads it (#457). An entry carries at most one of the two
  * @property {string} updatedAt
  */
 

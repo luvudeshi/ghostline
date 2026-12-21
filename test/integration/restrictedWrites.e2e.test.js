@@ -190,7 +190,7 @@ describe('#457 a failed read of a security level neither names a hidden work ite
     expect(commentsOf(second.key)).not.toContain(first.key);
   }, scaled(90000));
 
-  it('a lookup that fails when the match is stored: unchecked and unnamed everywhere, then named once a lookup answers', async () => {
+  it('a lookup that fails when the match is stored: unchecked and unnamed everywhere, then named once a baseline reads it', async () => {
     // No security level anywhere on this site. Jira fails while the second work item is matched.
     const seed = SAFE_SEEDS[28];
     const { first, p } = await closedAsFixed('RWE', seed);
@@ -220,18 +220,21 @@ describe('#457 a failed read of a security level neither names a hidden work ite
       restore();
     }
 
-    // Jira is back. The next verification looks the match up again: it has no level, so it is named from now on.
-    const before = world.jira.requests.length;
+    // Jira is back. A verification makes no lookup for stored matches, so the match stays unnamed: the safe side.
     await uploadAfter(second.key, p.afterFixed);
     await drain();
+    expect(state(second.key).recurrenceOf).toEqual([{ issueKey: first.key, distance: expect.any(Number), unchecked: true }]);
+    expect(laterWrites(second.key).card).toBe(`Came back. Closed as fixed before in ${UNNAMED}.`);
+
+    // The next baseline looks it up again: it has no level, so it is named from now on.
+    expect((await runBaseline({ issueKey: second.key, force: true })).ok).toBe(true);
     expect(state(second.key).recurrenceOf).toEqual([{ issueKey: first.key, distance: expect.any(Number) }]);
     expect(laterWrites(second.key).card).toBe(`Came back. Closed as fixed before in ${first.key}.`);
-    expect(world.jira.requests.slice(before).filter((r) => r.principal === 'app' && r.path.endsWith('?fields=security')).length).toBeGreaterThan(0);
   }, scaled(120000));
 
-  it('an unchecked match that turns out to be restricted is stored as restricted at the next verification', async () => {
+  it('an unchecked match that turns out to be restricted is stored as restricted at the next baseline', async () => {
     const seed = SAFE_SEEDS[29];
-    const { first, p } = await closedAsFixed('RWF', seed);
+    const { first } = await closedAsFixed('RWF', seed);
     world.jira.restrictIssue(first.key, [REVIEWER, ADMIN]);
     const restore = levelLookupsFail([first.key]);
     let second;
@@ -242,12 +245,12 @@ describe('#457 a failed read of a security level neither names a hidden work ite
       restore();
     }
     expect(state(second.key).recurrenceOf).toEqual([{ issueKey: first.key, distance: expect.any(Number), unchecked: true }]);
-    await uploadAfter(second.key, p.afterFixed);
-    await drain();
-    expect(state(second.key).verdict).toBeTruthy();
+    expect((await runBaseline({ issueKey: second.key, force: true })).ok).toBe(true);
     expect(state(second.key).recurrenceOf).toEqual([{ issueKey: first.key, distance: expect.any(Number), restricted: true }]);
     expect(textOf(state(second.key))).not.toContain(first.key);
     expect(commentsOf(second.key)).not.toContain(first.key);
-    expect(laterWrites(second.key).graph).not.toContain(first.key);
+    const { card, graph } = laterWrites(second.key);
+    expect(card).toBe(`Came back. Closed as fixed before in ${UNNAMED}.`);
+    expect(graph).not.toContain(first.key);
   }, scaled(90000));
 });

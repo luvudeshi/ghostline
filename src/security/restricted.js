@@ -11,7 +11,6 @@
 //   unnameRestrictedMatches  the two together, for a verdict's reused-photo and similar-photo flags
 //   matchLevels           the same, with the keys whose lookup failed kept apart
 //   markRestricted        `recurrenceOf` entries carrying `restricted: true` or `unchecked: true`
-//   settleUnchecked       a stored list with its unchecked entries looked up again
 //   nameable              what a writer may say about a `recurrenceOf` list: the keys to name, and how
 //                         many entries go unnamed
 //
@@ -26,9 +25,9 @@
 //   unsure      a lookup failed (the match's, or this work item's own when the match has a level). The
 //               match is stored as `unchecked: true`, unless it was already stored as restricted, which
 //               it then stays. An unchecked match is left unnamed by every writer, like a restricted
-//               one, and is said to be only possibly restricted. It is checked again at the next
-//               baseline or verify of the work item (markRestricted, settleUnchecked), so a passing
-//               Jira error neither names a hidden work item nor marks an open one for good (#457).
+//               one, and is said to be only possibly restricted. It is checked again the next time
+//               the work item is baselined (markRestricted), so a passing Jira error neither names a
+//               hidden work item nor marks an open one for good (#457).
 import { getIssue } from '../pipeline/jira.js';
 import { FLAGS } from '../contracts.js';
 import { AFTER_SIMILAR_TO_OTHER_ISSUE } from '../pipeline/forensics.js';
@@ -199,29 +198,6 @@ export async function markRestricted(issueKey, entries, previous = null) {
     return marked;
   });
   return changed ? out : list;
-}
-
-/**
- * The `unchecked` entries of a stored `recurrenceOf` list, looked up again: each becomes restricted or
- * named, or stays unchecked when the lookup fails again. Returns the list to store, or null when there
- * is nothing to change (no lookup is made for a list with no unchecked entry). `latest`, when given,
- * reads the stored list again after the lookups, and the answer is built on that, so a match another job
- * added meanwhile is kept. Throws only if `latest` does.
- */
-export async function settleUnchecked(issueKey, recurrenceOf, latest = null) {
-  const isOpen = (r) => isEntry(r) && r.unchecked === true;
-  const asked = new Set((Array.isArray(recurrenceOf) ? recurrenceOf : []).filter(isOpen).map((r) => upper(r.issueKey)));
-  if (!asked.size) return null;
-  const { restricted, unsure } = await matchLevels(issueKey, [...asked]);
-  const list = latest ? await latest() : recurrenceOf;
-  let changed = false;
-  const out = (Array.isArray(list) ? list : []).map((r) => {
-    const k = isOpen(r) ? upper(r.issueKey) : null;
-    if (!k || !asked.has(k) || unsure.has(k)) return r;
-    changed = true;
-    return withMark(r, restricted.has(k) ? 'restricted' : null);
-  });
-  return changed ? out : null;
 }
 
 /** "another work item" for one unnamed work item, "3 other work items" for more. */

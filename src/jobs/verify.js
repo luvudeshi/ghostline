@@ -12,7 +12,7 @@ import { verifyFix } from '../pipeline/analyze.js';
 import { indexPhoto, listPhotoIndex, setJob, getJob, projectOf } from '../store/kvs.js';
 import { createStageTimer, queueWaitMs, jobSummaryLine } from './timing.js';
 import { isLivecheckIssue } from '../pipeline/livecheck.js';
-import { settleUnchecked, unnameRestrictedMatches } from '../security/restricted.js';
+import { unnameRestrictedMatches } from '../security/restricted.js';
 import { saveCrops } from '../store/crops.js';
 import { recordLiveVerdict } from '../store/guide.js';
 import { calibration, recentReviews } from '../store/sql.js';
@@ -221,27 +221,6 @@ async function readQueuedJob(issueKey) {
     return await getJob(issueKey);
   } catch {
     return null;
-  }
-}
-
-/**
- * #457: looks up again the earlier matches stored as `unchecked` (their security level could not be
- * read when they were stored), so the card and the graph text can name the ones that turn out to be
- * unrestricted. Returns the state to write effects from: `state` itself, with only its `recurrenceOf`
- * replaced by the list as stored now. Whatever else changed on the record meanwhile (a new check that
- * began, a reviewer's decision) is left out, so the effects still describe this run's verdict. Never
- * throws, and makes no lookup when no stored match is unchecked: a failure leaves the entries
- * unchecked, and so unnamed.
- */
-async function settleStoredMatches(issueKey, state) {
-  try {
-    const next = await settleUnchecked(issueKey, state?.recurrenceOf, async () => (await getState(issueKey))?.recurrenceOf);
-    if (!next) return state;
-    const written = await setState(issueKey, { recurrenceOf: next });
-    return { ...state, recurrenceOf: written?.recurrenceOf ?? next };
-  } catch (e) {
-    console.warn(`[ghostline] verify ${issueKey}: the re-check of unchecked matches failed: ${errMsg(e)}`);
-    return state;
   }
 }
 
@@ -515,9 +494,6 @@ async function verifyStages({ issueKey, afterAttachmentId, mode = 'live', auditR
     let effects = null;
     if (live) {
       timing.timer.mark('effects');
-      // #457: an earlier match whose security level could not be read when it was stored (`unchecked`)
-      // is looked up again, before the evidence card and the graph text are written. Never throws.
-      state = await settleStoredMatches(issueKey, state);
       effects = await applyVerdictEffects(issueKey, state, {
         summary: issue?.fields?.summary ?? null,
         issueTypeId: issue?.fields?.issuetype?.id ?? null,
