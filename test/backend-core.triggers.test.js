@@ -4,6 +4,7 @@ vi.mock('../src/pipeline/jira.js', () => ({
   getIssue: vi.fn(),
   getState: vi.fn(),
   setState: vi.fn(async () => ({})),
+  removeLabels: vi.fn(async () => {}),
   requestJiraRaw: vi.fn(),
   route: (strings, ...vals) => strings.reduce((a, s, i) => a + s + (i < vals.length ? vals[i] : ''), ''),
 }));
@@ -13,8 +14,8 @@ vi.mock('../src/jobs/enqueue.js', () => ({ enqueueBaseline: vi.fn(async () => ({
 vi.mock('../src/jobs/recurrenceSweep.js', () => ({ indexClosedIssueWithin: vi.fn(async (ms, { issueKey }) => ({ issueKey, indexed: [] })) }));
 
 import { onIssueCreated, issueRefFromEvent, jobInFlight } from '../src/triggers/issueCreated.js';
-import { onIssueUpdated, statusChange } from '../src/triggers/issueUpdated.js';
-import { getIssue, getState, setState, requestJiraRaw } from '../src/pipeline/jira.js';
+import { onIssueUpdated, statusChange, VERIFIED_LABEL } from '../src/triggers/issueUpdated.js';
+import { getIssue, getState, setState, removeLabels, requestJiraRaw } from '../src/pipeline/jira.js';
 import { retractEvidence } from '../src/graph/publish.js';
 import { getJob } from '../src/store/kvs.js';
 import { enqueueBaseline, enqueueVerify } from '../src/jobs/enqueue.js';
@@ -154,11 +155,39 @@ describe('onIssueUpdated', () => {
     expect(await onIssueUpdated(reopenEvent)).toEqual({ enqueued: false, reason: 'reopened', issueKey: 'FAC-1' });
     expect(setState).toHaveBeenCalledWith('FAC-1', expect.objectContaining({ status: 'baselined', reopenedAt: expect.any(String) }));
     expect(retractEvidence).toHaveBeenCalledWith({ id: '10001', key: 'FAC-1' });
+    // #470: the label would otherwise keep saying "verified" for a result that no longer counts.
+    expect(removeLabels).toHaveBeenCalledWith('FAC-1', ['ghostline-verified']);
     // Not a reopen of a passed work item: nothing is removed.
     retractEvidence.mockClear();
+    removeLabels.mockClear();
     getState.mockResolvedValue({ status: 'fail' });
     expect((await onIssueUpdated(reopenEvent)).reason).toBe('not-done');
     expect(retractEvidence).not.toHaveBeenCalled();
+    expect(removeLabels).not.toHaveBeenCalled();
+  });
+
+  it('a reopen still resets the pass and removes the graph evidence when the label edit fails (#470)', async () => {
+    const reopenEvent = {
+      issue: { id: '10001', key: 'FAC-1', fields: { status: { statusCategory: { key: 'new' } } } },
+      changelog: { items: [{ field: 'status', from: '10002', fromString: 'Done', to: '10000', toString: 'To Do' }] },
+    };
+    getState.mockResolvedValue({ status: 'override_pass', baseline: { before: { attachmentId: '1' } } });
+    requestJiraRaw.mockResolvedValue({ ok: true, json: async () => ({ statusCategory: { key: 'done' } }) });
+    removeLabels.mockRejectedValueOnce(new Error('403'));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      expect(await onIssueUpdated(reopenEvent)).toEqual({ enqueued: false, reason: 'reopened', issueKey: 'FAC-1' });
+      expect(setState).toHaveBeenCalledWith('FAC-1', expect.objectContaining({ status: 'baselined' }));
+      expect(retractEvidence).toHaveBeenCalledWith({ id: '10001', key: 'FAC-1' });
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('could not remove ghostline-verified from FAC-1'));
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('the trigger names the same label the verify effects add', async () => {
+    const { LABELS } = await vi.importActual('../src/jobs/effects.js');
+    expect(VERIFIED_LABEL).toBe(LABELS.VERIFIED);
   });
 
   it('statusChange finds the status item', () => {

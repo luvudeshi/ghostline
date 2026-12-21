@@ -5,7 +5,7 @@
 // item's photos are still hashed into the photo index (no AI) so recurrence detection can match a
 // later ticket's BEFORE photo against this "fixed" AFTER photo.
 import { GATE_ALLOWED_STATUSES, STATUS } from '../contracts.js';
-import { getIssue, getState, setState, requestJiraRaw, route } from '../pipeline/jira.js';
+import { getIssue, getState, setState, removeLabels, requestJiraRaw, route } from '../pipeline/jira.js';
 import { listImageAttachments, classifyPhotos } from '../pipeline/attachments.js';
 import { getJob } from '../store/kvs.js';
 import { enqueueVerify } from '../jobs/enqueue.js';
@@ -21,6 +21,8 @@ export const INDEX_ON_CLOSE_MS = 20 * 1000;
  * on-issue-updated) minus a margin. Hashing gets what is left of it after the Jira reads.
  */
 export const TRIGGER_BUDGET_MS = 22 * 1000;
+/** LABELS.VERIFIED in jobs/effects.js. Kept as a literal so the trigger doesn't load the effects module. */
+export const VERIFIED_LABEL = 'ghostline-verified';
 
 /** The status change item of an updated:issue changelog, if any. */
 export function statusChange(event) {
@@ -49,6 +51,12 @@ export async function reopenIfNeeded(ref, change, issueId = null) {
   const reopenedAt = new Date().toISOString();
   const status = state.baseline?.before?.attachmentId ? STATUS.BASELINED : STATUS.NONE;
   await setState(ref, { status, priorStatus: null, reopenedAt });
+  // The label still says "verified" for a result that no longer counts: take it off. Best effort.
+  try {
+    await removeLabels(ref, [VERIFIED_LABEL]);
+  } catch (e) {
+    console.warn(`[ghostline] reopen: could not remove ${VERIFIED_LABEL} from ${ref}: ${e?.message || e}`);
+  }
   // The Teamwork Graph document still says the old result: take it down. Never throws.
   await retractEvidence({ id: issueId ?? ref, key: ref });
   return { enqueued: false, reason: 'reopened', issueKey: ref };
