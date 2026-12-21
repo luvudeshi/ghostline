@@ -72,9 +72,14 @@ The Done gate is a workflow validator called **Ghostline proof-of-fix**. Use a J
 
 **Team-managed space**
 
+The space's admin can do this; it doesn't need a Jira admin. The rule goes in through the workflow diagram, so there is no separate *Validate details* page.
+
 1. Open **Space settings → Work types** (in a service space, **Space settings → Request types**).
-2. Pick the work type or request type and select **Edit workflow**.
-3. Follow steps 4 to 7 above.
+2. Pick the work type or request type, for example **Task**, and select **Edit workflow**.
+3. In the diagram, select the transition into **Done**. In a new Kanban space it is the **Any** transition.
+4. In the side panel, under **Rules → Validate details**, select **+**. In the dialog that opens, choose **Ghostline proof-of-fix** (it is also listed under **Marketplace rules → Ghostline**), then **Select**.
+5. The next screen reads "This rule requires no configuration." Select **Add**.
+6. Select **Update workflow**. The save dialog lists every work type that uses this workflow; select **Save** and wait for "Workflow updated".
 
 **Check it works.** Create a test work item with no photos and move it to Done. If Jira shows a transition screen, select the **Done** resolution and submit it. Jira should refuse with:
 
