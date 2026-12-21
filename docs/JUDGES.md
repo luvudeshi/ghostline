@@ -8,7 +8,7 @@ Ghostline checks that a repair closed as Done really is fixed, by comparing the 
 
 | Do this | Expect |
 | --- | --- |
-| 1. **Apps → Manage apps → Ghostline → Get started**, then select **Load sample data**. | The Ghostline Audit page opens with the **Sample data** card. |
+| 1. In the Jira sidebar, open **Apps → Ghostline Audit**, then select **Load sample data** in the page header. | The **Sample data** card opens. |
 | 2. In the **Sample data** card, select **Load sample data**. | A `GHST` project with 24 work items, and the Done gate turned on for GHST. |
 | 3. When the card reads **Sample data ready in GHST**, find **Crack in wall next to meeting room 3.02 door** under **Try a live verification** and select **Open**. If the work item doesn't show the **Ghostline proof of fix** panel, select **View app actions** (the hexagon icon under the title), then **Ghostline proof of fix**. In that panel, select **Use the sample after photo**, then **Verify with this photo**. | **Verifying fix**, then the verdict **Not fixed**, with the close-ups that show the crack is still there. |
 | 4. Change the same work item's status to **Done**. | Jira refuses. The message starts `Ghostline: Done is blocked because the after photo doesn't show the fix yet.` Reload: the work item is still open. |
@@ -32,8 +32,8 @@ The full tour, with the audit, the review queue and a verdict of each kind, is i
 
 ## 2. Try it in 5 minutes
 
-1. In Jira, open **Apps → Manage apps**, find **Ghostline** and select **Get started**. Jira also shows this page right after install.
-2. Select **Load sample data**. It opens the Ghostline Audit page with the sample loader. Once the sample data is loaded, this button reads **Take the tour** and opens the guide in step 4.
+1. In the Jira sidebar, open **Apps → Ghostline Audit**. (Jira also shows Ghostline's welcome page right after install, and a Jira admin can reach it from **Apps → Manage apps → Ghostline → Get started**. Its **Load sample data** button opens the same audit page.)
+2. Select **Load sample data** in the page header. It opens the sample loader.
 3. In the **Sample data** card, keep **Create a sample project** with the key `GHST`, and press **Load sample data**. It creates the GHST project with 24 work items (16 closed as Done, 8 open), all with photos, and turns the Done gate on for GHST. If some rows fail, select **Retry … unfinished**.
 4. When the card reads **Sample data ready in GHST**, select **Close**. The **Getting started** guide is on the same page. It has five steps:
    - **Load sample data.** Done after step 3.
