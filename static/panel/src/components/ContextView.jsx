@@ -12,10 +12,12 @@ export function ContextView({ data }) {
   const baseline = state?.baseline;
   const screen = screenFor(data);
   // The lozenge follows the screen, as the panel's header does: a before photo being read is not "No before photo".
-  const shown = screen === 'needs-baseline' || screen === 'baselining' ? 'analysing' : status;
-  // Waiting on a person (a before photo to attach, an after photo to capture): the still waiting glyph.
-  // Ghostline's own work (reading the before photo, checking the after photo) keeps the pending one.
-  const waitingOnPerson = screen === 'baselined' || screen === 'empty';
+  // This view never starts a read (App's panelEffects), so with no read running the photo is "not read yet",
+  // not "Reading": a person waiting here would wait forever (#475).
+  const shown = screen === 'baselining' ? 'analysing' : screen === 'needs-baseline' ? 'not_read_yet' : status;
+  // Waiting on a person (a before photo to attach, the panel to open, an after photo to capture): the still
+  // waiting glyph. Ghostline's own work (reading the before photo, checking the after photo) keeps the pending one.
+  const waitingOnPerson = screen === 'baselined' || screen === 'empty' || screen === 'needs-baseline';
   // A reviewer's decision speaks for the shown status, not the model's reason or certainty.
   const review = currentReview(state);
   const verifying = screen === 'verifying';
@@ -40,7 +42,7 @@ export function ContextView({ data }) {
             : screen === 'baselining'
               ? 'Finding the reported problem in the before photo.'
               : screen === 'needs-baseline'
-                ? 'Ghostline reads the before photo when you open the Ghostline panel.'
+                ? "Open the Ghostline proof of fix panel on this work item to read the before photo. This summary doesn't start the check."
                 : null;
   // While a new after photo is being checked, show it, without the old verdict's mark.
   const afterId = verifying

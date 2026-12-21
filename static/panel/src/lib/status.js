@@ -31,6 +31,8 @@ export const STATUS_META = {
   none: { tone: 'neutral', label: 'No before photo', title: 'Waiting for a before photo' },
   analysing: { tone: 'info', label: 'Reading before photo', title: 'Reading the before photo' }, // UI-only pseudo-status
   unread: { tone: 'warning', label: 'Before photo not read', title: 'The before photo was not read' }, // UI-only pseudo-status
+  // The issue-context view never starts a read, so a photo nobody has read yet is not "Reading" there.
+  not_read_yet: { tone: 'neutral', label: 'Before photo not read yet', title: 'The before photo is not read yet' }, // UI-only pseudo-status
   baselined: { tone: 'info', label: 'Ready for after photo', title: 'Ready for the after photo' },
   verifying: { tone: 'info', label: 'Verifying fix', title: 'Verifying fix' },
   pass: { tone: 'success', label: 'Verified', title: 'Verified' },

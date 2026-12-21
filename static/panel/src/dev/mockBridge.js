@@ -8,6 +8,9 @@
  *
  *   copied  a hard photo-check fail (the after photo is a copy of the before photo): the real verify job
  *           stops before the visual check, so the answers are unasked and no box is located
+ *   needs-baseline  a before photo nobody has read yet: the panel starts the read when it opens. &ctx=1 shows
+ *           it in the issue-context view, which never starts a read: the status is "Before photo not read yet"
+ *           and the next step names the panel by its Jira title (#475).
  *
  *   &gate=off      on any scenario: the Done gate is not on this project's workflow (getState `gate.on` false),
  *                  e.g. ?scenario=fail&gate=off. &gate=unknown answers null (the status could not be read).

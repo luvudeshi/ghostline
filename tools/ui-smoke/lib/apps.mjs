@@ -4,7 +4,7 @@
 export const APPS = {
   panel: {
     port: 6173,
-    scenarios: ['empty', 'needs-baseline', 'baselined', 'verifying', 'pass', 'fail', 'fail&gate=off', 'fail&gate=unenforced', 'uncertain', 'uncertain&unsure=allow', 'uncertain&closed=1', 'override_pass', 'cameback', 'cameback&visits=4', 'cameback&rootcause=open', 'cameback&recur=hidden', 'copied', 'nokey', 'context', 'sample', 'sample-review', 'after-removed', 'after-removed&ctx=1', 'already-queued', 'fail&crops=badbox'],
+    scenarios: ['empty', 'needs-baseline', 'needs-baseline&ctx=1', 'baselined', 'verifying', 'pass', 'fail', 'fail&gate=off', 'fail&gate=unenforced', 'uncertain', 'uncertain&unsure=allow', 'uncertain&closed=1', 'override_pass', 'cameback', 'cameback&visits=4', 'cameback&rootcause=open', 'cameback&recur=hidden', 'copied', 'nokey', 'context', 'sample', 'sample-review', 'after-removed', 'after-removed&ctx=1', 'already-queued', 'fail&crops=badbox'],
   },
   audit: {
     port: 6174,
@@ -42,6 +42,9 @@ export const EXPECT_TEXT = {
   'panel:already-queued': [/No new check was started/, /A check of this photo was just finishing\./],
   // The same removed photo in the issue-context view (`&ctx=1`): the status reads as Jira's collapsed lozenge does (#423).
   'panel:after-removed&ctx=1': [/After photo removed/, /After photo goes here/, /Open the Ghostline panel to capture a new after photo\./],
+  // A before photo nobody has read, in the issue-context view: that view never starts a read, so it is not
+  // "Reading before photo", and the next step names the panel by its Jira title (#475).
+  'panel:needs-baseline&ctx=1': [/Before photo not read yet/, /Open the Ghostline proof of fix panel on this work item to read the before photo\. This summary doesn't start the check\./],
   // The top bar is "Marked Done" (not "Reported fixed"), and one line under the pair says how both rates are worked out.
   'gadget:demo': [/Marked Done/, /Marked Done: \d+ of \d+ work items? opened or resolved in the last \d+ days\. Verified fixed: that rate times the share of checked Done work items that passed\./],
   'gadget:auditing': [/An audit of FAC is running\./],
@@ -120,6 +123,7 @@ async function periodsFit(page) {
 export const PAGE_CHECKS = {
   'panel:after-removed': [afterRemovedOffersCapture],
   'panel:after-removed&ctx=1': [contextSaysAfterRemoved],
+  'panel:needs-baseline&ctx=1': [contextNotReading],
   'panel:fail&crops=badbox': [badBoxShowsWholeCrop],
   'gadget:demo': [gapChipInTrack],
   'gadget:lowrate': [gapChipInTrack],
@@ -131,6 +135,20 @@ export const PAGE_CHECKS = {
   'audit:fresh-audited&project=KAN': [otherProjectHasOwnDashboard],
   'audit:fresh-audited&project=KAN&guide=open': [guideElsewhereLeadsToSample],
 };
+/** The issue-context view of a before photo nobody has read: a neutral "not read yet" lozenge, never "Reading" (#475). */
+async function contextNotReading(page) {
+  const seen = await page.evaluate(() => {
+    const root = document.querySelector('.gl-context');
+    const lozenge = root?.querySelector('.gl-context-head .gl-lozenge');
+    return root ? { lozenge: (lozenge?.textContent || '').trim(), state: lozenge?.className || '', text: root.innerText } : null;
+  });
+  if (!seen) return ['the issue-context view is not on the page'];
+  const bad = [];
+  if (seen.lozenge !== 'Before photo not read yet') bad.push(`context lozenge reads "${seen.lozenge}", not "Before photo not read yet"`);
+  if (!/gl-state-idle/.test(seen.state)) bad.push(`context lozenge is not in the neutral state (${seen.state})`);
+  if (/Reading before photo/.test(seen.text)) bad.push('the context view says "Reading before photo" with no read running');
+  return bad;
+}
 /** A pass whose after photo was removed must not offer "Close as verified" or a re-check of the missing photo. */
 async function afterRemovedOffersCapture(page) {
   const names = await page.evaluate(() => [...document.querySelectorAll('#root button')].map((b) => (b.textContent || '').trim()));
