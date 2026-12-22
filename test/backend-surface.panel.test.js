@@ -636,6 +636,61 @@ describe('panel resolver', () => {
   });
 });
 
+describe('getState: what the panel may offer (#503)', () => {
+  const before = att('1', 'leak.jpg', '2026-12-01T10:01:00Z');
+  const after = att('2', 'ghostline-after-1.jpg', '2026-12-04T10:00:00Z', 'tech');
+  const newer = att('3', 'ghostline-after-2.jpg', '2026-12-05T10:00:00Z', 'tech');
+  const state = (status, extra = {}) => ({
+    status,
+    baseline: { before: { attachmentId: '1' } },
+    verdict: { verdict: 'fail', model: 'claude-x', after: { attachmentId: '2' } },
+    ...extra,
+  });
+  const grantOnly = (allowed) =>
+    m.requestJira.mockImplementation(async (r) => {
+      const perms = new URLSearchParams(r.value.split('?')[1]).get('permissions')?.split(',') ?? [];
+      return permsRes(perms.filter((p) => allowed.includes(p)));
+    });
+
+  it('beforeMissing: the before photo that was read is gone, replaced or not', async () => {
+    m.jira.getState.mockResolvedValue({ status: 'baselined', baseline: { before: { attachmentId: '1' } } });
+    m.jira.getIssue.mockResolvedValue(issueWith([before]));
+    expect((await call('getState')).beforeMissing).toBe(false);
+    m.jira.getIssue.mockResolvedValue(issueWith([att('9', 'leak-again.jpg', '2026-12-02T10:00:00Z')]));
+    const res = await call('getState');
+    expect(res.beforeMissing).toBe(true);
+    expect(res.photos.before.id).toBe('9');
+  });
+
+  it('canRerun answers what requestVerify would: a reviewer may re-run a judged photo, a technician may not', async () => {
+    m.jira.getState.mockResolvedValue(state('fail'));
+    m.jira.getIssue.mockResolvedValue(issueWith([before, after]));
+    grantOnly(['BROWSE_PROJECTS', 'EDIT_ISSUES']);
+    expect((await call('getState')).canRerun).toBe(false);
+    expect((await call('requestVerify', { afterAttachmentId: '2' })).error).toMatch(/already checked/);
+    grantOnly(['BROWSE_PROJECTS', 'EDIT_ISSUES', 'ADMINISTER_PROJECTS']);
+    expect((await call('getState')).canRerun).toBe(true);
+  });
+
+  it('canRerun: a technician may re-run a check that never judged the photo; nobody re-runs a reviewer decision', async () => {
+    m.jira.getIssue.mockResolvedValue(issueWith([before, after]));
+    grantOnly(['BROWSE_PROJECTS', 'EDIT_ISSUES']);
+    m.jira.getState.mockResolvedValue(state('uncertain', { verdict: { verdict: 'uncertain', model: 'none', after: { attachmentId: '2' } } }));
+    expect((await call('getState')).canRerun).toBe(true);
+    grantOnly(['BROWSE_PROJECTS', 'EDIT_ISSUES', 'ADMINISTER_PROJECTS']);
+    m.jira.getState.mockResolvedValue(state('override_fail'));
+    expect((await call('getState')).canRerun).toBe(false);
+  });
+
+  it('newestAfter is the newest after photo, while photos.after stays the one the verdict is about', async () => {
+    m.jira.getState.mockResolvedValue(state('fail'));
+    m.jira.getIssue.mockResolvedValue(issueWith([before, after, newer]));
+    const res = await call('getState');
+    expect(res.photos.after.id).toBe('2');
+    expect(res.newestAfter.id).toBe('3');
+  });
+});
+
 describe('requestVerify refusals', () => {
   const twoPhotos = () => issueWith([att('1', 'leak.jpg', '2026-12-01T10:01:00Z'), att('2', 'fixed.jpg', '2026-12-04T10:00:00Z', 'tech')]);
   const grantOnly = (allowed) =>

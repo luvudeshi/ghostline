@@ -165,6 +165,37 @@ export function verifiedAfterMissing(state, issue) {
   return !decideGate({ state, attachmentIds: attachmentIdsOf(issue) }).result;
 }
 
+/**
+ * True when the before photo Ghostline read is no longer attached (removed, or replaced by another one):
+ * there is nothing left to line an after photo up with, so the panel asks for a before photo again (#503).
+ */
+export function storedBeforeMissing(state, issue) {
+  const id = state?.baseline?.before?.attachmentId;
+  if (id == null || id === '' || !Array.isArray(issue?.fields?.attachment)) return false;
+  return !attachmentIdsOf(issue).includes(String(id));
+}
+
+/**
+ * May this user run the check again on the after photo the verdict is about? The same rule requestVerify
+ * applies, asked ahead of time so the panel doesn't show a button the server refuses (#503).
+ * -> true | false | null (no verdict to re-run, or it couldn't be read: the panel keeps the button).
+ */
+export async function mayRerun(issueKey, state, issue) {
+  const afterId = state?.verdict?.after?.attachmentId;
+  if (afterId == null) return null;
+  const after = photosForIssue(issue, String(afterId)).after;
+  if (!after || String(after.id) !== String(afterId) || reviewerDecided(state, afterId)) return false;
+  try {
+    // The state is passed so this follows the same "which after photo counts" rule as requestVerify.
+    await assertMayVerify(issueKey, { state, after, newestAfterId: photosForIssue(issue, undefined, state).after?.id ?? null });
+    return true;
+  } catch (err) {
+    if (err instanceof UserError) return false;
+    console.warn(`[ghostline] could not tell who may re-run ${issueKey}: ${err?.message || err}`);
+    return null;
+  }
+}
+
 /** Strips an optional data-URL prefix and validates base64 content. Returns a Buffer. */
 export function decodeUpload(base64, mimeType) {
   if (typeof mimeType !== 'string' || !/^image\/[a-z0-9.+-]+$/i.test(mimeType)) {
@@ -338,6 +369,8 @@ export async function handleGetState(req) {
   const projectKey = String(issue.fields?.project?.key || keyPrefix).toUpperCase();
   await gateWarm;
   const settings = await settingsRead;
+  // Not asked while a check runs: the panel polls then, and shows no "Verify fix again" button.
+  const canRerun = jobInFlight(job) ? null : await mayRerun(issueKey, state, issue);
   return {
     issueKey,
     // As this user may read it: a work item they can't see is not named (stateForViewer).
@@ -345,6 +378,12 @@ export async function handleGetState(req) {
     photos,
     // A pass whose verified after photo was removed: Done stays blocked until a new after photo is checked.
     afterMissing: verifiedAfterMissing(state, issue),
+    // The before photo that was read is gone: the panel reads the new one, or asks for one.
+    beforeMissing: storedBeforeMissing(state, issue),
+    // The newest after photo, which can be newer than the one the verdict is about (`photos.after`).
+    newestAfter: photosForIssue(issue, undefined, state).after,
+    // Whether this user may re-run the check on the verdict's after photo: true | false | null (unknown).
+    canRerun,
     job: job ?? null,
     hasApiKey: Boolean(process.env.ANTHROPIC_API_KEY),
     issueStatusCategory: issue.fields?.status?.statusCategory?.key ?? null,

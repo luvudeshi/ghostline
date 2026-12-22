@@ -7,6 +7,12 @@ import { ShutterIcon, SpinnerIcon, UploadIcon } from '../Icons.jsx';
 const MAX_FILE_BYTES = 40 * 1024 * 1024;
 /** Some browsers (Chrome on Windows / Android for HEIC) report an empty `type`: fall back to the extension. */
 const IMAGE_EXT = /\.(jpe?g|png|heic|heif|webp|gif|bmp|avif)$/i;
+const isHeic = (file) => /^image\/hei[cf]/i.test(file.type || '') || /\.(heic|heif)$/i.test(file.name || '');
+/** A photo this browser can't decode: the HEIC advice only for a HEIC file, not for a damaged JPEG. */
+export const unreadablePhotoText = (file) =>
+  isHeic(file)
+    ? 'This browser cannot open that photo format (HEIC is only supported in Safari). Try a JPEG.'
+    : 'This photo couldn’t be opened. The file may be damaged. Try another photo.';
 const looksLikeImage = (file) => (file.type ? file.type.startsWith('image/') : IMAGE_EXT.test(file.name || ''));
 
 /**
@@ -45,7 +51,7 @@ export function FilePicker({ ghost, mode, opacity, defectBox, defectSpace, reaso
     } catch (err) {
       setError(
         err?.message?.includes('could not be read')
-          ? 'This browser cannot open that photo format (HEIC is only supported in Safari). Try a JPEG.'
+          ? unreadablePhotoText(file)
           : err?.message || 'The photo couldn’t be opened.',
       );
     } finally {

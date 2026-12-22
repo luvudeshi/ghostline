@@ -177,6 +177,53 @@ export function isStalledVerifying(state, job, now = Date.now()) {
   return Number.isFinite(updated) && now - updated > VERIFYING_STALE_MS;
 }
 
+/** A pass or an approval whose after photo is still attached, or a work item that is already Done. */
+function verdictStands(data) {
+  if (data?.issueStatusCategory === 'done') return true;
+  const status = data?.state?.status;
+  return (status === STATUS.PASS || status === STATUS.OVERRIDDEN_PASS) && !data?.afterMissing;
+}
+
+/**
+ * When the running check began, for the timer and the "No result yet" timeout of a panel opened mid-check:
+ * the job's own start, not the moment the panel was opened. Never in the future (a phone's clock can lag).
+ */
+export function checkStartedAt(job, now = Date.now()) {
+  const at = Date.parse(job?.startedAt || job?.at || '');
+  return Number.isFinite(at) ? Math.min(at, now) : now;
+}
+
+/**
+ * Did the model really judge the photos? No API key, a used-up budget, an unreadable photo and a check that
+ * died all store confidence 0, which is a placeholder and must not be shown as "Unsure, 0%".
+ */
+export function certaintyMeasured(verdict) {
+  if (!verdict || hardFlagsOf(verdict).length) return false;
+  if (!verdict.model || verdict.model === 'none' || verdict.analysis === null) return false;
+  const models = verdict.analysis?.models;
+  return !(Array.isArray(models) && models.length === 0);
+}
+
+/**
+ * A newer after photo than the one the verdict is about, attached but not checked (its check failed to
+ * start, or it was added in Jira): the verdict screen offers to verify it. Null when there is none.
+ */
+export function uncheckedAfter(state, photos, newestAfter) {
+  const judged = state?.verdict?.after;
+  if (!newestAfter || !judged?.attachmentId || String(newestAfter.id) === String(judged.attachmentId)) return null;
+  const [taken, was] = [Date.parse(newestAfter.created ?? ''), Date.parse(judged.created ?? '')];
+  if (Number.isFinite(taken) && Number.isFinite(was) && taken < was) return null;
+  return verifiableAttachedAfter(state, { before: photos?.before, after: newestAfter });
+}
+
+/** What to do next on a settled verdict, for the sidebar summary. Null when nothing is left to do there. */
+export function verdictNextStep(status, { done = false } = {}) {
+  if (done) return null;
+  if (status === STATUS.FAIL || status === STATUS.OVERRIDDEN_FAIL) return 'Open the Ghostline panel to capture a new after photo.';
+  if (status === STATUS.UNCERTAIN) return 'Waiting for a reviewer. You can also capture a clearer after photo in the Ghostline panel.';
+  return null;
+}
+
 /**
  * Decide which screen the panel should show for a getState response.
  * @param {{state?:object|null, photos?:{before?:object|null, after?:object|null}, job?:object|null}} data
@@ -192,6 +239,12 @@ export function screenFor(data, now = Date.now()) {
   const jobActive = jobInFlight(job, now);
   const verifyFailed = (job?.state === 'error' && job.kind === 'verify') || isStalledVerifying(state, job, now);
   if ((status === STATUS.VERIFYING && !verifyFailed) || (jobActive && job.kind === 'verify')) return 'verifying';
+  // The before photo that was read is gone (getState's beforeMissing): a new after photo has nothing to be
+  // lined up with, so read the replacement, or ask for one. A verified or closed item keeps its verdict.
+  if (data?.beforeMissing && !verdictStands(data)) {
+    if (jobActive && job.kind === 'baseline') return 'baselining';
+    return data?.photos?.before ? 'needs-baseline' : 'empty';
+  }
   if (TERMINAL_STATUSES.includes(status) && state?.verdict) return 'verdict';
   if (TERMINAL_STATUSES.includes(status) && state?.review) return 'verdict';
   if (verifyFailed && state?.verdict?.verdict) return 'verdict';

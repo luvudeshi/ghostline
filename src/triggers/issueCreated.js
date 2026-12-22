@@ -2,7 +2,8 @@
 // avi:jira:created:issue / avi:jira:created:attachment -> enqueue a baseline when the work item has
 // a photo and no baseline exists yet (and none is already queued/running).
 import { getIssue, getState } from '../pipeline/jira.js';
-import { listImageAttachments, isImage, EVIDENCE_PREFIX, AFTER_PREFIX } from '../pipeline/attachments.js';
+import { GATE_ALLOWED_STATUSES } from '../contracts.js';
+import { listImageAttachments, classifyPhotos, isImage, EVIDENCE_PREFIX, AFTER_PREFIX } from '../pipeline/attachments.js';
 import { getJob } from '../store/kvs.js';
 import { enqueueBaseline } from '../jobs/enqueue.js';
 
@@ -26,6 +27,23 @@ function isOwnUpload(att) {
   return name.startsWith(EVIDENCE_PREFIX) || name.startsWith(AFTER_PREFIX);
 }
 
+/**
+ * The before photo that was read has been removed and another photo now takes its place (#503). A verified
+ * or approved work item keeps its record, and the after photo already judged never counts as the new one.
+ */
+function beforeReplaced(state, issue) {
+  if (GATE_ALLOWED_STATUSES.includes(state.status)) return false;
+  const attachments = listImageAttachments(issue);
+  if (attachments.some((a) => String(a.id) === String(state.baseline.before.attachmentId))) return false;
+  const { before } = classifyPhotos({
+    attachments,
+    reporterAccountId: issue.fields?.reporter?.accountId ?? null,
+    issueCreated: issue.fields?.created ?? null,
+    preferredAfterId: state.verdict?.after?.attachmentId ?? null,
+  });
+  return Boolean(before);
+}
+
 /** @returns {Promise<{enqueued:boolean, reason:string, issueKey?:string}>} never throws */
 export async function onIssueCreated(event) {
   try {
@@ -44,7 +62,7 @@ export async function onIssueCreated(event) {
     if (!listImageAttachments(issue).length) return { enqueued: false, reason: 'no-images', issueKey };
 
     const [state, job] = await Promise.all([getState(issueKey), getJob(issueKey).catch(() => null)]);
-    if (state?.baseline?.before?.attachmentId) return { enqueued: false, reason: 'already-baselined', issueKey };
+    if (state?.baseline?.before?.attachmentId && !beforeReplaced(state, issue)) return { enqueued: false, reason: 'already-baselined', issueKey };
     if (jobInFlight(job)) return { enqueued: false, reason: 'job-in-flight', issueKey };
 
     await enqueueBaseline(issueKey);

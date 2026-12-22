@@ -10,8 +10,9 @@ export class ApiError extends Error {
   }
 }
 
+const TOO_LARGE = 'The photo is too large to send. Try again; it will be compressed further.';
 const FRIENDLY = [
-  [/payload.*(too large|exceed)|413/i, 'The photo is too large to send. Try again; it will be compressed further.'],
+  [/payload.*(too large|exceed)/i, TOO_LARGE],
   [/timed? ?out|timeout/i, 'Jira took too long to respond. Try again.'],
   [/network|failed to fetch/i, 'Network problem talking to Jira. Check your connection and try again.'],
 ];
@@ -20,6 +21,9 @@ function friendly(message) {
   for (const [re, text] of FRIENDLY) if (re.test(message)) return text;
   return message;
 }
+
+/** A bare 413 is an HTTP status only in the bridge's own errors: a resolver's sentence can name FAC-413. */
+const bridgeError = (message) => (/(^|[^-\w])413\b/.test(message) ? TOO_LARGE : friendly(message));
 
 /**
  * Calls a panel resolver. Resolvers return `{ error }` instead of throwing; we turn that into an ApiError
@@ -30,7 +34,7 @@ export async function call(name, payload) {
   try {
     res = await invoke(name, payload ?? {});
   } catch (err) {
-    throw new ApiError(friendly(err?.message || 'Couldn’t reach Ghostline. Try again in a moment.'), { name, cause: err });
+    throw new ApiError(bridgeError(err?.message || 'Couldn’t reach Ghostline. Try again in a moment.'), { name, cause: err });
   }
   if (res && typeof res === 'object' && 'body' in res && Object.keys(res).every((k) => k === 'body' || k === 'metadata')) {
     res = res.body;

@@ -48,6 +48,12 @@
  *           malformed box from the server), e.g. ?scenario=fail&crops=badbox. The before close-up then shows
  *           the whole stored crop with no mark.
  *
+ *   &newer=1       on a verdict scenario: a newer after photo is attached but not checked (`newestAfter`), e.g.
+ *                  ?scenario=fail&newer=1. &rerun=off: this user may not run the check again (`canRerun` false).
+ *   &judged=no     on a verdict scenario: no model judged the photos, so the stored confidence is a placeholder 0.
+ *   &before=removed    the before photo that was read is gone (`beforeMissing`), with none left on the work item;
+ *                  &before=replaced: another before photo is attached in its place, not read yet.
+ *
  *   empty   no photos yet: what to do next, and the link to the sample data on the Ghostline Audit page
  *   sample  an open sample work item from "Load sample data" (live-02, the real sample photos) waiting for its
  *           after photo; "Use the sample after photo" opens it on the line-up review step (the ghost of the
@@ -468,21 +474,29 @@ function photos() {
   return { before: b, after: afterId ? { id: afterId, filename: `ghostline-after-${afterId}.jpg` } : null };
 }
 
+const beforeGone = ['removed', 'replaced'].includes(params.get('before'));
+const viewedVerdict = () =>
+  params.get('judged') === 'no' && sim.verdict ? { ...sim.verdict, model: 'none', confidence: 0, analysis: null, flags: [] } : sim.verdict;
+
 const handlers = {
   async getState() {
     return {
       issueKey,
       state: {
         status: sim.status,
-        confidence: sim.verdict?.confidence ?? null,
+        confidence: viewedVerdict()?.confidence ?? null,
         baseline: sim.baseline,
-        verdict: sim.verdict,
+        verdict: viewedVerdict(),
         review: sim.review,
         recurrenceOf: viewerRecurrence(),
         capture: sim.capture ?? null,
         updatedAt: new Date().toISOString(),
       },
-      photos: photos(),
+      photos: params.get('before') === 'removed' ? { ...photos(), before: null } : photos(),
+      beforeMissing: beforeGone,
+      newestAfter:
+        params.get('newer') === '1' ? { id: '2999', filename: 'after-second-try.jpg', created: new Date().toISOString() } : photos().after,
+      canRerun: params.get('rerun') !== 'off',
       // A pass whose verified after photo is no longer attached (src/resolvers/panel.js verifiedAfterMissing).
       afterMissing: ['pass', 'override_pass'].includes(sim.status) && removedIds.has(String(sim.verdict?.after?.attachmentId)),
       job: sim.job,

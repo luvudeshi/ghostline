@@ -10,7 +10,7 @@ import { ReviewStamp } from './ReviewStamp.jsx';
 import { Button, PunchList, PunchRow, certaintyWord, photoCaption, toneState } from './ui.jsx';
 import { CameraIcon, OpenIcon, RefreshIcon, VerdictGlyph } from './Icons.jsx';
 import { formatWhen } from './format.js';
-import { QUESTIONS, STATUS, TERMINAL_STATUSES, currentReview, flagText, hardFlagsOf, NOT_ASKED_TEXT, statusMeta, verdictAnswer } from '../lib/status.js';
+import { QUESTIONS, STATUS, TERMINAL_STATUSES, currentReview, flagText, certaintyMeasured, hardFlagsOf, NOT_ASKED_TEXT, statusMeta, verdictAnswer } from '../lib/status.js';
 import { orderPunchRows } from '../lib/punchOrder.js';
 
 /** Sentence under the verdict word when the check gave no reason of its own. Never celebrates. */
@@ -52,7 +52,7 @@ function answerSentence(q, verdict) {
 }
 
 /** Screen 5: the verdict. The answers ink in, then the marks are drawn onto the evidence. */
-export function VerdictCard({ state, photos, gate = null, onCloseVerified, closing, alreadyDone, onRecapture, onRerun, rerunning }) {
+export function VerdictCard({ state, photos, gate = null, onCloseVerified, closing, alreadyDone, onRecapture, onRerun, rerunning, canRerun = true, newerAfter = null }) {
   const [showEvidence, setShowEvidence] = useState(false);
   const evidenceId = useId();
   const evidenceRef = useRef(null);
@@ -215,7 +215,7 @@ export function VerdictCard({ state, photos, gate = null, onCloseVerified, closi
   // The stamp's last lines: certainty and when it was checked; a reviewer's decision countersigns it.
   const checkedWhen = formatWhen(verdict?.createdAt);
   const certaintyLine =
-    certainty && !stoppedEarly && !isOverride ? `${certainty}, ${Math.round(Number(confidence))}%.` : null;
+    certainty && certaintyMeasured(verdict) && !isOverride ? `${certainty}, ${Math.round(Number(confidence))}%.` : null;
   const stampMeta = [certaintyLine, checkedWhen ? `Checked ${checkedWhen}` : null].filter(Boolean).join(' ') || null;
   const reviewedWhen = review ? formatWhen(review.at) : null;
   const stamp = (
@@ -328,7 +328,7 @@ export function VerdictCard({ state, photos, gate = null, onCloseVerified, closi
               ) : null}
               {/* A reviewer's decision on this after photo stands (the resolver refuses to re-run it): a new
                   after photo is the way forward, offered above. */}
-              {isOverride || afterGone ? null : (
+              {isOverride || afterGone || !canRerun ? null : (
                 <Button appearance="link" icon={<RefreshIcon />} onClick={() => onRerun(afterId)} loading={rerunning} disabled={!afterId}>
                   Verify fix again
                 </Button>
@@ -339,6 +339,16 @@ export function VerdictCard({ state, photos, gate = null, onCloseVerified, closi
                 </Button>
               ) : null}
             </div>
+            {newerAfter && !alreadyDone ? (
+              <p className="gl-attached">
+                <span>
+                  A newer after photo is attached: <span className="gl-filename">{newerAfter.filename}</span>
+                </span>
+                <Button appearance="link" loading={rerunning} onClick={() => onRerun(newerAfter.id)}>
+                  Verify attached photo
+                </Button>
+              </p>
+            ) : null}
           </div>
 
           {/* The result card opens straight under the button that shows it (#341 had left it at the end of the

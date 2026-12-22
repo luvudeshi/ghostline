@@ -65,6 +65,20 @@ describe('onIssueCreated', () => {
     expect(enqueueBaseline).not.toHaveBeenCalled();
   });
 
+  it('reads the new before photo when the one it read was replaced (#503)', async () => {
+    const stored = (status, extra = {}) => ({ status, baseline: { before: { attachmentId: '1' } }, ...extra });
+    getIssue.mockResolvedValue(issue([att(2, 'leak-again.jpg', '2026-12-02T09:00:00Z')]));
+    getState.mockResolvedValue(stored('baselined'));
+    expect((await onIssueCreated({ issue: { key: 'FAC-1' } })).reason).toBe('baseline-queued');
+    // A verified work item keeps its record.
+    getState.mockResolvedValue(stored('pass'));
+    expect((await onIssueCreated({ issue: { key: 'FAC-1' } })).reason).toBe('already-baselined');
+    // The after photo that was judged is not a new before photo.
+    getState.mockResolvedValue(stored('fail', { verdict: { after: { attachmentId: '2' } } }));
+    expect((await onIssueCreated({ issue: { key: 'FAC-1' } })).reason).toBe('already-baselined');
+    expect(enqueueBaseline).toHaveBeenCalledTimes(1);
+  });
+
   it('never throws', async () => {
     getIssue.mockRejectedValue(new Error('500'));
     expect((await onIssueCreated({ issue: { key: 'FAC-1' } })).reason).toMatch(/error: 500/);
