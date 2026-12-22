@@ -4,7 +4,7 @@ Ghostline checks that a repair closed as Done really is fixed, by comparing the 
 
 ## Fast path after install
 
-**Check first.** On **Get started**, the **Claude API key** row should show **Done**; select **Test connection** to confirm. If every verdict says **Needs review**, the AI connection is down, and that row shows it.
+**Check first.** On **Get started**, the **Claude API key** row should show **Done**; select **Test connection** to confirm. If every verdict says **Needs review**, select **Test connection** again: **Claude is not reachable** means the key or the connection is the problem. Every check also goes to review once the site's monthly AI budget is used up (**Ghostline settings → Usage**).
 
 | Do this | Expect |
 | --- | --- |
@@ -16,7 +16,7 @@ Ghostline checks that a repair closed as Done really is fixed, by comparing the 
 <!-- TODO(Luv): add the measured times for loading the sample data, a live verify and the audit (#37). -->
 <!-- TODO(Luv): put the fast path's total time back in its heading once #37 has it. -->
 
-The full tour, with the audit, the review queue and a verdict of each kind, is in section 2.
+The full tour, with the audit, the review queue and the other verdicts, is in section 2.
 
 ## 1. Install
 
@@ -37,12 +37,12 @@ The full tour, with the audit, the review queue and a verdict of each kind, is i
 3. In the **Sample data** card, keep **Create a sample project** with the key `GHST`, and press **Load sample data**. It creates the GHST project with 24 work items (16 closed as Done, 8 open), all with photos, and turns the Done gate on for GHST. If some rows fail, select **Retry … unfinished**.
 4. When the card reads **Sample data ready in GHST**, select **Close**. The **Getting started** guide is on the same page. It has five steps:
    - **Load sample data.** Done after step 3.
-   - **Run the audit.** Select **Run audit**. It takes about a minute. The sample history includes reused after photos and a recurrence. Open a work item marked **Not fixed** and try **Side by side**, **Wipe** and **Ghost**.
+   - **Run the audit.** Select **Run audit**. It takes a minute or two (about 90 seconds for the 16 sample work items on a fresh site). The sample history includes reused after photos and a recurrence. Open a work item marked **Not fixed** and try **Side by side**, **Wipe** and **Ghost**.
    - **Verify a fix live.** Open one of the suggested work items. If it doesn't show the **Ghostline proof of fix** panel, select **View app actions** (the hexagon icon under its title), then **Ghostline proof of fix**. In that panel, either select **Capture after photo**, or select **Use the sample after photo**, check the line-up with the before photo and select **Verify with this photo**. If an after photo is already attached, select **Verify attached photo**. The verdict appears in under a minute.
    - **Turn on the Done gate.** Loading the sample data normally turns it on, and the step shows **Done**. If not, select **Add Done gate**.
    - **See the gate block a fake fix.** Select **Move to Done**. Ghostline tries to close an open sample whose fix isn't proven, and the guide shows Jira's refusal.
 
-If you close the guide, **Getting started** at the top of the Ghostline Audit page brings it back.
+If you select **Hide the guide**, **Getting started** at the top of the Ghostline Audit page brings it back.
 
 ### Test script: one sample per verdict
 
@@ -117,4 +117,4 @@ Run `/mcp` in Claude Code, select `ghostline` and sign in with Atlassian for you
 - **No verdict yet.** A check takes a little while. In our live checks, a work item with both photos that was moved to Done had its verdict 16 to 26 seconds later, and the comment, evidence card and label about 5 seconds after that. Select **Refresh** in the panel if it still shows the earlier state.
 - **Run audit finds nothing.** Make sure the sample history finished loading, then wait a minute for Jira search to index the closed work items.
 - **No camera.** Select **Upload a photo instead** in the panel.
-- **Everything goes to review.** The AI connection is down or not set. Check the **Setup checklist** on **Get started**, or ask on [Ghostline support](https://github.com/luvudeshi/ghostline/issues). Keep credentials and work item data out of public issues.
+- **Everything goes to review.** The AI connection is down or not set, or the monthly AI budget is used up (**Ghostline settings → Usage**). Check the **Setup checklist** on **Get started**, or ask on [Ghostline support](https://github.com/luvudeshi/ghostline/issues). Keep credentials and work item data out of public issues.
