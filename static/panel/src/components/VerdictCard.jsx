@@ -56,16 +56,6 @@ export function VerdictCard({ state, photos, gate = null, onCloseVerified, closi
   const [showEvidence, setShowEvidence] = useState(false);
   const evidenceId = useId();
   const evidenceRef = useRef(null);
-  // The result card opens right under its button; bring it into view (without moving focus off the button)
-  // where the button sits near the bottom of a phone's screen.
-  const evidenceOpen = showEvidence && Boolean(state?.verdict?.evidenceAttachmentId);
-  useEffect(() => {
-    if (!evidenceOpen) return;
-    const el = evidenceRef.current;
-    if (!el?.scrollIntoView) return;
-    const reduce = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    el.scrollIntoView({ block: 'nearest', behavior: reduce ? 'auto' : 'smooth' });
-  }, [evidenceOpen]);
   const verdict = state?.verdict || null;
   // If a re-run failed the stored status may still read `verifying`; show the last real verdict instead.
   const status = TERMINAL_STATUSES.includes(state?.status) ? state.status : verdict?.verdict || state?.status;
@@ -94,6 +84,20 @@ export function VerdictCard({ state, photos, gate = null, onCloseVerified, closi
     verifiedAfterId != null &&
     photos != null &&
     String(photos.after?.id ?? '') !== String(verifiedAfterId);
+  // The result card opens right under its button; bring it into view (without moving focus off the button)
+  // where the button sits near the bottom of a phone's screen.
+  const evidenceOpen = showEvidence && !afterGone && Boolean(state?.verdict?.evidenceAttachmentId); // the toggle is gone with the after photo, so the card closes too
+  // ...and stays closed if the photo comes back: reset the choice, don't just mask it.
+  useEffect(() => {
+    if (afterGone) setShowEvidence(false);
+  }, [afterGone]);
+  useEffect(() => {
+    if (!evidenceOpen) return;
+    const el = evidenceRef.current;
+    if (!el?.scrollIntoView) return;
+    const reduce = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    el.scrollIntoView({ block: 'nearest', behavior: reduce ? 'auto' : 'smooth' });
+  }, [evidenceOpen]);
   const confidence = state?.confidence ?? verdict?.confidence;
   const animate = isFresh(review?.at || verdict?.createdAt);
 
@@ -210,20 +214,21 @@ export function VerdictCard({ state, photos, gate = null, onCloseVerified, closi
     ? 'forensics'
     : (rows.find((r) => r.key === 'defectResolved' && r.state === vstate) || rows.find((r) => r.state === vstate))?.key;
   // Shown order: the three questions, then Photo checks, unless Photo checks decided the verdict.
+  // A verified result whose after photo was removed is superseded: none of its reasoning or answers still applies.
   const shownRows = orderPunchRows(rows, { decisiveKey, stoppedEarly });
 
   // The stamp's last lines: certainty and when it was checked; a reviewer's decision countersigns it.
   const checkedWhen = formatWhen(verdict?.createdAt);
   const certaintyLine =
     certainty && !stoppedEarly && !isOverride ? `${certainty}, ${Math.round(Number(confidence))}%.` : null;
-  const stampMeta = [certaintyLine, checkedWhen ? `Checked ${checkedWhen}` : null].filter(Boolean).join(' ') || null;
+  const stampMeta = afterGone ? null : [certaintyLine, checkedWhen ? `Checked ${checkedWhen}` : null].filter(Boolean).join(' ') || null;
   const reviewedWhen = review ? formatWhen(review.at) : null;
   const stamp = (
     <ReviewStamp
       // A removed verified after photo: no outcome is inked on the before photo; the check's record stays.
       state={afterGone ? 'waiting' : vstate}
       word={afterGone ? 'After photo removed' : meta.label}
-      reason={sentence || null}
+      reason={afterGone ? 'The after photo was removed; capture a new one.' : sentence || null}
       meta={stampMeta}
       sign={review ? `Reviewed${reviewedWhen ? ` ${reviewedWhen}` : ''}` : null}
       as="h2"
@@ -316,7 +321,7 @@ export function VerdictCard({ state, photos, gate = null, onCloseVerified, closi
                   Open review queue
                 </Button>
               ) : null}
-              {verdict?.evidenceAttachmentId ? (
+              {verdict?.evidenceAttachmentId && !afterGone ? (
                 <Button
                   appearance="link"
                   aria-expanded={showEvidence}
@@ -339,6 +344,9 @@ export function VerdictCard({ state, photos, gate = null, onCloseVerified, closi
                 </Button>
               ) : null}
             </div>
+            {verdict?.evidenceAttachmentId && !afterGone ? (
+              <p className="gl-subtle">The result card is the evidence image Ghostline attached to the work item.</p>
+            ) : null}
           </div>
 
           {/* The result card opens straight under the button that shows it (#341 had left it at the end of the
@@ -388,7 +396,7 @@ export function VerdictCard({ state, photos, gate = null, onCloseVerified, closi
           ) : null}
           </ComparedCrops>
 
-          {shownRows.length ? (
+          {shownRows.length && !afterGone ? (
             <PunchList label="What Ghostline checked">
               {shownRows.map((r, i) => (
                 <PunchRow
@@ -409,7 +417,7 @@ export function VerdictCard({ state, photos, gate = null, onCloseVerified, closi
             </PunchList>
           ) : null}
 
-          {why.length ? (
+          {why.length && !afterGone ? (
             <div className="gl-why">
               <h3 className="gl-h3">Why</h3>
               <ul>

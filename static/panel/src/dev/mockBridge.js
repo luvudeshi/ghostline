@@ -449,7 +449,7 @@ const MOCK_VISITS = [
     issueKey: 'FAC-7',
     summary: 'Chilled water return leaking at the flanged joint (CHW-PR-112)',
     reportedAt: iso(9 * 86400000),
-    // Closed as fixed 6 days before this one was reported (the strip's "came back after 6 days").
+    // Closed as fixed 6 days before this one was reported (the strip's "came back 6 days after the earlier work item was closed").
     resolvedAt: iso(7 * 86400000),
     assignee: 'Marco Ruiz',
     verdictStatus: 'pass',
