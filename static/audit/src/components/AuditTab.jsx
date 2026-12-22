@@ -24,7 +24,7 @@ import { AssigneeChart, Ruler } from './AssigneeChart.jsx';
 import { ItemDetail } from './ItemDetail.jsx';
 import { RecurrenceChains, ReusedClusters } from './Insights.jsx';
 import { PublishReportButton } from './PublishReportButton.jsx';
-import { reviewerSentence } from '../lib/reviewerCount.js';
+import { linksToQueue, reviewerSentence } from '../lib/reviewerCount.js';
 import { FindingWall, GhostWall } from './Wall.jsx';
 import { Thumb } from './ImagePair.jsx';
 import { Marks } from './Marks.jsx';
@@ -391,6 +391,13 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview, filter 
   const audited = headline.audited;
   const denom = Number(run.eligible) || Number(run.total) || 0;
   const scope = scopeSentences(run);
+  const reviewers = {
+    count: counts.uncertain,
+    uncertainKeys: items.filter((it) => it.verdict === 'uncertain').map((it) => it.issueKey),
+    queue: reviewQueue,
+    projectKey,
+    active,
+  };
   const wallDetail = openKey && openWhere === 'wall' ? itemsByKey.get(openKey) : null;
 
   let sentence;
@@ -464,16 +471,12 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview, filter 
                 {counts.uncertain > 0 && (
                   <>
                     {' '}
-                    {reviewerSentence({
-                      count: counts.uncertain,
-                      uncertainKeys: items.filter((it) => it.verdict === 'uncertain').map((it) => it.issueKey),
-                      queue: reviewQueue,
-                      projectKey,
-                      active,
-                    })}{' '}
-                    <button type="button" className="link-btn" onClick={onOpenReview}>
-                      Open review queue
-                    </button>
+                    {reviewerSentence(reviewers)}{' '}
+                    {linksToQueue(reviewers) && (
+                      <button type="button" className="link-btn" onClick={onOpenReview}>
+                        Open review queue
+                      </button>
+                    )}
                   </>
                 )}
                 {counts.skipped > 0 && ` ${counts.skipped} could not be checked; the reasons are in the table.`}

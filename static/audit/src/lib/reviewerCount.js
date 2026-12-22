@@ -1,3 +1,14 @@
+/** How many of the audited items the queue lists. Null when that isn't known. */
+function waitingIn({ count, uncertainKeys = [], queue = null, projectKey = null, active = false }) {
+  const known = queue && Array.isArray(queue.keys) && (!queue.scope || queue.scope === projectKey);
+  if (active || !known || uncertainKeys.length !== (Number(count) || 0)) return null;
+  const listed = new Set(queue.keys);
+  return uncertainKeys.filter((k) => listed.has(k)).length;
+}
+
+/** The headline links to the queue unless it has just said that none of these items are in it. */
+export const linksToQueue = (args) => waitingIn(args) !== 0 || args.queue?.more === true;
+
 /**
  * The audit headline's words about its unsure work items (#503). An audited "Needs review" item is not always in
  * the review queue: its work item can have a result of its own, or have changed since the audit. So "need a
@@ -11,10 +22,8 @@ export function reviewerSentence({ count, uncertainKeys = [], queue = null, proj
   const n = Number(count) || 0;
   if (n < 1) return null;
   const marked = `${n} more ${n === 1 ? 'is' : 'are'} marked Needs review.`;
-  const known = queue && Array.isArray(queue.keys) && (!queue.scope || queue.scope === projectKey);
-  if (active || !known || uncertainKeys.length !== n) return marked;
-  const listed = new Set(queue.keys);
-  const waiting = uncertainKeys.filter((k) => listed.has(k)).length;
+  const waiting = waitingIn({ count, uncertainKeys, queue, projectKey, active });
+  if (waiting === null) return marked;
   if (waiting === n) return `${n} more ${n === 1 ? 'needs' : 'need'} a reviewer.`;
   // The queue is cut: the rest may wait beyond what it lists.
   if (queue.more) return marked;

@@ -3,7 +3,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { reviewerSentence } from '../static/audit/src/lib/reviewerCount.js';
+import { linksToQueue, reviewerSentence } from '../static/audit/src/lib/reviewerCount.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (p) => readFileSync(path.join(ROOT, p), 'utf8').replace(/\s+/g, ' ');
@@ -36,6 +36,14 @@ describe('reviewerSentence', () => {
     expect(say([], { queue: { keys: [], more: false, scope: 'OPS' } })).toBe(plain);
     expect(say(keys, { active: true })).toBe(plain);
     expect(say(keys, { uncertainKeys: ['FAC-1'] })).toBe(plain); // the items and the count disagree
+  });
+
+  it('links to the queue unless it says none of the items are in it', () => {
+    const link = (listed, more = false) => linksToQueue({ count: 3, uncertainKeys: keys, projectKey: 'FAC', queue: { keys: listed, more, scope: 'FAC' } });
+    expect(link(['FAC-9'])).toBe(false);
+    expect(link(['FAC-1'])).toBe(true);
+    expect(link([], true)).toBe(true);
+    expect(linksToQueue({ count: 3, uncertainKeys: keys, projectKey: 'FAC', queue: null })).toBe(true);
   });
 
   it('says nothing when no audited item is unsure', () => {
