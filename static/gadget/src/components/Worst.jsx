@@ -8,7 +8,7 @@ import { openAudit, openIssue } from '../nav.js';
  * to Not fixed items. The prints sit on a small lightbox plate (BLUELINE_V2 4c.6). The strip is static and the crops fill in as
  * they arrive (one resolver call per tile, so the numbers never wait on photos).
  */
-export function Worst({ items, projectKey }) {
+export function Worst({ items, projectKey, days }) {
   const ref = useRef(null);
   const [shown, setShown] = useState(false);
   const [thumbs, setThumbs] = useState({});
@@ -52,7 +52,7 @@ export function Worst({ items, projectKey }) {
         <h3 id="worst-title" className="sub">
           Not fixed
         </h3>
-        <button type="button" className="link worst__all" onClick={() => openAudit({ project: projectKey, status: 'broken' })}>
+        <button type="button" className="link worst__all" onClick={() => openAudit({ project: projectKey, status: 'broken', days })}>
           Open audit
         </button>
       </div>

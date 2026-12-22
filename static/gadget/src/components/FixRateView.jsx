@@ -64,7 +64,7 @@ export function FixRateView({ data, refreshing, onRefresh }) {
                   </span>{' '}
                 </>
               )}
-              <button type="button" className="link" onClick={() => openAudit({ project: projectKey, status: broken > 0 ? 'broken' : undefined })}>
+              <button type="button" className="link" onClick={() => openAudit({ project: projectKey, status: broken > 0 ? 'broken' : undefined, days })}>
                 Open audit
               </button>
             </p>
@@ -91,7 +91,7 @@ export function FixRateView({ data, refreshing, onRefresh }) {
                   Done in the period that has a before and an after photo.
                 </>
               )}{' '}
-              <button type="button" className="link" onClick={() => openAudit({ project: projectKey })}>
+              <button type="button" className="link" onClick={() => openAudit({ project: projectKey, days })}>
                 Open audit
               </button>
             </p>
@@ -104,12 +104,12 @@ export function FixRateView({ data, refreshing, onRefresh }) {
         </section>
 
         {/* DOM order is reading and focus order: the plate sits under the claim, then months and people */}
-        {showWorst && <Worst items={data.worst} projectKey={projectKey} />}
+        {showWorst && <Worst items={data.worst} projectKey={projectKey} days={days} />}
 
         {(showTrend || showOffenders) && (
           <div className="fr__side">
             {showTrend && <Trend trend={trend} reportedRate={reported.rate} />}
-            {showOffenders && <Offenders offenders={offenders} projectKey={projectKey} />}
+            {showOffenders && <Offenders offenders={offenders} projectKey={projectKey} days={days} />}
           </div>
         )}
       </div>
