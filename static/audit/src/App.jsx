@@ -53,9 +53,12 @@ export default function App() {
   const [reviewCount, setReviewCount] = useState(null);
   // More work items wait than the queue lists: the tab count reads "50+".
   const [reviewMore, setReviewMore] = useState(false);
-  const countReviews = useCallback((count, more = false) => {
+  // What the queue lists ({ keys, more, scope }), so the audit headline names only the items really waiting there.
+  const [reviewQueue, setReviewQueue] = useState(null);
+  const countReviews = useCallback((count, more = false, listed = null) => {
     setReviewCount(count);
     setReviewMore(more);
+    setReviewQueue(listed);
   }, []);
   const [calibrationVisits, setCalibrationVisits] = useState(0);
   const [toasts, setToasts] = useState([]);
@@ -67,6 +70,14 @@ export default function App() {
   // (and its tab count) reloads, since an audit or a check in a work item changes it while the tab is hidden.
   const [reviewNonce, setReviewNonce] = useState(0);
   const bumpReview = useCallback(() => setReviewNonce((n) => n + 1), []);
+  // Jira's search can list a finished run's items a few seconds late, so the queue is read once more after a run.
+  const lateBump = useRef(null);
+  const runFinished = useCallback(() => {
+    bumpReview();
+    clearTimeout(lateBump.current);
+    lateBump.current = setTimeout(bumpReview, 10000);
+  }, [bumpReview]);
+  useEffect(() => () => clearTimeout(lateBump.current), []);
   const shownTab = useRef(null);
   // Getting started guide (first run): shown by itself on a site with nothing audited, or when asked for.
   const [guideForced, setGuideForced] = useState(false);
@@ -343,7 +354,8 @@ export default function App() {
               onAssigneeChange={setAssignee}
               revealList={revealList}
               reloadToken={reviewsSaved}
-              onRunFinished={bumpReview}
+              onRunFinished={runFinished}
+              reviewQueue={reviewQueue}
             />
           )}
         </section>

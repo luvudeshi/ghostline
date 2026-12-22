@@ -24,6 +24,7 @@ import { AssigneeChart, Ruler } from './AssigneeChart.jsx';
 import { ItemDetail } from './ItemDetail.jsx';
 import { RecurrenceChains, ReusedClusters } from './Insights.jsx';
 import { PublishReportButton } from './PublishReportButton.jsx';
+import { linksToQueue, reviewerSentence } from '../lib/reviewerCount.js';
 import { FindingWall, GhostWall } from './Wall.jsx';
 import { Thumb } from './ImagePair.jsx';
 import { Marks } from './Marks.jsx';
@@ -54,7 +55,7 @@ const drawnRuns = new Set();
  * `filter` / `onFilterChange`, `assignee` / `onAssigneeChange`. `revealList` changes when a deep link asks to show
  * the filtered list: the page scrolls to it once the report is in.
  */
-export function AuditTab({ projectKey, projectName, toast, onOpenReview, filter = 'all', onFilterChange, assignee = null, onAssigneeChange, revealList = 0, reloadToken = 0, onRunFinished }) {
+export function AuditTab({ projectKey, projectName, toast, onOpenReview, filter = 'all', onFilterChange, assignee = null, onAssigneeChange, revealList = 0, reloadToken = 0, onRunFinished, reviewQueue = null }) {
   const [report, setReport] = useState(null); // { run, items, summary }
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
@@ -390,6 +391,13 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview, filter 
   const audited = headline.audited;
   const denom = Number(run.eligible) || Number(run.total) || 0;
   const scope = scopeSentences(run);
+  const reviewers = {
+    count: counts.uncertain,
+    uncertainKeys: items.filter((it) => it.verdict === 'uncertain').map((it) => it.issueKey),
+    queue: reviewQueue,
+    projectKey,
+    active,
+  };
   const wallDetail = openKey && openWhere === 'wall' ? itemsByKey.get(openKey) : null;
 
   let sentence;
@@ -463,10 +471,12 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview, filter 
                 {counts.uncertain > 0 && (
                   <>
                     {' '}
-                    {counts.uncertain === 1 ? '1 more needs a reviewer.' : `${counts.uncertain} more need a reviewer.`}{' '}
-                    <button type="button" className="link-btn" onClick={onOpenReview}>
-                      Open review queue
-                    </button>
+                    {reviewerSentence(reviewers)}{' '}
+                    {linksToQueue(reviewers) && (
+                      <button type="button" className="link-btn" onClick={onOpenReview}>
+                        Open review queue
+                      </button>
+                    )}
                   </>
                 )}
                 {counts.skipped > 0 && ` ${counts.skipped} could not be checked; the reasons are in the table.`}

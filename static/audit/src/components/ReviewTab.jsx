@@ -38,6 +38,7 @@ export function ReviewTab({ projectKey, projects, ready = true, toast, onCountCh
   const decidedRef = useRef(new Map());
   const [queue, setQueue] = useState(null);
   const [more, setMore] = useState(false); // older work items wait beyond the ones listed
+  const [loadedScope, setLoadedScope] = useState(''); // the project the listed queue was loaded for ('' = all)
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [pending, setPending] = useState(() => new Set());
@@ -71,6 +72,7 @@ export function ReviewTab({ projectKey, projects, ready = true, toast, onCountCh
       const { items: rows, more: cut } = await api.listReviewQueue(scope || undefined);
       if (req !== reqRef.current) return; // a newer scope was requested meanwhile
       setMore(cut);
+      setLoadedScope(scope);
       setQueue(
         dropDecided(rows, decidedRef.current, req).map((r) => ({
           ...normalizeItem(r),
@@ -113,8 +115,8 @@ export function ReviewTab({ projectKey, projects, ready = true, toast, onCountCh
   }, [reloadToken]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    if (queue) onCountChange?.(queue.length, more);
-  }, [queue, more, onCountChange]);
+    if (queue) onCountChange?.(queue.length, more, { keys: queue.map((q) => q.issueKey), more, scope: loadedScope });
+  }, [queue, more, loadedScope, onCountChange]);
 
   const sorted = useMemo(() => (queue ? [...queue].sort(byCertainty) : []), [queue]);
   const projectNames = useMemo(() => new Map((projects || []).map((p) => [p.key, p.name])), [projects]);
