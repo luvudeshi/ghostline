@@ -16,7 +16,7 @@ import {
   planTotals,
   runPool,
   sampleFilename,
-  scenarioMeta,
+  scenarioTest,
   sleep,
   stampCaptureTime,
   validProjectKey,
@@ -520,8 +520,8 @@ export function SampleDataInstaller({ projects = [], currentProjectKey, onClose,
             <div className="sample-live">
               <h3>Try a live verification</h3>
               <p className="muted small">
-                Open a work item, then in the <strong>Ghostline</strong> panel select Capture after photo, or attach the sample after photo here
-                and select Verify attached photo.{' '}
+                Open a work item, then in the <strong>Ghostline</strong> panel select Capture after photo, or select Use the sample after photo
+                and then Verify with this photo.{' '}
                 {gate?.on
                   ? `Then try moving it to Done: the Done gate on ${projectKey} blocks work items that aren’t really fixed.`
                   : gate?.manual?.kind === 'pending'
@@ -530,15 +530,17 @@ export function SampleDataInstaller({ projects = [], currentProjectKey, onClose,
               </p>
               <ul className="sample-live__list">
                 {liveRows.map((r) => {
-                  const m = scenarioMeta(r.case.scenario);
+                  const t = scenarioTest(r.case.scenario);
                   const busy = afterBusy[r.id];
                   return (
                     <li key={r.id} className="sample-live__item">
                       <IssueKey issueKey={r.issueKey} />
                       <span className="sample-live__summary">{r.case.meta.summary}</span>
-                      <span className={`pill pill--${m.tone} pill--sm`} title={m.hint}>
-                        {m.label}
-                      </span>
+                      {t && (
+                        <span className="pill pill--sm" title={t.sentence}>
+                          Tests: {t.short}
+                        </span>
+                      )}
                       <span className="sample-live__actions">
                         <button type="button" className="btn btn--sm" onClick={(e) => openIssue(r.issueKey, e)}>
                           Open
@@ -580,10 +582,10 @@ function ScenarioLegend({ cases }) {
   return (
     <div className="sample-legend" role="group" aria-label="What the sample set contains">
       {[...tally.entries()].map(([s, n]) => {
-        const m = scenarioMeta(s);
+        const t = scenarioTest(s);
         return (
-          <span key={s} className={`pill pill--${m.tone} pill--sm`} title={m.hint}>
-            {m.label} ({n})
+          <span key={s} className="pill pill--sm" title={t?.sentence}>
+            Tests: {t?.short || 'sample'} ({n})
           </span>
         );
       })}
@@ -594,7 +596,7 @@ function ScenarioLegend({ cases }) {
 const ROW_STATE_WORD = { ok: 'Done', skipped: 'Already there', error: 'Failed', stopped: 'Stopped', pending: 'Waiting' };
 
 function SampleRow({ row }) {
-  const m = scenarioMeta(row.case.scenario);
+  const t = scenarioTest(row.case.scenario);
   const icon =
     row.state === 'running' ? (
       <Spinner label="Working" />
@@ -613,8 +615,8 @@ function SampleRow({ row }) {
         {row.warning && <span className="sample-row__warning">{row.warning}</span>}
       </span>
       <span className="sample-row__kind muted small">{row.case.kind === 'history' ? 'closed' : 'open'}</span>
-      <span className={`pill pill--${m.tone} pill--sm`} title={m.hint}>
-        {m.label}
+      <span className="pill pill--sm" title={t?.sentence}>
+        Tests: {t?.short || 'sample'}
       </span>
       <span className="sample-row__note muted small">
         {row.state === 'running' || row.state === 'pending' ? `${row.note}${row.steps.length ? ` (${row.done.length}/${row.steps.length})` : ''}` : row.note}

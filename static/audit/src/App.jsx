@@ -348,7 +348,8 @@ export default function App() {
         </section>
       </main>
 
-      <TeamworkGraphStatus projectKey={projectKey} toast={toast} />
+      {/* Hidden only on a truly fresh site: guide loaded, no sample data and no audit run. Backfill and report errors still show the status. */}
+      {!(guide.info.loaded && !guide.info.currentRun && !guide.info.sampleKey) && <TeamworkGraphStatus projectKey={projectKey} toast={toast} />}
 
       <footer className="foot">
         An audit never changes a closed work item. Checked by Ghostline with photo checks and Claude vision. When it is unsure, a person decides.

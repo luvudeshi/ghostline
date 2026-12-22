@@ -51,8 +51,11 @@ describe('audit copy says work item, and names the panel buttons', () => {
     const src = read(`${COMPONENTS}/SampleDataInstaller.jsx`);
     expect(src).toContain('after photo attached. Open it and select Verify attached photo in the Ghostline panel.');
     expect(src.replace(/\s+/g, ' ')).toContain(
-      'panel select Capture after photo, or attach the sample after photo here and select Verify attached photo.',
+      'panel select Capture after photo, or select Use the sample after photo and then Verify with this photo.',
     );
+    // The card shows what each sample tests, never the answer it should end with.
+    expect(src).toContain('Tests: {t.short}');
+    expect(src).not.toContain('m.label');
     expect(src).not.toContain('press Verify in the Ghostline panel');
     expect(src).not.toMatch(/select Verify fix\./);
     // The labels exist in the panel.
@@ -69,5 +72,16 @@ describe('getting-started guide glyphs', () => {
     expect(glyph).not.toContain("'pending'");
     expect(glyph).not.toContain('glyph__trace');
     expect(glyph).toContain('<circle cx="8" cy="8" r="6.25" />');
+  });
+});
+
+describe('first-run polish (#489)', () => {
+  it('Load again is a bordered button, and the Teamwork Graph card is hidden only on a fresh site', () => {
+    const guide = read(`${COMPONENTS}/FirstRunGuide.jsx`);
+    expect(guide).toContain("step.sample.done ? 'btn--sm' : 'btn--primary'");
+    const app = read('static/audit/src/App.jsx');
+    // Not gated on a run alone: backfill publishes live verdicts and a report error nulls currentRun.
+    expect(app).toContain('!(guide.info.loaded && !guide.info.currentRun && !guide.info.sampleKey) && <TeamworkGraphStatus');
+    expect(app).not.toContain('{guide.info.currentRun && <TeamworkGraphStatus');
   });
 });
