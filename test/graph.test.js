@@ -667,6 +667,13 @@ describe('onConnectionChange', () => {
     expect((await graphStatus()).connected).toBe(true);
   });
 
+  it('words the restricted count as issue security or project permissions (#494)', async () => {
+    requestJiraRaw.mockResolvedValue({ ok: true, json: async () => ({ issues: [{ ...issue, properties: { ghostline: mkState() } }], isLast: true }) });
+    isProjectOpenToWorkspace.mockResolvedValueOnce(false);
+    const r = await onConnectionChange({ action: 'CREATED', connectionId: 'conn-9' });
+    expect(r.message).toContain('1 not published: not visible to the whole workspace, by issue security or project permissions');
+  });
+
   it('clears the connection and its stale stats on DELETED', async () => {
     store.set(CONNECTION_KEY, { connectionId: 'conn-9' });
     store.set(STATS_KEY, { lastError: 'old', lastPublishedAt: '2026-01-01T00:00:00Z' });

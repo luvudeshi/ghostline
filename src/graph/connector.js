@@ -54,7 +54,7 @@ export async function onConnectionChange(request) {
     const r = await backfillEvidence({ connection, budgetMs: CONNECT_BACKFILL_BUDGET_MS });
     const summary = r.error
       ? `backfill skipped: ${r.error}`
-      : `published ${r.published} of ${r.total} existing Ghostline verdicts${r.restricted ? ` (${r.restricted} under issue security not published)` : ''}${r.truncated ? ' (more remain: use "Publish <project> verdicts" on the Ghostline audit page)' : ''}`;
+      : `published ${r.published} of ${r.total} existing Ghostline verdicts${r.restricted ? ` (${r.restricted} not published: not visible to the whole workspace, by issue security or project permissions)` : ''}${r.truncated ? ' (more remain: use "Publish <project> verdicts" on the Ghostline audit page)' : ''}`;
     console.log(`[ghostline] twg: connection ${connectionId} created; ${summary}`);
     // The connection itself is stored even if the backfill had trouble: new verdicts will publish.
     return { success: true, message: `Connection CREATED handled successfully; ${summary}` };

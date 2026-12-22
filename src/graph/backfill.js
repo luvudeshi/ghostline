@@ -96,7 +96,7 @@ export function resumeOffset(lastBackfill, projectKey, now = Date.now()) {
  * Publish all existing verdicts (one project, or every project when projectKey is empty).
  * Never throws. The whole run (search, build AND setObjects) stays inside `budgetMs`; when the budget
  * or BACKFILL_MAX runs out first it reports `truncated: true` (run it again to publish the rest).
- * Work items under an issue-security level are skipped (`restricted`): the graph objects are
+ * Work items under an issue-security level, or in a project not open to the whole workspace, are skipped (`restricted` counts both): the graph objects are
  * workspace-visible. Work items of a project that is no longer open to the whole workspace have their
  * evidence retracted (`retractFailed` counts retractions that failed, which also makes `ok` false), so re-running backfill heals a scheme that was later restricted.
  *

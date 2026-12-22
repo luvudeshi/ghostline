@@ -25,7 +25,7 @@ export function moreRemainText(backfillProjectKey, projectKey) {
 
 /** Who can read what is published: the objects are scoped to the whole workspace (src/graph/publish.js). */
 export const WORKSPACE_READERS_NOTE =
-  'Published verdicts can be read by everyone in this workspace who can see Teamwork Graph objects. Work items under issue security are never published.';
+  'Published verdicts can be read by everyone in this workspace who can see Teamwork Graph objects. Work items not visible to the whole workspace (issue security or project permissions) are never published.';
 export const ADMIN_ONLY_NOTE = "Only a Jira admin can publish a project's existing verdicts.";
 
 function ago(iso) {
@@ -63,7 +63,7 @@ export function TeamworkGraphStatus({ projectKey, toast }) {
       const more = r?.truncated ? ` ${moreRemainText(projectKey, projectKey)}` : '';
       const failed = r?.failed ? ` ${r.failed} rejected.` : '';
       const retractFailed = r?.retractFailed ? ` ${r.retractFailed} could not be removed from the graph and may still be visible.` : '';
-      const restricted = r?.restricted ? ` ${r.restricted} under issue security kept out of the graph.` : '';
+      const restricted = r?.restricted ? ` ${r.restricted} not visible to the whole workspace (issue security or project permissions) kept out of the graph.` : '';
       const resumed = r?.resumedFrom ? ` (continued after the ${r.resumedFrom} newest)` : '';
       toast?.(r?.failed || r?.retractFailed ? 'error' : 'success', `Published ${r?.published ?? 0} of ${r?.total ?? 0} ${projectKey} verdicts to the Teamwork Graph${resumed}.${failed}${retractFailed}${restricted}${more}`);
     } catch (e) {
@@ -126,7 +126,7 @@ export function TeamworkGraphStatus({ projectKey, toast }) {
               {bfAgo ? ` (${bfAgo})` : ''}: {bf.published ?? 0} of {bf.total ?? 0} verdicts
               {bf.failed ? `, ${bf.failed} rejected` : ''}
               {bf.retractFailed ? `, ${bf.retractFailed} could not be removed from the graph` : ''}
-              {bf.restricted ? `, ${bf.restricted} under issue security kept private` : ''}.
+              {bf.restricted ? `, ${bf.restricted} not visible to the whole workspace (issue security or project permissions) kept private` : ''}.
               {bf.truncated && canPublish && !moreHere && ` ${moreRemainText(bf.projectKey, projectKey)}`}
             </span>
           )}
