@@ -6,6 +6,7 @@
 // plus N/100 setObjects calls.
 import { requestJiraRaw, route, getState } from '../pipeline/jira.js';
 import { ISSUE_PROPERTY_KEY } from '../contracts.js';
+import { isProjectOpenToWorkspace } from './audience.js';
 import { buildEvidenceObject, resolveBaseUrl, sendObjects, isSecurityRestricted, PUBLISHABLE_STATUSES, ISSUE_FIELDS } from './publish.js';
 import { getConnection, getStats, recordStats } from './connection.js';
 import { excludeLivecheck } from '../pipeline/livecheck.js';
@@ -138,6 +139,10 @@ export async function backfillEvidence({ projectKey = null, max = BACKFILL_MAX, 
         break;
       }
       if (isSecurityRestricted(issue)) {
+        result.restricted++;
+        continue;
+      }
+      if (!(await isProjectOpenToWorkspace(issue.fields?.project?.key ?? projectKey))) {
         result.restricted++;
         continue;
       }

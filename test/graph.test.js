@@ -17,7 +17,10 @@ vi.mock('../src/pipeline/jira.js', () => ({
   route: (strings, ...vals) => strings.reduce((a, s, i) => a + s + (i < vals.length ? vals[i] : ''), ''),
 }));
 
+vi.mock('../src/graph/audience.js', () => ({ isProjectOpenToWorkspace: vi.fn(async () => true) }));
+
 import { graph } from '@forge/teamwork-graph';
+import { isProjectOpenToWorkspace } from '../src/graph/audience.js';
 import { getIssue, getState, requestJiraRaw } from '../src/pipeline/jira.js';
 import {
   buildEvidenceObject,
@@ -332,6 +335,15 @@ describe('publishEvidence', () => {
     expect(graph.deleteObjectsByExternalId).toHaveBeenCalledWith({ objectType: 'atlassian:document', externalIds: ['ghostline-evidence-10042'], connectionId: 'conn-1' });
   });
 
+  it('skips (and removes) evidence for projects not everyone can browse (#490)', async () => {
+    store.set(CONNECTION_KEY, { connectionId: 'conn-1' });
+    getIssue.mockResolvedValue(issue);
+    isProjectOpenToWorkspace.mockResolvedValueOnce(false);
+    expect(await publishEvidence('FAC-12', mkState())).toEqual({ skipped: 'project-restricted' });
+    expect(graph.setObjects).not.toHaveBeenCalled();
+    expect(graph.deleteObjectsByExternalId).toHaveBeenCalled();
+  });
+
   it('skips (and removes) evidence for live-check work items', async () => {
     store.set(CONNECTION_KEY, { connectionId: 'conn-1' });
     getIssue.mockResolvedValue({ ...issue, fields: { ...issue.fields, labels: ['ghostline-livecheck'] } });
@@ -511,6 +523,15 @@ describe('backfillEvidence', () => {
   it('skips restricted work items during backfill', async () => {
     store.set(CONNECTION_KEY, { connectionId: 'conn-1' });
     requestJiraRaw.mockResolvedValue(searchResponse([{ ...issue, fields: { ...issue.fields, security: { id: '1' } }, properties: { ghostline: mkState() } }]));
+    const r = await backfillEvidence({ projectKey: 'FAC' });
+    expect(r).toMatchObject({ total: 1, published: 0, restricted: 1 });
+    expect(graph.setObjects).not.toHaveBeenCalled();
+  });
+
+  it('skips work items of projects not everyone can browse during backfill (#490)', async () => {
+    store.set(CONNECTION_KEY, { connectionId: 'conn-1' });
+    requestJiraRaw.mockResolvedValue(searchResponse([{ ...issue, properties: { ghostline: mkState() } }]));
+    isProjectOpenToWorkspace.mockResolvedValueOnce(false);
     const r = await backfillEvidence({ projectKey: 'FAC' });
     expect(r).toMatchObject({ total: 1, published: 0, restricted: 1 });
     expect(graph.setObjects).not.toHaveBeenCalled();
