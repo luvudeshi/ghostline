@@ -10,7 +10,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { fetch } from '@forge/api';
 import { MODELS } from '../contracts.js';
 import { incrementUsage } from '../settings.js';
-import { withinBudget, BUDGET_PAUSED_REASON } from './budget.js';
+import { withinBudget, estimateCallCostUsd, BUDGET_PAUSED_REASON } from './budget.js';
 
 /**
  * Admin usage counters (tokens/cost per model). Awaited so the count is not lost when the Forge
@@ -347,10 +347,18 @@ export async function callClaude({ model, system, content, schema, effort = 'hig
   if (!schema || typeof schema !== 'object') throw new TypeError('callClaude: schema is required');
   // Per-site monthly spend guard (pipeline/budget.js). It fails open: only a readable total at or over
   // the budget stops the call, and nothing is retried or sent to the fallback model.
-  const budget = await withinBudget().catch(() => ({ ok: true }));
-  if (budget && budget.ok === false) throw new ClaudeUnavailableError(BUDGET_PAUSED_REASON, { reason: 'budget' });
-
   const primary = model || resolveModel('live');
+  // Reserve the estimated cost first so parallel jobs see it, and settle the actual afterwards.
+  const budget = await withinBudget({ estimateUsd: estimateCallCostUsd(primary, { system, content, maxTokens }) }).catch(() => ({ ok: true }));
+  if (budget && budget.ok === false) throw new ClaudeUnavailableError(BUDGET_PAUSED_REASON, { reason: 'budget' });
+  try {
+    return await callWithFallback({ primary, system, content, schema, effort, maxTokens, label });
+  } finally {
+    await budget?.settle?.();
+  }
+}
+
+async function callWithFallback({ primary, system, content, schema, effort, maxTokens, label }) {
   const base = { system: system || '', content, schema, effort, maxTokens, stage: label };
 
   let primaryErr;

@@ -12,7 +12,13 @@ vi.mock('@forge/kvs', () => {
     set: vi.fn(async (k, v) => void m.kv.set(k, JSON.stringify(v))),
     delete: vi.fn(async (k) => void m.kv.delete(k)),
     query: () => {
-      const q = { where: () => q, limit: () => q, cursor: () => q, getMany: async () => ({ results: [] }) };
+      let prefix = '';
+      const q = {
+        where: (_f, c) => ((prefix = c.value), q),
+        limit: () => q,
+        cursor: () => q,
+        getMany: async () => ({ results: [...m.kv].filter(([k]) => k.startsWith(prefix)).map(([key, v]) => ({ key, value: JSON.parse(v) })) }),
+      };
       return q;
     },
   };
@@ -22,9 +28,9 @@ vi.mock('@forge/api', () => ({ fetch: vi.fn() }));
 
 const { kvs } = await import('@forge/kvs');
 const { fetch } = await import('@forge/api');
-const { withinBudget, budgetStatus, budgetFromSettings, readMonthSpend, BUDGET_PAUSED_REASON, SPEND_READ_TIMEOUT_MS } = await import('../src/pipeline/budget.js');
+const { withinBudget, budgetStatus, budgetFromSettings, readMonthSpend, RESERVE_MAX_PAGES, BUDGET_PAUSED_REASON, SPEND_READ_TIMEOUT_MS } = await import('../src/pipeline/budget.js');
 const { callClaude, ClaudeUnavailableError, clientConfig } = await import('../src/pipeline/claude.js');
-const { SETTINGS_KEY, DEFAULT_SETTINGS, spendKey, monthKey, withUsageScope, incrementUsage, _resetSettingsMemo, normalizeSettings } = await import('../src/settings.js');
+const { SPENDLOG_TTL, SETTINGS_KEY, DEFAULT_SETTINGS, spendKey, monthKey, withUsageScope, incrementUsage, _resetSettingsMemo, normalizeSettings } = await import('../src/settings.js');
 
 const schema = { type: 'object', properties: { ok: { type: 'string' } }, required: ['ok'], additionalProperties: false };
 const content = [{ type: 'text', text: 'hi' }];
@@ -39,6 +45,8 @@ function setBudget(monthlyBudgetUsd) {
   _resetSettingsMemo();
 }
 const setSpend = (v) => m.kv.set(spendKey(), JSON.stringify(v));
+const ledger = () => [...m.kv].filter(([k]) => k.startsWith('spendlog:')).map(([, v]) => JSON.parse(v).costUsd);
+const sum = (a) => a.reduce((x, y) => x + y, 0);
 const spendReads = () => kvs.get.mock.calls.filter(([k]) => String(k).startsWith('spend:')).length;
 /** KVS answers the spend total with `impl`, everything else normally. */
 const spendGet = (impl) => kvs.get.mockImplementation((k) => (String(k).startsWith('spend:') ? impl(k) : m.get(k)));
@@ -127,7 +135,7 @@ describe('withinBudget', () => {
     expect((await withinBudget()).ok).toBe(true);
   });
 
-  it('reads the total once per job, and counts the calls already made in the job', async () => {
+  it('counts the calls already made in the job, reading the total on every call', async () => {
     setSpend({ costUsd: 39.9 });
     const results = await withUsageScope(async () => {
       const a = await withinBudget();
@@ -139,18 +147,138 @@ describe('withinBudget', () => {
       return [a, b, c];
     });
     expect(results.map((r) => r.ok)).toEqual([true, true, false]);
-    expect(spendReads()).toBe(1 + 1); // one guard read + one when the job's usage is written at the end
-    expect(JSON.parse(m.kv.get(spendKey())).costUsd).toBeCloseTo(40.02, 6);
+    expect(spendReads()).toBe(3); // one guard read per call; the job's usage is written to the ledger without a read
+    expect(ledger()).toHaveLength(1);
+    expect(sum(ledger())).toBeCloseTo(0.12, 6);
   });
 
-  it('a failed read in a job is not retried on every call', async () => {
+  it('a failed read in a job fails open on every call', async () => {
     spendGet(async () => {
       throw new Error('KVS down');
     });
     await withUsageScope(async () => {
       for (let i = 0; i < 4; i++) expect((await withinBudget()).ok).toBe(true);
     });
-    expect(spendReads()).toBe(1); // the job recorded no usage, so nothing is written at the end
+    expect(spendReads()).toBe(4); // the job recorded no usage, so nothing is written at the end
+  });
+
+  it('two parallel jobs near the limit cannot both reserve the last dollars (#490)', async () => {
+    setSpend({ costUsd: 39 });
+    const reserved = () => [...m.kv.keys()].filter((k) => k.startsWith('spendres:'));
+    const job = () => withUsageScope(async () => (await withinBudget({ estimateUsd: 0.8 })).ok);
+    const [a, b] = await Promise.all([job(), job()]);
+    // Each alone fits (39.8 < 40); together they would reach 40.6. At least one is refused.
+    expect([a, b].filter(Boolean).length).toBeLessThan(2);
+    expect(reserved()).toEqual([]); // reservations are gone once the jobs end
+  });
+
+  it('concurrent calls in one job each hold their own reservation, so they cannot both pass near the limit', async () => {
+    setSpend({ costUsd: 39 });
+    const oks = await withUsageScope(async () => {
+      const g = await Promise.all([withinBudget({ estimateUsd: 0.8 }), withinBudget({ estimateUsd: 0.8 })]);
+      expect([...m.kv.keys()].filter((k) => k.startsWith('spendres:'))).toHaveLength(g.filter((r) => r.ok).length); // an allowed call holds its own key; a refused one released it
+      return g.map((r) => r.ok);
+    });
+    // Each alone fits (39.8 < 40); together 40.6. At most one may go.
+    expect(oks.filter(Boolean).length).toBeLessThan(2);
+  });
+
+  it('settling one call leaves the job’s other in-flight call reserved', async () => {
+    setSpend({ costUsd: 10 });
+    await withUsageScope(async () => {
+      const a = await withinBudget({ estimateUsd: 1 });
+      const b = await withinBudget({ estimateUsd: 2 });
+      await a.settle();
+      const left = [...m.kv].filter(([k]) => k.startsWith('spendres:')).map(([, v]) => JSON.parse(v).costUsd);
+      expect(left).toEqual([2]);
+      await b.settle();
+    });
+  });
+
+  it('two jobs finishing together both land in the month spend (no lost update)', async () => {
+    const run = () => withUsageScope(() => incrementUsage({ model: 'claude-opus-5-5', calls: 1, usage: { input_tokens: 10_000, output_tokens: 1000 } }));
+    await Promise.all([run(), run(), run()]);
+    expect(ledger()).toHaveLength(3);
+    expect(await readMonthSpend(monthKey())).toBeCloseTo(0.18, 6);
+  });
+
+  it('the month spend is the ledger plus the legacy total', async () => {
+    setSpend({ costUsd: 5 });
+    m.kv.set('spendlog:' + monthKey() + ':a', JSON.stringify({ costUsd: 1.5 }));
+    m.kv.set('spendlog:' + monthKey() + ':b', JSON.stringify({ costUsd: 2 }));
+    expect(await readMonthSpend(monthKey())).toBe(8.5);
+  });
+
+  it('a reservation is held while a call is in flight and settles to the actual cost', async () => {
+    setSpend({ costUsd: 10 });
+    await withUsageScope(async () => {
+      const g = await withinBudget({ estimateUsd: 2 });
+      expect(JSON.parse(m.kv.get([...m.kv.keys()].find((k) => k.split(':').length === 4))).costUsd).toBe(2);
+      await incrementUsage({ model: 'claude-opus-5-5', calls: 1, usage: { input_tokens: 10_000, output_tokens: 1000 } });
+      await g.settle();
+      expect(JSON.parse(m.kv.get([...m.kv.keys()].find((k) => k.startsWith('spendres:')))).costUsd).toBeCloseTo(0.06, 6);
+    });
+  });
+
+  it('another job’s reservation counts against this one, and an unset budget makes no reservation', async () => {
+    m.kv.set('spendres:' + monthKey() + ':other', JSON.stringify({ costUsd: 39.5 }));
+    expect((await withinBudget({ estimateUsd: 1 })).ok).toBe(false);
+    setBudget(0);
+    kvs.set.mockClear();
+    expect((await withinBudget({ estimateUsd: 1 })).ok).toBe(true);
+    expect(kvs.set).not.toHaveBeenCalled();
+  });
+
+  /** Swap kvs.query for one that serves `pages` reservation pages of 100 ($0.01 each) chained by cursors. */
+  function pagedReservations(pages) {
+    const real = kvs.query;
+    kvs.query = () => {
+      let prefix = '';
+      let n = 0;
+      const q = {
+        where: (_f, c) => ((prefix = c.value), q),
+        limit: () => q,
+        cursor: (c) => ((n = Number(c)), q),
+        getMany: async () =>
+          prefix.startsWith('spendres:')
+            ? { results: Array.from({ length: 100 }, (_, i) => ({ key: `spendres:x:${n}:${i}`, value: { costUsd: 0.01 } })), nextCursor: n + 1 < pages ? String(n + 1) : undefined }
+            : { results: [] },
+      };
+      return q;
+    };
+    return () => (kvs.query = real);
+  }
+
+  it('reservations past five pages are still counted (#496)', async () => {
+    setBudget(100);
+    setSpend({ costUsd: 0 });
+    const restore = pagedReservations(7); // 700 reservations x $0.01 = $7
+    try {
+      const g = await withinBudget({ estimateUsd: 1 });
+      expect(g.spentUsd).toBeCloseTo(8, 6);
+    } finally {
+      restore();
+    }
+  });
+
+  it('more reservation pages than the cap fails closed and logs', async () => {
+    setBudget(100);
+    setSpend({ costUsd: 0 });
+    const restore = pagedReservations(RESERVE_MAX_PAGES + 1);
+    try {
+      expect((await withinBudget({ estimateUsd: 1 })).ok).toBe(false);
+      expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('treating the call as over budget'));
+    } finally {
+      restore();
+    }
+  });
+
+  it('ledger entries carry a TTL longer than the month window, and the month total still sums them', async () => {
+    expect(SPENDLOG_TTL).toEqual({ value: 40, unit: 'DAYS' });
+    await withUsageScope(() => incrementUsage({ model: 'claude-opus-5-5', calls: 1, usage: { input_tokens: 10_000, output_tokens: 1000 } }));
+    const call = kvs.set.mock.calls.find(([k]) => String(k).startsWith('spendlog:'));
+    expect(call[2]).toEqual({ ttl: SPENDLOG_TTL });
+    expect(await readMonthSpend(monthKey())).toBeCloseTo(0.06, 6);
   });
 
   it('readMonthSpend: missing = 0, malformed = null', async () => {
@@ -197,6 +325,6 @@ describe('callClaude', () => {
   it('a stand-alone call adds its cost to the month total', async () => {
     fetch.mockResolvedValue(okResponse());
     await callClaude({ system: 's', content, schema });
-    expect(JSON.parse(m.kv.get(spendKey())).costUsd).toBeGreaterThan(0);
+    expect(sum(ledger())).toBeGreaterThan(0);
   });
 });
