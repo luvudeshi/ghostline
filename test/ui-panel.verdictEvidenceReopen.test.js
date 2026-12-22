@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 // The result card stays closed when the removed after photo comes back (VerdictCard resets showEvidence,
-// it doesn't only mask it while afterGone). Rendered for real: react-dom from the panel app, so the
-// component and the renderer share one React.
+// it doesn't only mask it while afterGone). Rendered for real: react and react-dom from the root devDependencies
+// (pinned like static/panel's), so a clean `npm ci` is enough.
 import { describe, it, expect, afterEach } from 'vitest';
-import React, { act } from '../static/panel/node_modules/react/index.js';
-import { createRoot } from '../static/panel/node_modules/react-dom/client.js';
+import React, { act } from 'react';
+import { createRoot } from 'react-dom/client';
 import { VerdictCard } from '../static/panel/src/components/VerdictCard.jsx';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
