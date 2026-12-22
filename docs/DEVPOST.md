@@ -4,7 +4,7 @@
 Before submitting (issue #19). Paste each section into the matching Devpost field, then check:
 - [ ] `<YOUTUBE_LINK>`: the public YouTube link of the final video.
 - [x] Install link: the production link, the same one as in README.md and JUDGES.md.
-- [x] Test count: 2,756, from `npm test` on `main` at `4643e8a`. Run it again if code merges before submission.
+- [x] Test count: 2,762, from `npm test` on `main` at `b749389`. Run it again if code merges before submission.
 - [x] Audit numbers: from the fresh-site run on production (#65): 6 verified, 9 not fixed, 1 for review, of 16.
       They are one run's verdicts, and the text says so. Drop that bullet if a later run disagrees badly.
 - [x] Gate refusal: recorded on production 3.2.0 on a fresh site (#65) and by the live check on the dev site (#85).
@@ -69,7 +69,7 @@ Ghostline is a Forge app for Jira. It turns the reporter's photo into a baseline
 - **Storage.** Per-ticket state in an indexed issue property (which also powers JQL), the photo fingerprint index and settings in Forge KVS, and audit runs, evidence and reviewer decisions in Forge SQL. Because anyone with Edit Issues can write an issue property, the Done gate also checks a seal in KVS that only the app can write.
 - **Image work in pure JavaScript** (jimp and exifr): orientation, resizing, crops, fingerprints, EXIF time and GPS, and the annotated evidence image. No native modules.
 - **Teamwork Graph.** Once an admin connects it, each Verified, Not fixed or reviewed work item is published as a document linked to that work item, so Rovo Search and Chat can see the evidence.
-- **Testing.** Vitest unit and end-to-end tests run against fake Jira, Forge, SQL and Claude (2,756 tests on the final `main`). A headless Playwright and axe harness loads every UI scenario in light and dark mode at 1280 and 375 pixels wide. A post-deploy live check creates throwaway work items on the real site and checks the baseline, the verdict, the evidence and the Done gate. `main` only moves when the full gate is green.
+- **Testing.** Vitest unit and end-to-end tests run against fake Jira, Forge, SQL and Claude (2,762 tests on the final `main`). A headless Playwright and axe harness loads every UI scenario in light and dark mode at 1280 and 375 pixels wide. A post-deploy live check creates throwaway work items on the real site and checks the baseline, the verdict, the evidence and the Done gate. `main` only moves when the full gate is green.
 - **Design.** A shared design system ("Blueline", from draftsmen's non-photo-blue pencil) and, for the final build, a "Blueprint" look across all four apps: a deep blueprint header band with a cyan grid, colored section stripes and colored stat tiles. Verdicts are never color alone: each has its own shape, glyph and word.
 
 ## Challenges we ran into
@@ -78,6 +78,7 @@ Ghostline is a Forge app for Jira. It turns the reporter's photo into a baseline
 - **Getting photos in and out of a Custom UI iframe.** Binary uploads through the browser bridge were unreliable and requests are capped at 500 KB. The panel downscales each capture until its base64 is 350 KB or less, and a backend resolver posts the attachment.
 - **A validator with almost no time and no context.** The Done gate gets the work item key and the transition, with an undocumented timeout. All the slow work happens earlier, and the gate only reads a stored, sealed result.
 - **Being honest about uncertainty.** A dark, blurred or rotated after photo should not pass or fail on a guess. Those cases go to Needs review, and if the vision service is down the photo checks still run and a person decides.
+- **Knowing what a photo can't prove.** Ghostline is built for defects a photo can show. For other work, a project can leave the gate off or use the exempt label.
 - **Agents that read user-written text.** Work item titles and comments end up in agent answers. Rovo and MCP results mark those fields as untrusted and strip control characters from them, so a title can't act as an instruction to the agent.
 - **Wording that does not accuse.** A matching fingerprint shows two photos match, not why. In live Rovo testing, the agent's first answers said more than the evidence showed. We changed the agent's instructions so it explains what the photos show and never guesses what the technician did.
 
