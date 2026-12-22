@@ -721,7 +721,8 @@ describe('audit resolver', () => {
     m.jira.addComment.mockRejectedValue(new Error('comment failed'));
     const res = await call('submitReview', { issueKey: 'FAC-4', decision: 'reject', note: '' });
     expect(res).toEqual({ ok: true, status: 'override_fail', doneBlocked: true });
-    expect(m.jira.removeLabels).toHaveBeenCalledWith('FAC-4', ['ghostline-review']);
+    // `ghostline-verified` too: a rejected pass must not stay in a "verified" search (#503).
+    expect(m.jira.removeLabels).toHaveBeenCalledWith('FAC-4', ['ghostline-review', 'ghostline-verified']);
     expect(m.jira.addLabels).toHaveBeenCalledWith('FAC-4', ['ghostline-fail']);
   });
 
