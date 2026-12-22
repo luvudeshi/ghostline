@@ -9,6 +9,7 @@
  *    report says how many it left out.
  */
 import { describe, it, expect, vi } from 'vitest';
+import { WhereConditions } from '@forge/kvs';
 
 vi.mock('@forge/api', () => import('./fakes/forge.js').then((m) => m.forgeApiModule()));
 vi.mock('@forge/kvs', () => import('./fakes/forge.js').then((m) => m.forgeKvsModule()));
@@ -29,6 +30,11 @@ const anthropicCalls = () => world.fetchLog.filter((u) => u.startsWith('https://
 async function setThresholds(patch) {
   await world.kvs.set(SETTINGS_KEY, { ...DEFAULT_SETTINGS, thresholds: { ...DEFAULT_SETTINGS.thresholds, ...patch } });
   _resetSettingsMemo();
+}
+
+async function ledgerTotal() {
+  const { results } = await world.kvs.query().where('key', WhereConditions.beginsWith('spendlog:')).limit(100).getMany();
+  return results.reduce((a, r) => a + r.value.costUsd, 0);
 }
 
 /** Counts KVS reads of the month's spend total while `fn` runs. */
@@ -107,18 +113,18 @@ describe('monthly AI budget', () => {
 
   it('each job adds its cost to the month total, and the admin page reads it against the budget', async () => {
     const issue = await baselinedIssue('FAC', SAFE_SEEDS[1]);
-    const afterBaseline = (await world.kvs.get(spendKey())).costUsd;
+    const afterBaseline = await ledgerTotal();
     expect(afterBaseline).toBeGreaterThan(0);
     await uploadAfter(issue.key, (await photosFor(SAFE_SEEDS[1])).afterFixed);
     await drain();
-    const total = (await world.kvs.get(spendKey())).costUsd;
+    const total = await ledgerTotal();
     expect(total).toBeGreaterThan(afterBaseline);
 
     const usage = await admin('getUsage', {});
     expect(usage.error).toBeUndefined();
     expect(usage.budget).toMatchObject({ budgetUsd: 40, spentUsd: Math.round(total * 100) / 100, warn: false, paused: false });
     await world.kvs.set(spendKey(), { costUsd: 33 });
-    expect((await admin('getUsage', {})).budget).toMatchObject({ spentUsd: 33, fraction: 0.825, warn: true, paused: false });
+    expect((await admin('getUsage', {})).budget).toMatchObject({ spentUsd: Math.round((33 + total) * 100) / 100, fraction: Math.round(((33 + total) / 40) * 1000) / 1000, warn: true, paused: false });
   });
 
   it('settings validate and persist the two new fields', async () => {

@@ -8,10 +8,11 @@
 //   usage:<YYYY-MM>:<shard>     -> usage of one job invocation (verify / baseline / audit item) or one
 //                                  stand-alone model call. Each shard is written once by its owner, so
 //                                  concurrent jobs never overwrite each other's counts; getUsage sums them.
-//   spend:<YYYY-MM>             -> { costUsd } running total of the month's estimated Claude spend, bumped
-//                                  when a shard is written, so the budget guard (pipeline/budget.js) needs
-//                                  one read instead of walking the shards. Best effort: a lost update only
-//                                  undercounts (the guard then allows a call it might have paused).
+//   spendlog:<YYYY-MM>:<shard>  -> { costUsd } one immutable ledger entry per finished job, written once
+//                                  next to its usage shard. The budget guard (pipeline/budget.js) sums the
+//                                  month's entries, so two jobs finishing together cannot lose a cost.
+//   spend:<YYYY-MM>             -> { costUsd } legacy running total from before the ledger. Read-only now:
+//                                  it is added to the ledger sum, and nothing writes it any more.
 //
 // Every reader degrades gracefully: when KVS is unavailable or the stored value is malformed, the
 // app behaves exactly as it did before settings existed (contracts.js THRESHOLDS / MODELS).
@@ -22,7 +23,11 @@ import { MODELS, THRESHOLDS, STATUS } from './contracts.js';
 export const SETTINGS_KEY = 'settings:v1';
 export const USAGE_PREFIX = 'usage:';
 export const SPEND_PREFIX = 'spend:';
-/** In-flight spend reservations, one key per running job: spendres:<YYYY-MM>:<jobId> (see pipeline/budget.js). */
+export const SPENDLOG_PREFIX = 'spendlog:';
+/**
+ * In-flight spend reservations (see pipeline/budget.js): spendres:<YYYY-MM>:<jobId> holds a job's settled
+ * cost, spendres:<YYYY-MM>:<jobId>:<callId> one call's estimate while it is in flight.
+ */
 export const RESERVE_PREFIX = 'spendres:';
 /** A reservation expires on its own, so a job killed by the platform cannot hold budget for the rest of the month. */
 export const RESERVE_TTL = { value: 20, unit: 'MINUTES' };
@@ -504,17 +509,18 @@ export function mergeUsage(a, b) {
 // and nothing is left unawaited when the Forge invocation returns.
 const usageStore = new AsyncLocalStorage();
 
-function shardKey(now = new Date()) {
+function shardId(now = new Date()) {
   const rand = Math.random().toString(36).slice(2, 10);
-  return `${USAGE_PREFIX}${monthKey(now)}:${now.getTime().toString(36)}-${rand}`;
+  return `${now.getTime().toString(36)}-${rand}`;
 }
 
 async function writeShard(record) {
   try {
     const now = new Date();
     const value = { ...record, month: monthKey(now), updatedAt: now.toISOString() };
-    await kvs.set(shardKey(now), value);
-    await addMonthSpend(num(value.costUsd), now);
+    const id = shardId(now);
+    await kvs.set(`${USAGE_PREFIX}${monthKey(now)}:${id}`, value);
+    await addSpendLog(id, num(value.costUsd), now);
     return value;
   } catch (e) {
     console.warn(`[ghostline] usage counter update skipped: ${e?.message || e}`);
@@ -538,15 +544,13 @@ export function spendFromStored(stored) {
   return Number.isFinite(v) && v >= 0 ? v : null;
 }
 
-/** Add one job's cost to the month's running total. Never throws. */
-async function addMonthSpend(costUsd, now = new Date()) {
+/** Record one job's cost as its own ledger entry (a key nobody else writes). Never throws. */
+async function addSpendLog(id, costUsd, now = new Date()) {
   if (!(costUsd > 0)) return;
   try {
-    const key = spendKey(monthKey(now));
-    const prev = spendFromStored(await kvs.get(key)) ?? 0; // a malformed total restarts from this job
-    await kvs.set(key, { costUsd: round6(prev + costUsd), updatedAt: now.toISOString() });
+    await kvs.set(`${SPENDLOG_PREFIX}${monthKey(now)}:${id}`, { costUsd: round6(costUsd), updatedAt: now.toISOString() });
   } catch (e) {
-    console.warn(`[ghostline] monthly spend total update skipped: ${e?.message || e}`);
+    console.warn(`[ghostline] monthly spend ledger entry skipped: ${e?.message || e}`);
   }
 }
 
