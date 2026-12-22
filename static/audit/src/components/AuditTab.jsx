@@ -3,7 +3,6 @@ import { api } from '../lib/api.js';
 import {
   DEFAULT_WINDOW,
   POLL_MS,
-  RUN_STALL_MS,
   WINDOWS,
   assigneeBreakdown,
   buildRecurrenceChains,
@@ -15,6 +14,8 @@ import {
   normalizeItem,
   reportAfterStart,
   runProgress,
+  runStallMs,
+  scopeSentences,
   sortItems,
 } from '../lib/report.js';
 import { dimLabelPlace } from '../lib/dimLabel.js';
@@ -32,7 +33,6 @@ import { agoWords, pct, periodButton, periodWords, plural, share } from './copy.
 
 /** Poll interval once a run looks stalled (it may still recover). */
 const STALLED_POLL_MS = 30000;
-const RUN_STALL_MINUTES = RUN_STALL_MS / 60000;
 
 const FILTERS = [
   { id: 'all', label: 'All' },
@@ -118,7 +118,7 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview, filter 
 
   const run = report?.run || null;
   // When this page last saw the run move (processed count or state). A run that has not moved for
-  // RUN_STALL_MS is stalled: the Run button comes back and polling slows down instead of spinning forever.
+  // runStallMs(run) is stalled: the Run button comes back and polling slows down instead of spinning forever.
   const progressSeen = useRef({ id: null, sig: null, at: 0 });
   const progressSig = run ? `${run.state}:${run.processed ?? 0}:${run.eligible ?? 0}` : null;
   if (run && (progressSeen.current.id !== run.id || progressSeen.current.sig !== progressSig)) {
@@ -150,7 +150,7 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview, filter 
     const prev = prevState.current;
     prevState.current = run?.state;
     if ((prev === 'running' || prev === 'queued') && run?.state === 'done') toast?.('success', `Audit finished. ${projectKey} is checked.`);
-    if ((prev === 'running' || prev === 'queued') && run?.state === 'error') toast?.('error', `The audit of ${projectKey} stopped early. Run it again to finish.`);
+    if ((prev === 'running' || prev === 'queued') && run?.state === 'error') toast?.('error', `The audit of ${projectKey} stopped early. Run a new audit to replace it.`);
   }, [run?.state, projectKey, toast]);
 
   // The recurrence sweep runs right after a run is marked done, so its "Came back" links land after
@@ -389,8 +389,7 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview, filter 
   const visibleRows = filtered.slice(0, page * PAGE);
   const audited = headline.audited;
   const denom = Number(run.eligible) || Number(run.total) || 0;
-  // The run was capped at the admin's "most work items per audit" (src/jobs/audit.js records truncatedFrom).
-  const capped = Number(run.truncatedFrom) > Number(run.eligible) && Number(run.eligible) > 0;
+  const scope = scopeSentences(run);
   const wallDetail = openKey && openWhere === 'wall' ? itemsByKey.get(openKey) : null;
 
   let sentence;
@@ -419,8 +418,8 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview, filter 
         <div className="banner banner--error" role="status">
           <VerdictGlyph verdict="uncertain" />
           <span className="banner__text">
-            This audit appears stalled: nothing has moved for over {Math.round(RUN_STALL_MINUTES)} minutes. Partial results are shown below. Run the
-            audit again to finish it.
+            This audit appears stalled: nothing has moved for over {Math.round(runStallMs(run) / 60000)} minutes.{' '}
+            {items.length > 0 ? 'Partial results are shown below. Run a new audit (it replaces these results).' : 'Run a new audit.'}
           </span>
         </div>
       )}
@@ -429,7 +428,7 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview, filter 
         <div className="banner banner--error" role="alert">
           <VerdictGlyph verdict="fail" />
           <span className="banner__text">
-            The last audit stopped early. {run.error || 'Partial results are shown below.'} Run the audit again to finish.
+            The last audit stopped early. {run.error || 'Partial results are shown below.'} Run a new audit (it replaces these results).
           </span>
         </div>
       )}
@@ -480,15 +479,15 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview, filter 
           ) : (
             !active &&
             (Number(run.eligible) > 0 && counts.skipped > 0 ? (
-              <p className="lede headline__lede">Verification did not complete for these work items. The reason for each is in the table below; run the audit again to retry them.</p>
+              <p className="lede headline__lede">Verification did not complete for these work items. The reason for each is in the table below. To retry them, run a new audit (it replaces these results).</p>
             ) : (
-              <p className="lede headline__lede">Ghostline can only check work items with a before and an after photo. Attach both and run the audit again.</p>
+              <p className="lede headline__lede">Ghostline can only check work items with a before and an after photo. Attach both and run a new audit.</p>
             ))
           )}
         </div>
-        {capped && (
+        {scope && (
           <p className="caption headline__scope" data-gl-numeric>
-            Audited the {run.eligible} most recent of {run.truncatedFrom} Done work items with both photos.
+            {scope}
           </p>
         )}
       </section>

@@ -253,13 +253,37 @@ export function runProgress(run) {
 
 /** A queued/running run whose progress has not moved for this long is treated as stalled. */
 export const RUN_STALL_MS = 20 * 60 * 1000;
+/** A run still 'queued' (nothing scanned yet) is replaced by the backend after this long (QUEUED_REUSE_MS). */
+export const QUEUED_STALL_MS = 5 * 60 * 1000;
+
+/** How long this run may go without moving before it counts as stalled. */
+export function runStallMs(run) {
+  return run?.state === 'queued' ? QUEUED_STALL_MS : RUN_STALL_MS;
+}
 
 /**
- * The run says queued/running but nothing has moved for RUN_STALL_MS (a consumer died). It last moved when
+ * Which work items the run covered, when that is not simply every one closed as Done: how many had both
+ * photos, that only the most recent were audited (`truncatedFrom`, the admin's cap), or that the search
+ * itself stopped at its limit (`scanLimit`). Null when there is nothing to add.
+ */
+export function scopeSentences(run) {
+  const eligible = Number(run?.eligible) || 0;
+  const total = Number(run?.total) || 0;
+  const scanLimit = Number(run?.scanLimit) || 0;
+  const paired = Number(run?.truncatedFrom) > eligible ? Number(run.truncatedFrom) : eligible;
+  const out = [];
+  if (scanLimit > 0) out.push(`Only the ${scanLimit.toLocaleString('en-US')} most recently resolved work items were looked at.`);
+  if (eligible > 0 && total > paired) out.push(`${total} closed as Done, ${paired} had both photos.`);
+  if (eligible > 0 && paired > eligible) out.push(`Audited the ${eligible} most recent of ${paired} Done work items with both photos.`);
+  return out.length ? out.join(' ') : null;
+}
+
+/**
+ * The run says queued/running but nothing has moved for runStallMs(run) (a consumer died). It last moved when
  * it started, when it last recorded a work item (`run.lastItemAt`, which getAuditReport sends for a long
  * run) or when this page last saw `processed` change (`lastChangeAt`, ms), whichever is latest. The first
  * two are what the backend goes by before it starts a new run (src/resolvers/audit.js activeRun, the same
- * 20 minutes), so "Run the audit again" is only offered once it would really start one.
+ * 20 minutes, or 5 while queued), so "Run a new audit" is only offered once it would really start one.
  */
 export function isRunStalled(run, lastChangeAt = 0, now = Date.now()) {
   if (!run || !ACTIVE_RUN_STATES.includes(run.state)) return false;
@@ -268,7 +292,7 @@ export function isRunStalled(run, lastChangeAt = 0, now = Date.now()) {
     return Number.isFinite(t) ? t : 0;
   };
   const since = Math.max(ms(run.startedAt), ms(run.lastItemAt), Number(lastChangeAt) || 0);
-  return since > 0 && now - since > RUN_STALL_MS;
+  return since > 0 && now - since > runStallMs(run);
 }
 
 /**

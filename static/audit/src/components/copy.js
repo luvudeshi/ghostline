@@ -12,6 +12,12 @@ export const VERDICT_WORD = {
   skipped: 'Not checked',
 };
 
+/** The line above the review queue. `more`: the queue was cut, so older work items wait too. */
+export function queueWords(count, more = false) {
+  if (more) return `Showing the ${count} most recently updated, least certain first. Older ones appear as you decide on these.`;
+  return count === 1 ? '1 work item is waiting.' : `${count} work items are waiting, least certain first.`;
+}
+
 /** A reviewer's override replaces the model's word. */
 export const OVERRIDE_WORD = { pass: 'Approved', fail: 'Rejected' };
 

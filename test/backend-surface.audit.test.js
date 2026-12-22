@@ -87,7 +87,7 @@ vi.mock('../src/security/stateSeal.js', async (importOriginal) => {
 
 const auditJobs = await import('../src/jobs/audit.js');
 const { startAudit, auditJob, auditJql, deriveProgress } = auditJobs;
-const { auditResolver, summarizeAudit, reusedClusters } = await import('../src/resolvers/audit.js');
+const { auditResolver, summarizeAudit, reusedClusters, visibleRun } = await import('../src/resolvers/audit.js');
 
 const call = (functionKey, payload) =>
   auditResolver({ call: { functionKey, payload }, context: {} }, { principal: { accountId: 'acc-rev' } });
@@ -263,6 +263,23 @@ describe('startAudit', () => {
     const keys = m.push.mock.calls.flatMap(([, events]) => events.flatMap((e) => e.body.issueKeys));
     expect(keys).toHaveLength(150);
     expect(new Set(keys)).toEqual(new Set(Array.from({ length: 150 }, (_, i) => `FAC-${251 + i}`)));
+  });
+
+  it('#503: a scan that hits the 1,000 search limit says so on the run, one below it does not', async () => {
+    m.sql.createAuditRun.mockResolvedValue({ id: 'run-big', projectKey: 'FAC', days: 365, state: 'queued', total: 0, eligible: 0 });
+    const issues = (n) => Array.from({ length: n }, (_, i) => doneIssue(i + 1, i < 10));
+    m.jira.searchJql.mockResolvedValue(issues(1000));
+    expect(await startAudit({ projectKey: 'FAC', days: 365 })).toMatchObject({ total: 1000, eligible: 10, scanLimit: 1000 });
+    m.jira.searchJql.mockResolvedValue(issues(999));
+    expect(await startAudit({ projectKey: 'FAC', days: 365 })).not.toHaveProperty('scanLimit');
+  });
+
+  it('#503: visibleRun drops the search limit when some work items are hidden from the caller', () => {
+    const run = { id: 'r', total: 1000, eligible: 3, scanLimit: 1000, truncatedFrom: 9 };
+    expect(visibleRun(run, [], 0)).toEqual(run);
+    const seen = visibleRun(run, [], 1);
+    expect(seen).not.toHaveProperty('scanLimit');
+    expect(seen).not.toHaveProperty('truncatedFrom');
   });
 
   it('#80: capEligible keeps the tail (most recent) and reports the cut', () => {
@@ -607,11 +624,31 @@ describe('audit resolver', () => {
     expect(m.jira.searchJql).toHaveBeenCalledWith(
       'ghostlineStatus = uncertain AND project = "FAC" AND (labels IS EMPTY OR labels NOT IN ("ghostline-livecheck")) ORDER BY updated DESC',
       ['summary', 'project', 'labels', 'status'],
-      50,
+      51, // the 50 listed, and one more to know whether older ones wait
     );
     expect(res).toEqual([
       expect.objectContaining({ issueKey: 'FAC-4', projectKey: 'FAC', verdict: 'uncertain', confidence: 55, beforeId: '11', afterId: '12', reasons: ['viewpoint changed'] }),
     ]);
+  });
+
+  it('#503: listReviewQueue says when older work items wait beyond the 50 listed, and not for hidden ones', async () => {
+    const rows = (n) => Array.from({ length: n }, (_, i) => ({ key: `FAC-${i + 1}`, fields: { summary: 's', project: { key: 'FAC' } } }));
+    m.jira.getState.mockResolvedValue({ status: 'uncertain', verdict: { verdict: 'uncertain' } });
+    m.jira.searchJql.mockResolvedValue(rows(51));
+    const res = await call('listReviewQueue', { projectKey: 'FAC' });
+    expect(res.more).toBe(true);
+    expect(res.items).toHaveLength(50);
+    expect(res.items.map((r) => r.issueKey)).not.toContain('FAC-51');
+
+    m.jira.searchJql.mockResolvedValue(rows(50));
+    expect(await call('listReviewQueue', { projectKey: 'FAC' })).toHaveLength(50);
+
+    // The 51st is hidden from this reviewer: a plain list, so nothing tells it exists.
+    m.jira.searchJql.mockResolvedValue([...rows(50), { key: 'SEC-1', fields: { summary: 'x', project: { key: 'SEC' } } }]);
+    m.requestJira.mockImplementation(async (r) =>
+      jsonRes({ permissions: { BROWSE_PROJECTS: { havePermission: /projectKey=FAC|issueKey=FAC-/.test(r.value) } } }),
+    );
+    expect(await call('listReviewQueue', {})).toHaveLength(50);
   });
 
   it('listReviewQueue without project hides projects the user cannot browse', async () => {
@@ -954,7 +991,8 @@ describe('audit resolver', () => {
       resetAt: null,
       recent: [{ issueKey: 'FAC-1', decision: 'approve' }],
     });
-    expect(m.sql.recentReviews).toHaveBeenCalledWith('FAC', 6);
+    // Every decision calibration counts (50), so the page's "Show all N" has the rest to show (#503 item 4).
+    expect(m.sql.recentReviews.mock.calls.map(([, n]) => n)).toEqual([50, 50]); // the threshold's read and the page's list
   });
 
   it('getCalibration leaves out decisions on work items the caller cannot browse and never sends who reviewed', async () => {

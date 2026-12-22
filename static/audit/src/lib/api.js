@@ -27,9 +27,10 @@ export const api = {
   },
   startAudit: (projectKey, days) => call('startAudit', { projectKey, days }),
   getAuditReport: (projectKey) => call('getAuditReport', { projectKey }),
+  /** `more`: the queue was cut at the backend's limit, so older work items wait too. */
   listReviewQueue: async (projectKey) => {
     const r = await call('listReviewQueue', projectKey ? { projectKey } : {});
-    return Array.isArray(r) ? r : r?.items || [];
+    return Array.isArray(r) ? { items: r, more: false } : { items: r?.items || [], more: r?.more === true };
   },
   submitReview: (issueKey, decision, note) => call('submitReview', { issueKey, decision, note }),
   getCalibration: (projectKey) => call('getCalibration', { projectKey }),
