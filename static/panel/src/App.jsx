@@ -7,11 +7,13 @@ import {
   STATUS,
   alreadyQueuedStep,
   baselineHeaderStatus,
+  checkStartedAt,
   currentReview,
   isStalledVerifying,
   jobInFlight,
   screenFor,
   statusMeta,
+  uncheckedAfter,
   verificationProgress,
   waitStep,
 } from './lib/status.js';
@@ -176,7 +178,8 @@ export default function App() {
     if (screen === 'verifying' && !wait && mode === 'view') {
       setTimedOut(false);
       setWait({
-        since: Date.now(),
+        // The check's own start: reopening the panel must not restart the timer or the timeout.
+        since: checkStartedAt(data?.job),
         sawActive: true,
         prevVerdictAt: data?.state?.verdict?.createdAt ?? null,
         afterAttachmentId: null,
@@ -358,7 +361,7 @@ export default function App() {
         setBanner({
           tone: 'info',
           title: 'No new check was started',
-          text: 'A check of this photo was just finishing. Select Verify fix again in a moment.',
+          text: 'A check of this photo was just finishing. Refresh in a moment to see its result.',
         });
       }
     });
@@ -452,9 +455,11 @@ export default function App() {
     ? STATUS.VERIFYING
     : screen === 'needs-baseline' || screen === 'baselining'
       ? baselineHeaderStatus({ screen, job: data?.job, refused: baselineRefused, busy: busy.baseline, timedOut: baselineTimedOut })
-      : afterRemoved
-        ? 'after_removed'
-        : status;
+      : screen === 'empty'
+        ? STATUS.NONE
+        : afterRemoved
+          ? 'after_removed'
+          : status;
 
   let body;
   if (loadError && !data) {
@@ -569,6 +574,8 @@ export default function App() {
         }}
         onRerun={onVerify}
         rerunning={busy.verify}
+        canRerun={data.canRerun !== false}
+        newerAfter={uncheckedAfter(data.state, data.photos, data.newestAfter)}
       />
     );
   }

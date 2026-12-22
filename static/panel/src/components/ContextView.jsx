@@ -1,16 +1,17 @@
 import { Lozenge, PunchList, PunchRow, certaintyWord, toneState } from './ui.jsx';
 import { Photo } from './Photo.jsx';
-import { QUESTIONS, currentReview, hardFlagsOf, statusMeta, screenFor, verdictAnswer } from '../lib/status.js';
+import { QUESTIONS, currentReview, statusMeta, screenFor, verdictAnswer, verdictNextStep, certaintyMeasured } from '../lib/status.js';
 import { splitReasons } from '../lib/reasons.js';
 import { sentenceCase } from './format.js';
 
 /** Compact view for the `jira:issueContext` module (right-hand context panel, about 300px wide). */
 export function ContextView({ data }) {
   const state = data?.state;
-  const status = state?.status || 'none';
   const verdict = state?.verdict;
   const baseline = state?.baseline;
   const screen = screenFor(data);
+  // With no before photo left (it was removed), the stored status no longer says anything.
+  const status = screen === 'empty' ? 'none' : state?.status || 'none';
   // The lozenge follows the screen, as the panel's header does: a before photo being read is not "No before photo".
   // This view never starts a read (App's panelEffects), so with no read running the photo is "not read yet",
   // not "Reading": a person waiting here would wait forever (#475).
@@ -43,14 +44,14 @@ export function ContextView({ data }) {
               ? 'Finding the reported problem in the before photo.'
               : screen === 'needs-baseline'
                 ? "Open the Ghostline proof of fix panel on this work item to read the before photo. This summary doesn't start the check."
-                : null;
+                : verdictNextStep(status, { done: data?.issueStatusCategory === 'done' });
   // While a new after photo is being checked, show it, without the old verdict's mark.
   const afterId = verifying
     ? (data?.photos?.after?.id ?? verdict?.after?.attachmentId)
     : onVerdict && !removed
       ? verdict?.after?.attachmentId
       : null;
-  const beforeId = baseline?.before?.attachmentId;
+  const beforeId = data?.beforeMissing ? null : baseline?.before?.attachmentId;
   // The previous verdict's answers do not belong to the after photo being checked now, to a reopened item,
   // or to an after photo that was removed.
   const answered = onVerdict && !removed ? verdict : null;
@@ -122,7 +123,7 @@ export function ContextView({ data }) {
       ) : lead ? (
         <p className="gl-context-reason">{lead}</p>
       ) : null}
-      {!review && certaintyWord(confidence) && answered && !hardFlagsOf(answered).length ? (
+      {!review && certaintyWord(confidence) && answered && certaintyMeasured(answered) ? (
         <p className="gl-subtle" data-gl-numeric>
           {certaintyWord(confidence)}, {Math.round(Number(confidence))}%
         </p>

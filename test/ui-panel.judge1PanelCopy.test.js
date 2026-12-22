@@ -71,7 +71,7 @@ describe('J1/J6: the came-back headline names where its days start', () => {
 
 describe('J2: the already-queued banner', () => {
   it('says "again" once', () => {
-    expect(app).toContain("text: 'A check of this photo was just finishing. Select Verify fix again in a moment.',");
+    expect(app).toContain("text: 'A check of this photo was just finishing. Refresh in a moment to see its result.',");
     expect(app).not.toContain('to check it again');
   });
 });
