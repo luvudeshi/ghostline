@@ -138,4 +138,4 @@ Humans and coding agents coordinate through issues and PRs. **Read [AGENTS.md](A
 
 ## Optional: Publish to Confluence
 
-The **Publish to Confluence** code (`src/confluence/`) is in the repo but switched off. Confluence would have to be an optional second product, and that is hard to undo once the app is installed and changes how judges install it. Until it's enabled, the button and the `publish-audit-report` action return a clear error.
+The **Publish to Confluence** code (`src/confluence/`) is in the repo but switched off. Confluence would have to be an optional second product, and that is hard to undo once the app is installed and changes how judges install it. Until it's enabled, the button is hidden and the `publish-audit-report` action returns a clear error.
