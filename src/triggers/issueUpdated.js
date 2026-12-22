@@ -30,6 +30,12 @@ export function statusChange(event) {
   return items.find((i) => i && (i.field === 'status' || i.fieldId === 'status')) || null;
 }
 
+/** True when the changelog moves the work item to another security level or project (who can browse it changed). */
+export function audienceChange(event) {
+  const items = event?.changelog?.items || [];
+  return items.some((i) => i && ['security', 'project'].includes(String(i.fieldId || i.field).toLowerCase()));
+}
+
 /** Status category key ('new' | 'indeterminate' | 'done') of a status id, or null. */
 async function statusCategoryOf(statusId) {
   if (statusId == null || statusId === '') return null;
@@ -67,8 +73,10 @@ export async function onIssueUpdated(event) {
   const startedAt = Date.now();
   try {
     const change = statusChange(event);
-    if (!change) return { enqueued: false, reason: 'no-status-change' };
     const ref = event?.issue?.key || event?.issue?.id;
+    // The graph object is workspace-wide: take it down when the work item's audience changes (#490). Never throws.
+    if (ref && audienceChange(event)) await retractEvidence({ id: event?.issue?.id ?? ref, key: ref });
+    if (!change) return { enqueued: false, reason: audienceChange(event) ? 'evidence-retracted' : 'no-status-change' };
     if (!ref) return { enqueued: false, reason: 'no-issue' };
 
     // The event's own fields may be partial; confirm the category from Jira.

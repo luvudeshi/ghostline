@@ -6,7 +6,8 @@
 // plus N/100 setObjects calls.
 import { requestJiraRaw, route, getState } from '../pipeline/jira.js';
 import { ISSUE_PROPERTY_KEY } from '../contracts.js';
-import { buildEvidenceObject, resolveBaseUrl, sendObjects, isSecurityRestricted, PUBLISHABLE_STATUSES, ISSUE_FIELDS } from './publish.js';
+import { isProjectOpenToWorkspace } from './audience.js';
+import { buildEvidenceObject, resolveBaseUrl, sendObjects, removeEvidence, isSecurityRestricted, PUBLISHABLE_STATUSES, ISSUE_FIELDS } from './publish.js';
 import { getConnection, getStats, recordStats } from './connection.js';
 import { excludeLivecheck } from '../pipeline/livecheck.js';
 import { recordProblem, moveLookups } from '../rovo/trust.js';
@@ -95,21 +96,22 @@ export function resumeOffset(lastBackfill, projectKey, now = Date.now()) {
  * Publish all existing verdicts (one project, or every project when projectKey is empty).
  * Never throws. The whole run (search, build AND setObjects) stays inside `budgetMs`; when the budget
  * or BACKFILL_MAX runs out first it reports `truncated: true` (run it again to publish the rest).
- * Work items under an issue-security level are skipped (`restricted`): the graph objects are
- * workspace-visible.
+ * Work items under an issue-security level, or in a project not open to the whole workspace, are skipped (`restricted` counts both): the graph objects are
+ * workspace-visible. Work items of a project that is no longer open to the whole workspace have their
+ * evidence retracted (`retractFailed` counts retractions that failed, which also makes `ok` false), so re-running backfill heals a scheme that was later restricted.
  *
  * A truncated run records `resumeOffset` (how many matches, newest first, it got through); the next run
  * of the same scope within RESUME_WINDOW_MS continues from there, so "publish again" makes progress.
  *
  * @param {{projectKey?:string|null, max?:number, budgetMs?:number, connection?:object, resume?:boolean}} [opts]
  * @returns {Promise<{ok:boolean, connected:boolean, total:number, published:number, skipped:number,
- *   restricted:number, failed:number, truncated:boolean, resumedFrom:number, errors:string[], error?:string}>}
+ *   restricted:number, failed:number, retractFailed:number, truncated:boolean, resumedFrom:number, errors:string[], error?:string}>}
  */
 export async function backfillEvidence({ projectKey = null, max = BACKFILL_MAX, budgetMs = DEFAULT_BUDGET_MS, connection, resume = true } = {}) {
   const started = Date.now();
   const deadline = started + Math.max(1000, Number(budgetMs) || DEFAULT_BUDGET_MS);
   const budget = deadline - started;
-  const result = { ok: false, connected: false, total: 0, published: 0, skipped: 0, restricted: 0, failed: 0, truncated: false, resumedFrom: 0, errors: [] };
+  const result = { ok: false, connected: false, total: 0, published: 0, skipped: 0, restricted: 0, failed: 0, retractFailed: 0, truncated: false, resumedFrom: 0, errors: [] };
   try {
     const conn = connection ?? (await getConnection());
     if (!conn) {
@@ -130,6 +132,7 @@ export async function backfillEvidence({ projectKey = null, max = BACKFILL_MAX, 
     const objectIssueIndex = []; // objects[i] was built from issues[objectIssueIndex[i]]
     let handled = issues.length; // issues this run got through (for resumeOffset)
     const lookups = moveLookups();
+    const open = new Map(); // one audience check per project per run
     for (let i = 0; i < issues.length; i++) {
       const issue = issues[i];
       if (Date.now() > buildDeadline) {
@@ -139,6 +142,18 @@ export async function backfillEvidence({ projectKey = null, max = BACKFILL_MAX, 
       }
       if (isSecurityRestricted(issue)) {
         result.restricted++;
+        continue;
+      }
+      const pk = issue.fields?.project?.key ?? projectKey;
+      if (!open.has(pk)) open.set(pk, await isProjectOpenToWorkspace(pk));
+      if (!open.get(pk)) {
+        // Heals a scheme that went from workspace-wide to restricted: pull anything published earlier.
+        if (await removeEvidence(issue, conn.connectionId)) result.restricted++;
+        else {
+          // Still workspace-visible: report it instead of counting it as handled.
+          result.retractFailed++;
+          result.errors.push(`${issue.key}: could not retract evidence from the Teamwork Graph`);
+        }
         continue;
       }
       let state = issue.properties?.[ISSUE_PROPERTY_KEY] ?? null;
@@ -176,6 +191,7 @@ export async function backfillEvidence({ projectKey = null, max = BACKFILL_MAX, 
         published: result.published,
         failed: result.failed,
         restricted: result.restricted,
+        retractFailed: result.retractFailed,
         truncated: result.truncated,
         ...(result.truncated ? { resumeOffset: skip + handled } : {}),
         ...(skip ? { resumedFrom: skip } : {}),

@@ -910,6 +910,11 @@ export class FakeJira {
     if (p === '/rest/api/3/serverInfo' && method === 'GET') {
       return json(200, { baseUrl: BASE, version: '1001.0.0', deploymentType: 'Cloud', serverTitle: 'Fake Jira' });
     }
+    // Every project is browsable by all signed-in users in the fake (#490).
+    if (/^\/rest\/api\/3\/project\/[^/]+\/permissionscheme$/.test(p) && method === 'GET') return json(200, { id: 1 });
+    if (p === '/rest/api/3/permissionscheme/1' && method === 'GET') {
+      return json(200, { id: 1, permissions: [{ permission: 'BROWSE_PROJECTS', holder: { type: 'applicationRole' } }] });
+    }
     if (p === '/rest/api/3/myself' && method === 'GET') {
       if (principal === 'app') return json(200, this.userRef(APP_ACCOUNT_ID));
       return json(200, this.userRef(actor));

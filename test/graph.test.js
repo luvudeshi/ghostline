@@ -17,7 +17,10 @@ vi.mock('../src/pipeline/jira.js', () => ({
   route: (strings, ...vals) => strings.reduce((a, s, i) => a + s + (i < vals.length ? vals[i] : ''), ''),
 }));
 
+vi.mock('../src/graph/audience.js', () => ({ isProjectOpenToWorkspace: vi.fn(async () => true) }));
+
 import { graph } from '@forge/teamwork-graph';
+import { isProjectOpenToWorkspace } from '../src/graph/audience.js';
 import { getIssue, getState, requestJiraRaw } from '../src/pipeline/jira.js';
 import {
   buildEvidenceObject,
@@ -332,6 +335,15 @@ describe('publishEvidence', () => {
     expect(graph.deleteObjectsByExternalId).toHaveBeenCalledWith({ objectType: 'atlassian:document', externalIds: ['ghostline-evidence-10042'], connectionId: 'conn-1' });
   });
 
+  it('skips (and removes) evidence for projects not everyone can browse (#490)', async () => {
+    store.set(CONNECTION_KEY, { connectionId: 'conn-1' });
+    getIssue.mockResolvedValue(issue);
+    isProjectOpenToWorkspace.mockResolvedValueOnce(false);
+    expect(await publishEvidence('FAC-12', mkState())).toEqual({ skipped: 'project-restricted' });
+    expect(graph.setObjects).not.toHaveBeenCalled();
+    expect(graph.deleteObjectsByExternalId).toHaveBeenCalled();
+  });
+
   it('skips (and removes) evidence for live-check work items', async () => {
     store.set(CONNECTION_KEY, { connectionId: 'conn-1' });
     getIssue.mockResolvedValue({ ...issue, fields: { ...issue.fields, labels: ['ghostline-livecheck'] } });
@@ -516,6 +528,40 @@ describe('backfillEvidence', () => {
     expect(graph.setObjects).not.toHaveBeenCalled();
   });
 
+  it('skips work items of projects not everyone can browse during backfill (#490)', async () => {
+    store.set(CONNECTION_KEY, { connectionId: 'conn-1' });
+    requestJiraRaw.mockResolvedValue(searchResponse([{ ...issue, properties: { ghostline: mkState() } }]));
+    isProjectOpenToWorkspace.mockResolvedValueOnce(false);
+    const r = await backfillEvidence({ projectKey: 'FAC' });
+    expect(r).toMatchObject({ total: 1, published: 0, restricted: 1 });
+    expect(graph.setObjects).not.toHaveBeenCalled();
+  });
+
+  it('retracts published evidence when the scheme went from workspace-wide to restricted (#490)', async () => {
+    store.set(CONNECTION_KEY, { connectionId: 'conn-1' });
+    requestJiraRaw.mockResolvedValue(searchResponse([{ ...issue, properties: { ghostline: mkState() } }, { ...issue, id: '3', key: 'FAC-3', properties: { ghostline: mkState() } }]));
+    isProjectOpenToWorkspace.mockClear();
+    isProjectOpenToWorkspace.mockResolvedValueOnce(false);
+    const r = await backfillEvidence({ projectKey: 'FAC' });
+    expect(r).toMatchObject({ total: 2, published: 0, restricted: 2 });
+    expect(isProjectOpenToWorkspace).toHaveBeenCalledTimes(1);
+    expect(graph.deleteObjectsByExternalId).toHaveBeenCalledTimes(2);
+    expect(graph.deleteObjectsByExternalId).toHaveBeenCalledWith({ objectType: 'atlassian:document', externalIds: ['ghostline-evidence-10042'], connectionId: 'conn-1' });
+    expect(graph.setObjects).not.toHaveBeenCalled();
+  });
+
+  it('reports a failed retraction instead of counting it as restricted (#490)', async () => {
+    store.set(CONNECTION_KEY, { connectionId: 'conn-1' });
+    requestJiraRaw.mockResolvedValue(searchResponse([{ ...issue, properties: { ghostline: mkState() } }, { ...issue, id: '3', key: 'FAC-3', properties: { ghostline: mkState() } }]));
+    isProjectOpenToWorkspace.mockResolvedValueOnce(false);
+    graph.deleteObjectsByExternalId.mockResolvedValueOnce({ success: false });
+    const r = await backfillEvidence({ projectKey: 'FAC' });
+    expect(r).toMatchObject({ ok: false, restricted: 1, retractFailed: 1 });
+    expect(r.errors).toHaveLength(1);
+    expect(r.errors[0]).toContain('could not retract');
+    expect(store.get('twg:stats').lastBackfill).toMatchObject({ restricted: 1, retractFailed: 1 });
+  });
+
   it('skips live-check work items during backfill', async () => {
     store.set(CONNECTION_KEY, { connectionId: 'conn-1' });
     requestJiraRaw.mockResolvedValue(searchResponse([{ ...issue, fields: { ...issue.fields, labels: ['ghostline-livecheck'] }, properties: { ghostline: mkState() } }]));
@@ -619,6 +665,13 @@ describe('onConnectionChange', () => {
     expect(r.message).not.toMatch(/Publish to Teamwork Graph/);
     expect(store.get(CONNECTION_KEY)).toMatchObject({ connectionId: 'conn-9', name: 'Ghostline evidence' });
     expect((await graphStatus()).connected).toBe(true);
+  });
+
+  it('words the restricted count as issue security or project permissions (#494)', async () => {
+    requestJiraRaw.mockResolvedValue({ ok: true, json: async () => ({ issues: [{ ...issue, properties: { ghostline: mkState() } }], isLast: true }) });
+    isProjectOpenToWorkspace.mockResolvedValueOnce(false);
+    const r = await onConnectionChange({ action: 'CREATED', connectionId: 'conn-9' });
+    expect(r.message).toContain('1 not published: not visible to the whole workspace, by issue security or project permissions');
   });
 
   it('clears the connection and its stale stats on DELETED', async () => {

@@ -21,6 +21,11 @@ describe('Teamwork Graph strip', () => {
 
   it('states plainly who can read published verdicts and who can publish', () => {
     expect(WORKSPACE_READERS_NOTE).toMatch(/^Published verdicts can be read by everyone in this workspace who can see Teamwork Graph objects\./);
+    // Restricted covers issue security and project permissions (#494), and old stored lastBackfill objects keep working.
+    expect(WORKSPACE_READERS_NOTE).toContain('not visible to the whole workspace (issue security or project permissions)');
+    const strip = read(`${COMPONENTS}/TeamworkGraphStatus.jsx`);
+    expect(strip).not.toContain('under issue security');
+    expect(strip).toContain('bf.restricted ?');
     expect(ADMIN_ONLY_NOTE).toBe("Only a Jira admin can publish a project's existing verdicts.");
     const src = read(`${COMPONENTS}/TeamworkGraphStatus.jsx`);
     expect(src).toContain('{WORKSPACE_READERS_NOTE}');

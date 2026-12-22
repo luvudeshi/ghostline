@@ -125,6 +125,18 @@ describe('onIssueUpdated', () => {
     expect(await onIssueUpdated(doneEvent)).toMatchObject({ reason: 'already-decided', index: { skipped: 'timeout' } });
   });
 
+  it('retracts graph evidence when the security level or project changes (#490)', async () => {
+    for (const item of [{ field: 'Security', fieldId: 'security' }, { field: 'project' }]) {
+      retractEvidence.mockClear();
+      const res = await onIssueUpdated({ issue: { id: '10', key: 'FAC-1' }, changelog: { items: [item] } });
+      expect(res.reason).toBe('evidence-retracted');
+      expect(retractEvidence).toHaveBeenCalledWith({ id: '10', key: 'FAC-1' });
+    }
+    retractEvidence.mockClear();
+    await onIssueUpdated({ issue: { key: 'FAC-1' }, changelog: { items: [{ field: 'labels' }] } });
+    expect(retractEvidence).not.toHaveBeenCalled();
+  });
+
   it('ignores non-status changes and non-done categories', async () => {
     expect((await onIssueUpdated({ issue: { key: 'FAC-1' }, changelog: { items: [{ field: 'labels' }] } })).reason).toBe('no-status-change');
     const ev = { ...doneEvent, issue: { key: 'FAC-1', fields: { status: { statusCategory: { key: 'indeterminate' } } } } };

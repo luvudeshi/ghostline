@@ -14,6 +14,7 @@ import { STATUS, ANSWER } from '../contracts.js';
 import { certaintyText, describeFlag } from '../pipeline/verdict.js';
 import { getIssue, getState, requestJiraRaw, route } from '../pipeline/jira.js';
 import { getConnection, recordStats } from './connection.js';
+import { isProjectOpenToWorkspace } from './audience.js';
 import { isLivecheckIssue } from '../pipeline/livecheck.js';
 import { nameable, unnamedPhrase } from '../security/restricted.js';
 
@@ -167,7 +168,8 @@ export function buildEvidenceText(issue, state) {
  * Permissions: the connector does not replicate Jira permissions (no end-user OAuth), so per the
  * connector docs the object is scoped to the Atlassian workspace (ATLASSIAN_WORKSPACE principal).
  * The admin sees `replicatesPermissions: false` before creating the connection. Work items under an
- * issue-security level are therefore never published (returns null).
+ * issue-security level, or in a project not everyone can browse, are therefore never published
+ * (isProjectOpenToWorkspace is checked by the callers: it needs Jira).
  *
  * @param {{issue:{id?:string,key:string,self?:string,fields?:object}, state:object, baseUrl:string, now?:number}} args
  */
@@ -353,6 +355,11 @@ async function publishOne(issueKey, state, opts = {}) {
       // Never publish restricted work items; remove evidence published before the level was set.
       await removeEvidence(issue, connection.connectionId);
       return { skipped: 'issue-security' };
+    }
+    if (!(await isProjectOpenToWorkspace(issue.fields?.project?.key ?? projectOf(issueKey)))) {
+      // The object is workspace-wide, so only projects everyone can browse are published (#490).
+      await removeEvidence(issue, connection.connectionId);
+      return { skipped: 'project-restricted' };
     }
     if (isLivecheckIssue(issue)) {
       // A live-check work item (tools/live-check): remove anything published before it was labelled.
