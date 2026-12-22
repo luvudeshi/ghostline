@@ -3,13 +3,11 @@
 <!--
 Before submitting (issue #19). Paste each section into the matching Devpost field, then check:
 - [ ] `<YOUTUBE_LINK>`: the public YouTube link of the final video.
-- [ ] `<INSTALL_LINK>`: the production install link (also in README.md and JUDGES.md).
-- [ ] `<TEST_COUNT>`: the test count from `npm test` on the final `main`.
-- [ ] TODO(Luv): after a fresh sample run with the API key set (Reset live samples, Load sample data, Run audit),
-      add the new audit numbers to "Accomplishments" and the Bonus section if they hold up. The old run
-      (0 verified, 13 of 16 uncertain) was on sample data from before the contractor labels and with no API key.
-- [ ] The gate refusal sentence in "Accomplishments" is only true once a live refusal is recorded (live:check row 6,
-      or a screenshot on #150). Add it back with that evidence, or leave it out.
+- [x] Install link: the production link, the same one as in README.md and JUDGES.md.
+- [x] Test count: 2,756, from `npm test` on `main` at `4643e8a`. Run it again if code merges before submission.
+- [x] Audit numbers: from the fresh-site run on production (#65): 6 verified, 9 not fixed, 1 for review, of 16.
+      They are one run's verdicts, and the text says so. Drop that bullet if a later run disagrees badly.
+- [x] Gate refusal: recorded on production 3.2.0 on a fresh site (#65) and by the live check on the dev site (#85).
 - [ ] Re-check every number against the live site and the final `main`.
 - [ ] Keep site URLs, account names and emails out of the public text.
 -->
@@ -24,7 +22,7 @@ Before submitting (issue #19). Paste each section into the matching Devpost fiel
 
 **Links:**
 - Demo video: `<YOUTUBE_LINK>`
-- Installation link: `<INSTALL_LINK>` (judge setup: [JUDGES.md](https://github.com/luvudeshi/ghostline/blob/main/docs/JUDGES.md))
+- Installation link: https://developer.atlassian.com/console/install/48cba205-2753-4edb-90e6-8dad3a7321b4?signature=AYABeF5aloPCwxn6N6sWPCyYCCcAAAADAAdhd3Mta21zAEthcm46YXdzOmttczp1cy13ZXN0LTI6NzA5NTg3ODM1MjQzOmtleS83MDVlZDY3MC1mNTdjLTQxYjUtOWY5Yi1lM2YyZGNjMTQ2ZTcAuAECAQB4CxqLTo9l4lqXuFjNim1xJM%2Bp%2F3TVP9xHS2BrU5DRRucBcI1oNJdrvRIPmEky71%2F8owAAAH4wfAYJKoZIhvcNAQcGoG8wbQIBADBoBgkqhkiG9w0BBwEwHgYJYIZIAWUDBAEuMBEEDJm2HdOhk%2Flo6hVdFAIBEIA7tC3gxtOK3MIfdjS9BlRTw%2BfGDLFKf5NmTTZOW4aIxhE5UN%2FghFD05ZkVssIdgc65oQtFW0jkX32NQZ4AB2F3cy1rbXMAS2Fybjphd3M6a21zOmV1LXdlc3QtMTo3MDk1ODc4MzUyNDM6a2V5LzQ2MzBjZTZiLTAwYzMtNGRlMi04NzdiLTYyN2UyMDYwZTVjYwC4AQICAHi9bVMAkme4qVQX1fQHo6ePw3H40A7cGfz7yrmSfBWMXgE6L4vNoS88e62ve8u2Zy6mAAAAfjB8BgkqhkiG9w0BBwagbzBtAgEAMGgGCSqGSIb3DQEHATAeBglghkgBZQMEAS4wEQQM%2B2MCZEwoRFpqFzNqAgEQgDu90H0OwAWkqYfJGIqUZfFrII8YMnHyEUPCUp4kUDgJlnj%2BRUmCDAbRSdmMT921Ud5ZqikwIrID1i6hlQAHYXdzLWttcwBLYXJuOmF3czprbXM6dXMtZWFzdC0xOjcwOTU4NzgzNTI0MzprZXkvNmMxMjBiYTAtNGNkNS00OTg1LWI4MmUtNDBhMDQ5NTJjYzU3ALgBAgIAeDYASx0XCjkny4iLV6vz%2BKtEGSGT6kdt0QRpkn6D%2FlVEAbpdFj6HRvkjtS859SF%2FYPIAAAB%2BMHwGCSqGSIb3DQEHBqBvMG0CAQAwaAYJKoZIhvcNAQcBMB4GCWCGSAFlAwQBLjARBAzCumwWmtNrSHo6My4CARCAO0XEQY%2Bcm5PDq4vLAExf%2BuNbgflDFWhlWq5wmTELPoFV73ZDvX3iOSKIciplG9ivieovtVEzOHWBTGQnAgAAAAAMAAAQAAAAAAAAAAAAAAAAABw0eqWSystKkbRLs6UvBtn%2F%2F%2F%2F%2FAAAAAQAAAAAAAAAAAAAAAQAAADK2nuBNAiqFXKsY2FBYbOOZXQ3DCKzNCdsp%2FwNeUlJmWpCZDnGMsRXQ17HEnizEPXO5JtKWjOS%2FNnWvAK3qvklrQXs%3D&product=jira) (judge setup: [JUDGES.md](https://github.com/luvudeshi/ghostline/blob/main/docs/JUDGES.md))
 - Source code: https://github.com/luvudeshi/ghostline
 - Image gallery: upload [`docs/media/gallery/`](https://github.com/luvudeshi/ghostline/blob/main/docs/media/gallery/README.md) in order (`00-cover.jpg` is the thumbnail); the captions to paste are in that README.
 
@@ -71,7 +69,7 @@ Ghostline is a Forge app for Jira. It turns the reporter's photo into a baseline
 - **Storage.** Per-ticket state in an indexed issue property (which also powers JQL), the photo fingerprint index and settings in Forge KVS, and audit runs, evidence and reviewer decisions in Forge SQL. Because anyone with Edit Issues can write an issue property, the Done gate also checks a seal in KVS that only the app can write.
 - **Image work in pure JavaScript** (jimp and exifr): orientation, resizing, crops, fingerprints, EXIF time and GPS, and the annotated evidence image. No native modules.
 - **Teamwork Graph.** Once an admin connects it, each Verified, Not fixed or reviewed work item is published as a document linked to that work item, so Rovo Search and Chat can see the evidence.
-- **Testing.** Vitest unit and end-to-end tests run against fake Jira, Forge, SQL and Claude (`<TEST_COUNT>` tests on the final `main`). A headless Playwright and axe harness loads every UI scenario in light and dark mode at 1280 and 375 pixels wide. A post-deploy live check creates throwaway work items on the real site and checks the baseline, the verdict, the evidence and the Done gate. `main` only moves when the full gate is green.
+- **Testing.** Vitest unit and end-to-end tests run against fake Jira, Forge, SQL and Claude (2,756 tests on the final `main`). A headless Playwright and axe harness loads every UI scenario in light and dark mode at 1280 and 375 pixels wide. A post-deploy live check creates throwaway work items on the real site and checks the baseline, the verdict, the evidence and the Done gate. `main` only moves when the full gate is green.
 - **Design.** A shared design system ("Blueline", from draftsmen's non-photo-blue pencil) and, for the final build, a "Blueprint" look across all four apps: a deep blueprint header band with a cyan grid, colored section stripes and colored stat tiles. Verdicts are never color alone: each has its own shape, glyph and word.
 
 ## Challenges we ran into
@@ -86,6 +84,8 @@ Ghostline is a Forge app for Jira. It turns the reporter's photo into a baseline
 ## Accomplishments that we're proud of
 
 - The full loop works inside Jira: capture with the ghost overlay, verdict, evidence comment, and a Done gate that blocks the transition until the check passes.
+- It holds up on a site that has never seen it. We installed the production build on a brand-new Jira site from the install link, following only the judges' guide. About 6 minutes after the install, the sample crack had come back **Not fixed** at 90% and Jira had refused Done with Ghostline's message. The 24 sample work items loaded in under 2 minutes.
+- On that site the audit judged the 16 closed samples in about 90 seconds: 9 still showed the problem, 6 were verified and 1 went to a reviewer. Those are one run's verdicts from a model reading the photos. The sample set is designed for 7 not fixed, 7 verified and 2 for review, so expect a run to differ by a work item or two.
 - The retroactive audit turns closed tickets into one sentence a manager can act on, with the photos to back it.
 - The Fix Auditor agent has an [acceptance pack](https://github.com/luvudeshi/ghostline/blob/main/docs/ROVO_ACCEPTANCE.md) of 15 questions a judge might ask on the GHST sample project, each with the facts its answer must contain and the wording it must not use. Every test run puts all 15 to the real Rovo actions over the sample data and checks those facts. An [early live run](https://github.com/luvudeshi/ghostline/blob/main/docs/rovo-transcripts.md) of its four conversation starters (development 4.3.0, [#59](https://github.com/luvudeshi/ghostline/issues/59)) answered from the stored audit and evidence, and showed two wording problems that we then fixed ([#306](https://github.com/luvudeshi/ghostline/issues/306), [#307](https://github.com/luvudeshi/ghostline/issues/307)).
 - An independent MCP client (TypeScript MCP SDK 2.6.0) connected through Atlassian's remote MCP server with OAuth, listed all nine Ghostline tools, and got the stored GHST audit report and the GHST-8 verdict explanation back.
