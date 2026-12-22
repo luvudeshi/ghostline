@@ -1,6 +1,6 @@
 # Bonus write-up: Best app with Atlassian MCP (primary) and Best Rovo Agents (secondary)
 
-<!-- Before submission (#19): replace `<VIDEO_TIMESTAMP>` with the time of the MCP segment in the final video. The sample numbers are checked against the production deploy: see "What a live run gave". -->
+<!-- The sample numbers are checked against the production deploy: see "What a live run gave". -->
 
 ## One-line pitch
 Ghostline turns "is this repair really fixed?" into a tool that any agent can call. Nine proof-of-fix tools (eight active on the Jira-only install) are exposed through Atlassian's remote MCP server (`rovo:mcp`), together with an open-source `SKILL.md`. Claude Code, or any MCP client, can verify fixes, audit months of closed maintenance tickets and find recurring faults, with the user's own Jira permissions.
@@ -54,7 +54,7 @@ Development connection verified with the TypeScript MCP SDK 2.6.0: OAuth succeed
 
 ## Try it in Claude Code: five prompts and the answers to expect
 
-Five prompts, and what each should answer on fresh GHST sample data. Allow about 10 minutes: 5 to set up, 5 for the prompts. The video's MCP segment uses prompt 1 (asking it to explain the worst failure too, which adds prompt 2's `explain-verdict` call) and prompt 5.
+Five prompts, and what each should answer on fresh GHST sample data. Allow about 10 minutes: 5 to set up, 5 for the prompts. The video explains the MCP flow with a diagram and doesn't show these prompts running, so this section is the way to see them work.
 
 **Where the expected answers come from.** They are the tools' own `summary` text from the offline acceptance run ([ROVO_ACCEPTANCE.md](ROVO_ACCEPTANCE.md)): the real actions over freshly loaded sample data, with the visual check steered to each sample's designed result. These prompts have not yet been run in Claude Code against a live site. Claude Code words its own answer, so compare the facts, not the sentences.
 
@@ -167,7 +167,7 @@ Inside Jira, the same actions power the Rovo agent **Fix Auditor** (`rovo:agent`
 - a **reusable `rovo:skill`**, `ghostline-verifier` ([`skills/ghostline-verifier/SKILL.md`](../skills/ghostline-verifier/SKILL.md)). It packages the four workflows (verify one fix, audit a project, triage the review queue, investigate recurrences) and the flag reference, so any other Rovo agent on the site can reuse Ghostline's know-how;
 - conversation starters that work on a fresh install with the sample data (project GHST): "What share of Done work in the Ghostline sample project (GHST) is really fixed?", "Which contractor has the worst real fix rate in GHST?", "Which GHST work item has the strongest evidence the fix wasn't done, and why?", "What's waiting in the Ghostline review queue?".
 
-The demo video shows the MCP flow in Claude Code at `<VIDEO_TIMESTAMP>`, including prompt 5 writing through Atlassian's server, and the Rovo agent in Jira right after.
+The demo video explains the MCP flow and the Rovo agent at 3:50, with a diagram. To see both working, use the five prompts above and the agent's conversation starters.
 
 ## How it is built (for judges)
 - Manifest: nine `action` modules → `rovo:mcp` (`ghostline-mcp`), `rovo:agent` (`fix-auditor`) and `rovo:skill` (`ghostline-verifier`). All of them use one handler, `rovoActions`, which dispatches on `context.moduleKey`.
