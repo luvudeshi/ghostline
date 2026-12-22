@@ -52,6 +52,8 @@ import { wasCapturedBy } from '../security/capturer.js';
 export const REVIEW_QUEUE_LIMIT = 50;
 export const REVIEW_LABEL = 'ghostline-review';
 export const FAIL_LABEL = 'ghostline-fail';
+/** LABELS.VERIFIED in jobs/effects.js, which a pass adds. */
+export const VERIFIED_LABEL = 'ghostline-verified';
 const ISSUE_KEY_RE = /^[A-Za-z][A-Za-z0-9_]*-\d+$/;
 const MAX_NOTE = 1000;
 
@@ -556,7 +558,8 @@ export async function applyReview({ issueKey, decision, note, reviewerAccountId,
   const effects = [
     // The reviewer's note and the model's certainty are for the team: internal on a service project.
     addTeamComment(issueKey, adfText(paragraphs), { issue }),
-    removeLabels(issueKey, decision === 'approve' ? [REVIEW_LABEL, FAIL_LABEL] : [REVIEW_LABEL]),
+    // A rejected pass must not keep the label that says "verified".
+    removeLabels(issueKey, decision === 'approve' ? [REVIEW_LABEL, FAIL_LABEL] : [REVIEW_LABEL, VERIFIED_LABEL]),
     decision === 'reject' ? addLabels(issueKey, [FAIL_LABEL]) : null,
     updateIssuePhotoStatus(issueKey, status, { role: 'after' }),
     // The latest audit shows the decision now, not only after the next audit run.

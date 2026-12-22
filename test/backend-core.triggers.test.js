@@ -190,6 +190,20 @@ describe('onIssueUpdated', () => {
     expect(VERIFIED_LABEL).toBe(LABELS.VERIFIED);
   });
 
+  it('a rejected fix is verified again when it is closed with a new after photo (#503)', async () => {
+    getIssue.mockResolvedValue(issue([...pair, att(3, 'fixed-again.jpg', '2026-12-05T09:00:00Z', 'tech')], 'done'));
+    getState.mockResolvedValue({ status: 'override_fail', verdict: { after: { attachmentId: '2' } } });
+    expect(await onIssueUpdated(doneEvent)).toMatchObject({ enqueued: true, reason: 'verify-queued' });
+    expect(enqueueVerify).toHaveBeenCalledWith('FAC-1', { mode: 'live', afterAttachmentId: '3' });
+  });
+
+  it('a rejected fix closed with the photo the reviewer judged keeps the decision, and its photos are indexed', async () => {
+    getIssue.mockResolvedValue(issue(pair, 'done'));
+    getState.mockResolvedValue({ status: 'override_fail', verdict: { after: { attachmentId: '2' } } });
+    expect(await onIssueUpdated(doneEvent)).toMatchObject({ enqueued: false, reason: 'already-verified-this-photo', index: { issueKey: 'FAC-1' } });
+    expect(enqueueVerify).not.toHaveBeenCalled();
+  });
+
   it('statusChange finds the status item', () => {
     expect(statusChange(doneEvent)).toMatchObject({ field: 'status' });
     expect(statusChange({})).toBeNull();
