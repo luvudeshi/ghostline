@@ -10,6 +10,8 @@ import { FirstRunGuide, useFirstRun } from './components/FirstRunGuide.jsx';
 import { guideRequest } from './lib/firstRun.js';
 import { TeamworkGraphStatus } from './components/TeamworkGraphStatus.jsx';
 import { TrayIcon } from './components/Icons.jsx';
+import { ProjectKeyForm } from './components/ProjectKeyForm.jsx';
+import { addMissingProjects, linkNotice, withProject } from './lib/projects.js';
 import { buildSearch, parseRoute } from './lib/route.js';
 import { openRouteHistory } from './lib/routeHistory.js';
 import { onPageShown } from './lib/pageShown.js';
@@ -39,6 +41,9 @@ function writeStored(v) {
 export default function App() {
   const [projects, setProjects] = useState(null);
   const [projectsError, setProjectsError] = useState(null);
+  // The list was cut at 500 projects, and why a project named by a link could not be opened.
+  const [projectsCut, setProjectsCut] = useState(false);
+  const [projectNotice, setProjectNotice] = useState(null);
   const [projectKey, setProjectKey] = useState(null);
   const [tab, setTab] = useState('audit');
   // Audit list filters live here so they can travel in the page route (deep links from the dashboard gadget).
@@ -82,12 +87,23 @@ export default function App() {
   const loadProjects = useCallback(async () => {
     setProjectsError(null);
     try {
-      const list = (await api.listProjects()).filter((p) => p && p.key);
-      setProjects(list);
+      const { projects: page, truncated } = await api.listProjects();
       const stored = readStored();
-      const pick =
-        list.find((p) => p.key === routeProject.current) || list.find((p) => p.key === stored) || list.find((p) => p.key === 'FAC') || list[0];
+      const wanted = routeProject.current;
+      // The link's project is always looked up; the others can only be missing when the list was cut.
+      const { projects: list, failed } = await addMissingProjects(
+        page.filter((p) => p && p.key),
+        [wanted, ...(truncated ? [projectRef.current, stored] : [])],
+        api.findProject,
+      );
+      setProjects(list);
+      setProjectsCut(truncated);
+      const pick = list.find((p) => p.key === wanted) || list.find((p) => p.key === stored) || list.find((p) => p.key === 'FAC') || list[0];
       setProjectKey((cur) => cur || pick?.key || null);
+      if (failed[wanted]) {
+        setProjectNotice(linkNotice(wanted, failed, pick));
+        routeProject.current = null;
+      }
     } catch (e) {
       setProjectsError(e);
       setProjects([]);
@@ -182,7 +198,14 @@ export default function App() {
       setLinkDays(null);
     }
     setProjectKey(key);
+    setProjectNotice(null);
     writeStored(key);
+  };
+
+  const openByKey = async (key) => {
+    const found = await api.findProject(key);
+    setProjects((list) => withProject(list || [], found));
+    chooseProject(found.key);
   };
 
   const project = projects?.find((p) => p.key === projectKey);
@@ -218,6 +241,7 @@ export default function App() {
               ))}
             </select>
           )}
+          {projectsCut && <ProjectKeyForm onOpen={openByKey} />}
           {guide.mode === 'hidden' && (
             <button
               type="button"
@@ -281,6 +305,11 @@ export default function App() {
       </div>
 
       <ErrorBanner error={projectsError} onRetry={loadProjects} what="Projects" />
+      {projectNotice && (
+        <div className="banner banner--error" role="status">
+          <span className="banner__text">{projectNotice}</span>
+        </div>
+      )}
 
       <main>
         {sampleOpen && (

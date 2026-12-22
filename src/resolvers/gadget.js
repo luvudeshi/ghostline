@@ -22,7 +22,7 @@ import { closedBy } from '../pipeline/contractor.js';
 import { isLivecheckIssue } from '../pipeline/livecheck.js';
 import { downloadAttachmentDecodable } from '../pipeline/photoSource.js';
 import { normalize, crop, toDataUrl } from '../pipeline/image.js';
-import { assertProjectAccess, handleListProjects, normalizeItem } from './audit.js';
+import { assertProjectAccess, handleFindProject, handleListProjects, normalizeItem } from './audit.js';
 import { safe, UserError, userHasPermissions, userCanSeeAttachment } from './panel.js';
 import { createAccessCache, visibleIssueKeys, redactInvisibleKeys } from '../security/access.js';
 
@@ -573,5 +573,6 @@ const resolver = new Resolver();
 resolver.define('getFixRate', safe('getFixRate', handleGetFixRate));
 resolver.define('getWorstThumb', safe('getWorstThumb', handleGetWorstThumb));
 resolver.define('listProjects', safe('listProjects', handleListProjects));
+resolver.define('findProject', safe('findProject', handleFindProject));
 
 export const gadgetResolver = resolver.getDefinitions();
