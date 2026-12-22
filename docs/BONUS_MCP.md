@@ -167,7 +167,7 @@ Inside Jira, the same actions power the Rovo agent **Fix Auditor** (`rovo:agent`
 - a **reusable `rovo:skill`**, `ghostline-verifier` ([`skills/ghostline-verifier/SKILL.md`](../skills/ghostline-verifier/SKILL.md)). It packages the four workflows (verify one fix, audit a project, triage the review queue, investigate recurrences) and the flag reference, so any other Rovo agent on the site can reuse Ghostline's know-how;
 - conversation starters that work on a fresh install with the sample data (project GHST): "What share of Done work in the Ghostline sample project (GHST) is really fixed?", "Which contractor has the worst real fix rate in GHST?", "Which GHST work item has the strongest evidence the fix wasn't done, and why?", "What's waiting in the Ghostline review queue?".
 
-The demo video explains the MCP flow and the Rovo agent at 3:50, with a diagram. To see both working, use the five prompts above and the agent's conversation starters.
+The demo video explains the MCP flow and the Rovo agent at 2:21, with a diagram. To see both working, use the five prompts above and the agent's conversation starters.
 
 ## How it is built (for judges)
 - Manifest: nine `action` modules → `rovo:mcp` (`ghostline-mcp`), `rovo:agent` (`fix-auditor`) and `rovo:skill` (`ghostline-verifier`). All of them use one handler, `rovoActions`, which dispatches on `context.moduleKey`.
