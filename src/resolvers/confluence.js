@@ -1,6 +1,6 @@
 // Audit page resolver functions for publishing the audit to Confluence. Registered onto the audit
 // resolver by src/resolvers/audit.js via registerConfluence(resolver). Errors become `{ error }`.
-import { safe } from './panel.js';
+import { safe, UserError } from './panel.js';
 import { assertProjectReviewer, confluenceStatus, listSpaces, publishReport } from '../confluence/publish.js';
 
 export async function handleListConfluenceSpaces(req) {
@@ -18,9 +18,22 @@ export async function handleListConfluenceSpaces(req) {
   };
 }
 
-/** `{ enabled, reason? }`: whether the audit page should offer "Publish to Confluence" at all. */
-export async function handleGetConfluenceStatus() {
-  return confluenceStatus();
+/**
+ * `{ enabled, reason?, canPublish? }`: whether the audit page should offer "Publish to Confluence" at
+ * all, and (with a projectKey) whether this caller may publish that project, so the button can be
+ * disabled up front. Only a refusal means false; any other failure leaves it out and the server decides.
+ */
+export async function handleGetConfluenceStatus(req) {
+  const status = await confluenceStatus();
+  const projectKey = req?.payload?.projectKey;
+  if (!status.enabled || !projectKey) return status;
+  try {
+    await assertProjectReviewer(projectKey);
+    return { ...status, canPublish: true };
+  } catch (e) {
+    if (e instanceof UserError) return { ...status, canPublish: false };
+    throw e;
+  }
 }
 
 export async function handlePublishReport(req) {

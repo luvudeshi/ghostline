@@ -469,6 +469,15 @@ describe('confluence/publish', () => {
       expect(paths.every((v) => v.startsWith('/wiki/api/v2/spaces?limit=1'))).toBe(true);
     });
 
+    it('getConfluenceStatus tells the audit page whether this caller can publish the project', async () => {
+      const defs = {};
+      registerConfluence({ define: (name, fn) => (defs[name] = fn) });
+      site();
+      expect(await defs.getConfluenceStatus({ payload: { projectKey: 'FAC' } })).toEqual({ enabled: true, canPublish: true });
+      site({ reviewer: false });
+      expect(await defs.getConfluenceStatus({ payload: { projectKey: 'FAC' } })).toEqual({ enabled: true, canPublish: false });
+    });
+
     it('passes the browser time zone through to the page title', async () => {
       const defs = {};
       registerConfluence({ define: (name, fn) => (defs[name] = fn) });
