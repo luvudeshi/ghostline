@@ -12,6 +12,16 @@
   text-transform: uppercase;
 }
 
+/* On a phone the label takes its own row, so the field and its button stay side by side. */
+@media (max-width: 480px) {
+  .project-key {
+    width: 100%;
+  }
+  .project-key label {
+    flex: 1 1 100%;
+  }
+}
+
 .project-key__error {
   flex: 1 1 100%;
   color: #ffffff;
