@@ -54,7 +54,7 @@ Development connection verified with the TypeScript MCP SDK 2.6.0: OAuth succeed
 
 ## Try it in Claude Code: five prompts and the answers to expect
 
-Five prompts, and what each should answer on fresh GHST sample data. Allow about 10 minutes: 5 to set up, 5 for the prompts. The video names the Rovo agent and the MCP server but doesn't show these prompts running, so this section is the way to see them work.
+Five prompts, and what each should answer on fresh GHST sample data. Allow about 10 minutes: 5 to set up, 5 for the prompts. The video illustrates the MCP server with demo data and doesn't show a live session, so this section is the way to see the prompts work.
 
 **Where the expected answers come from.** They are the tools' own `summary` text from the offline acceptance run ([ROVO_ACCEPTANCE.md](ROVO_ACCEPTANCE.md)): the real actions over freshly loaded sample data, with the visual check steered to each sample's designed result. These prompts have not yet been run in Claude Code against a live site. Claude Code words its own answer, so compare the facts, not the sentences.
 
@@ -167,7 +167,7 @@ Inside Jira, the same actions power the Rovo agent **Fix Auditor** (`rovo:agent`
 - a **reusable `rovo:skill`**, `ghostline-verifier` ([`skills/ghostline-verifier/SKILL.md`](../skills/ghostline-verifier/SKILL.md)). It packages the four workflows (verify one fix, audit a project, triage the review queue, investigate recurrences) and the flag reference, so any other Rovo agent on the site can reuse Ghostline's know-how;
 - conversation starters that work on a fresh install with the sample data (project GHST): "What share of Done work in the Ghostline sample project (GHST) is really fixed?", "Which contractor has the worst real fix rate in GHST?", "Which GHST work item has the strongest evidence the fix wasn't done, and why?", "What's waiting in the Ghostline review queue?".
 
-The demo video introduces the Rovo agent and the MCP server at 2:21, with an on-screen graphic rather than a live session. To see both working, use the five prompts above and the agent's conversation starters.
+The demo video covers the MCP server from 3:28 to 4:17: the nine actions it shares with the Rovo agent, two example questions, and Claude Code using it together with Atlassian's Rovo MCP server. That part is an illustration with demo data, not a live session. To see the MCP server and the agent working, use the five prompts above and the agent's conversation starters.
 
 ## How it is built (for judges)
 - Manifest: nine `action` modules → `rovo:mcp` (`ghostline-mcp`), `rovo:agent` (`fix-auditor`) and `rovo:skill` (`ghostline-verifier`). All of them use one handler, `rovoActions`, which dispatches on `context.moduleKey`.
