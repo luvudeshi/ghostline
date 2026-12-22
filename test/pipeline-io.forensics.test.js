@@ -132,6 +132,24 @@ describe('runForensics', () => {
     expect(flags[0].hard).toBe(false);
   });
 
+  it('says only that the capture time is missing when the after photo still has a location', () => {
+    const after = { ...goodAfter, capturedAt: null };
+    const flags = runForensics({ before, after, issueCreated });
+    expect(codes(flags)).toEqual([FLAGS.NO_EXIF.code]);
+    expect(flags[0].detail).toBe(
+      "The after photo has no capture time, so Ghostline can't date it. Screenshots, edited photos and some uploads lose this.",
+    );
+  });
+
+  it('flags a missing capture time even when the photo has a location (#490)', () => {
+    const after = { ...goodAfter, capturedAt: null };
+    expect(codes(runForensics({ before, after, issueCreated }))).toEqual([FLAGS.NO_EXIF.code]);
+  });
+
+  it('does not flag a photo that carries a capture time, as panel camera and sample photos do', () => {
+    expect(codes(runForensics({ before, after: goodAfter, issueCreated, captureSource: 'camera' }))).not.toContain(FLAGS.NO_EXIF.code);
+  });
+
   it('combines several flags and tolerates missing before / hashes / dates', () => {
     const after = { ...goodAfter, dhash: BEFORE_HASH, capturedAt: '2026-11-01T00:00:00.000Z', gps: { lat: 41, lon: -74 } };
     const flags = runForensics({ before, after, issueCreated });

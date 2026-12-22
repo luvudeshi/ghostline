@@ -367,7 +367,8 @@ async function verifyStages({ issueKey, afterAttachmentId, mode = 'live', auditR
       await releaseLock();
       return { ok: true, issueKey, mode, state, verdict: state.verdict, baseline: state.baseline, recurrenceOf: state.recurrenceOf || [], skipped: 'reviewer-decided' };
     }
-    if (!live && stored) {
+    // A live verdict held only by the no-capture-time setting is judged again: audits ignore the setting.
+    if (!live && stored && !stored.heldNoCaptureTime) {
       return { ok: true, issueKey, mode, auditRunId, state, verdict: stored, baseline, recurrenceOf: state.recurrenceOf || [], reused: true };
     }
 
@@ -433,6 +434,7 @@ async function verifyStages({ issueKey, afterAttachmentId, mode = 'live', auditR
       calibration: cal,
       model: await modelForMode(mode, modelFor), // admin setting > Forge variable > default
       ...(settings ? { thresholds: forensicThresholds(settings) } : {}),
+      holdNoCaptureTime: live && settings?.enforcement?.holdNoCaptureTime === true,
       beforeRef,
       ...(builtBefore?.image ? { beforeImage: builtBefore.image } : {}),
       afterRef,

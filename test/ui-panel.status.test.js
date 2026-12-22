@@ -127,7 +127,7 @@ describe('ui-panel formatting', () => {
     expect(t.text).toBe(gps);
     expect(t.text).not.toContain(t.help);
     expect(flagText({ code: 'gps_mismatch', detail: '140 m apart' }).text).toBe('The two photos were taken far apart.');
-    expect(flagText({ code: 'no_exif' }).text).toBe('No capture time or location could be read from the photo.');
+    expect(flagText({ code: 'no_exif' }).text).toBe('No capture time could be read from the photo.');
     expect(flagText({ code: 'after_similar_to_other_issue' }).label).not.toMatch(/ticket/i);
   });
   it('answers and confidence', () => {

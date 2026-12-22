@@ -57,6 +57,9 @@ export const DEFAULT_SETTINGS = Object.freeze({
     projects: [], // used when allProjects is false
     uncertainPolicy: UNCERTAIN_POLICY.BLOCK,
     exemptLabel: DEFAULT_EXEMPT_LABEL,
+    // #490, opt-in: a live check of an uploaded after photo with no capture time goes to Needs review.
+    // Off: it can still pass with that one soft flag. Audits never follow this.
+    holdNoCaptureTime: false,
   },
   thresholds: {
     passMinConfidence: THRESHOLDS.PASS_MIN_CONFIDENCE,
@@ -156,6 +159,10 @@ export function normalizeSettings(input, { base = clone(DEFAULT_SETTINGS), stric
       if (e.uncertainPolicy !== undefined) {
         if (Object.values(UNCERTAIN_POLICY).includes(e.uncertainPolicy)) out.enforcement.uncertainPolicy = e.uncertainPolicy;
         else bad("enforcement.uncertainPolicy must be 'block' or 'allow'.");
+      }
+      if (e.holdNoCaptureTime !== undefined) {
+        if (typeof e.holdNoCaptureTime === 'boolean') out.enforcement.holdNoCaptureTime = e.holdNoCaptureTime;
+        else bad('enforcement.holdNoCaptureTime must be true or false.');
       }
       if (e.exemptLabel !== undefined) {
         const label = String(e.exemptLabel ?? '').trim();

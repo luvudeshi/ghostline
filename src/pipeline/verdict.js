@@ -7,10 +7,10 @@
  *  2. Model unavailable -> UNCERTAIN.
  *  3. samePlace 'no' with confidence >= 60 -> FAIL.
  *  4. defectResolved 'no' with confidence >= 60 -> FAIL.
- *  5. All answers 'yes', min(confidences) >= threshold and at most one soft flag -> PASS.
+ *  5. All answers 'yes', min(confidences) >= threshold, at most one soft flag (and no `no_exif` flag when `holdNoCaptureTime` is on) -> PASS.
  *  6. Otherwise -> UNCERTAIN (human review queue).
  */
-import { ANSWER, THRESHOLDS, VERDICT } from '../contracts.js';
+import { ANSWER, FLAGS, THRESHOLDS, VERDICT } from '../contracts.js';
 
 /** Confidence at or above which a model 'no' is decisive enough to fail without a human. */
 export const DECISIVE_NO_CONFIDENCE = 60;
@@ -28,7 +28,7 @@ const FLAG_TEXT = {
   after_captured_before_ticket: 'The after photo was taken before this work item was reported',
   after_captured_before_before: 'The after photo was taken earlier than the before photo',
   gps_mismatch: 'The after photo was taken far from where the before photo was taken',
-  no_exif: "The after photo has no capture time or location, so Ghostline can't date it",
+  no_exif: "The after photo has no capture time, so Ghostline can't date it",
   low_alignment: 'The after photo was taken from a noticeably different angle than the before photo',
 };
 
@@ -91,11 +91,15 @@ export function combine({
   threshold = THRESHOLDS.PASS_MIN_CONFIDENCE,
   modelAvailable = true,
   claimApplicable = true,
+  holdNoCaptureTime = false,
 } = {}) {
   const safeFlags = Array.isArray(flags) ? flags.filter(Boolean) : [];
   const hardFlags = safeFlags.filter((f) => f.hard);
   const softFlags = safeFlags.filter((f) => !f.hard);
   const softReasons = softFlags.map(describeFlag);
+  // #490, opt-in project setting (live checks only): an after photo with no capture time is never verified
+  // automatically; a reviewer decides. Off by default, and audits never set it.
+  const noCaptureTime = holdNoCaptureTime && softFlags.some((f) => f.code === FLAGS.NO_EXIF.code);
   const thr = Number.isFinite(Number(threshold)) ? Number(threshold) : THRESHOLDS.PASS_MIN_CONFIDENCE;
 
   // 1. Deterministic evidence of fraud or a non-new photo: fail without asking the model.
@@ -152,7 +156,8 @@ export function combine({
     dr === ANSWER.YES &&
     claimOk &&
     minConf >= thr &&
-    softFlags.length <= MAX_SOFT_FLAGS_FOR_PASS
+    softFlags.length <= MAX_SOFT_FLAGS_FOR_PASS &&
+    !noCaptureTime
   ) {
     const reasons = [
       `The after photo shows the same place (${certaintyText(spC)})`,
@@ -181,6 +186,9 @@ export function combine({
   if (softFlags.length > MAX_SOFT_FLAGS_FOR_PASS) {
     reasons.push(`${softFlags.length} photo checks found something a reviewer should look at`);
   }
+  // Marked so an audit never reuses this live verdict: audits ignore the setting (see jobs/verify.js).
+  const heldByPolicy = !reasons.length && noCaptureTime;
+  if (heldByPolicy) reasons.push('A reviewer should confirm when the after photo was taken');
   if (!reasons.length) reasons.push("The photos don't show clearly whether the problem is fixed");
 
   // Confidence of an uncertain verdict: how sure we are about the answers we did get.
@@ -190,5 +198,5 @@ export function combine({
   if (claimApplicable && cs !== ANSWER.UNCERTAIN) known.push(csC);
   const confidence = known.length ? Math.min(...known) : 0;
 
-  return { verdict: VERDICT.UNCERTAIN, confidence, reasons: [...reasons, ...softReasons] };
+  return { verdict: VERDICT.UNCERTAIN, confidence, reasons: [...reasons, ...softReasons], ...(heldByPolicy ? { heldNoCaptureTime: true } : {}) };
 }

@@ -99,7 +99,7 @@ describe('Admin settings e2e', () => {
       { expectedUpdatedAt: null },
     );
     expect(saved.error).toBeUndefined();
-    expect(saved.settings.enforcement).toEqual({ allProjects: false, projects: ['FAC', 'OPS'], uncertainPolicy: 'allow', exemptLabel: 'no-photo-needed' });
+    expect(saved.settings.enforcement).toEqual({ allProjects: false, projects: ['FAC', 'OPS'], uncertainPolicy: 'allow', exemptLabel: 'no-photo-needed', holdNoCaptureTime: false });
     expect(saved.settings.thresholds.passMinConfidence).toBe(85);
     expect(saved.settings.updatedBy).toBe(ADMIN);
     expect(saved.effectiveModels.live).toEqual({ model: 'claude-haiku-5-5', source: 'settings' });

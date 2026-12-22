@@ -220,7 +220,7 @@ const ROWS = [
   }],
   [176, 'Water stain spreading on ceiling — Meeting room 4.12', NORTHSIDE, 'fail', 84, 'history-06', {
     recurrenceOf: ['FAC-109'],
-    flags: [{ code: 'no_exif', hard: false, detail: "The after photo has no capture time or location, so Ghostline can't date it. Screenshots, edited photos and some uploads lose this." }],
+    flags: [{ code: 'no_exif', hard: false, detail: "The after photo has no capture time, so Ghostline can't date it. Screenshots, edited photos and some uploads lose this." }],
     reasons: ['Same ceiling tiles in Meeting room 4.12; the asset tag and the smoke detector match.', 'The stain is larger than in the before photo and still spreading across the tiles.', 'This ceiling was reported and closed as fixed in FAC-109, so the leak came back.'],
   }],
   [181, 'Cracked floor tile — Stairwell A, ground floor', PRIYA, 'fail', 78, 'history-13', {
@@ -277,7 +277,7 @@ const ROWS = [
   [229, 'Leak on condensate pipe above AHU-2 — Roof plant', NORTHSIDE, 'uncertain', 61, 'live-03', {
     flags: [
       { code: 'gps_mismatch', hard: false, detail: 'The after photo was taken 1.2 km from the before photo. Ghostline allows up to 75 m.' },
-      { code: 'no_exif', hard: false, detail: "The after photo has no capture time or location, so Ghostline can't date it. Screenshots, edited photos and some uploads lose this." },
+      { code: 'no_exif', hard: false, detail: "The after photo has no capture time, so Ghostline can't date it. Screenshots, edited photos and some uploads lose this." },
     ],
     reasons: ['The joint in the after photo looks dry, but the after photo has no capture time.', 'The asset tag in the after photo reads AHU-6-CND, not AHU-2-CND, and GPS puts it 1.2 km away. It may be another unit.'],
   }],
