@@ -537,6 +537,19 @@ describe('backfillEvidence', () => {
     expect(graph.setObjects).not.toHaveBeenCalled();
   });
 
+  it('retracts published evidence when the scheme went from workspace-wide to restricted (#490)', async () => {
+    store.set(CONNECTION_KEY, { connectionId: 'conn-1' });
+    requestJiraRaw.mockResolvedValue(searchResponse([{ ...issue, properties: { ghostline: mkState() } }, { ...issue, id: '3', key: 'FAC-3', properties: { ghostline: mkState() } }]));
+    isProjectOpenToWorkspace.mockClear();
+    isProjectOpenToWorkspace.mockResolvedValueOnce(false);
+    const r = await backfillEvidence({ projectKey: 'FAC' });
+    expect(r).toMatchObject({ total: 2, published: 0, restricted: 2 });
+    expect(isProjectOpenToWorkspace).toHaveBeenCalledTimes(1);
+    expect(graph.deleteObjectsByExternalId).toHaveBeenCalledTimes(2);
+    expect(graph.deleteObjectsByExternalId).toHaveBeenCalledWith({ objectType: 'atlassian:document', externalIds: ['ghostline-evidence-10042'], connectionId: 'conn-1' });
+    expect(graph.setObjects).not.toHaveBeenCalled();
+  });
+
   it('skips live-check work items during backfill', async () => {
     store.set(CONNECTION_KEY, { connectionId: 'conn-1' });
     requestJiraRaw.mockResolvedValue(searchResponse([{ ...issue, fields: { ...issue.fields, labels: ['ghostline-livecheck'] }, properties: { ghostline: mkState() } }]));

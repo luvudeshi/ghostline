@@ -7,7 +7,7 @@
 import { requestJiraRaw, route, getState } from '../pipeline/jira.js';
 import { ISSUE_PROPERTY_KEY } from '../contracts.js';
 import { isProjectOpenToWorkspace } from './audience.js';
-import { buildEvidenceObject, resolveBaseUrl, sendObjects, isSecurityRestricted, PUBLISHABLE_STATUSES, ISSUE_FIELDS } from './publish.js';
+import { buildEvidenceObject, resolveBaseUrl, sendObjects, removeEvidence, isSecurityRestricted, PUBLISHABLE_STATUSES, ISSUE_FIELDS } from './publish.js';
 import { getConnection, getStats, recordStats } from './connection.js';
 import { excludeLivecheck } from '../pipeline/livecheck.js';
 import { recordProblem, moveLookups } from '../rovo/trust.js';
@@ -97,7 +97,8 @@ export function resumeOffset(lastBackfill, projectKey, now = Date.now()) {
  * Never throws. The whole run (search, build AND setObjects) stays inside `budgetMs`; when the budget
  * or BACKFILL_MAX runs out first it reports `truncated: true` (run it again to publish the rest).
  * Work items under an issue-security level are skipped (`restricted`): the graph objects are
- * workspace-visible.
+ * workspace-visible. Work items of a project that is no longer open to the whole workspace have their
+ * evidence retracted, so re-running backfill heals a scheme that was later restricted.
  *
  * A truncated run records `resumeOffset` (how many matches, newest first, it got through); the next run
  * of the same scope within RESUME_WINDOW_MS continues from there, so "publish again" makes progress.
@@ -131,6 +132,7 @@ export async function backfillEvidence({ projectKey = null, max = BACKFILL_MAX, 
     const objectIssueIndex = []; // objects[i] was built from issues[objectIssueIndex[i]]
     let handled = issues.length; // issues this run got through (for resumeOffset)
     const lookups = moveLookups();
+    const open = new Map(); // one audience check per project per run
     for (let i = 0; i < issues.length; i++) {
       const issue = issues[i];
       if (Date.now() > buildDeadline) {
@@ -142,7 +144,11 @@ export async function backfillEvidence({ projectKey = null, max = BACKFILL_MAX, 
         result.restricted++;
         continue;
       }
-      if (!(await isProjectOpenToWorkspace(issue.fields?.project?.key ?? projectKey))) {
+      const pk = issue.fields?.project?.key ?? projectKey;
+      if (!open.has(pk)) open.set(pk, await isProjectOpenToWorkspace(pk));
+      if (!open.get(pk)) {
+        // Heals a scheme that went from workspace-wide to restricted: pull anything published earlier.
+        await removeEvidence(issue, conn.connectionId);
         result.restricted++;
         continue;
       }
