@@ -7,10 +7,10 @@
  *  2. Model unavailable -> UNCERTAIN.
  *  3. samePlace 'no' with confidence >= 60 -> FAIL.
  *  4. defectResolved 'no' with confidence >= 60 -> FAIL.
- *  5. All answers 'yes', min(confidences) >= threshold and at most one soft flag -> PASS.
+ *  5. All answers 'yes', min(confidences) >= threshold, at most one soft flag and no `no_exif` flag -> PASS.
  *  6. Otherwise -> UNCERTAIN (human review queue).
  */
-import { ANSWER, THRESHOLDS, VERDICT } from '../contracts.js';
+import { ANSWER, FLAGS, THRESHOLDS, VERDICT } from '../contracts.js';
 
 /** Confidence at or above which a model 'no' is decisive enough to fail without a human. */
 export const DECISIVE_NO_CONFIDENCE = 60;
@@ -96,6 +96,8 @@ export function combine({
   const hardFlags = safeFlags.filter((f) => f.hard);
   const softFlags = safeFlags.filter((f) => !f.hard);
   const softReasons = softFlags.map(describeFlag);
+  // #490: an after photo with no capture time is never verified automatically; a reviewer decides.
+  const noCaptureTime = softFlags.some((f) => f.code === FLAGS.NO_EXIF.code);
   const thr = Number.isFinite(Number(threshold)) ? Number(threshold) : THRESHOLDS.PASS_MIN_CONFIDENCE;
 
   // 1. Deterministic evidence of fraud or a non-new photo: fail without asking the model.
@@ -152,7 +154,8 @@ export function combine({
     dr === ANSWER.YES &&
     claimOk &&
     minConf >= thr &&
-    softFlags.length <= MAX_SOFT_FLAGS_FOR_PASS
+    softFlags.length <= MAX_SOFT_FLAGS_FOR_PASS &&
+    !noCaptureTime
   ) {
     const reasons = [
       `The after photo shows the same place (${certaintyText(spC)})`,
@@ -181,6 +184,7 @@ export function combine({
   if (softFlags.length > MAX_SOFT_FLAGS_FOR_PASS) {
     reasons.push(`${softFlags.length} photo checks found something a reviewer should look at`);
   }
+  if (!reasons.length && noCaptureTime) reasons.push('A reviewer should confirm when the after photo was taken');
   if (!reasons.length) reasons.push("The photos don't show clearly whether the problem is fixed");
 
   // Confidence of an uncertain verdict: how sure we are about the answers we did get.
