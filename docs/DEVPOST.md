@@ -2,7 +2,7 @@
 
 <!--
 Before submitting (issue #19). Paste each section into the matching Devpost field, then check:
-- [ ] `<YOUTUBE_LINK>`: the public YouTube link of the final video.
+- [x] Video link: the public YouTube link of the final video.
 - [x] Install link: the production link, the same one as in README.md and JUDGES.md.
 - [x] Test count: 2,762, from `npm test` on `main` at `b749389`. Run it again if code merges before submission.
 - [x] Audit numbers: from the fresh-site run on production (#65): 6 verified, 9 not fixed, 1 for review, of 16.
@@ -21,7 +21,7 @@ Before submitting (issue #19). Paste each section into the matching Devpost fiel
 **Bonus prize:** Best app with Atlassian MCP (primary). Best Rovo Agents is our second choice. The bonus write-up is in [BONUS_MCP.md](https://github.com/luvudeshi/ghostline/blob/main/docs/BONUS_MCP.md).
 
 **Links:**
-- Demo video: `<YOUTUBE_LINK>`
+- Demo video: https://youtu.be/eLGnYLJySmU
 - Installation link: https://developer.atlassian.com/console/install/48cba205-2753-4edb-90e6-8dad3a7321b4?signature=AYABeF5aloPCwxn6N6sWPCyYCCcAAAADAAdhd3Mta21zAEthcm46YXdzOmttczp1cy13ZXN0LTI6NzA5NTg3ODM1MjQzOmtleS83MDVlZDY3MC1mNTdjLTQxYjUtOWY5Yi1lM2YyZGNjMTQ2ZTcAuAECAQB4CxqLTo9l4lqXuFjNim1xJM%2Bp%2F3TVP9xHS2BrU5DRRucBcI1oNJdrvRIPmEky71%2F8owAAAH4wfAYJKoZIhvcNAQcGoG8wbQIBADBoBgkqhkiG9w0BBwEwHgYJYIZIAWUDBAEuMBEEDJm2HdOhk%2Flo6hVdFAIBEIA7tC3gxtOK3MIfdjS9BlRTw%2BfGDLFKf5NmTTZOW4aIxhE5UN%2FghFD05ZkVssIdgc65oQtFW0jkX32NQZ4AB2F3cy1rbXMAS2Fybjphd3M6a21zOmV1LXdlc3QtMTo3MDk1ODc4MzUyNDM6a2V5LzQ2MzBjZTZiLTAwYzMtNGRlMi04NzdiLTYyN2UyMDYwZTVjYwC4AQICAHi9bVMAkme4qVQX1fQHo6ePw3H40A7cGfz7yrmSfBWMXgE6L4vNoS88e62ve8u2Zy6mAAAAfjB8BgkqhkiG9w0BBwagbzBtAgEAMGgGCSqGSIb3DQEHATAeBglghkgBZQMEAS4wEQQM%2B2MCZEwoRFpqFzNqAgEQgDu90H0OwAWkqYfJGIqUZfFrII8YMnHyEUPCUp4kUDgJlnj%2BRUmCDAbRSdmMT921Ud5ZqikwIrID1i6hlQAHYXdzLWttcwBLYXJuOmF3czprbXM6dXMtZWFzdC0xOjcwOTU4NzgzNTI0MzprZXkvNmMxMjBiYTAtNGNkNS00OTg1LWI4MmUtNDBhMDQ5NTJjYzU3ALgBAgIAeDYASx0XCjkny4iLV6vz%2BKtEGSGT6kdt0QRpkn6D%2FlVEAbpdFj6HRvkjtS859SF%2FYPIAAAB%2BMHwGCSqGSIb3DQEHBqBvMG0CAQAwaAYJKoZIhvcNAQcBMB4GCWCGSAFlAwQBLjARBAzCumwWmtNrSHo6My4CARCAO0XEQY%2Bcm5PDq4vLAExf%2BuNbgflDFWhlWq5wmTELPoFV73ZDvX3iOSKIciplG9ivieovtVEzOHWBTGQnAgAAAAAMAAAQAAAAAAAAAAAAAAAAABw0eqWSystKkbRLs6UvBtn%2F%2F%2F%2F%2FAAAAAQAAAAAAAAAAAAAAAQAAADK2nuBNAiqFXKsY2FBYbOOZXQ3DCKzNCdsp%2FwNeUlJmWpCZDnGMsRXQ17HEnizEPXO5JtKWjOS%2FNnWvAK3qvklrQXs%3D&product=jira) (judge setup: [JUDGES.md](https://github.com/luvudeshi/ghostline/blob/main/docs/JUDGES.md))
 - Source code: https://github.com/luvudeshi/ghostline
 - Image gallery: upload [`docs/media/gallery/`](https://github.com/luvudeshi/ghostline/blob/main/docs/media/gallery/README.md) in order (`00-cover.jpg` is the thumbnail); the captions to paste are in that README.
