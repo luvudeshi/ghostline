@@ -62,9 +62,10 @@ export function TeamworkGraphStatus({ projectKey, toast }) {
       const r = await call('publishEvidenceToGraph', { projectKey });
       const more = r?.truncated ? ` ${moreRemainText(projectKey, projectKey)}` : '';
       const failed = r?.failed ? ` ${r.failed} rejected.` : '';
+      const retractFailed = r?.retractFailed ? ` ${r.retractFailed} could not be removed from the graph and may still be visible.` : '';
       const restricted = r?.restricted ? ` ${r.restricted} under issue security kept out of the graph.` : '';
       const resumed = r?.resumedFrom ? ` (continued after the ${r.resumedFrom} newest)` : '';
-      toast?.(r?.failed ? 'error' : 'success', `Published ${r?.published ?? 0} of ${r?.total ?? 0} ${projectKey} verdicts to the Teamwork Graph${resumed}.${failed}${restricted}${more}`);
+      toast?.(r?.failed || r?.retractFailed ? 'error' : 'success', `Published ${r?.published ?? 0} of ${r?.total ?? 0} ${projectKey} verdicts to the Teamwork Graph${resumed}.${failed}${retractFailed}${restricted}${more}`);
     } catch (e) {
       toast?.('error', e.message);
     } finally {
@@ -124,6 +125,7 @@ export function TeamworkGraphStatus({ projectKey, toast }) {
               Last bulk publish{bf.projectKey ? ` of ${bf.projectKey}` : ''}
               {bfAgo ? ` (${bfAgo})` : ''}: {bf.published ?? 0} of {bf.total ?? 0} verdicts
               {bf.failed ? `, ${bf.failed} rejected` : ''}
+              {bf.retractFailed ? `, ${bf.retractFailed} could not be removed from the graph` : ''}
               {bf.restricted ? `, ${bf.restricted} under issue security kept private` : ''}.
               {bf.truncated && canPublish && !moreHere && ` ${moreRemainText(bf.projectKey, projectKey)}`}
             </span>

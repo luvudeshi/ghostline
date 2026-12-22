@@ -550,6 +550,18 @@ describe('backfillEvidence', () => {
     expect(graph.setObjects).not.toHaveBeenCalled();
   });
 
+  it('reports a failed retraction instead of counting it as restricted (#490)', async () => {
+    store.set(CONNECTION_KEY, { connectionId: 'conn-1' });
+    requestJiraRaw.mockResolvedValue(searchResponse([{ ...issue, properties: { ghostline: mkState() } }, { ...issue, id: '3', key: 'FAC-3', properties: { ghostline: mkState() } }]));
+    isProjectOpenToWorkspace.mockResolvedValueOnce(false);
+    graph.deleteObjectsByExternalId.mockResolvedValueOnce({ success: false });
+    const r = await backfillEvidence({ projectKey: 'FAC' });
+    expect(r).toMatchObject({ ok: false, restricted: 1, retractFailed: 1 });
+    expect(r.errors).toHaveLength(1);
+    expect(r.errors[0]).toContain('could not retract');
+    expect(store.get('twg:stats').lastBackfill).toMatchObject({ restricted: 1, retractFailed: 1 });
+  });
+
   it('skips live-check work items during backfill', async () => {
     store.set(CONNECTION_KEY, { connectionId: 'conn-1' });
     requestJiraRaw.mockResolvedValue(searchResponse([{ ...issue, fields: { ...issue.fields, labels: ['ghostline-livecheck'] }, properties: { ghostline: mkState() } }]));
