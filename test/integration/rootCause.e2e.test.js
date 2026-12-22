@@ -62,6 +62,17 @@ function cameBack(projectKey, summary, earlier) {
 }
 
 describe('#157 the root-cause work item', () => {
+  it('#503: a spot with more visits than the panel lists keeps its real visit numbers', async () => {
+    const earlier = Array.from({ length: 8 }, (_, i) => closedVisit('NUM', { summary: `Drain blocked ${i + 1}`, reported: 100 - i * 10, closed: 99 - i * 10, comment: `Cleared it, visit ${i + 1}.` }));
+    const now = cameBack('NUM', 'Drain blocked again', earlier);
+    const opened = await panel('openRootCause', YES, now.key);
+    expect(opened.created).toBe(true);
+    const rows = tableOf(opened.issueKey).slice(1);
+    expect(texts(rows[0]).slice(0, 2)).toEqual(['1 to 2', 'Earlier visits, not listed']);
+    expect(rows.slice(1).map((r) => texts(r)[0])).toEqual(['3', '4', '5', '6', '7', '8', '9']);
+    expect(texts(rows[1])).toContain('"Cleared it, visit 3."');
+  }, scaled(60000));
+
   it('through the real pipeline: asked first, created once as the user, exempt from the gate', async () => {
     const seed = SAFE_SEEDS[26];
     const p = await photosFor(seed);

@@ -87,6 +87,16 @@ describe('the root-cause work item', () => {
     expect(texts(doc.content[0])[0]).toMatch(/^Ghostline matched the photos on these work items to the same spot\. 2 of them were closed as fixed/);
   });
 
+  it('#503: numbers visits from the real first one when earlier ones are left out, and says so', () => {
+    const doc = rootCauseDescription({ visits, current, omitted: 3 });
+    const rows = doc.content.find((n) => n.type === 'table').content.slice(1);
+    expect(texts(rows[0])).toEqual(['1 to 3', 'Earlier visits, not listed', '–', '–', '–']);
+    expect(rows.slice(1).map((r) => texts(r)[0])).toEqual(['4', '5', '6']);
+    expect(texts(doc.content[0])[0]).toContain('5 of them were closed as fixed');
+    const one = rootCauseDescription({ visits, current, omitted: 1 }).content.find((n) => n.type === 'table').content;
+    expect(texts(one[1]).slice(0, 2)).toEqual(['1', 'Earlier visit, not listed']);
+  });
+
   it('writes the keys as text when the site URL is unknown, and says "the first" for one earlier visit', () => {
     const doc = rootCauseDescription({ visits: visits.slice(0, 1), current, base: null });
     expect(JSON.stringify(doc)).not.toContain('inlineCard');

@@ -112,9 +112,10 @@ export function heldText(days) {
  * `visits` come from loadHistory: only work items this user can browse, with `claim` already cleaned
  * and quoted. A visit marked `restricted` is a row that names nothing, not even its key: the link to it
  * carries the key, and Jira shows a link only to those allowed to see the work item. The same goes for
- * `current.restricted` (the work item reported now has an issue security level).
+ * `current.restricted` (the work item reported now has an issue security level). `omitted`: earlier visits
+ * left out of `visits` (loadHistory lists the latest six); they get one row, and the numbers count them.
  */
-export function rootCauseDescription({ visits = [], current, base = null }) {
+export function rootCauseDescription({ visits = [], current, base = null, omitted = 0 }) {
   const site = typeof base === 'string' && /^https:\/\//.test(base) ? base.replace(/\/+$/, '') : null;
   const ref = (k) => (site ? { type: 'inlineCard', attrs: { url: `${site}/browse/${encodeURIComponent(k)}` } } : text(k, [{ type: 'strong' }]));
   const plain = (t) => text(t || '–');
@@ -122,24 +123,29 @@ export function rootCauseDescription({ visits = [], current, base = null }) {
   const rows = visits.map((v, i) => ({
     type: 'tableRow',
     content: [
-      cell('tableCell', plain(String(i + 1))),
+      cell('tableCell', plain(String(omitted + i + 1))),
       cell('tableCell', v.restricted ? plain(RESTRICTED_ITEM) : ref(v.issueKey)),
       cell('tableCell', plain(v.restricted ? null : day(v.resolvedAt))),
       cell('tableCell', plain(v.restricted ? null : heldText(v.heldDays))),
       cell('tableCell', plain(v.restricted ? 'See the linked work items' : v.claim)),
     ],
   }));
+  if (omitted > 0) {
+    const numbers = omitted === 1 ? '1' : `1 to ${omitted}`;
+    const note = omitted === 1 ? 'Earlier visit, not listed' : 'Earlier visits, not listed';
+    rows.unshift({ type: 'tableRow', content: [numbers, note, null, null, null].map((t) => cell('tableCell', plain(t))) });
+  }
+  const n = omitted + visits.length;
   rows.push({
     type: 'tableRow',
     content: [
-      cell('tableCell', plain(String(visits.length + 1))),
+      cell('tableCell', plain(String(n + 1))),
       cell('tableCell', current.restricted ? plain(RESTRICTED_ITEM) : ref(current.issueKey)),
       cell('tableCell', plain(!current.restricted && day(current.reportedAt) ? `Reported ${day(current.reportedAt)} (UTC)` : 'Reported again')),
       cell('tableCell', plain(null)),
       cell('tableCell', plain(null)),
     ],
   });
-  const n = visits.length;
   return {
     type: 'doc',
     version: 1,
@@ -415,7 +421,7 @@ export async function handleOpenRootCause(req) {
       project: { key: projectKey },
       issuetype: { id: type.id },
       summary: rootCauseSummary(h.current.fields?.summary, { restricted }),
-      description: rootCauseDescription({ visits, current, base: await siteBaseUrl(h.current) }),
+      description: rootCauseDescription({ visits, current, base: await siteBaseUrl(h.current), omitted: h.omitted }),
     };
     const warnings = [];
     let res = await createAsUser({ ...fields, labels });

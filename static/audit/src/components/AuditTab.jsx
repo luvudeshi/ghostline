@@ -52,9 +52,10 @@ const drawnRuns = new Set();
 /**
  * The verdict filter and the "Closed by" person are owned by the page (App.jsx) so they travel in the route:
  * `filter` / `onFilterChange`, `assignee` / `onAssigneeChange`. `revealList` changes when a deep link asks to show
- * the filtered list: the page scrolls to it once the report is in.
+ * the filtered list: the page scrolls to it once the report is in. `linkDays` is the period the link came from:
+ * it is preselected instead of the last run's.
  */
-export function AuditTab({ projectKey, projectName, toast, onOpenReview, filter = 'all', onFilterChange, assignee = null, onAssigneeChange, revealList = 0, reloadToken = 0, onRunFinished }) {
+export function AuditTab({ projectKey, projectName, toast, onOpenReview, filter = 'all', onFilterChange, assignee = null, onAssigneeChange, revealList = 0, linkDays = null, reloadToken = 0, onRunFinished }) {
   const [report, setReport] = useState(null); // { run, items, summary }
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
@@ -174,9 +175,18 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview, filter 
     if (watchedDone) onRunFinished?.();
   }, [watchedDone]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // The link's period holds over the first finished run shown; a run in progress shows its own.
+  const keepLinkDays = useRef(false);
   useEffect(() => {
-    if (run?.days && WINDOWS.includes(Number(run.days))) setDays(Number(run.days));
-  }, [run?.id, run?.days]);
+    keepLinkDays.current = Boolean(linkDays);
+    if (linkDays) setDays(linkDays);
+  }, [linkDays]);
+  useEffect(() => {
+    if (!run?.days || !WINDOWS.includes(Number(run.days))) return;
+    const keep = keepLinkDays.current && !isRunActive(run);
+    keepLinkDays.current = false;
+    if (!keep) setDays(Number(run.days));
+  }, [run?.id, run?.days]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const startRun = async () => {
     setStarting(true);

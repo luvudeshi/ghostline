@@ -145,19 +145,22 @@ async function walkChain(issueKey, state) {
 }
 
 /**
- * The chain behind one work item, read once: `{ state, current, visits, hiddenCount, truncated }`.
+ * The chain behind one work item, read once: `{ state, current, visits, hiddenCount, truncated, omitted }`.
+ * `omitted`: how many visits this user may see come before the MAX_VISITS returned.
  * `current` is the work item itself with `fields` (null when it repeats nothing: nothing is read then).
  */
 export async function loadHistory(issueKey, fields = CURRENT_FIELDS, { state: known } = {}) {
   // A caller that has just read this work item's Ghostline record passes it in (`state`), so it is not read twice.
   const state = known !== undefined ? known : await readState(issueKey);
-  if (!recurrenceKeys(state).length) return { state, current: null, visits: [], hiddenCount: 0, truncated: false };
+  if (!recurrenceKeys(state).length) return { state, current: null, visits: [], hiddenCount: 0, truncated: false, omitted: 0 };
   const [current, chain] = await Promise.all([getIssue(issueKey, fields), walkChain(issueKey, state)]);
   const ordered = orderVisits(chain.visits, current?.fields?.created ?? null);
   // A hidden visit may fall between any two shown ones: a repair's held days would run past it.
   const visits = chain.hiddenCount > 0 ? ordered.map((v) => ({ ...v, heldDays: null })) : ordered;
   // The latest visits matter most: they say what was tried last.
-  return { state, current, visits: visits.slice(-MAX_VISITS), hiddenCount: chain.hiddenCount, truncated: chain.truncated || ordered.length > MAX_VISITS };
+  const shown = visits.slice(-MAX_VISITS);
+  const omitted = visits.length - shown.length;
+  return { state, current, visits: shown, hiddenCount: chain.hiddenCount, truncated: chain.truncated || omitted > 0, omitted };
 }
 
 /**

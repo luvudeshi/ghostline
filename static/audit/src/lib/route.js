@@ -7,6 +7,7 @@
  *   assignee  "Closed by" filter (display name)     &assignee=Marco%20Ruiz
  *   status    verdict filter (friendly words)        &status=broken | review | verified | flagged | reused | came-back | not-checked
  *   tab       review | calibration (audit is the default and is left out)
+ *   days      period to preselect, 30 | 90 | 180 | 365   &days=90 (read on arrival, never written back)
  *
  * Pure (unit-tested from the repo root); reading and writing the page's history is in routeHistory.js.
  */
@@ -23,9 +24,10 @@ const STATUS_WORDS = {
 };
 const STATUS_IDS = new Map(Object.entries(STATUS_WORDS).flatMap(([id, words]) => words.map((w) => [w, id])));
 const TABS = ['audit', 'review', 'calibration'];
+const PERIODS = [30, 90, 180, 365]; // WINDOWS in report.js
 const PROJECT_RE = /^[A-Z][A-Z0-9_]{0,19}$/;
 
-/** {project, assignee, status, tab} from a query string ("?a=b" or "a=b"). Unknown or bad values are dropped. */
+/** {project, assignee, status, tab, days?} from a query string ("?a=b" or "a=b"). Unknown or bad values are dropped. */
 export function parseRoute(search) {
   let params;
   try {
@@ -42,6 +44,7 @@ export function parseRoute(search) {
     assignee: assignee || null,
     status,
     tab: TABS.includes(tab) ? tab : 'audit',
+    ...(PERIODS.includes(Number(params.get('days'))) ? { days: Number(params.get('days')) } : {}),
   };
 }
 
