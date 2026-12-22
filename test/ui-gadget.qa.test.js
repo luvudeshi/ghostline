@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DEFAULT_SAMPLE_PROJECT } from '../src/resolvers/sampleData.js';
+import { pickProject } from '../static/gadget/src/lib/pickProject.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (p) => readFileSync(path.join(ROOT, p), 'utf8');
@@ -129,9 +130,11 @@ describe('gadget: copy', () => {
 
 describe('gadget config', () => {
   it('pre-selects the sample project before FAC and the first project', () => {
-    const form = read('static/gadget/src/components/ConfigForm.jsx');
-    expect(form).toMatch(new RegExp(`const SAMPLE_KEY = '${DEFAULT_SAMPLE_PROJECT.key}';`));
-    expect(form).toMatch(/cur \|\| valid\.find\(\(p\) => p\.key === SAMPLE_KEY\)\?\.key \|\| valid\.find\(\(p\) => p\.key === 'FAC'\)\?\.key \|\| valid\[0\]\?\.key/);
+    const sample = DEFAULT_SAMPLE_PROJECT.key;
+    expect(pickProject('', [{ key: 'AAA' }, { key: 'FAC' }, { key: sample }])).toBe(sample);
+    expect(pickProject('', [{ key: 'AAA' }, { key: 'FAC' }])).toBe('FAC');
+    expect(pickProject('', [{ key: 'AAA' }, { key: 'BBB' }])).toBe('AAA');
+    expect(read('static/gadget/src/components/ConfigForm.jsx')).toContain('setProjectKey((cur) => pickProject(cur, valid));');
   });
 });
 

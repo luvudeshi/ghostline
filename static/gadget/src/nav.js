@@ -3,7 +3,7 @@ import { router } from '@forge/bridge';
 const AUDIT_MODULE = 'ghostline-audit';
 
 /**
- * Opens the Ghostline Audit page. `filter` ({ project, assignee, status }) travels as the page's route so the
+ * Opens the Ghostline Audit page. `filter` ({ project, assignee, status, days }) travels as the page's route so the
  * audit page can pre-filter; if the host rejects the route we still open the page unfiltered.
  */
 export function openAudit(filter = {}) {

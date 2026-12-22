@@ -4,9 +4,7 @@ import { api, WINDOW_OPTIONS, DEFAULT_DAYS } from '../api.js';
 import { GhostMark } from './GhostMark.jsx';
 import { DraftPair } from './DraftPair.jsx';
 import { ProjectKeyField } from './ProjectKeyField.jsx';
-
-// The sample data's project key: DEFAULT_SAMPLE_PROJECT in src/resolvers/sampleData.js.
-const SAMPLE_KEY = 'GHST';
+import { pickProject } from '../lib/pickProject.js';
 
 /** Edit entry point: project + window, persisted with view.submit() as the gadget configuration. */
 export function ConfigForm({ initial }) {
@@ -25,8 +23,7 @@ export function ConfigForm({ initial }) {
         setCut(truncated);
         const valid = (list ?? []).filter((p) => p?.key);
         setProjects(valid);
-        // The sample project first (judges load it from Get started), then the team's dev project, then the first.
-        setProjectKey((cur) => cur || valid.find((p) => p.key === SAMPLE_KEY)?.key || valid.find((p) => p.key === 'FAC')?.key || valid[0]?.key || '');
+        setProjectKey((cur) => pickProject(cur, valid));
       })
       .catch((e) => setLoadError(e?.message || "Couldn't load your projects. Close this and select Configure again."));
   }, []);

@@ -6,7 +6,7 @@ import { openAudit } from '../nav.js';
  * percentages, because each person has few items. Each row opens the audit filtered to that person.
  * The count reads as the audit's gap rows do: plain "6 of 12 verified", then "3 not fixed" in the fail color.
  */
-export function Offenders({ offenders, projectKey }) {
+export function Offenders({ offenders, projectKey, days }) {
   return (
     <section className="off" aria-labelledby="off-title">
       <h3 id="off-title" className="sub">
@@ -21,7 +21,7 @@ export function Offenders({ offenders, projectKey }) {
               <button
                 type="button"
                 className="off__row"
-                onClick={() => openAudit({ project: projectKey, assignee: o.name })}
+                onClick={() => openAudit({ project: projectKey, assignee: o.name, days })}
               >
                 <span className="off__name">{o.name}</span>
                 <span className="off__count" data-gl-numeric>

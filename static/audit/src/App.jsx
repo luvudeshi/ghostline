@@ -50,6 +50,7 @@ export default function App() {
   const [verdictFilter, setVerdictFilter] = useState('all');
   const [assignee, setAssignee] = useState(null);
   const [revealList, setRevealList] = useState(0);
+  const [linkDays, setLinkDays] = useState(null); // the period the gadget's link asked for
   const historyRef = useRef(null);
   const routeProject = useRef(null);
   const lastSearch = useRef(null);
@@ -140,6 +141,7 @@ export default function App() {
       }
       setVerdictFilter(r.status);
       setAssignee(r.assignee);
+      if (r.days) setLinkDays(r.days);
       selectTab(r.tab);
       if (r.tab === 'audit' && (r.assignee || (r.status !== 'all' && r.status !== 'fail'))) setRevealList((n) => n + 1);
     },
@@ -193,6 +195,7 @@ export default function App() {
     if (key !== projectKey) {
       setVerdictFilter('all');
       setAssignee(null);
+      setLinkDays(null);
     }
     setProjectKey(key);
     setProjectNotice(null);
@@ -364,6 +367,7 @@ export default function App() {
               assignee={assignee}
               onAssigneeChange={setAssignee}
               revealList={revealList}
+              linkDays={linkDays}
               reloadToken={reviewsSaved}
               onRunFinished={bumpReview}
             />
