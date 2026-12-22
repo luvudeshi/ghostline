@@ -76,10 +76,12 @@ describe('getting-started guide glyphs', () => {
 });
 
 describe('first-run polish (#489)', () => {
-  it('Load again is a bordered button, and the Teamwork Graph card waits for an audit run', () => {
+  it('Load again is a bordered button, and the Teamwork Graph card is hidden only on a fresh site', () => {
     const guide = read(`${COMPONENTS}/FirstRunGuide.jsx`);
     expect(guide).toContain("step.sample.done ? 'btn--sm' : 'btn--primary'");
     const app = read('static/audit/src/App.jsx');
-    expect(app).toContain('{guide.info.currentRun && <TeamworkGraphStatus');
+    // Not gated on a run alone: backfill publishes live verdicts and a report error nulls currentRun.
+    expect(app).toContain('!(guide.info.loaded && !guide.info.currentRun && !guide.info.sampleKey) && <TeamworkGraphStatus');
+    expect(app).not.toContain('{guide.info.currentRun && <TeamworkGraphStatus');
   });
 });
