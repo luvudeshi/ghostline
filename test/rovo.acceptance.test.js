@@ -135,7 +135,9 @@ async function install(name, payload) {
 
 /** "Load sample data" as the Audit page runs it: project, 24 work items, photos, comments, 16 closed. */
 beforeAll(async () => {
-  for (const c of MANIFEST.cases) world.claude.when(c.meta.summary, { baseline: { defectLabel: c.meta.summary }, ...modelFor(c) });
+  // Every sample before photo shows its problem. Said here because the fake model only recognises the drawn test
+  // crack, and a "no" would send every repair to a reviewer (#501).
+  for (const c of MANIFEST.cases) world.claude.when(c.meta.summary, { baseline: { defectLabel: c.meta.summary, defectVisible: 'yes' }, ...modelFor(c) });
   let made = await install('sampleCreateProject', { projectKey: 'GHST', name: 'Ghostline samples' });
   for (let i = 0; made?.pending && i < 6; i++) made = await install('sampleCreateProject', { projectKey: 'GHST', name: 'Ghostline samples', resume: made.resume });
   for (const kind of ['history', 'live']) {

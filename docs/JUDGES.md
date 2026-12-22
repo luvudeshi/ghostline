@@ -2,7 +2,7 @@
 
 Ghostline checks that a repair closed as Done really is fixed, by comparing the before and after photos on the Jira work item.
 
-## Fast path after install
+## Fast path after install (about 5 minutes)
 
 **Check first.** On **Get started**, the **Claude API key** row should show **Done**; select **Test connection** to confirm. If every verdict says **Needs review**, select **Test connection** again: **Claude is not reachable** means the key or the connection is the problem. Every check also goes to review once the site's monthly AI budget is used up (**Ghostline settings → Usage**).
 
@@ -13,8 +13,7 @@ Ghostline checks that a repair closed as Done really is fixed, by comparing the 
 | 3. When the card reads **Sample data ready in GHST**, find **Crack in wall next to meeting room 3.02 door** under **Try a live verification** and select **Open**. If the work item doesn't show the **Ghostline proof of fix** panel, select **View app actions** (the hexagon icon under the title), then **Ghostline proof of fix**. In that panel, select **Use the sample after photo**, then **Verify with this photo**. | **Verifying fix**, then the verdict **Not fixed**, with the close-ups that show the crack is still there. |
 | 4. Change the same work item's status to **Done**. | Jira refuses. The message starts `Ghostline: Done is blocked because the after photo doesn't show the fix yet.` Reload: the work item is still open. |
 
-<!-- TODO(Luv): add the measured times for loading the sample data, a live verify and the audit (#37). -->
-<!-- TODO(Luv): put the fast path's total time back in its heading once #37 has it. -->
+Timed on a new Jira site: about 5 minutes from **Load sample data** to the refused Done. The 24 sample work items load in under 2 minutes (1:39 and 1:50 in two runs), and the verdict takes about 15 to 30 seconds.
 
 The full tour, with the audit, the review queue and the other verdicts, is in section 2.
 
@@ -39,7 +38,7 @@ The full tour, with the audit, the review queue and the other verdicts, is in se
    - **Load sample data.** Done after step 3.
    - **Run the audit.** Select **Run audit**. It takes a minute or two (about 90 seconds for the 16 sample work items on a fresh site). The sample history includes reused after photos and a recurrence. Open a work item marked **Not fixed** and try **Side by side**, **Wipe** and **Ghost**.
    - **Verify a fix live.** Open one of the suggested work items. If it doesn't show the **Ghostline proof of fix** panel, select **View app actions** (the hexagon icon under its title), then **Ghostline proof of fix**. In that panel, either select **Capture after photo**, or select **Use the sample after photo**, check the line-up with the before photo and select **Verify with this photo**. If an after photo is already attached, select **Verify attached photo**. The verdict appears in under a minute.
-   - **Turn on the Done gate.** Loading the sample data normally turns it on, and the step shows **Done**. If not, select **Add Done gate**.
+   - **Turn on the Done gate.** Loading the sample data normally turns it on, and the step shows **Done**. If not, select **Add Done gate**. If the step lists manual steps instead, follow them, then select **Check again**.
    - **See the gate block a fake fix.** Select **Move to Done**. Ghostline tries to close an open sample whose fix isn't proven, and the guide shows Jira's refusal.
 
 If you select **Hide the guide**, **Getting started** at the top of the Ghostline Audit page brings it back.
@@ -54,7 +53,7 @@ Open each work item from the GHST project and verify it with **Use the sample af
 | Crack in wall next to meeting room 3.02 door | **Not fixed** | The crack is still visible. The panel explains why, and the Done gate blocks Done. |
 | Crack in plaster by electrical cupboard E2 | **Needs review** | The after photo is unclear. The work item goes to **Ghostline Audit → Review queue**, where a reviewer selects **Approve fix** or **Reject fix**. Done stays blocked until a reviewer approves. |
 
-Verdicts come from a model reading real photos, so a borderline case can land on a neighbouring verdict. Reviews need the Administer Projects permission. The assignee and whoever took the after photo can't review their own fix unless they are a Jira admin. An after photo you capture or pick in the panel is yours. The sample after photo is not: it stands in for the sample technician's. Through the Fix Auditor agent or MCP (section 4) there is no admin exception: ask the agent to approve a fix whose after photo you took yourself and it answers "You can't review your own fix", then tells you to ask another reviewer. That is the rule working. Approve it on the Ghostline Audit page as a Jira admin, or ask the agent from a second account.
+Verdicts come from a model reading the photos (the sample photos are generated for the demo), so a borderline case can land on a neighbouring verdict. Reviews need the Administer Projects permission. The assignee and whoever took the after photo can't review their own fix unless they are a Jira admin. An after photo you capture or pick in the panel is yours. The sample after photo is not: it stands in for the sample technician's. Through the Fix Auditor agent or MCP (section 4) there is no admin exception: ask the agent to approve a fix whose after photo you took yourself and it answers "You can't review your own fix", then tells you to ask another reviewer. That is the rule working. Approve it on the Ghostline Audit page as a Jira admin, or ask the agent from a second account.
 
 ## 3. Optional: gate your own project
 

@@ -385,6 +385,7 @@ export async function verifyFix({
   let afterRegionBox = null;
   let remainingDefectBox = null;
   let claimApplicable = comment.length > 0;
+  let defectVisible = baseline?.defectVisible ?? null;
   const notes = [];
   // Which questions the model actually answered. An unanswered one keeps the ANSWER.UNCERTAIN
   // placeholder in its field; `analysis.unanswered` says why it was never asked, so the UI can show
@@ -448,6 +449,7 @@ export async function verifyFix({
       progress('baseline');
       bl = await baselineFromImage({ issue, ref: before.ref, image: before.image, model: modelName });
       if (bl.model && !analysis.models.includes(bl.model)) analysis.models.push(bl.model);
+      defectVisible = bl.defectVisible ?? null;
       progress('same-place');
     }
     const beforeSize = { width: before.image.width, height: before.image.height };
@@ -637,6 +639,7 @@ export async function verifyFix({
       threshold,
       modelAvailable: true,
       claimApplicable,
+      defectVisible,
       holdNoCaptureTime,
     }),
   );

@@ -273,6 +273,15 @@ describe('verifyFix', () => {
     expect(crop.mock.calls[0][1]).toEqual({ x1: 10, y1: 10, x2: 50, y2: 50 });
   });
 
+  it('a before photo that does not show the problem goes to a reviewer, stored or read again (#501)', async () => {
+    scriptClaude(PASS_ANSWERS);
+    const stored = await verifyFix({ ...args, baseline: { ...baseline, defectVisible: 'no', defectBox: null } });
+    expect(stored.verdict).toBe('uncertain');
+    expect(stored.reasons[0]).toMatch(/^The before photo doesn't show the reported problem/);
+    scriptClaude({ ...PASS_ANSWERS, baseline: { sceneDescription: 's', defectLabel: 'leak', defectDescription: 'd', defectVisible: 'no', defectBox: null } });
+    expect((await verifyFix({ ...args, baseline: null })).verdict).toBe('uncertain');
+  });
+
   it('returns an uncertain verdict when the after photo cannot be read', async () => {
     downloadAttachment.mockImplementation(async (id) => {
       if (id === '200') throw new Error('404');

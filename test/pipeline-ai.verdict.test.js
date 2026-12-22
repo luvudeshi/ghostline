@@ -140,6 +140,24 @@ describe('combine() truth table', () => {
   });
 });
 
+describe('combine() when the before photo does not show the problem (#501)', () => {
+  it('never verifies on its own, however sure the answers are', () => {
+    const r = combine({ ...allYes, defectVisible: 'no' });
+    expect(r.verdict).toBe('uncertain');
+    expect(r.reasons[0]).toBe("The before photo doesn't show the reported problem, so a reviewer will decide");
+  });
+
+  it('can still end in Not fixed', () => {
+    expect(combine({ ...allYes, defectVisible: 'no', defectResolved: 'no', resolvedConfidence: 90 }).verdict).toBe('fail');
+    expect(combine({ ...allYes, defectVisible: 'no', samePlace: 'no', samePlaceConfidence: 90 }).verdict).toBe('fail');
+    expect(combine({ ...allYes, defectVisible: 'no', flags: [{ code: 'x', hard: true, detail: '' }] }).verdict).toBe('fail');
+  });
+
+  it("a problem that was seen, could not be made out, or was never recorded doesn't change the verdict", () => {
+    for (const defectVisible of ['yes', 'uncertain', null, undefined]) expect(combine({ ...allYes, defectVisible }).verdict).toBe('pass');
+  });
+});
+
 describe('describeFlag', () => {
   it('includes detail', () => {
     expect(describeFlag({ code: 'gps_mismatch', hard: false, detail: '412 m apart' })).toBe(
