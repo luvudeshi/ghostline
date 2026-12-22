@@ -28,6 +28,8 @@
  *
  * &scan=1000 (any scenario with a run): the search stopped at its limit, so older work items were not looked at.
  * &more=1: more work items wait for review than the queue lists.
+ * &queue=some | none: only the first of the audited Needs review items is in the queue, or none is (their work
+ * items have a result of their own), so the headline can't say they all need a reviewer.
  *
  * Route (the dashboard gadget's deep link, read through view.createHistory below; scenario/twg stay in the URL):
  *   ?scenario=done&project=FAC&assignee=Northside%20HVAC%20Ltd&status=broken   (status: broken | review | verified |
@@ -946,7 +948,9 @@ const handlers = {
       if (sim.projectKey === 'FAC') continue;
       for (const i of sim.items.slice(0, progress(sim).processed)) if (i.verdict === 'uncertain' && !reviewQueue.has(i.issueKey)) reviewQueue.set(i.issueKey, i);
     }
+    const cut = { some: 1, none: 0 }[params.get('queue')];
     const items = [...reviewQueue.values()]
+      .slice(0, cut)
       .filter((i) => !projectKey || i.issueKey.startsWith(`${projectKey}-`))
       .map((i) => ({
         ...toWire(i, new Set()),
