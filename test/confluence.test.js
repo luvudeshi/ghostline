@@ -220,8 +220,12 @@ describe('confluence/publish', () => {
   const OTHERS_PERSONAL = { id: '12', key: '~someoneelse', name: 'Not mine', type: 'personal', authorId: 'other' };
 
   /** A fake Confluence + Jira site. `pages` = existing pages by title; `post` / `put` override writes. */
-  function site({ spaces = SPACES, personal = PERSONAL, pages = [], post, put, readOnly = ['33'] } = {}) {
+  function site({ spaces = SPACES, personal = PERSONAL, pages = [], post, put, readOnly = ['33'], reviewer = true } = {}) {
     m.requestJira.mockImplementation(async (r) => {
+      if (r.value.startsWith('/rest/api/3/mypermissions')) {
+        const asked = new URL(r.value, 'https://x.invalid').searchParams.get('permissions').split(',');
+        return res({ permissions: Object.fromEntries(asked.map((p) => [p, { havePermission: p === 'BROWSE_PROJECTS' || reviewer }])) });
+      }
       if (r.value === '/rest/api/3/myself') return res({ accountId: ME });
       if (r.value === '/rest/api/3/serverInfo') return res({ baseUrl: 'https://acme.atlassian.net' });
       return res({ key: 'FAC', name: 'Facilities' });
@@ -437,7 +441,7 @@ describe('confluence/publish', () => {
 
       site();
       expect(await defs.getConfluenceStatus({ payload: {} })).toEqual({ enabled: true });
-      const list = await defs.listConfluenceSpaces({ payload: {} });
+      const list = await defs.listConfluenceSpaces({ payload: { projectKey: 'FAC' } });
       expect(list.spaces.map((s) => s.key)).toEqual(['OPS', 'TEAM', '~7120204b1c9e']);
       expect(list.defaultSpaceKey).toBe('~7120204b1c9e'); // own personal space: least exposure
       expect(list.spaces.at(-1).mine).toBe(true);
@@ -448,6 +452,21 @@ describe('confluence/publish', () => {
       m.requestConfluence.mockResolvedValue(res({}, 403));
       const err = await defs.publishReport({ payload: { projectKey: 'FAC', spaceKey: 'OPS', timeZone: 'Europe/Berlin' } });
       expect(err.error).toMatch(/HTTP 403/);
+    });
+
+    it('refuses listing spaces, publishing and the Rovo action to a caller who is not a reviewer, before touching Confluence', async () => {
+      const defs = {};
+      registerConfluence({ define: (name, fn) => (defs[name] = fn) });
+      site({ reviewer: false });
+      const refused = /Publishing to Confluence needs the Administer Projects permission on FAC/;
+      expect((await defs.listConfluenceSpaces({ payload: { projectKey: 'FAC' } })).error).toMatch(refused);
+      expect((await defs.listConfluenceSpaces({ payload: {} })).error).toEqual(expect.any(String));
+      expect((await defs.publishReport({ payload: { projectKey: 'FAC', spaceKey: 'OPS' } })).error).toMatch(refused);
+      await expect(publishAuditReport({ projectKey: 'fac' })).rejects.toThrow(refused);
+      await expect(publishAuditReport({ projectKey: 'fac', spaceKey: 'OPS' })).rejects.toThrow(refused);
+      // Only the Confluence-enabled probe ran; no space was listed and nothing was written.
+      const paths = m.requestConfluence.mock.calls.map(([r]) => r.value);
+      expect(paths.every((v) => v.startsWith('/wiki/api/v2/spaces?limit=1'))).toBe(true);
     });
 
     it('passes the browser time zone through to the page title', async () => {

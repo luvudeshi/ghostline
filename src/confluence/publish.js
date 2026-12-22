@@ -12,6 +12,8 @@
 import api, { route } from '@forge/api';
 import { buildReportStorage, buildReportTitle, siteRoot, validTimeZone } from './report.js';
 import { assertProjectAccess, buildAuditReport } from '../resolvers/audit.js';
+import { UserError } from '../resolvers/panel.js';
+import { canReview } from '../security/access.js';
 
 export const SPACE_KEY_RE = /^~?[A-Za-z0-9_-]{1,255}$/;
 const PAGE_ID_RE = /^\d{1,20}$/;
@@ -319,6 +321,19 @@ async function updatePage(existing, { title, body, runId, spaceKey }) {
 }
 
 /**
+ * Publishing puts ticket summaries and assignee names where a space's viewers can read them, so it
+ * needs reviewer authority (project admin or Jira admin), like starting an audit. Also gates the
+ * space list, which only exists to publish into.
+ */
+export async function assertProjectReviewer(projectKey) {
+  const key = await assertProjectAccess(projectKey);
+  if (!(await canReview({ projectKey: key }))) {
+    throw new UserError(`Publishing to Confluence needs the Administer Projects permission on ${key}. Ask a project admin to publish the report.`);
+  }
+  return key;
+}
+
+/**
  * Publishes (creates or updates in place) today's fix quality report for a project. A space key is
  * required: the report contains ticket summaries and assignee names, so Ghostline never chooses
  * where they become visible.
@@ -327,7 +342,7 @@ async function updatePage(existing, { title, body, runId, spaceKey }) {
  * @returns {Promise<{url:string|null, pageId:string, title:string, spaceKey:string, spaceName:string, created:boolean, version:number}>}
  */
 export async function publishReport({ projectKey, spaceKey, parentId, now, timeZone } = {}) {
-  const key = await assertProjectAccess(projectKey);
+  const key = await assertProjectReviewer(projectKey);
   if (parentId != null && parentId !== '' && !PAGE_ID_RE.test(String(parentId))) {
     throw new ConfluenceError("The parent page isn't a Confluence page ID. Use the number from the page's address.", 400);
   }

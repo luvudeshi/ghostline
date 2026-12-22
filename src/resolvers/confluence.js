@@ -1,9 +1,10 @@
 // Audit page resolver functions for publishing the audit to Confluence. Registered onto the audit
 // resolver by src/resolvers/audit.js via registerConfluence(resolver). Errors become `{ error }`.
 import { safe } from './panel.js';
-import { confluenceStatus, listSpaces, publishReport } from '../confluence/publish.js';
+import { assertProjectReviewer, confluenceStatus, listSpaces, publishReport } from '../confluence/publish.js';
 
-export async function handleListConfluenceSpaces() {
+export async function handleListConfluenceSpaces(req) {
+  await assertProjectReviewer(req?.payload?.projectKey);
   const { spaces, base, truncated } = await listSpaces();
   // Hide spaces we know are read-only; unchecked ones (canCreatePage: null) stay, flagged in the UI.
   const writable = spaces.filter((s) => s.canCreatePage !== false);

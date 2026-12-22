@@ -108,7 +108,7 @@ export function PublishReportButton({ projectKey, disabled = false, toast }) {
     if (!open || spaces) return undefined;
     let cancelled = false;
     setLoadError(null);
-    call('listConfluenceSpaces', {})
+    call('listConfluenceSpaces', { projectKey })
       .then((r) => {
         if (cancelled) return;
         const list = Array.isArray(r?.spaces) ? r.spaces : [];
@@ -127,7 +127,7 @@ export function PublishReportButton({ projectKey, disabled = false, toast }) {
     return () => {
       cancelled = true;
     };
-  }, [open, spaces]);
+  }, [open, spaces, projectKey]);
 
   // Close on outside click / Escape.
   useEffect(() => {
