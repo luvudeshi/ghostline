@@ -29,4 +29,10 @@ describe('VerdictCard: verified after photo removed', () => {
     // The gate note then says Done is blocked, not allowed.
     expect(card).toContain("outcome={isPass && !afterGone ? 'pass'");
   });
+
+  it('closes the result card when a refresh reports the after photo removed (its toggle is hidden then)', () => {
+    expect(card).toMatch(/const evidenceOpen = showEvidence && !afterGone && Boolean\(state\?\.verdict\?\.evidenceAttachmentId\)/);
+    // afterGone is computed before evidenceOpen reads it.
+    expect(card.indexOf('const afterGone =')).toBeLessThan(card.indexOf('const evidenceOpen ='));
+  });
 });

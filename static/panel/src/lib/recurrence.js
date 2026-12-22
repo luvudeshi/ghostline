@@ -36,12 +36,12 @@ export function daysBetween(resolvedAt, reportedAt) {
   return Math.floor((to - from) / DAY_MS);
 }
 
-/** "came back 5 days after the fix", "came back the same day" (under 24 hours), or just "came back". */
+/** "came back 5 days after the earlier work item was closed" (it may not have been a successful fix), "came back the same day" (under 24 hours), or just "came back". */
 export function cameBackText(resolvedAt, reportedAt) {
   const days = daysBetween(resolvedAt, reportedAt);
   if (days == null) return 'came back';
   if (days === 0) return 'came back the same day';
-  return `came back ${days} ${days === 1 ? 'day' : 'days'} after the fix`;
+  return `came back ${days} ${days === 1 ? 'day' : 'days'} after the earlier work item was closed`;
 }
 
 /** Role rule for the earlier after photo: how that fix was left (Ghostline's status on the earlier item). */

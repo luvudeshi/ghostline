@@ -56,16 +56,6 @@ export function VerdictCard({ state, photos, gate = null, onCloseVerified, closi
   const [showEvidence, setShowEvidence] = useState(false);
   const evidenceId = useId();
   const evidenceRef = useRef(null);
-  // The result card opens right under its button; bring it into view (without moving focus off the button)
-  // where the button sits near the bottom of a phone's screen.
-  const evidenceOpen = showEvidence && Boolean(state?.verdict?.evidenceAttachmentId);
-  useEffect(() => {
-    if (!evidenceOpen) return;
-    const el = evidenceRef.current;
-    if (!el?.scrollIntoView) return;
-    const reduce = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    el.scrollIntoView({ block: 'nearest', behavior: reduce ? 'auto' : 'smooth' });
-  }, [evidenceOpen]);
   const verdict = state?.verdict || null;
   // If a re-run failed the stored status may still read `verifying`; show the last real verdict instead.
   const status = TERMINAL_STATUSES.includes(state?.status) ? state.status : verdict?.verdict || state?.status;
@@ -94,6 +84,16 @@ export function VerdictCard({ state, photos, gate = null, onCloseVerified, closi
     verifiedAfterId != null &&
     photos != null &&
     String(photos.after?.id ?? '') !== String(verifiedAfterId);
+  // The result card opens right under its button; bring it into view (without moving focus off the button)
+  // where the button sits near the bottom of a phone's screen.
+  const evidenceOpen = showEvidence && !afterGone && Boolean(state?.verdict?.evidenceAttachmentId); // the toggle is gone with the after photo, so the card closes too
+  useEffect(() => {
+    if (!evidenceOpen) return;
+    const el = evidenceRef.current;
+    if (!el?.scrollIntoView) return;
+    const reduce = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    el.scrollIntoView({ block: 'nearest', behavior: reduce ? 'auto' : 'smooth' });
+  }, [evidenceOpen]);
   const confidence = state?.confidence ?? verdict?.confidence;
   const animate = isFresh(review?.at || verdict?.createdAt);
 

@@ -4,7 +4,7 @@
 //      the issue-context view does, and the stamp inks no outcome.
 //  J4. On a reviewer-approved item the tag on the after photo's region says what the model saw ("Unsure"), not
 //      the reviewer's decision ("Fixed").
-//  J1/J6. The came-back headline says where its day count starts, so it does not clash with the strip's "came back N days after the fix".
+//  J1/J6. The came-back headline says where its day count starts, so it does not clash with the strip's "came back N days after the earlier work item was closed".
 //  J2. The "No new check was started" banner says "again" once.
 // VerdictCard, Header and App are JSX, so they are checked as source, like the other UI tests.
 import { describe, it, expect } from 'vitest';
