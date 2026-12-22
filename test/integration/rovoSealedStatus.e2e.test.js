@@ -37,7 +37,7 @@ const LONG = `${INJECT} `.repeat(60);
 const ISSUE_ACTIONS = ['get-fix-evidence', 'explain-verdict', 'verify-fix'];
 /** The two that only read. verify-fix answers from the stored record only when it shows this after photo as judged. */
 const READ_ACTIONS = ['get-fix-evidence', 'explain-verdict'];
-const NEXT_CHANGED = 'Next: verify the fix again with a new after photo from the Ghostline panel, or with verify-fix and force=true. A fresh check replaces the changed record.';
+const NEXT_CHANGED = 'Next: verify the fix again with a new after photo from the Ghostline panel, or ask Ghostline to verify it again and force a new check. A fresh check replaces the changed record.';
 
 const ask = (action, issueKey, extra = {}) => rovo(action, { issueKey, ...extra });
 /** A user with Edit work items rewrites the property (PUT .../properties/ghostline): the seal is untouched. */

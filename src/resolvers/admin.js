@@ -146,7 +146,7 @@ export function summarizeValidatorRules(pages) {
 }
 
 function friendlyAnthropicError(status, detail) {
-  if (status === 401) return 'The API key was rejected (401). Set a valid key with `forge variables set --encrypt ANTHROPIC_API_KEY`.';
+  if (status === 401) return "The API key was rejected (401). The key is set by the publisher of this app; contact Ghostline support at https://github.com/luvudeshi/ghostline/issues.";
   if (status === 403) return "The API key isn't allowed to use this model (403). Use a key with access to it, or select another model.";
   if (status === 404) return "This model isn't available to this API key (404). Select another model.";
   if (status === 429) return 'Anthropic is limiting requests for this key right now (429). The key works. Try again in a minute.';
@@ -229,7 +229,7 @@ export async function handleTestConnection() {
       keyConfigured: false,
       checkedAt,
       checks: [],
-      message: 'No ANTHROPIC_API_KEY Forge variable is set. Run `forge variables set --encrypt ANTHROPIC_API_KEY <key>` and redeploy. Until then Ghostline still runs its photo checks, and every result goes to a reviewer.',
+      message: 'No Claude API key is set yet. The key is set by the publisher of this app. Contact Ghostline support at https://github.com/luvudeshi/ghostline/issues. Until then Ghostline still runs its photo checks, and every result goes to a reviewer.',
     };
   }
   const settings = await getSettings({ fresh: true });

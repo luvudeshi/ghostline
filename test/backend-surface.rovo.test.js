@@ -361,7 +361,7 @@ describe('audit, review queue and recurrence actions', () => {
     m.sql.getLatestAuditRun.mockResolvedValue({ id: 'run-6', projectKey: 'FAC', days: 180, state: 'done', total: 16, eligible: 16, processed: 16, startedAt: finishedAt, finishedAt });
     const res = await rovoActions({ projectKey: 'FAC' }, { moduleKey: 'run-fix-audit' });
     expect(res).toMatchObject({ runId: 'run-6', state: 'done', reused: true });
-    expect(res.message).toMatch(/fresh audit of FAC finished .* get-audit-report .* force=true/);
+    expect(res.message).toMatch(/fresh audit of FAC finished .* get-audit-report .*to run it again, ask Ghostline to start a new audit/);
     expect(m.sql.createAuditRun).not.toHaveBeenCalled();
     // A narrower finished run, an old one, or force=true still starts a new run.
     m.sql.createAuditRun.mockResolvedValue({ id: 'run-8', projectKey: 'FAC', days: 365, state: 'queued' });

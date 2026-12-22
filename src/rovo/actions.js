@@ -427,7 +427,7 @@ async function runFixAudit(payload) {
     eligible: run.eligible,
     reused,
     message: reused
-      ? `A fresh audit of ${projectKey} finished at ${run.finishedAt}. Use get-audit-report for the results; pass force=true to re-run.`
+      ? `A fresh audit of ${projectKey} finished at ${run.finishedAt}. Use get-audit-report for the results; to run it again, ask Ghostline to start a new audit.`
       : run.state === 'done'
         ? `Found ${run.total} Done work items; ${run.eligible} had a before and an after photo to audit.`
         : run.state === 'queued'

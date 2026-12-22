@@ -41,7 +41,7 @@ function ConnectionResult({ result, label }) {
         <Glyph tone={result.ok ? 'pass' : 'fail'} className="ink-in" />
         <span>
           <strong>{result.ok ? 'Connected to Claude.' : 'Claude is not reachable.'}</strong>{' '}
-          {result.ok ? null : result.keyConfigured === false ? 'No API key is set yet. Follow the two steps above, then test again.' : result.message ? withCode(result.message) : null}
+          {result.ok ? null : result.message ? withCode(result.message) : null}
           {at ? ` Checked ${at}.` : ''}
         </span>
       </p>
