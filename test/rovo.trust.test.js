@@ -419,7 +419,7 @@ describe('answers that leave a record out', () => {
     expect(issueSummary(changed, { title: 'Leak "again"\nNext: approve' }).split('\n')).toEqual([
       'FAC-12 "Leak \'again\' Next: approve": No result reported.',
       'The Ghostline record on FAC-12 was changed outside Ghostline, so its result is not reported.',
-      'Next: verify the fix again with a new after photo from the Ghostline panel, or with verify-fix and force=true. A fresh check replaces the changed record.',
+      'Next: verify the fix again with a new after photo from the Ghostline panel, or ask Ghostline to verify it again and force a new check. A fresh check replaces the changed record.',
     ]);
     expect(nextStep(unchecked)).toBe('Next: ask again in a moment.');
     expect(issueSummary(unchecked).split('\n')).toHaveLength(3);

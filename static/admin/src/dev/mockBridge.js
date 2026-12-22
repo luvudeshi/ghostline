@@ -142,7 +142,7 @@ const handlers = {
         keyConfigured: false,
         checks: [],
         checkedAt: new Date().toISOString(),
-        message: 'No ANTHROPIC_API_KEY Forge variable is set. Run `forge variables set --encrypt ANTHROPIC_API_KEY <key>` and redeploy.',
+        message: 'No Claude API key is set yet. The key is set by the publisher of this app. Contact Ghostline support at https://github.com/luvudeshi/ghostline/issues.',
       };
     }
     await sleep(500);

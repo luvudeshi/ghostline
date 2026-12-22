@@ -248,7 +248,7 @@ async function verifyFix(payload, inv) {
       pending: false,
       message: OVERRIDE_STATUSES.has(current?.status)
         ? 'A reviewer already decided on this after photo; their decision stands. A new after photo is needed to verify the fix again.'
-        : 'This after photo was already checked; this is the stored result. Ask again with force=true to verify the fix again.',
+        : 'This after photo was already checked; this is the stored result. To check the fix again, ask Ghostline to verify it again and force a new check.',
     };
   }
   // Security review: running a verification changes the work item (status, labels, comment) and costs a
@@ -427,7 +427,7 @@ async function runFixAudit(payload) {
     eligible: run.eligible,
     reused,
     message: reused
-      ? `A fresh audit of ${projectKey} finished at ${run.finishedAt}. Use get-audit-report for the results; pass force=true to re-run.`
+      ? `A fresh audit of ${projectKey} finished at ${run.finishedAt}. Use get-audit-report for the results; to run it again, ask Ghostline to start a new audit.`
       : run.state === 'done'
         ? `Found ${run.total} Done work items; ${run.eligible} had a before and an after photo to audit.`
         : run.state === 'queued'

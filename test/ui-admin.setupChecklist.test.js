@@ -87,6 +87,15 @@ describe('Setup checklist: Done gate row', () => {
     expect(t.indexOf(LEAD)).toBeLessThan(t.indexOf('Add the rule to the transition that moves work items to Done:'));
   });
 
+  it('#489 also gives the team-managed path, and the missing-key row sends customers to support, not the forge CLI', () => {
+    const t = rows(setupWith(FRESH)).find((x) => x.id === 'validator').text;
+    expect(t).toContain('team-managed project');
+    expect(t).toContain('Edit workflow');
+    const key = rows(setupWith({ ...FRESH, apiKey: { ok: false } })).find((x) => x.id === 'apiKey').text;
+    expect(key).toContain('set by the app’s publisher');
+    expect(key).not.toMatch(/forge/);
+  });
+
   it('keeps the lead line when the sample data check failed (loading it still adds the rule)', () => {
     const t = rows(setupWith({ ...FRESH, sampleData: { ok: null, error: 'x' } })).find((x) => x.id === 'validator').text;
     expect(t).toContain(LEAD);

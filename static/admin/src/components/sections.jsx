@@ -41,7 +41,7 @@ function ConnectionResult({ result, label }) {
         <Glyph tone={result.ok ? 'pass' : 'fail'} className="ink-in" />
         <span>
           <strong>{result.ok ? 'Connected to Claude.' : 'Claude is not reachable.'}</strong>{' '}
-          {result.ok ? null : result.keyConfigured === false ? 'No API key is set yet. Follow the two steps above, then test again.' : result.message ? withCode(result.message) : null}
+          {result.ok ? null : result.message ? withCode(result.message) : null}
           {at ? ` Checked ${at}.` : ''}
         </span>
       </p>
@@ -99,14 +99,13 @@ export function SetupSection({ setup, setupError, checking, onReload, data, conn
       ) : (
         <>
           <p>Not set yet. Until it is, every fix waits for a reviewer.</p>
-          <ol className="steps">
-            <li>
-              From the app folder, run <code>forge variables set --encrypt ANTHROPIC_API_KEY &lt;key&gt;</code>.
-            </li>
-            <li>
-              Run <code>forge deploy</code>, then test the connection here.
-            </li>
-          </ol>
+          <p>
+            The Claude API key is set by the app’s publisher, not on your site. Ask them to add it, or contact Ghostline support at{' '}
+            <a href="https://github.com/luvudeshi/ghostline/issues" target="_blank" rel="noreferrer">
+              github.com/luvudeshi/ghostline/issues
+            </a>
+            , then test the connection here.
+          </p>
         </>
       ),
       extra: <ConnectionResult result={conn.result} label={label} />,
@@ -151,6 +150,19 @@ export function SetupSection({ setup, setupError, checking, onReload, data, conn
               </li>
               <li>
                 Select <strong>Update workflow</strong> so the change is published.
+              </li>
+            </ol>
+            <p>In a team-managed project, the space’s admin adds it from the workflow diagram instead:</p>
+            <ol className="steps">
+              <li>
+                Open <strong>Space settings</strong>, then <strong>Work types</strong>, pick the work type and select <strong>Edit workflow</strong>.
+              </li>
+              <li>In the diagram, select the transition into Done.</li>
+              <li>
+                Under <strong>Rules</strong>, in <strong>Validate details</strong>, select <strong>+</strong>, choose <strong>Ghostline proof-of-fix</strong>, then select <strong>Add</strong>.
+              </li>
+              <li>
+                Select <strong>Update workflow</strong>, then <strong>Save</strong>.
               </li>
             </ol>
           </>
@@ -287,7 +299,7 @@ export function SetupSection({ setup, setupError, checking, onReload, data, conn
           >
             <Glyph tone="pass" className="ink-in" />
             <p>
-              <strong>Signed off.</strong> {signoffLine(data.settings.enforcement, listKeys)}
+              <strong>Setup complete.</strong> {signoffLine(data.settings.enforcement, listKeys)}
             </p>
           </li>
         )}

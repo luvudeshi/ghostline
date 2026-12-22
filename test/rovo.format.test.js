@@ -161,7 +161,7 @@ describe('audit views', () => {
     const text = f.auditSummaryText({ projectKey: 'FAC', run, summary: { judged: 0, counts: {} }, ranked: [], worst: [], clusters: [], chains: [] });
     expect(text.split('\n')).toEqual([
       'FAC, last 180 days: The audit finished: none of the 12 Done work items in the last 180 days had a before and an after photo to judge.',
-      'Next: capture before and after photos in the Ghostline panel on work items, or run-fix-audit with a longer days window (force=true).',
+      'Next: capture before and after photos in the Ghostline panel on work items, or run-fix-audit with a longer days window and ask Ghostline to run a new audit.',
     ]);
     expect(text).not.toMatch(/few minutes|No audited work items yet/);
     // Every work item with photos was skipped.

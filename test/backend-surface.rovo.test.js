@@ -307,7 +307,7 @@ describe('verify-fix', () => {
     m.jira.getState.mockResolvedValue(stored);
     const res = await rovoActions({ issueKey: 'FAC-12' }, { moduleKey: 'verify-fix' });
     expect(res).toMatchObject({ verdict: 'fail', pending: false });
-    expect(res.message).toBe('This after photo was already checked; this is the stored result. Ask again with force=true to verify the fix again.');
+    expect(res.message).toBe('This after photo was already checked; this is the stored result. To check the fix again, ask Ghostline to verify it again and force a new check.');
     expect(m.enqueue.enqueueVerify).not.toHaveBeenCalled();
     expect(m.jira.setState).not.toHaveBeenCalled();
   });
@@ -361,7 +361,7 @@ describe('audit, review queue and recurrence actions', () => {
     m.sql.getLatestAuditRun.mockResolvedValue({ id: 'run-6', projectKey: 'FAC', days: 180, state: 'done', total: 16, eligible: 16, processed: 16, startedAt: finishedAt, finishedAt });
     const res = await rovoActions({ projectKey: 'FAC' }, { moduleKey: 'run-fix-audit' });
     expect(res).toMatchObject({ runId: 'run-6', state: 'done', reused: true });
-    expect(res.message).toMatch(/fresh audit of FAC finished .* get-audit-report .* force=true/);
+    expect(res.message).toMatch(/fresh audit of FAC finished .* get-audit-report .*to run it again, ask Ghostline to start a new audit/);
     expect(m.sql.createAuditRun).not.toHaveBeenCalled();
     // A narrower finished run, an old one, or force=true still starts a new run.
     m.sql.createAuditRun.mockResolvedValue({ id: 'run-8', projectKey: 'FAC', days: 365, state: 'queued' });
@@ -975,7 +975,7 @@ describe('#357: a verified work item that was moved to another project', () => {
     expect(res.error).toBeUndefined();
     expect(res).toMatchObject({ issueKey: 'OPS-7', status: 'pass', pending: false });
     expect(res.recordChanged).toBeUndefined();
-    expect(res.message).toBe('This after photo was already checked; this is the stored result. Ask again with force=true to verify the fix again.');
+    expect(res.message).toBe('This after photo was already checked; this is the stored result. To check the fix again, ask Ghostline to verify it again and force a new check.');
     expect(m.enqueue.enqueueVerify).not.toHaveBeenCalled();
   });
 

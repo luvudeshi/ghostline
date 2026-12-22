@@ -409,6 +409,18 @@ describe('admin resolver', () => {
     const res = await handleTestConnection();
     expect(res).toMatchObject({ ok: false, keyConfigured: false });
     expect(m.fetch).not.toHaveBeenCalled();
+    // Site admins can't set Forge variables: the text points to the publisher and support, never a CLI command.
+    expect(res.message).toContain('set by the publisher of this app');
+    expect(res.message).toContain('https://github.com/luvudeshi/ghostline/issues');
+    expect(res.message).not.toMatch(/forge variables|ANTHROPIC_API_KEY/);
+  });
+
+  it('testConnection explains a rejected key without CLI instructions', async () => {
+    m.fetch.mockImplementation(async () => ok({ error: { message: 'invalid x-api-key' } }, 401));
+    const res = await handleTestConnection();
+    const text = [res.message, ...res.checks.map((c) => c.message)].join(' ');
+    expect(text).toMatch(/rejected \(401\).*publisher.*https:\/\/github\.com\/luvudeshi\/ghostline\/issues/);
+    expect(text).not.toMatch(/forge variables/);
   });
 
   it('testConnection checks each effective model and reports latency', async () => {

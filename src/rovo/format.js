@@ -195,7 +195,7 @@ export function reviewOutcome(decision, closed = false, { doneBlocked = null } =
  */
 export function nextStep(c) {
   if (c?.recordUnchecked) return 'Next: ask again in a moment.';
-  if (c?.recordChanged) return 'Next: verify the fix again with a new after photo from the Ghostline panel, or with verify-fix and force=true. A fresh check replaces the changed record.';
+  if (c?.recordChanged) return 'Next: verify the fix again with a new after photo from the Ghostline panel, or ask Ghostline to verify it again and force a new check. A fresh check replaces the changed record.';
   const flags = c?.flags ?? [];
   const hard = flags.find((f) => f.hard);
   const closed = c?.closed ?? c?.source === 'audit';
@@ -460,7 +460,7 @@ export function auditSummaryText({ projectKey, run, summary, ranked, worst, clus
       run?.state === 'error'
         ? 'Next: start a fresh audit with run-fix-audit.'
         : run?.state === 'done'
-          ? 'Next: capture before and after photos in the Ghostline panel on work items, or run-fix-audit with a longer days window (force=true).'
+          ? 'Next: capture before and after photos in the Ghostline panel on work items, or run-fix-audit with a longer days window and ask Ghostline to run a new audit.'
           : 'Next: ask for the report again in a few minutes.',
     );
     return lines.join('\n');
