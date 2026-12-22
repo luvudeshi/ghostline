@@ -348,7 +348,8 @@ export default function App() {
         </section>
       </main>
 
-      <TeamworkGraphStatus projectKey={projectKey} toast={toast} />
+      {/* Nothing to publish before the first audit run of this project. */}
+      {guide.info.currentRun && <TeamworkGraphStatus projectKey={projectKey} toast={toast} />}
 
       <footer className="foot">
         An audit never changes a closed work item. Checked by Ghostline with photo checks and Claude vision. When it is unsure, a person decides.

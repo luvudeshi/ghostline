@@ -348,7 +348,7 @@ export function FirstRunGuide({ mode, info, derived, suggestions, gate = null, p
             </div>
             <div className="guide-step__side">
               <span className="guide-step__state">{STEP_WORD[step.sample.state]}</span>
-              <button type="button" className={`btn ${step.sample.done ? 'btn--subtle btn--sm' : 'btn--primary'}`} onClick={onOpenSample}>
+              <button type="button" className={`btn ${step.sample.done ? 'btn--sm' : 'btn--primary'}`} onClick={onOpenSample}>
                 {step.sample.done ? 'Load again' : 'Load sample data'}
               </button>
             </div>
