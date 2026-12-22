@@ -186,7 +186,8 @@ export async function mayRerun(issueKey, state, issue) {
   const after = photosForIssue(issue, String(afterId)).after;
   if (!after || String(after.id) !== String(afterId) || reviewerDecided(state, afterId)) return false;
   try {
-    await assertMayVerify(issueKey, { state, after, newestAfterId: photosForIssue(issue).after?.id ?? null });
+    // The state is passed so this follows the same "which after photo counts" rule as requestVerify.
+    await assertMayVerify(issueKey, { state, after, newestAfterId: photosForIssue(issue, undefined, state).after?.id ?? null });
     return true;
   } catch (err) {
     if (err instanceof UserError) return false;
@@ -380,7 +381,7 @@ export async function handleGetState(req) {
     // The before photo that was read is gone: the panel reads the new one, or asks for one.
     beforeMissing: storedBeforeMissing(state, issue),
     // The newest after photo, which can be newer than the one the verdict is about (`photos.after`).
-    newestAfter: photosForIssue(issue).after,
+    newestAfter: photosForIssue(issue, undefined, state).after,
     // Whether this user may re-run the check on the verdict's after photo: true | false | null (unknown).
     canRerun,
     job: job ?? null,
