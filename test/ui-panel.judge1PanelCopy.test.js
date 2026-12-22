@@ -4,7 +4,7 @@
 //      the issue-context view does, and the stamp inks no outcome.
 //  J4. On a reviewer-approved item the tag on the after photo's region says what the model saw ("Unsure"), not
 //      the reviewer's decision ("Fixed").
-//  J1/J6. The came-back headline says where its day count starts, so it does not clash with "came back after N days".
+//  J1/J6. The came-back headline says where its day count starts, so it does not clash with the strip's "came back N days after the fix".
 //  J2. The "No new check was started" banner says "again" once.
 // VerdictCard, Header and App are JSX, so they are checked as source, like the other UI tests.
 import { describe, it, expect } from 'vitest';
@@ -66,6 +66,19 @@ describe('J1/J6: the came-back headline names where its days start', () => {
     const h = headline({ visits: [{ issueKey: 'FAC-7' }], spanDays: 8 });
     expect(h).toBe('Visit 2 to this spot, 8 days after the first report.');
     expect(`Came back. ${h}`).not.toMatch(/ in 8 days/);
+  });
+});
+
+describe('#489: superseded and evidence-image wording', () => {
+  it('a removed after photo drops the old reasoning and says what to do', () => {
+    expect(card).toContain("reason={afterGone ? 'The after photo was removed; capture a new one.' : sentence || null}");
+    expect(card).toContain('{shownRows.length && !afterGone ? (');
+    expect(card).toContain('{why.length && !afterGone ? (');
+    expect(card).toContain('{verdict?.evidenceAttachmentId && !afterGone ? (');
+  });
+
+  it('explains the result card as the evidence image', () => {
+    expect(card).toContain('The result card is the evidence image Ghostline attached to the work item.');
   });
 });
 

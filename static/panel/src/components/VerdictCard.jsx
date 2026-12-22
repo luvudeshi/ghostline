@@ -210,20 +210,21 @@ export function VerdictCard({ state, photos, gate = null, onCloseVerified, closi
     ? 'forensics'
     : (rows.find((r) => r.key === 'defectResolved' && r.state === vstate) || rows.find((r) => r.state === vstate))?.key;
   // Shown order: the three questions, then Photo checks, unless Photo checks decided the verdict.
+  // A verified result whose after photo was removed is superseded: none of its reasoning or answers still applies.
   const shownRows = orderPunchRows(rows, { decisiveKey, stoppedEarly });
 
   // The stamp's last lines: certainty and when it was checked; a reviewer's decision countersigns it.
   const checkedWhen = formatWhen(verdict?.createdAt);
   const certaintyLine =
     certainty && !stoppedEarly && !isOverride ? `${certainty}, ${Math.round(Number(confidence))}%.` : null;
-  const stampMeta = [certaintyLine, checkedWhen ? `Checked ${checkedWhen}` : null].filter(Boolean).join(' ') || null;
+  const stampMeta = afterGone ? null : [certaintyLine, checkedWhen ? `Checked ${checkedWhen}` : null].filter(Boolean).join(' ') || null;
   const reviewedWhen = review ? formatWhen(review.at) : null;
   const stamp = (
     <ReviewStamp
       // A removed verified after photo: no outcome is inked on the before photo; the check's record stays.
       state={afterGone ? 'waiting' : vstate}
       word={afterGone ? 'After photo removed' : meta.label}
-      reason={sentence || null}
+      reason={afterGone ? 'The after photo was removed; capture a new one.' : sentence || null}
       meta={stampMeta}
       sign={review ? `Reviewed${reviewedWhen ? ` ${reviewedWhen}` : ''}` : null}
       as="h2"
@@ -316,7 +317,7 @@ export function VerdictCard({ state, photos, gate = null, onCloseVerified, closi
                   Open review queue
                 </Button>
               ) : null}
-              {verdict?.evidenceAttachmentId ? (
+              {verdict?.evidenceAttachmentId && !afterGone ? (
                 <Button
                   appearance="link"
                   aria-expanded={showEvidence}
@@ -339,6 +340,9 @@ export function VerdictCard({ state, photos, gate = null, onCloseVerified, closi
                 </Button>
               ) : null}
             </div>
+            {verdict?.evidenceAttachmentId && !afterGone ? (
+              <p className="gl-subtle">The result card is the evidence image Ghostline attached to the work item.</p>
+            ) : null}
           </div>
 
           {/* The result card opens straight under the button that shows it (#341 had left it at the end of the
@@ -388,7 +392,7 @@ export function VerdictCard({ state, photos, gate = null, onCloseVerified, closi
           ) : null}
           </ComparedCrops>
 
-          {shownRows.length ? (
+          {shownRows.length && !afterGone ? (
             <PunchList label="What Ghostline checked">
               {shownRows.map((r, i) => (
                 <PunchRow
@@ -409,7 +413,7 @@ export function VerdictCard({ state, photos, gate = null, onCloseVerified, closi
             </PunchList>
           ) : null}
 
-          {why.length ? (
+          {why.length && !afterGone ? (
             <div className="gl-why">
               <h3 className="gl-h3">Why</h3>
               <ul>

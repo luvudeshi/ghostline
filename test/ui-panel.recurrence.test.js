@@ -48,13 +48,13 @@ describe('ui-panel recurrence daysBetween and cameBackText', () => {
   it('counts whole days from the earlier fix to this report', () => {
     expect(daysBetween('2026-12-11T10:00:00Z', '2026-12-17T09:00:00Z')).toBe(5);
     expect(daysBetween('2026-12-11T10:00:00Z', '2026-12-17T10:00:00Z')).toBe(6);
-    expect(cameBackText('2026-12-11T10:00:00Z', '2026-12-17T10:00:00Z')).toBe('came back after 6 days');
+    expect(cameBackText('2026-12-11T10:00:00Z', '2026-12-17T10:00:00Z')).toBe('came back 6 days after the fix');
   });
 
   it('says "the same day" under 24 hours and "1 day" without the plural', () => {
     expect(cameBackText('2026-12-11T10:00:00Z', '2026-12-12T09:59:00Z')).toBe('came back the same day');
     expect(cameBackText('2026-12-11T10:00:00Z', '2026-12-11T10:00:00Z')).toBe('came back the same day');
-    expect(cameBackText('2026-12-11T10:00:00Z', '2026-12-12T10:00:00Z')).toBe('came back after 1 day');
+    expect(cameBackText('2026-12-11T10:00:00Z', '2026-12-12T10:00:00Z')).toBe('came back 1 day after the fix');
   });
 
   it('makes no claim about time when a date is missing, unusable or out of order', () => {
