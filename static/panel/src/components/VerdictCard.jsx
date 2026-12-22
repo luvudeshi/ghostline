@@ -87,6 +87,10 @@ export function VerdictCard({ state, photos, gate = null, onCloseVerified, closi
   // The result card opens right under its button; bring it into view (without moving focus off the button)
   // where the button sits near the bottom of a phone's screen.
   const evidenceOpen = showEvidence && !afterGone && Boolean(state?.verdict?.evidenceAttachmentId); // the toggle is gone with the after photo, so the card closes too
+  // ...and stays closed if the photo comes back: reset the choice, don't just mask it.
+  useEffect(() => {
+    if (afterGone) setShowEvidence(false);
+  }, [afterGone]);
   useEffect(() => {
     if (!evidenceOpen) return;
     const el = evidenceRef.current;
