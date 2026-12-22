@@ -39,7 +39,7 @@ import {
   deriveProgress,
 } from '../jobs/audit.js';
 import { safe, UserError, userHasPermissions, loadImageDataUrl } from './panel.js';
-import { effectiveCalibration, decisionsSince } from '../settingsCalibration.js';
+import { CALIBRATION_WINDOW, effectiveCalibration, decisionsSince } from '../settingsCalibration.js';
 import { SAMPLE_RESOLVERS } from './sampleData.js';
 import { registerConfluence } from './confluence.js';
 import { excludeLivecheck, isLivecheckIssue } from '../pipeline/livecheck.js';
@@ -267,11 +267,11 @@ export async function buildAuditReport(projectKey, { cache = createAccessCache()
 /**
  * The run row was counted as the app, over every work item. When some are hidden from the caller, its
  * numbers are recounted over the visible items so the gap does not tell how many are hidden: Done work
- * items without photos and the cap's "of N" are left out, since they can't be told apart.
+ * items without photos, the cap's "of N" and the search limit are left out, since they can't be told apart.
  */
 export function visibleRun(run, items, hidden) {
   if (!run || !(hidden > 0)) return run;
-  const { truncatedFrom: _truncatedFrom, ...rest } = run;
+  const { truncatedFrom: _truncatedFrom, scanLimit: _scanLimit, ...rest } = run;
   const eligible = Math.max(items.length, (Number(run.eligible) || 0) - hidden);
   const { processed, counts, reusedPhotos, recurrences } = deriveProgress(items, eligible);
   return { ...rest, total: eligible, eligible, processed, counts, reusedPhotos, recurrences };
@@ -350,10 +350,18 @@ export function reviewQueueJql(projectKey) {
  * `withChanged` (the Rovo list-review-queue, which names the rows it leaves out) a changed row is kept
  * and marked `recordChanged` instead.
  */
-export async function fetchReviewQueue(projectKey, { withChanged = false } = {}) {
+export async function fetchReviewQueue(projectKey, options) {
+  return (await reviewQueuePage(projectKey, options)).items;
+}
+
+/**
+ * fetchReviewQueue plus `more`: older work items the caller can see wait beyond the REVIEW_QUEUE_LIMIT listed.
+ * One extra is searched for to know that. Hidden work items never set it, so it does not tell they exist.
+ */
+export async function reviewQueuePage(projectKey, { withChanged = false } = {}) {
   const key = projectKey ? await assertProjectAccess(projectKey) : null;
   // `labels` too: a lagging JQL index can still return a live-check item.
-  const issues = ((await searchJql(reviewQueueJql(key), ['summary', 'project', 'labels', 'status'], REVIEW_QUEUE_LIMIT)) ?? []).filter((i) => !isLivecheckIssue(i));
+  const issues = ((await searchJql(reviewQueueJql(key), ['summary', 'project', 'labels', 'status'], REVIEW_QUEUE_LIMIT + 1)) ?? []).filter((i) => !isLivecheckIssue(i));
   const access = new Map();
   if (key) access.set(key, true);
   const projectKeys = [...new Set(issues.map((i) => i.fields?.project?.key ?? i.key.split('-')[0]))];
@@ -366,7 +374,8 @@ export async function fetchReviewQueue(projectKey, { withChanged = false } = {})
   // The search ran as the app: also apply issue-level security for the caller (security review).
   const cache = createAccessCache();
   const seen = await visibleIssueKeys(inProjects.map((i) => i.key), cache);
-  const visible = inProjects.filter((i) => seen.has(String(i.key).toUpperCase())).slice(0, REVIEW_QUEUE_LIMIT);
+  const allVisible = inProjects.filter((i) => seen.has(String(i.key).toUpperCase()));
+  const visible = allVisible.slice(0, REVIEW_QUEUE_LIMIT);
   // Moved work items keep their seal under the key they had (#357): a bounded number of history reads.
   const lookups = moveLookups();
   const rows = await mapLimit(visible, 10, async (issue) => {
@@ -404,7 +413,8 @@ export async function fetchReviewQueue(projectKey, { withChanged = false } = {})
     };
   });
   // Flag details can name other work items (e.g. the source of a reused photo): hide the ones the caller cannot see.
-  return redactInvisibleKeys(rows.filter(Boolean), { cache, allow: rows.filter(Boolean).map((r) => r.issueKey) });
+  const items = await redactInvisibleKeys(rows.filter(Boolean), { cache, allow: rows.filter(Boolean).map((r) => r.issueKey) });
+  return { items, more: allVisible.length > visible.length };
 }
 
 /** Marks the work item's row in the project's latest audit as reviewed (override_pass / override_fail). */
@@ -613,7 +623,7 @@ export function activeRun(run, now = Date.now(), lastItemAt = null) {
 /**
  * The run with `lastItemAt` (when it last recorded a work item; lastItemAtFor only reads it for a running
  * run older than RUN_REUSE_MS). The Audit page calls a run stalled from it, by the same rule as activeRun,
- * so it only offers "Run the audit again" once that would really start a new run.
+ * so it only offers "Run a new audit" once that would really start a new run.
  */
 const withLastItemAt = (run, lastItemAt) => (run && lastItemAt ? { ...run, lastItemAt } : run);
 
@@ -734,7 +744,8 @@ export async function handleGetAuditItem(req) {
 }
 
 export async function handleListReviewQueue(req) {
-  return fetchReviewQueue(req.payload?.projectKey || null);
+  const { items, more } = await reviewQueuePage(req.payload?.projectKey || null);
+  return more ? { items, more } : items; // a plain list unless it was cut
 }
 
 export async function handleSubmitReview(req) {
@@ -746,7 +757,7 @@ export async function handleGetCalibration(req) {
   const key = await assertProjectAccess(req.payload?.projectKey);
   await ensureSchema();
   // Same threshold the verify job uses (admin PASS minimum + calibration resets); plain SQL as fallback.
-  const [cal, recent] = await Promise.all([effectiveCalibration(key).catch(() => calibration(key)), recentReviews(key, 6)]);
+  const [cal, recent] = await Promise.all([effectiveCalibration(key).catch(() => calibration(key)), recentReviews(key, CALIBRATION_WINDOW)]);
   if (cal?.unavailable) throw new Error(cal.error);
   const resetAt = cal?.resetAt ?? null;
   // Issue security (as in buildAuditReport): the project check above does not cover restricted work

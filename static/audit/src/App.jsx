@@ -51,6 +51,12 @@ export default function App() {
   const projectRef = useRef(null);
   projectRef.current = projectKey;
   const [reviewCount, setReviewCount] = useState(null);
+  // More work items wait than the queue lists: the tab count reads "50+".
+  const [reviewMore, setReviewMore] = useState(false);
+  const countReviews = useCallback((count, more = false) => {
+    setReviewCount(count);
+    setReviewMore(more);
+  }, []);
   const [calibrationVisits, setCalibrationVisits] = useState(0);
   const [toasts, setToasts] = useState([]);
   const [sampleOpen, setSampleOpen] = useState(false);
@@ -270,6 +276,7 @@ export default function App() {
             {t.id === 'review' && reviewCount > 0 && (
               <span className="tab__count" data-gl-numeric>
                 {reviewCount}
+                {reviewMore && '+'}
               </span>
             )}
           </button>
@@ -341,7 +348,7 @@ export default function App() {
           )}
         </section>
         <section id="panel-review" role="tabpanel" aria-labelledby="tab-review" hidden={tab !== 'review'}>
-          <ReviewTab projectKey={projectKey} projects={projects || []} ready={projects !== null} toast={toast} onCountChange={setReviewCount} onDecided={() => setReviewsSaved((n) => n + 1)} reloadToken={reviewNonce} />
+          <ReviewTab projectKey={projectKey} projects={projects || []} ready={projects !== null} toast={toast} onCountChange={countReviews} onDecided={() => setReviewsSaved((n) => n + 1)} reloadToken={reviewNonce} />
         </section>
         <section id="panel-calibration" role="tabpanel" aria-labelledby="tab-calibration" hidden={tab !== 'calibration'}>
           {tab === 'calibration' && <CalibrationTab projectKey={projectKey} projectName={project?.name} reloadToken={calibrationVisits} />}
@@ -351,7 +358,7 @@ export default function App() {
       <TeamworkGraphStatus projectKey={projectKey} toast={toast} />
 
       <footer className="foot">
-        An audit never changes a closed work item. Checked by Ghostline with photo checks and Claude vision. When it is unsure, a person decides.
+        An audit never reopens, comments on or relabels a closed work item. Items it can't settle are marked Needs review. Checked by Ghostline with photo checks and Claude vision. When it is unsure, a person decides.
       </footer>
       <Toasts toasts={toasts} onDismiss={dismiss} />
     </div>

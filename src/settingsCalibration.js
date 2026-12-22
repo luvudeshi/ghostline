@@ -6,7 +6,8 @@ import { THRESHOLDS } from './contracts.js';
 import { recentReviews, computeCalibration } from './store/sql.js';
 import { getSettings, applyThresholdSettings, getCalibrationReset } from './settings.js';
 
-const WINDOW = 50; // same window as store/sql.js calibration()
+/** How many reviewer decisions calibration counts (same window as store/sql.js calibration()). */
+export const CALIBRATION_WINDOW = 50;
 
 /** Pure: decisions on/after the reset time (all of them when there is no reset). */
 export function decisionsSince(decisions, resetAt) {
@@ -32,7 +33,7 @@ export async function effectiveCalibration(projectKey, { settings = null } = {})
   let decisions = [];
   let unavailable = null;
   try {
-    decisions = decisionsSince((await recentReviews(projectKey, WINDOW)) || [], resetAt);
+    decisions = decisionsSince((await recentReviews(projectKey, CALIBRATION_WINDOW)) || [], resetAt);
   } catch (e) {
     console.warn(`[ghostline] calibration unavailable for ${projectKey}: ${e?.message || e}`);
     // The verify job keeps going on the defaults; screens that show reviewer history say it is missing

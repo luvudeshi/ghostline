@@ -28,6 +28,8 @@ import { excludeLivecheck, isLivecheckIssue } from '../pipeline/livecheck.js';
 export { AUDIT_BATCH_SIZE };
 export const AUDIT_FIELDS = ['attachment', 'reporter', 'created', 'summary', 'assignee', 'labels'];
 export const MAX_AUDIT_DAYS = 3650;
+/** Most Done work items one audit looks at, newest resolved first (searchJql returns no more than this). */
+export const AUDIT_SCAN_LIMIT = 1000;
 /**
  * A run still running (with work enqueued) is reused instead of starting a parallel one while it is
  * younger than this, or recorded a work item less than this long ago (a big audit runs for longer).
@@ -175,7 +177,8 @@ export function deriveProgress(items, eligible) {
 /** Finds the Done work items of a project with a usable before/after pair, oldest AFTER photo first. */
 export async function scanEligible(projectKey, days) {
   // The JQL already drops live-check items; the label check covers a lagging JQL index.
-  const issues = ((await searchJql(auditJql(projectKey, days), AUDIT_FIELDS, 1000)) ?? []).filter((i) => !isLivecheckIssue(i));
+  const found = (await searchJql(auditJql(projectKey, days), AUDIT_FIELDS, AUDIT_SCAN_LIMIT)) ?? [];
+  const issues = found.filter((i) => !isLivecheckIssue(i));
   const eligible_ = [];
   for (const issue of issues) {
     const { before, after } = classifyIssue(issue);
@@ -184,10 +187,11 @@ export async function scanEligible(projectKey, days) {
   // Oldest AFTER photo first: the original of a recycled photo gets indexed before its copy, so the
   // copy is the one flagged as reused (the JQL returns newest-resolved first).
   const eligibleKeys = eligible_.sort((a, b) => a.at - b.at).map((e) => e.key);
-  return { total: issues.length, eligibleKeys };
+  // The search stopped at its limit: older Done work items may never have been looked at.
+  return { total: issues.length, eligibleKeys, ...(found.length >= AUDIT_SCAN_LIMIT ? { scanLimit: AUDIT_SCAN_LIMIT } : {}) };
 }
 
-/** KVS key holding how many eligible work items a capped run left out (`{ truncatedFrom }`). */
+/** KVS key holding what a capped run left out: `truncatedFrom` (eligible before the cap), `scanLimit` (the search limit it hit). */
 export const AUDIT_TRUNCATION_PREFIX = 'auditTruncated:';
 
 /** Pure: the admin's "most work items per audit" (settings.thresholds.maxAuditItems), within LIMITS. */
@@ -208,27 +212,27 @@ export function capEligible(eligibleKeys, max) {
   return { keys: keys.slice(keys.length - max), truncatedFrom: keys.length };
 }
 
-/** Adds `truncatedFrom` to a run that was capped (stored in KVS: the audit_runs table has no column). Never throws. */
+/** Adds `truncatedFrom` / `scanLimit` to a run that was capped (stored in KVS: the audit_runs table has no column). Never throws. */
 export async function withTruncation(run) {
   if (!run?.id || run.truncatedFrom != null) return run;
   try {
     const stored = await kvs.get(`${AUDIT_TRUNCATION_PREFIX}${run.id}`);
-    const n = Number(stored?.truncatedFrom);
-    return Number.isInteger(n) && n > 0 ? { ...run, truncatedFrom: n } : run;
+    const caps = ['truncatedFrom', 'scanLimit'].map((k) => [k, Number(stored?.[k])]).filter(([, n]) => Number.isInteger(n) && n > 0);
+    return caps.length ? { ...run, ...Object.fromEntries(caps) } : run;
   } catch {
     return run;
   }
 }
 
 /** Records the scan result on the run and enqueues one audit event per work item. */
-async function launchScanned(run, { total, eligibleKeys: scanned }) {
+async function launchScanned(run, { total, eligibleKeys: scanned, scanLimit }) {
   // One audit checks at most maxAuditItems work items (the most recent): a big project cannot use up
   // the site's AI budget in one run. getSettings never throws (defaults on any problem).
   const { keys: eligibleKeys, truncatedFrom } = capEligible(scanned, maxAuditItemsFrom(await getSettings()));
-  const capped = truncatedFrom ? { truncatedFrom } : {};
-  if (truncatedFrom) {
+  const capped = { ...(truncatedFrom ? { truncatedFrom } : {}), ...(scanLimit ? { scanLimit } : {}) };
+  if (truncatedFrom || scanLimit) {
     try {
-      await kvs.set(`${AUDIT_TRUNCATION_PREFIX}${run.id}`, { truncatedFrom, audited: eligibleKeys.length });
+      await kvs.set(`${AUDIT_TRUNCATION_PREFIX}${run.id}`, { ...capped, audited: eligibleKeys.length });
     } catch (e) {
       console.warn(`[ghostline] could not record the audit cap of ${run.id}:`, e?.message);
     }
@@ -237,7 +241,7 @@ async function launchScanned(run, { total, eligibleKeys: scanned }) {
   if (eligible === 0) {
     const finishedAt = new Date().toISOString();
     await updateAuditRun(run.id, { total, eligible, processed: 0, state: 'done', finishedAt });
-    return { ...run, total, eligible, processed: 0, state: 'done', finishedAt };
+    return { ...run, total, eligible, processed: 0, state: 'done', finishedAt, ...capped };
   }
   await updateAuditRun(run.id, { total, eligible, state: 'running' });
   const { batches } = (await enqueueAuditBatches(run.id, eligibleKeys)) ?? {};

@@ -5,7 +5,7 @@ import { ImagePair, Thumb } from './ImagePair.jsx';
 import { Marks } from './Marks.jsx';
 import { ConfidenceMeter, EmptyState, ErrorBanner, FlagChip, IssueKey, LoadingBlock, VerdictPill } from './ui.jsx';
 import { RefreshIcon, VerdictGlyph } from './Icons.jsx';
-import { certaintyWord, flagSentence, flagWords } from './copy.js';
+import { certaintyWord, flagSentence, flagWords, queueWords } from './copy.js';
 import { countersign, decisionToast, holdMs, prefersReducedMotion, skipsHold } from '../lib/reviewSign.js';
 import { dropDecided, forgetDecision, markDeciding, markSaved } from '../lib/reviewDecided.js';
 import './review-sign.css';
@@ -37,6 +37,7 @@ export function ReviewTab({ projectKey, projects, ready = true, toast, onCountCh
   // Items decided here, kept out of a load that may have read the queue before the decision was saved.
   const decidedRef = useRef(new Map());
   const [queue, setQueue] = useState(null);
+  const [more, setMore] = useState(false); // older work items wait beyond the ones listed
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [pending, setPending] = useState(() => new Set());
@@ -67,8 +68,9 @@ export function ReviewTab({ projectKey, projects, ready = true, toast, onCountCh
     const req = ++reqRef.current;
     setLoading(true);
     try {
-      const rows = await api.listReviewQueue(scope || undefined);
+      const { items: rows, more: cut } = await api.listReviewQueue(scope || undefined);
       if (req !== reqRef.current) return; // a newer scope was requested meanwhile
+      setMore(cut);
       setQueue(
         dropDecided(rows, decidedRef.current, req).map((r) => ({
           ...normalizeItem(r),
@@ -111,8 +113,8 @@ export function ReviewTab({ projectKey, projects, ready = true, toast, onCountCh
   }, [reloadToken]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    if (queue) onCountChange?.(queue.length);
-  }, [queue, onCountChange]);
+    if (queue) onCountChange?.(queue.length, more);
+  }, [queue, more, onCountChange]);
 
   const sorted = useMemo(() => (queue ? [...queue].sort(byCertainty) : []), [queue]);
   const projectNames = useMemo(() => new Map((projects || []).map((p) => [p.key, p.name])), [projects]);
@@ -259,7 +261,7 @@ export function ReviewTab({ projectKey, projects, ready = true, toast, onCountCh
           <RefreshIcon />
           {loading ? 'Refreshing' : 'Refresh'}
         </button>
-        {queue && queue.length > 0 && <span className="runbar__meta">{queue.length === 1 ? '1 work item is waiting.' : `${queue.length} work items are waiting, least certain first.`}</span>}
+        {queue && queue.length > 0 && <span className="runbar__meta">{queueWords(queue.length, more)}</span>}
       </div>
 
       <ErrorBanner error={error} onRetry={load} what="The review queue" />
