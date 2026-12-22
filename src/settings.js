@@ -22,6 +22,10 @@ import { MODELS, THRESHOLDS, STATUS } from './contracts.js';
 export const SETTINGS_KEY = 'settings:v1';
 export const USAGE_PREFIX = 'usage:';
 export const SPEND_PREFIX = 'spend:';
+/** In-flight spend reservations, one key per running job: spendres:<YYYY-MM>:<jobId> (see pipeline/budget.js). */
+export const RESERVE_PREFIX = 'spendres:';
+/** A reservation expires on its own, so a job killed by the platform cannot hold budget for the rest of the month. */
+export const RESERVE_TTL = { value: 20, unit: 'MINUTES' };
 export const CALIBRATION_RESET_PREFIX = 'calibrationReset:';
 
 /** Models an admin may pick. Prices are USD per million tokens (Anthropic first-party list prices). */
@@ -562,6 +566,8 @@ export async function withUsageScope(fn) {
     return await usageStore.run(scope, fn);
   } finally {
     if (scope.record) await writeShard(scope.record);
+    // The total now holds this job's cost, so its reservation can go (a moment of double count is the safe side).
+    if (scope.reservationKey) await kvs.delete(scope.reservationKey).catch(() => {});
   }
 }
 

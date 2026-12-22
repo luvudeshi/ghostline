@@ -12,7 +12,13 @@ vi.mock('@forge/kvs', () => {
     set: vi.fn(async (k, v) => void m.kv.set(k, JSON.stringify(v))),
     delete: vi.fn(async (k) => void m.kv.delete(k)),
     query: () => {
-      const q = { where: () => q, limit: () => q, cursor: () => q, getMany: async () => ({ results: [] }) };
+      let prefix = '';
+      const q = {
+        where: (_f, c) => ((prefix = c.value), q),
+        limit: () => q,
+        cursor: () => q,
+        getMany: async () => ({ results: [...m.kv].filter(([k]) => k.startsWith(prefix)).map(([key, v]) => ({ key, value: JSON.parse(v) })) }),
+      };
       return q;
     },
   };
@@ -127,7 +133,7 @@ describe('withinBudget', () => {
     expect((await withinBudget()).ok).toBe(true);
   });
 
-  it('reads the total once per job, and counts the calls already made in the job', async () => {
+  it('counts the calls already made in the job, reading the total on every call', async () => {
     setSpend({ costUsd: 39.9 });
     const results = await withUsageScope(async () => {
       const a = await withinBudget();
@@ -139,18 +145,48 @@ describe('withinBudget', () => {
       return [a, b, c];
     });
     expect(results.map((r) => r.ok)).toEqual([true, true, false]);
-    expect(spendReads()).toBe(1 + 1); // one guard read + one when the job's usage is written at the end
+    expect(spendReads()).toBe(3 + 1); // one guard read per call + one when the job's usage is written at the end
     expect(JSON.parse(m.kv.get(spendKey())).costUsd).toBeCloseTo(40.02, 6);
   });
 
-  it('a failed read in a job is not retried on every call', async () => {
+  it('a failed read in a job fails open on every call', async () => {
     spendGet(async () => {
       throw new Error('KVS down');
     });
     await withUsageScope(async () => {
       for (let i = 0; i < 4; i++) expect((await withinBudget()).ok).toBe(true);
     });
-    expect(spendReads()).toBe(1); // the job recorded no usage, so nothing is written at the end
+    expect(spendReads()).toBe(4); // the job recorded no usage, so nothing is written at the end
+  });
+
+  it('two parallel jobs near the limit cannot both reserve the last dollars (#490)', async () => {
+    setSpend({ costUsd: 39 });
+    const reserved = () => [...m.kv.keys()].filter((k) => k.startsWith('spendres:'));
+    const job = () => withUsageScope(async () => (await withinBudget({ estimateUsd: 0.8 })).ok);
+    const [a, b] = await Promise.all([job(), job()]);
+    // Each alone fits (39.8 < 40); together they would reach 40.6. At least one is refused.
+    expect([a, b].filter(Boolean).length).toBeLessThan(2);
+    expect(reserved()).toEqual([]); // reservations are gone once the jobs end
+  });
+
+  it('a reservation is held while a call is in flight and settles to the actual cost', async () => {
+    setSpend({ costUsd: 10 });
+    await withUsageScope(async () => {
+      const g = await withinBudget({ estimateUsd: 2 });
+      expect(JSON.parse(m.kv.get([...m.kv.keys()].find((k) => k.startsWith('spendres:')))).costUsd).toBe(2);
+      await incrementUsage({ model: 'claude-opus-5-5', calls: 1, usage: { input_tokens: 10_000, output_tokens: 1000 } });
+      await g.settle();
+      expect(JSON.parse(m.kv.get([...m.kv.keys()].find((k) => k.startsWith('spendres:')))).costUsd).toBeCloseTo(0.06, 6);
+    });
+  });
+
+  it('another job’s reservation counts against this one, and an unset budget makes no reservation', async () => {
+    m.kv.set('spendres:' + monthKey() + ':other', JSON.stringify({ costUsd: 39.5 }));
+    expect((await withinBudget({ estimateUsd: 1 })).ok).toBe(false);
+    setBudget(0);
+    kvs.set.mockClear();
+    expect((await withinBudget({ estimateUsd: 1 })).ok).toBe(true);
+    expect(kvs.set).not.toHaveBeenCalled();
   });
 
   it('readMonthSpend: missing = 0, malformed = null', async () => {
