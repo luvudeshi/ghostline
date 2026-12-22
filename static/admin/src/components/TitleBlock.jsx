@@ -85,7 +85,7 @@ export function TitleBlock({ draft, saved, data, setup, setupError = null, conn,
     ? {
         tone: ready ? 'pass' : 'pending',
         glyph: ready ? 'pass' : 'idle',
-        word: ready ? 'Signed off' : 'Not signed off',
+        word: ready ? 'Ready' : 'Setup incomplete',
         reason: ready
           ? `${done} of ${checks.length} checks pass. Ready to check fixes.`
           : `${open} check${open === 1 ? '' : 's'} open. Finish the setup checklist.`,

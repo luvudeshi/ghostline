@@ -194,7 +194,7 @@ describe('Rovo / MCP: a stored result is reported only when the seal backs it (#
     expect(evidence.summary.split('\n')[0]).toMatch(new RegExp(`^${k} "${issue.fields.summary}": Verified \\(`));
     expect(evidence).toMatchObject({ afterAttachmentId: st.verdict.after.attachmentId, beforeAttachmentId: st.baseline.before.attachmentId, model: st.verdict.model, verifiedAt: st.verdict.createdAt });
     const stored = await ask('verify-fix', k);
-    expect(stored).toMatchObject({ pending: false, message: 'This after photo was already checked; this is the stored result. Ask again with force=true to verify the fix again.' });
+    expect(stored).toMatchObject({ pending: false, message: 'This after photo was already checked; this is the stored result. To check the fix again, ask Ghostline to verify it again and force a new check.' });
   }, scaled(90000));
 
   it('S2. a rewritten record is not reported by any action: long status, unknown status, "pass" over the real result, no seal', async () => {

@@ -248,7 +248,7 @@ async function verifyFix(payload, inv) {
       pending: false,
       message: OVERRIDE_STATUSES.has(current?.status)
         ? 'A reviewer already decided on this after photo; their decision stands. A new after photo is needed to verify the fix again.'
-        : 'This after photo was already checked; this is the stored result. Ask again with force=true to verify the fix again.',
+        : 'This after photo was already checked; this is the stored result. To check the fix again, ask Ghostline to verify it again and force a new check.',
     };
   }
   // Security review: running a verification changes the work item (status, labels, comment) and costs a

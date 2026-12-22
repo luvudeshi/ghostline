@@ -307,7 +307,7 @@ describe('verify-fix', () => {
     m.jira.getState.mockResolvedValue(stored);
     const res = await rovoActions({ issueKey: 'FAC-12' }, { moduleKey: 'verify-fix' });
     expect(res).toMatchObject({ verdict: 'fail', pending: false });
-    expect(res.message).toBe('This after photo was already checked; this is the stored result. Ask again with force=true to verify the fix again.');
+    expect(res.message).toBe('This after photo was already checked; this is the stored result. To check the fix again, ask Ghostline to verify it again and force a new check.');
     expect(m.enqueue.enqueueVerify).not.toHaveBeenCalled();
     expect(m.jira.setState).not.toHaveBeenCalled();
   });
@@ -975,7 +975,7 @@ describe('#357: a verified work item that was moved to another project', () => {
     expect(res.error).toBeUndefined();
     expect(res).toMatchObject({ issueKey: 'OPS-7', status: 'pass', pending: false });
     expect(res.recordChanged).toBeUndefined();
-    expect(res.message).toBe('This after photo was already checked; this is the stored result. Ask again with force=true to verify the fix again.');
+    expect(res.message).toBe('This after photo was already checked; this is the stored result. To check the fix again, ask Ghostline to verify it again and force a new check.');
     expect(m.enqueue.enqueueVerify).not.toHaveBeenCalled();
   });
 
