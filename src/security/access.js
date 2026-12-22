@@ -134,9 +134,6 @@ export async function visibleIssueKeys(keys, cache = null) {
 }
 
 const KEY_IN_TEXT_RE = /\b[A-Z][A-Z0-9_]+-\d+\b/g;
-/** Look-alike tokens in prose that are never work item keys (UTF-8, ISO-8601, SHA-256, ...). */
-const NOT_A_PROJECT = new Set(['UTF', 'ISO', 'SHA', 'MD', 'RFC', 'CVE', 'COVID', 'MP', 'HTTP', 'TLS', 'IPV', 'PM', 'AM', 'GPT', 'RGB', 'JPEG', 'H']);
-const isKeyLike = (k) => !NOT_A_PROJECT.has(k.split('-')[0]);
 
 const PROJECT_SEARCH_MAX = 50;
 
@@ -184,13 +181,14 @@ async function realProjects(prefixes, cache = null) {
  * (e.g. the work item the caller already proved access to).
  * A token the caller cannot see counts as a work item key only when its prefix is a real Jira project
  * (realProjects): "AHU-2" on a site with no AHU project is an equipment tag and stays as written. When
- * the projects can't be read, every such token is redacted (the safe side).
+ * the projects can't be read, every such token is redacted (the safe side). No prefix is exempt: a site
+ * can have a project named PM (preventive maintenance), MD or H.
  */
 export async function redactInvisibleKeys(value, { allow = [], placeholder = 'another work item', cache = null } = {}) {
   const found = new Set();
   const walk = (v) => {
     if (typeof v === 'string') {
-      for (const k of v.match(KEY_IN_TEXT_RE) ?? []) if (isKeyLike(k)) found.add(k);
+      for (const k of v.match(KEY_IN_TEXT_RE) ?? []) found.add(k);
     } else if (Array.isArray(v)) v.forEach(walk);
     else if (v && typeof v === 'object') Object.values(v).forEach(walk);
   };

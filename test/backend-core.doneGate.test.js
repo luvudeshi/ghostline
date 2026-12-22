@@ -125,6 +125,24 @@ describe('decideGate', () => {
     );
   });
 
+  it('a long reason or reviewer note is cut, never the next step (#503)', () => {
+    const fail = decideGate({ state: { status: STATUS.FAIL, verdict: verdict({ verdict: 'fail', reasons: ['The leak is still there '.repeat(12)] }) } }).errorMessage;
+    expect(fail.length).toBeLessThanOrEqual(300);
+    expect(fail).toContain('The leak is still there');
+    expect(fail).toMatch(/… Open the Ghostline panel to capture a new after photo\.$/);
+    const rejected = decideGate({ state: { status: STATUS.OVERRIDDEN_FAIL, review: { note: 'Wrong pump, see the tag. '.repeat(40) } } }).errorMessage;
+    expect(rejected.length).toBeLessThanOrEqual(300);
+    expect(rejected).toMatch(/rejected the fix: "Wrong pump.*…"\. Once the repair is done, open the Ghostline panel to capture a new after photo\.$/);
+  });
+
+  it('privacy: a reused-photo refusal never names the other work item (#503)', () => {
+    for (const reason of ['The after photo is already attached to SEC-12.', 'The after photo is already attached to SEC-12. It also looks like photos on SEC-9, FAC-3.', 'The after photo is already attached to another work item (matches SEC-3)']) {
+      expect(decideGate({ state: { status: STATUS.FAIL, verdict: verdict({ verdict: 'fail', reasons: [reason] }) } }).errorMessage).toBe(
+        "Ghostline: Done is blocked because the after photo doesn't show the fix yet. The after photo is already attached to another work item. Open the Ghostline panel to capture a new after photo.",
+      );
+    }
+  });
+
   it('blocks UNCERTAIN awaiting review', () => {
     const r = decideGate({ state: { status: STATUS.UNCERTAIN, verdict: verdict({ verdict: 'uncertain', confidence: 55 }) } });
     expect(r.result).toBe(false);
@@ -165,6 +183,26 @@ describe('doneGate handler', () => {
     const r = await doneGate({ issue: { id: '10001', key: 'FAC-1' }, transition: { from: { id: '1' }, to: { id: '3' } } });
     expect(r).toEqual({ result: true });
     expect(getIssue).toHaveBeenCalledWith('FAC-1', ['labels', 'attachment', 'assignee', 'creator']);
+  });
+
+  it('an attached before photo nobody has read yet is not called missing (#503)', async () => {
+    getState.mockResolvedValue(null);
+    getJob.mockResolvedValue(null);
+    const refusal = async (attachment) => {
+      getIssue.mockResolvedValue({ fields: { labels: [], attachment } });
+      return (await doneGate({ issue: { key: 'FAC-1' } })).errorMessage;
+    };
+    expect(await refusal([{ id: 1, filename: 'leak.jpg', mimeType: 'image/jpeg' }])).toBe(
+      "Ghostline: Done is blocked because Ghostline hasn't read the before photo yet. Open the Ghostline panel to read it, then capture an after photo of the repair.",
+    );
+    // A document, Ghostline's own evidence card and a photo taken as an after photo are not a before photo.
+    expect(
+      await refusal([
+        { id: 2, filename: 'quote.pdf', mimeType: 'application/pdf' },
+        { id: 3, filename: 'ghostline-evidence-FAC-1.png', mimeType: 'image/png' },
+        { id: 4, filename: 'ghostline-after-1.jpg', mimeType: 'image/jpeg' },
+      ]),
+    ).toMatch(/there is no before photo yet/);
   });
 
   it('fails closed on internal errors', async () => {
@@ -539,6 +577,17 @@ describe('status lozenge', () => {
     getState.mockResolvedValue({ status: STATUS.FAIL });
     await statusLozenge({ extension: { issue: { key: 'FAC-2' } } });
     expect(getIssue).not.toHaveBeenCalled();
+  });
+
+  it('an untouched work item with a photo says it is not read yet, not that it is missing (#503)', async () => {
+    getState.mockResolvedValue(null);
+    const label = async () => (await statusLozenge({ extension: { issue: { key: 'FAC-2' } } })).status.value;
+    getIssue.mockResolvedValue({ fields: { attachment: [{ id: '100', filename: 'leak.jpg', mimeType: 'image/jpeg' }] } });
+    expect(await label()).toEqual({ label: 'Before photo not read yet', type: 'default' });
+    getIssue.mockResolvedValue({ fields: { attachment: [] } });
+    expect(await label()).toEqual({ label: 'No before photo', type: 'default' });
+    getIssue.mockRejectedValue(new Error('x'));
+    expect(await label()).toEqual({ label: 'No before photo', type: 'default' });
   });
 
   it('degrades when the property read fails', async () => {

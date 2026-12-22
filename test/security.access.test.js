@@ -60,7 +60,7 @@ describe('security/access', () => {
   });
 
   it('redactInvisibleKeys hides keys the caller cannot see, keeps allowed ones and prose look-alikes', async () => {
-    jira();
+    jira({ projects: ['FAC'] });
     const out = await redactInvisibleKeys(
       { issueKey: 'FAC-9', recurrenceOf: ['FAC-2', 'FAC-1'], flags: [{ detail: 'Same photo as FAC-2 (UTF-8 name, ISO-8601 date)' }] },
       { allow: ['FAC-9'] },
@@ -112,6 +112,14 @@ describe('security/access', () => {
     expect(lines).toContain('Leak on condensate pipe above AHU-2');
     // A real hidden key next to them is still not named.
     expect(await redactInvisibleKeys({ lines, note: 'Same photo as FAC-2.' })).toEqual({ lines, note: 'Same photo as another work item.' });
+  });
+
+  it('redactInvisibleKeys hides keys of a project named like an abbreviation, and keeps the abbreviation elsewhere (#503)', async () => {
+    const text = { reasons: ['Same photo as PM-12 and MD-3.', 'Saved as UTF-8 on an ISO-8601 date.'] };
+    jira({ projects: ['FAC', 'PM', 'MD'] });
+    expect(await redactInvisibleKeys(text)).toEqual({ reasons: ['Same photo as another work item and another work item.', 'Saved as UTF-8 on an ISO-8601 date.'] });
+    jira({ projects: ['FAC'] });
+    expect(await redactInvisibleKeys(text)).toEqual(text);
   });
 
   it('redactInvisibleKeys asks nothing about projects when the caller can see every key', async () => {
