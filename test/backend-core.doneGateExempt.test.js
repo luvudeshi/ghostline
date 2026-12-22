@@ -11,11 +11,13 @@ vi.mock('../src/pipeline/jira.js', () => ({
 vi.mock('../src/store/kvs.js', () => ({ getJob: vi.fn(async () => null) }));
 vi.mock('../src/security/stateSeal.js', async (importOriginal) => ({ ...(await importOriginal()), readStateSeal: vi.fn(async () => null) }));
 vi.mock('../src/security/capturer.js', async (importOriginal) => ({ ...(await importOriginal()), capturerOf: vi.fn(async () => null) }));
+vi.mock('../src/security/exemptGrant.js', () => ({ readExemptGrant: vi.fn(async () => null) }));
 vi.mock('../src/settings.js', async (importOriginal) => ({ ...(await importOriginal()), getSettings: vi.fn(async () => null) }));
 
 const { doneGate, EXEMPT_LABEL } = await import('../src/validator/doneGate.js');
 const { getIssue, getState, requestJiraRaw } = await import('../src/pipeline/jira.js');
 const { readStateSeal } = await import('../src/security/stateSeal.js');
+const { readExemptGrant } = await import('../src/security/exemptGrant.js');
 const { getSettings, DEFAULT_SETTINGS } = await import('../src/settings.js');
 const { STATUS } = await import('../src/contracts.js');
 
@@ -29,17 +31,27 @@ const assign = (author, from, to) => ({ author: { accountId: author }, items: [{
 const labelChange = (author, fromString, toString) => ({ author: { accountId: author }, items: [{ field: 'labels', fieldId: 'labels', fromString, toString }] });
 /** History, oldest first; `total` lets a test say the history is longer than the page it returns. */
 const history = (values, total = values.length) =>
-  requestJiraRaw.mockImplementation(async (path) => {
+  requestJiraRaw.mockImplementation(async (path, init) => {
+    if (String(path).endsWith('/permissions/check')) return permissionAnswer(init);
     const startAt = Number(new URLSearchParams(String(path).split('?')[1]).get('startAt'));
     return { ok: true, json: async () => ({ startAt, total, values: startAt === 0 && total > values.length ? [] : values }) };
   });
+/** Accounts Jira would say are admins (the label adder must be one). Everyone but the technician by default. */
+let admins = new Set();
+const permissionAnswer = (init) => {
+  const b = JSON.parse(init.body);
+  const yes = admins.has(b.accountId);
+  return { ok: true, json: async () => ({ globalPermissions: [], projectPermissions: yes ? [{ permission: 'ADMINISTER_PROJECTS', issues: b.projectPermissions[0].issues }] : [] }) };
+};
 const issue = (labels, assignee = TECH) => ({ key: 'FAC-1', id: '10001', fields: { labels, attachment: [{ id: '100' }], assignee: assignee ? { accountId: assignee } : null } });
 
 beforeEach(() => {
   vi.clearAllMocks();
+  admins = new Set([REVIEWER, MANAGER]);
   getState.mockResolvedValue({ status: STATUS.BASELINED });
   readStateSeal.mockResolvedValue(null);
   getSettings.mockResolvedValue(null);
+  readExemptGrant.mockResolvedValue(null);
 });
 
 describe('Done gate: the admin\'s custom exempt label', () => {
@@ -176,5 +188,181 @@ describe("Done gate: 'When Ghostline isn't sure: allow' needs an uncertain verdi
     const r = await doneGate({ issue: { key: 'FAC-1' } });
     expect(r.result).toBe(false);
     expect(readStateSeal).not.toHaveBeenCalled();
+  });
+});
+
+describe('Done gate: the exempt label counts only when an admin added it (#490)', () => {
+  const NOT_ADMIN = /only works when a project admin or Jira admin adds it/;
+  const UNCONFIRMED = /couldn't confirm that a project admin or Jira admin added/;
+  const OUTSIDER = 'acc-outsider';
+  const withPermissionAnswer = (answer) => {
+    const base = requestJiraRaw.getMockImplementation();
+    requestJiraRaw.mockImplementation(async (path, init) => (String(path).endsWith('/permissions/check') ? answer(init) : base(path, init)));
+  };
+
+  it('blocks a label added by someone who is neither a project admin nor a Jira admin', async () => {
+    getIssue.mockResolvedValue(issue([EXEMPT_LABEL]));
+    history([assign(MANAGER, null, TECH), labelChange(OUTSIDER, '', EXEMPT_LABEL)]);
+    const r = await doneGate({ issue: { key: 'FAC-1' } });
+    expect(r.result).toBe(false);
+    expect(r.errorMessage).toMatch(NOT_ADMIN);
+    expect(r.errorMessage).toContain(`"${EXEMPT_LABEL}"`);
+  });
+
+  it('asks Jira, as the app, about the adder on this work item, for both permissions', async () => {
+    getIssue.mockResolvedValue(issue([EXEMPT_LABEL]));
+    history([labelChange(REVIEWER, '', EXEMPT_LABEL)]);
+    expect(await doneGate({ issue: { key: 'FAC-1' } })).toEqual({ result: true });
+    const call = requestJiraRaw.mock.calls.find(([p]) => p === '/rest/api/3/permissions/check');
+    expect(call[1].method).toBe('POST');
+    expect(JSON.parse(call[1].body)).toEqual({
+      accountId: REVIEWER,
+      globalPermissions: ['ADMINISTER'],
+      projectPermissions: [{ permissions: ['ADMINISTER_PROJECTS'], issues: [10001] }],
+    });
+  });
+
+  it('a Jira admin (global ADMINISTER) counts', async () => {
+    getIssue.mockResolvedValue(issue([EXEMPT_LABEL]));
+    history([labelChange(OUTSIDER, '', EXEMPT_LABEL)]);
+    withPermissionAnswer(async () => ({ ok: true, json: async () => ({ globalPermissions: ['ADMINISTER'], projectPermissions: [] }) }));
+    expect(await doneGate({ issue: { key: 'FAC-1' } })).toEqual({ result: true });
+  });
+
+  it('security: ADMINISTER_PROJECTS on a different work item does not count', async () => {
+    getIssue.mockResolvedValue(issue([EXEMPT_LABEL]));
+    history([labelChange(OUTSIDER, '', EXEMPT_LABEL)]);
+    withPermissionAnswer(async () => ({ ok: true, json: async () => ({ globalPermissions: [], projectPermissions: [{ permission: 'ADMINISTER_PROJECTS', issues: [99999] }] }) }));
+    expect((await doneGate({ issue: { key: 'FAC-1' } })).errorMessage).toMatch(NOT_ADMIN);
+  });
+
+  it('an error, a refusal or a malformed answer is "unconfirmed" (retry guidance), never "only works when an admin adds it"', async () => {
+    getIssue.mockResolvedValue(issue([EXEMPT_LABEL]));
+    history([labelChange(REVIEWER, '', EXEMPT_LABEL)]);
+    for (const answer of [
+      async () => ({ ok: false, status: 403 }),
+      async () => {
+        throw new Error('network');
+      },
+      async () => ({ ok: true, json: async () => null }),
+      async () => ({ ok: true, json: async () => ({ globalPermissions: [] }) }),
+    ]) {
+      withPermissionAnswer(answer);
+      const r = await doneGate({ issue: { key: 'FAC-1' } });
+      expect(r.result).toBe(false);
+      expect(r.errorMessage).toMatch(UNCONFIRMED);
+      expect(r.errorMessage).not.toMatch(NOT_ADMIN);
+    }
+  });
+
+  it('isExemptAdmin returns admin, non-admin or unknown', async () => {
+    const { isExemptAdmin } = await import('../src/validator/doneGate.js');
+    const answer = (body) => requestJiraRaw.mockResolvedValue({ ok: true, json: async () => body });
+    answer({ globalPermissions: ['ADMINISTER'], projectPermissions: [] });
+    expect(await isExemptAdmin('a', 10001)).toBe('admin');
+    answer({ globalPermissions: [], projectPermissions: [] });
+    expect(await isExemptAdmin('a', 10001)).toBe('non-admin');
+    answer({});
+    expect(await isExemptAdmin('a', 10001)).toBe('unknown');
+    expect(await isExemptAdmin('a', 'x')).toBe('unknown');
+  });
+
+  it('fails closed when the history is unreadable, so the adder is unknown', async () => {
+    getIssue.mockResolvedValue(issue([EXEMPT_LABEL]));
+    requestJiraRaw.mockResolvedValue({ ok: false, status: 500 });
+    const r = await doneGate({ issue: { key: 'FAC-1' } });
+    expect(r.result).toBe(false);
+    expect(r.errorMessage).toMatch(UNCONFIRMED);
+  });
+
+  it('fails closed when the adder cannot be found in a long history', async () => {
+    getIssue.mockResolvedValue(issue([EXEMPT_LABEL]));
+    history([assign(MANAGER, null, TECH)], 700);
+    expect((await doneGate({ issue: { key: 'FAC-1' } })).errorMessage).toMatch(UNCONFIRMED);
+  });
+});
+
+describe('Done gate: a label added by the app\'s own account (#490)', () => {
+  const APP = 'acc-ghostline-app';
+  const T0 = '2026-12-20T10:00:00.000+0000';
+  const AFTER = '2026-12-20T10:00:05.000+0000';
+  const BEFORE = '2026-12-20T09:59:00.000+0000';
+  const byApp = (accountId = APP, created = AFTER) => ({ author: { accountId, accountType: 'app' }, created, items: [{ field: 'labels', fieldId: 'labels', fromString: '', toString: EXEMPT_LABEL }] });
+  const grant = (over = {}) => readExemptGrant.mockResolvedValue({ at: T0, appAccountId: APP, ...over });
+  const permissionCalls = () => requestJiraRaw.mock.calls.filter(([p]) => String(p).endsWith('/permissions/check'));
+  const UNCONFIRMED = /couldn't confirm that a project admin or Jira admin added/;
+  const blocked = async () => {
+    const r = await doneGate({ issue: { key: 'FAC-1' } });
+    expect(r.result).toBe(false);
+    expect(r.errorMessage).toMatch(UNCONFIRMED);
+    expect(permissionCalls()).toHaveLength(0);
+  };
+
+  it("Ghostline's own label with a matching grant is allowed, and Jira is never asked about the app account", async () => {
+    getIssue.mockResolvedValue(issue([EXEMPT_LABEL]));
+    history([byApp()]);
+    grant();
+    expect(await doneGate({ issue: { key: 'FAC-1' } })).toEqual({ result: true });
+    expect(readExemptGrant).toHaveBeenCalledWith('10001');
+    expect(permissionCalls()).toHaveLength(0);
+  });
+
+  it('security: another app (different accountId, accountType app) adding the label on a granted item is blocked', async () => {
+    getIssue.mockResolvedValue(issue([EXEMPT_LABEL]));
+    history([byApp('acc-other-app')]);
+    grant();
+    await blocked();
+  });
+
+  it('security: an app-added label on an item the app did not create (no grant) is blocked', async () => {
+    getIssue.mockResolvedValue(issue([EXEMPT_LABEL]));
+    history([byApp()]);
+    await blocked();
+  });
+
+  it('security: a grant that is missing is blocked, and so is one with no account id stored', async () => {
+    getIssue.mockResolvedValue(issue([EXEMPT_LABEL]));
+    history([byApp()]);
+    readExemptGrant.mockResolvedValue(null);
+    await blocked();
+    readExemptGrant.mockResolvedValue({ at: T0 });
+    await blocked();
+  });
+
+  it('security: a label added before the grant was created is blocked', async () => {
+    getIssue.mockResolvedValue(issue([EXEMPT_LABEL]));
+    history([byApp(APP, BEFORE)]);
+    grant();
+    await blocked();
+  });
+
+  it('security: an add with no readable time is blocked', async () => {
+    getIssue.mockResolvedValue(issue([EXEMPT_LABEL]));
+    history([byApp(APP, null)]);
+    grant();
+    await blocked();
+  });
+
+  it('security: an unreadable record fails closed', async () => {
+    getIssue.mockResolvedValue(issue([EXEMPT_LABEL]));
+    history([byApp()]);
+    readExemptGrant.mockRejectedValue(new Error('kvs down'));
+    await blocked();
+  });
+
+  it('security: a human non-admin is blocked even when the work item has a record', async () => {
+    getIssue.mockResolvedValue(issue([EXEMPT_LABEL]));
+    grant();
+    history([labelChange('acc-outsider', '', EXEMPT_LABEL)]);
+    const r = await doneGate({ issue: { key: 'FAC-1' } });
+    expect(r.result).toBe(false);
+    expect(r.errorMessage).toMatch(/only works when a project admin or Jira admin adds it/);
+  });
+
+  it('a human admin is allowed without a record', async () => {
+    getIssue.mockResolvedValue(issue([EXEMPT_LABEL]));
+    history([labelChange(REVIEWER, '', EXEMPT_LABEL)]);
+    expect(await doneGate({ issue: { key: 'FAC-1' } })).toEqual({ result: true });
+    expect(readExemptGrant).not.toHaveBeenCalled();
   });
 });

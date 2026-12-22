@@ -53,12 +53,13 @@ export function confirmText(history) {
 export const WARNING_TEXT = {
   links: 'Jira didn’t link it to every earlier work item. Add the missing links on the new work item.',
   labels: 'Jira didn’t label it, so the Done gate will ask it for photos. Add the label ghostline-exempt to the new work item.',
+  exempt: 'Only a project admin or Jira admin can add the label ghostline-exempt, so until one does the Done gate will ask the new work item for photos.',
 };
 
 /** The resolver's warnings this panel has words for, in a fixed order. */
 export function warningsOf(result) {
   const w = Array.isArray(result?.warnings) ? result.warnings : [];
-  return ['links', 'labels'].filter((k) => w.includes(k));
+  return ['links', 'labels', 'exempt'].filter((k) => w.includes(k));
 }
 
 /** The answer to show right after a create, before it is read back: tracked, or hidden from this user. */

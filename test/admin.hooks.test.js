@@ -42,6 +42,13 @@ vi.mock('../src/pipeline/jira.js', () => ({
   addComment: vi.fn(async () => ({ id: 'c' })),
   linkIssues: vi.fn(async () => {}),
   adfText: vi.fn((p) => ({ type: 'doc', version: 1, content: p })),
+  route: (strings, ...values) => strings.reduce((out, str, i) => out + str + (i < values.length ? values[i] : ''), ''),
+  // The label was added by an admin: one history entry, and Jira says that account is a project admin.
+  requestJiraRaw: vi.fn(async (path, init) =>
+    String(path).endsWith('/permissions/check')
+      ? { ok: true, json: async () => ({ globalPermissions: ['ADMINISTER'], projectPermissions: [] }) }
+      : { ok: true, json: async () => ({ startAt: 0, total: 1, values: [{ author: { accountId: 'acc-admin' }, items: [{ field: 'labels', fieldId: 'labels', fromString: '', toString: 'storm-damage' }] }] }) },
+  ),
 }));
 vi.mock('../src/pipeline/attachments.js', async () => {
   const real = await vi.importActual('../src/pipeline/attachments.js');
@@ -156,7 +163,7 @@ describe('doneGate honours the admin settings', () => {
 
   it('a custom exempt label lets the transition through', async () => {
     await saveSettings({ enforcement: { exemptLabel: 'storm-damage' } });
-    getIssue.mockResolvedValue(mkIssue({ labels: ['storm-damage'], attachments: [] }));
+    getIssue.mockResolvedValue({ ...mkIssue({ labels: ['storm-damage'], attachments: [] }), id: '10001' });
     expect(await doneGate({ issue: { key: 'FAC-1' } })).toEqual({ result: true });
   });
 

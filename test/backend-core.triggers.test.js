@@ -8,12 +8,14 @@ vi.mock('../src/pipeline/jira.js', () => ({
   requestJiraRaw: vi.fn(),
   route: (strings, ...vals) => strings.reduce((a, s, i) => a + s + (i < vals.length ? vals[i] : ''), ''),
 }));
+vi.mock('../src/security/exemptGrant.js', () => ({ deleteExemptGrant: vi.fn(async () => {}) }));
 vi.mock('../src/graph/publish.js', () => ({ retractEvidence: vi.fn(async () => true) }));
 vi.mock('../src/store/kvs.js', () => ({ getJob: vi.fn() }));
 vi.mock('../src/jobs/enqueue.js', () => ({ enqueueBaseline: vi.fn(async () => ({ queued: true })), enqueueVerify: vi.fn(async () => ({ queued: true })) }));
 vi.mock('../src/jobs/recurrenceSweep.js', () => ({ indexClosedIssueWithin: vi.fn(async (ms, { issueKey }) => ({ issueKey, indexed: [] })) }));
 
 import { onIssueCreated, issueRefFromEvent, jobInFlight } from '../src/triggers/issueCreated.js';
+import { deleteExemptGrant } from '../src/security/exemptGrant.js';
 import { onIssueUpdated, statusChange, VERIFIED_LABEL } from '../src/triggers/issueUpdated.js';
 import { getIssue, getState, setState, removeLabels, requestJiraRaw } from '../src/pipeline/jira.js';
 import { retractEvidence } from '../src/graph/publish.js';
@@ -193,5 +195,27 @@ describe('onIssueUpdated', () => {
   it('statusChange finds the status item', () => {
     expect(statusChange(doneEvent)).toMatchObject({ field: 'status' });
     expect(statusChange({})).toBeNull();
+  });
+});
+
+describe('the exempt label coming off (#490)', () => {
+  const labelEvent = (fromString, toString) => ({ issue: { id: '10001', key: 'FAC-1' }, changelog: { items: [{ field: 'labels', fieldId: 'labels', fromString, toString }] } });
+
+  it('deletes the grant when the changelog shows the label removed', async () => {
+    const r = await onIssueUpdated(labelEvent('ghostline-exempt other', 'other'));
+    expect(deleteExemptGrant).toHaveBeenCalledWith('10001');
+    expect(r.reason).toBe('no-status-change');
+  });
+
+  it('keeps the grant when the label stays, is added, or another label is removed', async () => {
+    await onIssueUpdated(labelEvent('ghostline-exempt', 'ghostline-exempt more'));
+    await onIssueUpdated(labelEvent('', 'ghostline-exempt'));
+    await onIssueUpdated(labelEvent('other', ''));
+    expect(deleteExemptGrant).not.toHaveBeenCalled();
+  });
+
+  it('never throws when the grant cannot be deleted', async () => {
+    deleteExemptGrant.mockRejectedValueOnce(new Error('kvs down'));
+    await expect(onIssueUpdated(labelEvent('ghostline-exempt', ''))).resolves.toMatchObject({ reason: 'no-status-change' });
   });
 });

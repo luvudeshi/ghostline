@@ -155,7 +155,7 @@ function Offer({ history, onCreated }) {
           {error}
         </p>
       ) : (
-        <p className="gl-caption">One work item for the cause, linked to these repairs. It needs no photo check.</p>
+        <p className="gl-caption">One work item for the cause, linked to these repairs. An admin's click skips the photo check.</p>
       )}
     </div>
   );

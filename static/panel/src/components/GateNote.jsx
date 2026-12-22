@@ -35,7 +35,7 @@ export function GateNote({ gate = null, outcome, alreadyDone = false, reviewed =
         {note.bypass ? (
           <span className="gl-subtle">
             {' '}
-            In an emergency, a project admin or reviewer can add the{' '}
+            In an emergency, a project admin or Jira admin can add the{' '}
             <span className="gl-nowrap">&ldquo;ghostline-exempt&rdquo;</span> label to let Done through. The bypass stays
             visible on the work item.
           </span>

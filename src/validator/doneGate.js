@@ -7,7 +7,8 @@
 //      (a reviewer override is accepted on its own); or
 //   2. the work item carries the label `ghostline-exempt` — an explicit, auditable escape hatch
 //      for emergencies or work that cannot be photographed (visible on the issue and in JQL:
-//      `labels = ghostline-exempt`).
+//      `labels = ghostline-exempt`). It counts only when a project admin or Jira admin added it
+//      (checked as the app, #490), and never when the person whose fix is judged added it.
 // Anything else is blocked with a message that tells the technician what to do next.
 // The gate is read-only and fast: one issue fetch, one property read and one KVS read, in parallel
 // (plus one KVS seal read for an uncertain verdict under the allow policy, one issue-history read when
@@ -21,12 +22,13 @@ import { isStaleVerifying, jobIsInFlight, JOB_STALE_MS } from '../jobs/status.js
 import { getSettings, applyGatePolicy, UNCERTAIN_POLICY } from '../settings.js';
 import { readStateSeal, sealMatches } from '../security/stateSeal.js';
 import { capturerOf } from '../security/capturer.js';
+import { readExemptGrant } from '../security/exemptGrant.js';
 
 export const EXEMPT_LABEL = 'ghostline-exempt';
 const GATE_FIELDS = ['labels', 'attachment', 'assignee', 'creator'];
 const MAX_MESSAGE = 300;
 const STALE_VERIFY_MESSAGE =
-  "Ghostline: Done is blocked because the last verification didn't finish. Open the Ghostline panel and select Verify fix to try again.";
+  "Ghostline: Done is blocked because the last verification didn't finish. Open the Ghostline panel and select Verify fix again.";
 
 const UNSEALED_MESSAGE =
   "Ghostline: Done is blocked because Ghostline couldn't confirm this work item's verification record. Open the Ghostline panel and verify the fix again.";
@@ -134,7 +136,45 @@ export function issueRefOf(payload) {
 }
 
 const selfExemptMessage = (label) =>
-  clip(`Ghostline: Done is blocked because the "${label}" label was added by the person whose fix is being checked. Ask a project admin or reviewer to add it, or capture an after photo in the Ghostline panel.`);
+  clip(`Ghostline: Done is blocked because the "${label}" label was added by the person whose fix is being checked. Ask a project admin or Jira admin to add it, or capture an after photo in the Ghostline panel.`);
+
+const notAdminMessage = (label) =>
+  clip(`Ghostline: Done is blocked because the "${label}" label only works when a project admin or Jira admin adds it. Ask one of them to add it, or capture an after photo in the Ghostline panel.`);
+
+const adderUnconfirmedMessage = (label) =>
+  clip(`Ghostline: Done is blocked because Ghostline couldn't confirm that a project admin or Jira admin added the "${label}" label. Try again in a moment, or capture an after photo in the Ghostline panel.`);
+
+/**
+ * Whether `accountId` holds ADMINISTER_PROJECTS on the work item's project or the global ADMINISTER
+ * permission: 'admin', 'non-admin' (Jira answered and neither is held), or 'unknown' (no account, an error,
+ * a non-OK answer or an unexpected shape: Jira did not say). Asked as the app (the validator has no user),
+ * through Jira's bulk permission check for that account. Only 'admin' lets the label through.
+ * @returns {Promise<'admin'|'non-admin'|'unknown'>}
+ */
+export async function isExemptAdmin(accountId, issueId) {
+  const id = Number(issueId);
+  if (!accountId || !Number.isInteger(id)) return 'unknown';
+  try {
+    const res = await requestJiraRaw(route`/rest/api/3/permissions/check`, {
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        accountId,
+        globalPermissions: ['ADMINISTER'],
+        projectPermissions: [{ permissions: ['ADMINISTER_PROJECTS'], issues: [id] }],
+      }),
+    });
+    if (!res?.ok) return 'unknown';
+    const body = await res.json();
+    const global = body?.globalPermissions;
+    const project = body?.projectPermissions;
+    if (Array.isArray(global) && global.includes('ADMINISTER')) return 'admin';
+    if (Array.isArray(project) && project.some((p) => p?.permission === 'ADMINISTER_PROJECTS' && (p?.issues ?? []).map(Number).includes(id))) return 'admin';
+    return Array.isArray(global) && Array.isArray(project) ? 'non-admin' : 'unknown';
+  } catch {
+    return 'unknown';
+  }
+}
 
 /** Older history pages the self-exempt check reads looking for who added the label, after the newest one. */
 export const EXEMPT_HISTORY_EXTRA_PAGES = 5;
@@ -143,7 +183,7 @@ export const EXEMPT_HISTORY_EXTRA_PAGES = 5;
  * The work item's history, read for the self-exempt check: `addedBy` is the account id of whoever last
  * added `label` (or null), and `assignees` holds every account id that was assigned or unassigned in the
  * latest 100 changes, so stepping off the work item before adding the label does not hide whose fix it
- * is. The newest 100 entries are read first; when the label was not added in them, older pages are read
+ * is. `addedByApp` is true when Jira names an app account as the adder. The newest 100 entries are read first; when the label was not added in them, older pages are read
  * back to the first entry (at most EXEMPT_HISTORY_EXTRA_PAGES more). `complete` is true when every entry
  * was read, so a null `addedBy` then means the label was set when the work item was created.
  * Null when the history can't be read.
@@ -164,7 +204,7 @@ export async function exemptLabelHistory(issueKey, label) {
   const adder = (body) => {
     for (const h of [...(body?.values ?? [])].reverse()) {
       if ((h?.items ?? []).some((i) => isField(i, 'labels') && words(i.toString).includes(label) && !words(i.fromString).includes(label))) {
-        return h?.author?.accountId ?? null;
+        return { id: h?.author?.accountId ?? null, app: h?.author?.accountType === 'app', at: h?.created ?? null };
       }
     }
     return null;
@@ -180,18 +220,21 @@ export async function exemptLabelHistory(issueKey, label) {
       for (const id of [i.from, i.to]) if (id) assignees.add(String(id));
     }
   }
-  if (!newest) return { addedBy: adder(first), assignees, complete: false };
-  let addedBy = adder(newest);
+  if (!newest) {
+    const a = adder(first);
+    return { addedBy: a?.id ?? null, addedByApp: a?.app ?? false, addedAt: a?.at ?? null, assignees, complete: false };
+  }
+  let found = adder(newest);
   // Older pages, newest first, until the label's add is found or the first page (already read) is reached.
   let complete = start === 0;
-  for (let extra = 0; addedBy == null && !complete && extra < EXEMPT_HISTORY_EXTRA_PAGES; extra++) {
+  for (let extra = 0; found == null && !complete && extra < EXEMPT_HISTORY_EXTRA_PAGES; extra++) {
     start = Math.max(0, start - 100);
     const body = start === 0 ? first : await page(start);
     if (!body) break;
-    addedBy = adder(body);
+    found = adder(body);
     complete = start === 0;
   }
-  return { addedBy, assignees, complete };
+  return { addedBy: found?.id ?? null, addedByApp: found?.app ?? false, addedAt: found?.at ?? null, assignees, complete };
 }
 
 /** Old keys whose seal the gate looks up (a work item is rarely moved more than once or twice). */
@@ -333,9 +376,9 @@ async function checkGate(ref) {
       if (!sealMatches(state, seal)) policyState = null;
     }
     if (decision.result || !usedExempt) return applyGatePolicy(decision, { settings, issueKey: key, labels: plainLabels, state: policyState });
-    // Escape hatch (security review): honoured unless the person whose work is being judged (the
-    // assignee, anyone assigned or unassigned in the recent history, or whoever took the after
-    // photo) added the exempt label themselves. The history is always read: unassigning yourself
+    // Escape hatch (security review): honoured only when a project admin or Jira admin added the label,
+    // and never when the person whose work is being judged (the assignee, anyone assigned or
+    // unassigned in the recent history, or whoever took the after photo) added it themselves. The history is always read: unassigning yourself
     // first must not skip the check.
     const afterId = String(state?.verdict?.after?.attachmentId ?? '');
     const afterPhoto = afterId ? attachments.find((a) => String(a.id) === afterId) : null;
@@ -349,16 +392,29 @@ async function checkGate(ref) {
     // when the whole history was read: an add in an unread part of a long history is not the creator's.
     const creator = issue.fields?.creator?.accountId ?? null;
     const addedBy = history ? (history.addedBy ?? (history.complete ? creator : null)) : null;
-    if (addedBy && judged.has(addedBy)) {
-      return applyGatePolicy({ result: false, errorMessage: selfExemptMessage(usedExempt) }, { settings, issueKey: key, labels: plainLabels, state: policyState });
+    const refuse = (errorMessage) => applyGatePolicy({ result: false, errorMessage }, { settings, issueKey: key, labels: plainLabels, state: policyState });
+    if (addedBy && judged.has(addedBy)) return refuse(selfExemptMessage(usedExempt));
+    // #490: honoured only for a project admin or Jira admin. Unknown adder or an unanswered check blocks with retry guidance; only a confirmed non-admin gets the admin message.
+    if (!addedBy) return refuse(adderUnconfirmedMessage(usedExempt));
+    // Added by an app account (Ghostline's own, after a reviewer's click): never ask Jira about its permissions,
+    // honour it only when the app recorded the grant under its own account id. Unreadable record: unknown.
+    if (history?.addedByApp) {
+      // Only Ghostline's own account counts (another app's label never does), and only an add made at or after the grant.
+      const grant = await readExemptGrant(issue.id).catch(() => null);
+      const addedAt = Date.parse(history.addedAt ?? '');
+      const granted = Boolean(grant?.appAccountId) && grant.appAccountId === addedBy && Number.isFinite(addedAt) && addedAt >= Date.parse(grant.at);
+      return granted ? { result: true } : refuse(adderUnconfirmedMessage(usedExempt));
     }
+    const admin = await isExemptAdmin(addedBy, issue.id);
+    if (admin === 'unknown') return refuse(adderUnconfirmedMessage(usedExempt));
+    if (admin !== 'admin') return refuse(notAdminMessage(usedExempt));
     return { result: true };
   } catch (e) {
     console.error(`[ghostline] done gate error for ${ref}: ${e?.message || e}`);
     return {
       result: false,
       errorMessage: clip(
-        `Ghostline: Done is blocked because Ghostline couldn't check the after photo right now. Try again in a moment. In an emergency, a Jira admin can add the label "${EXEMPT_LABEL}" to skip the check.`,
+        `Ghostline: Done is blocked because Ghostline couldn't check the after photo right now. Try again in a moment. In an emergency, a project admin or Jira admin can add the label "${EXEMPT_LABEL}" to skip the check.`,
       ),
     };
   }
