@@ -10,6 +10,7 @@ import api, { route } from '@forge/api';
 // "Reset live samples" (SAMPLE_RESOLVERS below). It imports this file back; it only uses it inside functions.
 import { handleSampleResetLive, handleSampleResetAllLive } from './sampleReset.js';
 import { kvs, WhereConditions } from '@forge/kvs';
+import { writeExemptGrant } from '../security/exemptGrant.js';
 import { getIssue, getState, searchJql, addLabels, removeLabels, adfText } from '../pipeline/jira.js';
 import { uploadAttachment, toMeta } from '../pipeline/attachments.js';
 import { safe, UserError, userHasPermissions, decodeUpload } from './panel.js';
@@ -695,6 +696,8 @@ export async function handleSampleClose(req) {
     const warning = await resolutionWarning(key);
     return { ok: true, alreadyDone: true, ...(warning ? { warning } : {}) };
   }
+  // The app adds the label as its own account, which the gate honours only with the app's own record (#490).
+  if (issue.id) await writeExemptGrant(issue.id);
   if (!labels.includes(EXEMPT_LABEL)) await addLabels(key, [EXEMPT_LABEL]);
   let result;
   try {

@@ -22,6 +22,7 @@ import { isStaleVerifying, jobIsInFlight, JOB_STALE_MS } from '../jobs/status.js
 import { getSettings, applyGatePolicy, UNCERTAIN_POLICY } from '../settings.js';
 import { readStateSeal, sealMatches } from '../security/stateSeal.js';
 import { capturerOf } from '../security/capturer.js';
+import { hasExemptGrant } from '../security/exemptGrant.js';
 
 export const EXEMPT_LABEL = 'ghostline-exempt';
 const GATE_FIELDS = ['labels', 'attachment', 'assignee', 'creator'];
@@ -182,7 +183,7 @@ export const EXEMPT_HISTORY_EXTRA_PAGES = 5;
  * The work item's history, read for the self-exempt check: `addedBy` is the account id of whoever last
  * added `label` (or null), and `assignees` holds every account id that was assigned or unassigned in the
  * latest 100 changes, so stepping off the work item before adding the label does not hide whose fix it
- * is. The newest 100 entries are read first; when the label was not added in them, older pages are read
+ * is. `addedByApp` is true when Jira names an app account as the adder. The newest 100 entries are read first; when the label was not added in them, older pages are read
  * back to the first entry (at most EXEMPT_HISTORY_EXTRA_PAGES more). `complete` is true when every entry
  * was read, so a null `addedBy` then means the label was set when the work item was created.
  * Null when the history can't be read.
@@ -203,7 +204,7 @@ export async function exemptLabelHistory(issueKey, label) {
   const adder = (body) => {
     for (const h of [...(body?.values ?? [])].reverse()) {
       if ((h?.items ?? []).some((i) => isField(i, 'labels') && words(i.toString).includes(label) && !words(i.fromString).includes(label))) {
-        return h?.author?.accountId ?? null;
+        return { id: h?.author?.accountId ?? null, app: h?.author?.accountType === 'app' };
       }
     }
     return null;
@@ -219,18 +220,21 @@ export async function exemptLabelHistory(issueKey, label) {
       for (const id of [i.from, i.to]) if (id) assignees.add(String(id));
     }
   }
-  if (!newest) return { addedBy: adder(first), assignees, complete: false };
-  let addedBy = adder(newest);
+  if (!newest) {
+    const a = adder(first);
+    return { addedBy: a?.id ?? null, addedByApp: a?.app ?? false, assignees, complete: false };
+  }
+  let found = adder(newest);
   // Older pages, newest first, until the label's add is found or the first page (already read) is reached.
   let complete = start === 0;
-  for (let extra = 0; addedBy == null && !complete && extra < EXEMPT_HISTORY_EXTRA_PAGES; extra++) {
+  for (let extra = 0; found == null && !complete && extra < EXEMPT_HISTORY_EXTRA_PAGES; extra++) {
     start = Math.max(0, start - 100);
     const body = start === 0 ? first : await page(start);
     if (!body) break;
-    addedBy = adder(body);
+    found = adder(body);
     complete = start === 0;
   }
-  return { addedBy, assignees, complete };
+  return { addedBy: found?.id ?? null, addedByApp: found?.app ?? false, assignees, complete };
 }
 
 /** Old keys whose seal the gate looks up (a work item is rarely moved more than once or twice). */
@@ -392,6 +396,12 @@ async function checkGate(ref) {
     if (addedBy && judged.has(addedBy)) return refuse(selfExemptMessage(usedExempt));
     // #490: honoured only for a project admin or Jira admin. Unknown adder or an unanswered check blocks with retry guidance; only a confirmed non-admin gets the admin message.
     if (!addedBy) return refuse(adderUnconfirmedMessage(usedExempt));
+    // Added by an app account (Ghostline's own, after a reviewer's click): never ask Jira about its permissions,
+    // honour it only when the app recorded that it granted this work item the label. Unreadable record: unknown.
+    if (history?.addedByApp) {
+      const granted = await hasExemptGrant(issue.id).catch(() => false);
+      return granted ? { result: true } : refuse(adderUnconfirmedMessage(usedExempt));
+    }
     const admin = await isExemptAdmin(addedBy, issue.id);
     if (admin === 'unknown') return refuse(adderUnconfirmedMessage(usedExempt));
     if (admin !== 'admin') return refuse(notAdminMessage(usedExempt));

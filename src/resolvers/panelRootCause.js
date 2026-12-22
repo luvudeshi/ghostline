@@ -39,6 +39,7 @@ import { addLabels, getIssue, getIssueAsUser, getState as readState } from '../p
 import { siteBaseUrl } from '../pipeline/historyComment.js';
 import { cleanUserText } from '../rovo/untrusted.js';
 import { canReview } from '../security/access.js';
+import { writeExemptGrant } from '../security/exemptGrant.js';
 import { EXEMPT_LABEL, errorText, pickIssueType, readJson } from './sampleData.js';
 import { definePanelResolver, issueKeyFromContext, recurrenceKeys, userHasPermissions, UserError } from './panel.js';
 import { loadHistory, MAX_VISITS } from './panelHistory.js';
@@ -437,6 +438,8 @@ export async function handleOpenRootCause(req) {
     // the opener is not "the person whose fix is judged" when they take the item on.
     const exempt = await canReview({ projectKey }).catch(() => false);
     if (!exempt) warnings.push('exempt');
+    // The gate honours this label from the app's own account only with this app-written record.
+    if (exempt && created.id) await writeExemptGrant(created.id).catch((e) => console.warn(`[ghostline] root cause ${created.key}: exempt record not written: ${errMsg(e)}`));
     const wanted = [...(labelled ? [] : labels), ...(exempt ? [EXEMPT_LABEL] : [])];
     try {
       await addLabels(created.key, wanted);
