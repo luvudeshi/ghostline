@@ -1445,7 +1445,7 @@ body {
   font: var(--gl-weight-semibold) var(--gl-size-16) / 20px var(--gl-family-display);
   letter-spacing: 0.02em;
 }
-/* at a low Marked Done rate the reported-end extension line rises through this label: the words sit over it, with
+/* at a low Closed as Done rate the reported-end extension line rises through this label: the words sit over it, with
    an ink halo so the line does not show between them */
 .fr__lead .pair__row--verified > .pair__label {
   position: relative;
@@ -2160,7 +2160,7 @@ html[data-color-mode='dark'] .off__bar {
 .config__preview .pair--draft:has(> .dim) .ruler {
   margin-top: calc(var(--gl-dim-offset) + 30px + var(--gl-space-2));
 }
-/* edit mode at the gadget's narrowest (300px): the three periods fit the form with tighter segments ("180 days" was
+/* edit mode at the gadget's narrowest (300px): the four periods fit the form with tighter segments ("180 days" was
  * cut at the card's right edge) */
 @container gadget (max-width: 359px) {
   .seg-ctl__opt {

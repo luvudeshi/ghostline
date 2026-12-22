@@ -13,8 +13,8 @@ export const api = {
   listProjects: () => call('listProjects'),
 };
 
-export const WINDOW_OPTIONS = [30, 90, 180];
-export const DEFAULT_DAYS = 90;
+export const WINDOW_OPTIONS = [30, 90, 180, 365];
+export const DEFAULT_DAYS = 180;
 
 /** Percent from a 0..1 ratio; '–' when unknown. */
 export function pct(ratio, digits = 0) {

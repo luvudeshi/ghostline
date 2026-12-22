@@ -82,7 +82,7 @@ export function ConfigForm({ initial }) {
             {WINDOW_OPTIONS.map((d) => (
               <label key={d} className={`seg-ctl__opt ${days === d ? 'is-on' : ''}`}>
                 <input type="radio" name="days" value={d} checked={days === d} onChange={() => setDays(d)} />
-                {d} days
+                {d === 365 ? '1 year' : `${d} days`}
               </label>
             ))}
           </div>
