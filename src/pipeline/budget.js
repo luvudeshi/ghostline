@@ -139,6 +139,9 @@ function reservationKeys(month, scope) {
   return { jobKey, callKey: `${jobKey}:${rand()}` };
 }
 
+/** Most pages (100 entries each) of reservations read per check; past it the check fails closed. */
+export const RESERVE_MAX_PAGES = 100;
+
 /**
  * Sum of every reservation this month except this call's own and this job's settled key (those are in
  * the caller's own cost). Other in-flight calls of the same job count. A failed read counts as 0.
@@ -147,7 +150,12 @@ async function sumReservations(month, ownCallKey, ownJobKey) {
   let sum = 0;
   try {
     let cursor;
-    for (let page = 0; page < 5; page++) {
+    for (let page = 0; ; page++) {
+      if (page >= RESERVE_MAX_PAGES) {
+        // Unread reservations could hide spend, so the check fails closed (over budget).
+        console.warn(`[ghostline] more than ${RESERVE_MAX_PAGES * 100} budget reservations; treating the call as over budget`);
+        return Infinity;
+      }
       let q = kvs.query().where('key', WhereConditions.beginsWith(`${RESERVE_PREFIX}${month}:`)).limit(100);
       if (cursor) q = q.cursor(cursor);
       const res = await q.getMany();

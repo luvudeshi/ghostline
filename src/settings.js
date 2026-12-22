@@ -31,6 +31,8 @@ export const SPENDLOG_PREFIX = 'spendlog:';
 export const RESERVE_PREFIX = 'spendres:';
 /** A reservation expires on its own, so a job killed by the platform cannot hold budget for the rest of the month. */
 export const RESERVE_TTL = { value: 20, unit: 'MINUTES' };
+/** Ledger entries outlive the month window (31 days at most) so old months clean themselves up. */
+export const SPENDLOG_TTL = { value: 40, unit: 'DAYS' };
 export const CALIBRATION_RESET_PREFIX = 'calibrationReset:';
 
 /** Models an admin may pick. Prices are USD per million tokens (Anthropic first-party list prices). */
@@ -548,7 +550,7 @@ export function spendFromStored(stored) {
 async function addSpendLog(id, costUsd, now = new Date()) {
   if (!(costUsd > 0)) return;
   try {
-    await kvs.set(`${SPENDLOG_PREFIX}${monthKey(now)}:${id}`, { costUsd: round6(costUsd), updatedAt: now.toISOString() });
+    await kvs.set(`${SPENDLOG_PREFIX}${monthKey(now)}:${id}`, { costUsd: round6(costUsd), updatedAt: now.toISOString() }, { ttl: SPENDLOG_TTL });
   } catch (e) {
     console.warn(`[ghostline] monthly spend ledger entry skipped: ${e?.message || e}`);
   }

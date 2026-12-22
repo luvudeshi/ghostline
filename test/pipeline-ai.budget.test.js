@@ -28,9 +28,9 @@ vi.mock('@forge/api', () => ({ fetch: vi.fn() }));
 
 const { kvs } = await import('@forge/kvs');
 const { fetch } = await import('@forge/api');
-const { withinBudget, budgetStatus, budgetFromSettings, readMonthSpend, BUDGET_PAUSED_REASON, SPEND_READ_TIMEOUT_MS } = await import('../src/pipeline/budget.js');
+const { withinBudget, budgetStatus, budgetFromSettings, readMonthSpend, RESERVE_MAX_PAGES, BUDGET_PAUSED_REASON, SPEND_READ_TIMEOUT_MS } = await import('../src/pipeline/budget.js');
 const { callClaude, ClaudeUnavailableError, clientConfig } = await import('../src/pipeline/claude.js');
-const { SETTINGS_KEY, DEFAULT_SETTINGS, spendKey, monthKey, withUsageScope, incrementUsage, _resetSettingsMemo, normalizeSettings } = await import('../src/settings.js');
+const { SPENDLOG_TTL, SETTINGS_KEY, DEFAULT_SETTINGS, spendKey, monthKey, withUsageScope, incrementUsage, _resetSettingsMemo, normalizeSettings } = await import('../src/settings.js');
 
 const schema = { type: 'object', properties: { ok: { type: 'string' } }, required: ['ok'], additionalProperties: false };
 const content = [{ type: 'text', text: 'hi' }];
@@ -227,6 +227,58 @@ describe('withinBudget', () => {
     kvs.set.mockClear();
     expect((await withinBudget({ estimateUsd: 1 })).ok).toBe(true);
     expect(kvs.set).not.toHaveBeenCalled();
+  });
+
+  /** Swap kvs.query for one that serves `pages` reservation pages of 100 ($0.01 each) chained by cursors. */
+  function pagedReservations(pages) {
+    const real = kvs.query;
+    kvs.query = () => {
+      let prefix = '';
+      let n = 0;
+      const q = {
+        where: (_f, c) => ((prefix = c.value), q),
+        limit: () => q,
+        cursor: (c) => ((n = Number(c)), q),
+        getMany: async () =>
+          prefix.startsWith('spendres:')
+            ? { results: Array.from({ length: 100 }, (_, i) => ({ key: `spendres:x:${n}:${i}`, value: { costUsd: 0.01 } })), nextCursor: n + 1 < pages ? String(n + 1) : undefined }
+            : { results: [] },
+      };
+      return q;
+    };
+    return () => (kvs.query = real);
+  }
+
+  it('reservations past five pages are still counted (#496)', async () => {
+    setBudget(100);
+    setSpend({ costUsd: 0 });
+    const restore = pagedReservations(7); // 700 reservations x $0.01 = $7
+    try {
+      const g = await withinBudget({ estimateUsd: 1 });
+      expect(g.spentUsd).toBeCloseTo(8, 6);
+    } finally {
+      restore();
+    }
+  });
+
+  it('more reservation pages than the cap fails closed and logs', async () => {
+    setBudget(100);
+    setSpend({ costUsd: 0 });
+    const restore = pagedReservations(RESERVE_MAX_PAGES + 1);
+    try {
+      expect((await withinBudget({ estimateUsd: 1 })).ok).toBe(false);
+      expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('treating the call as over budget'));
+    } finally {
+      restore();
+    }
+  });
+
+  it('ledger entries carry a TTL longer than the month window, and the month total still sums them', async () => {
+    expect(SPENDLOG_TTL).toEqual({ value: 40, unit: 'DAYS' });
+    await withUsageScope(() => incrementUsage({ model: 'claude-opus-5-5', calls: 1, usage: { input_tokens: 10_000, output_tokens: 1000 } }));
+    const call = kvs.set.mock.calls.find(([k]) => String(k).startsWith('spendlog:'));
+    expect(call[2]).toEqual({ ttl: SPENDLOG_TTL });
+    expect(await readMonthSpend(monthKey())).toBeCloseTo(0.06, 6);
   });
 
   it('readMonthSpend: missing = 0, malformed = null', async () => {
