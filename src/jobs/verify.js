@@ -19,7 +19,7 @@ import { calibration, recentReviews } from '../store/sql.js';
 import { releaseVerifyLock } from '../store/verifyLock.js';
 import { runBaseline, buildPhotoRef, mergePhotoRef, payloadOf, baselineNeedsAnalysis } from './baseline.js';
 import { applyVerdictEffects, statusForVerdict } from './effects.js';
-import { settledStatus, OVERRIDE_STATUSES, verdictUnfinished } from './status.js';
+import { judgedAfterOf, settledStatus, OVERRIDE_STATUSES, verdictUnfinished } from './status.js';
 import { withDeadline } from '../pipeline/claude.js';
 import { getSettings, modelForMode, forensicThresholds, incrementUsage, withUsageScope } from '../settings.js';
 import { effectiveCalibration } from '../settingsCalibration.js';
@@ -150,12 +150,13 @@ export function captureInfoFor(afterId, event = {}, state = null) {
   return { alignmentScore: null, captureSource: null };
 }
 
-function classifyAfter(issue, preferredAfterId) {
+function classifyAfter(issue, preferredAfterId, state) {
   return classifyPhotos({
     attachments: listImageAttachments(issue),
     reporterAccountId: issue?.fields?.reporter?.accountId ?? null,
     issueCreated: issue?.fields?.created ?? null,
     preferredAfterId: preferredAfterId ?? null,
+    judgedAfter: judgedAfterOf(state),
   });
 }
 
@@ -315,7 +316,7 @@ async function verifyStages({ issueKey, afterAttachmentId, mode = 'live', auditR
     let beforePhoto = null;
     const storedBeforeId = state?.baseline?.before?.attachmentId;
     if (!storedBeforeId || !attachedHere(storedBeforeId) || baselineNeedsAnalysis(state.baseline)) {
-      const candidate = classifyAfter(issue, afterAttachmentId).after;
+      const candidate = classifyAfter(issue, afterAttachmentId, state).after;
       if (candidate) {
         afterPrefetch = { id: String(candidate.id), promise: buildPhotoRef(candidate) };
         afterPrefetch.promise.catch(() => {}); // awaited (and its error surfaced) below, if used
@@ -342,7 +343,7 @@ async function verifyStages({ issueKey, afterAttachmentId, mode = 'live', auditR
     }
 
     // 2. AFTER photo. A requested attachment that is gone is not silently swapped for another one.
-    const { after } = classifyAfter(issue, afterAttachmentId);
+    const { after } = classifyAfter(issue, afterAttachmentId, state);
     const requestedMissing = afterAttachmentId != null && after && String(after.id) !== String(afterAttachmentId);
     if (!after || requestedMissing || String(after.id) === String(baseline.before.attachmentId)) {
       const error = requestedMissing

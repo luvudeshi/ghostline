@@ -33,7 +33,7 @@ downloadAttachmentThumbnail(id, { width=1600, height=1600 }) -> Promise<{buffer,
                                                 // GET /rest/api/3/attachment/thumbnail/{id}?redirect=false&fallbackToDefault=false&width&height (Jira-rendered JPEG/PNG; no EXIF; 404 instead of a generic icon)
 downloadAttachmentHead(id, bytes=512KB) -> Promise<Buffer>  // Range: bytes=0-N of the original (EXIF of oversized files)
 uploadAttachment(issueKey, filename, buffer, mimeType) -> Promise<AttachmentMeta>
-classifyPhotos({ attachments, reporterAccountId, issueCreated, preferredAfterId? })
+classifyPhotos({ attachments, reporterAccountId, issueCreated, preferredAfterId?, judgedAfter? })
   -> { before: AttachmentMeta|null, after: AttachmentMeta|null }   // pure
 ```
 `classifyPhotos` rules:
@@ -42,7 +42,7 @@ classifyPhotos({ attachments, reporterAccountId, issueCreated, preferredAfterId?
 - **before:** the earliest image by the reporter, or the earliest image within 15 min of issue creation. Otherwise, the earliest image. Images pasted into the description (Jira names them `image-YYYYMMDD-HHMMSS.png`) are skipped unless no other image is left.
 - **after:**
   - `preferredAfterId` if given;
-  - else the latest image whose name starts with `ghostline-after-`;
+  - else the latest image whose name starts with `ghostline-after-`. Against a newer photo added in Jira, its stored result decides (`judgedAfter`): Not fixed or rejected, the newest photo wins; Verified, Needs review or not checked yet, the capture wins;
   - else the latest image created after `before` that is not `before`.
 
 ## src/pipeline/photoSource.js — decodable pixels for real phone photos

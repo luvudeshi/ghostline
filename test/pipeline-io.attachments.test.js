@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { judgedAfterOf } from '../src/jobs/status.js';
 
 const appRequest = vi.fn();
 vi.mock('@forge/api', async (importOriginal) => {
@@ -83,6 +84,50 @@ describe('isImage / toMeta / listImageAttachments', () => {
     expect(listImageAttachments(issue).map((a) => a.filename)).toEqual(['a.jpg']);
     expect(listImageAttachments({ fields: {} })).toEqual([]);
     expect(listImageAttachments(null)).toEqual([]);
+  });
+});
+
+describe('classifyPhotos: a panel capture against a newer photo added in Jira (#503)', () => {
+  const at = (id, filename, day) => ({ id, filename, mimeType: 'image/jpeg', created: `2026-12-${day}T10:00:00Z`, author: { accountId: id === '1' ? 'rep' : 'tech' } });
+  const before = at('1', 'leak.jpg', '01');
+  const capture = at('2', 'ghostline-after-1.jpg', '04');
+  const redo = at('3', 'IMG_9.jpg', '05');
+  const afterFor = (state, attachments = [before, capture, redo]) => {
+    const pair = classifyPhotos({ attachments, reporterAccountId: 'rep', judgedAfter: judgedAfterOf(state) });
+    expect(pair.before.id).toBe('1');
+    return pair.after.id;
+  };
+  const state = (status, id = '2', extra = {}) => ({ status, verdict: { verdict: 'fail', after: { attachmentId: id } }, ...extra });
+
+  it('Not fixed: the newest after photo wins', () => {
+    expect(afterFor(state('fail'))).toBe('3');
+    expect(afterFor(state('fail'), [before, capture])).toBe('2'); // nothing newer
+    expect(afterFor(state('verifying', '2', { priorStatus: 'fail' }))).toBe('3');
+  });
+
+  it('rejected by a reviewer: the newest after photo wins', () => {
+    expect(afterFor(state('override_fail'))).toBe('3');
+  });
+
+  it('Verified, or approved: the capture keeps winning', () => {
+    expect(afterFor(state('pass'))).toBe('2');
+    expect(afterFor(state('override_pass'))).toBe('2');
+  });
+
+  it('Needs review, or not checked yet: the capture keeps winning', () => {
+    expect(afterFor(state('uncertain'))).toBe('2');
+    expect(afterFor(null)).toBe('2');
+    expect(afterFor({ status: 'baselined' })).toBe('2');
+  });
+
+  it('once the redo is judged, the older capture does not come back; a newer capture does win', () => {
+    for (const s of ['pass', 'uncertain', 'fail']) expect(afterFor(state(s, '3'))).toBe('3');
+    const second = at('4', 'ghostline-after-2.jpg', '06');
+    for (const s of ['pass', 'uncertain', 'fail']) expect(afterFor(state(s, '3'), [before, capture, redo, second])).toBe('4');
+  });
+
+  it('a newer photo named "before" is not a redo', () => {
+    expect(afterFor(state('fail'), [before, capture, at('5', 'before-2.jpg', '06')].filter((a) => a.id !== '1').concat({ ...before, filename: 'before.jpg' }))).toBe('2');
   });
 });
 

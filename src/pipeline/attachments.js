@@ -236,10 +236,17 @@ const isPastedImage = (a) => PASTED_IMAGE.test(String(a.filename ?? ''));
  *    then earliest by the reporter, else earliest within 15 min of creation, else earliest;
  *  - after: preferredAfterId, else latest ghostline-after-*, else latest image created after
  *    `before` that is not `before` (extra angles the before-author shot within 15 min of the
- *    before photo are treated as more "before" shots, not as the fix).
+ *    before photo are treated as more "before" shots, not as the fix);
+ *  - a panel capture (or a file named "after") against a newer photo added in Jira depends on the result
+ *    it already has, given as `judgedAfter` (jobs/status.js judgedAfterOf):
+ *      Not fixed, or rejected by a reviewer: the newest after photo wins, so a redo is checked;
+ *      Verified: it keeps winning, so a stray attachment can't undo a good result;
+ *      Needs review, or not checked yet: it keeps winning, so the photo doesn't change under the reviewer.
+ *    A judged photo that is newer than the capture stands in for it, so an older capture never comes back.
+ * @param {{id:string, rejected:boolean}|null} [args.judgedAfter]
  * @returns {{before: AttachmentMeta|null, after: AttachmentMeta|null}}
  */
-export function classifyPhotos({ attachments = [], reporterAccountId = null, issueCreated = null, preferredAfterId = null } = {}) {
+export function classifyPhotos({ attachments = [], reporterAccountId = null, issueCreated = null, preferredAfterId = null, judgedAfter = null } = {}) {
   const images = (attachments ?? [])
     .map((a) => (a && 'author' in a ? toMeta(a) : a))
     .filter((a) => a && a.id && isImage(a));
@@ -250,13 +257,19 @@ export function classifyPhotos({ attachments = [], reporterAccountId = null, iss
   if (preferredAfterId !== null && preferredAfterId !== undefined) {
     explicitAfter = images.find((a) => String(a.id) === String(preferredAfterId)) ?? null;
   }
-  if (!explicitAfter) explicitAfter = latest(images.filter(isGhostlineAfter));
-  if (!explicitAfter) explicitAfter = latest(images.filter(hasAfterHint));
+  const judged = judgedAfter?.id != null ? images.find((a) => String(a.id) === String(judgedAfter.id)) ?? null : null;
+  if (!explicitAfter) {
+    explicitAfter = latest(images.filter(isGhostlineAfter)) ?? latest(images.filter(hasAfterHint));
+    if (explicitAfter && judged && byCreatedAsc(judged, explicitAfter) > 0) explicitAfter = judged;
+    if (explicitAfter && judged && judgedAfter.rejected && explicitAfter.id === judged.id) {
+      explicitAfter = latest(images.filter((a) => !hasBeforeHint(a) && ts(a) > ts(judged))) ?? judged;
+    }
+  }
 
   // 2. Before: never an after-hinted image or the explicit after. Images pasted into the description
   //    (Jira names them image-YYYYMMDD-HHMMSS.png) are usually screenshots, so a camera photo wins;
   //    a pasted image is still used when it is the only candidate.
-  const allBefore = images.filter((a) => !hasAfterHint(a) && (!explicitAfter || a.id !== explicitAfter.id));
+  const allBefore = images.filter((a) => !hasAfterHint(a) && a.id !== explicitAfter?.id && !(explicitAfter && a.id === judged?.id));
   const camera = allBefore.filter((a) => !isPastedImage(a));
   const beforePool = camera.length ? camera : allBefore;
   const created = Date.parse(issueCreated ?? '');

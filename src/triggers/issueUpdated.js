@@ -12,6 +12,7 @@ import { enqueueVerify } from '../jobs/enqueue.js';
 import { takeVerifyLock, releaseVerifyLock } from '../store/verifyLock.js';
 import { jobInFlight } from './issueCreated.js';
 import { indexClosedIssueWithin } from '../jobs/recurrenceSweep.js';
+import { judgedAfterOf } from '../jobs/status.js';
 import { retractEvidence } from '../graph/publish.js';
 
 /** Most time the trigger spends hashing a closed work item's photos. */
@@ -96,6 +97,7 @@ export async function onIssueUpdated(event) {
       attachments: listImageAttachments(issue),
       reporterAccountId: issue.fields?.reporter?.accountId ?? null,
       issueCreated: issue.fields?.created ?? null,
+      judgedAfter: judgedAfterOf(state),
     });
     // Nothing to verify, but a Done work item's AFTER photo alone is enough to be a recurrence source.
     if (!before || !after) return after ? indexedThen({ enqueued: false, reason: 'no-photo-pair', issueKey }) : { enqueued: false, reason: 'no-photo-pair', issueKey };

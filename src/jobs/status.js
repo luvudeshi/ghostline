@@ -56,6 +56,16 @@ export function settledStatus(state) {
   return derivedStatus(state);
 }
 
+/**
+ * The after photo the stored result is about, for classifyPhotos: `{ id, rejected }`, or null when there is
+ * none. `rejected` when it was Not fixed or a reviewer turned it down, so a newer photo is the one to check.
+ */
+export function judgedAfterOf(state) {
+  const id = state?.verdict?.after?.attachmentId;
+  if (id == null || id === '') return null;
+  return { id: String(id), rejected: [STATUS.FAIL, STATUS.OVERRIDDEN_FAIL].includes(settledStatus(state)) };
+}
+
 /** True when a KVS job record is queued/running and recent. Unparseable timestamps count as recent. */
 export function jobIsInFlight(job, now = Date.now(), staleMs = JOB_STALE_MS) {
   if (!job || !['queued', 'running'].includes(job.state)) return false;

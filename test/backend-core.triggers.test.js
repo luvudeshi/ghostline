@@ -197,6 +197,20 @@ describe('onIssueUpdated', () => {
     expect(enqueueVerify).toHaveBeenCalledWith('FAC-1', { mode: 'live', afterAttachmentId: '3' });
   });
 
+  it('a redo added in Jira is verified on close after a Not fixed panel capture, not after a Verified one (#503)', async () => {
+    const photos = [att('1', 'leak.jpg', '2026-12-01T09:01:00Z'), att('2', 'ghostline-after-1.jpg', '2026-12-04T10:00:00Z', 'tech'), att('3', 'IMG_9.jpg', '2026-12-05T10:00:00Z', 'tech')];
+    getIssue.mockResolvedValue(issue(photos, 'done'));
+    getState.mockResolvedValue({ status: 'fail', verdict: { after: { attachmentId: '2' } } });
+    expect((await onIssueUpdated(doneEvent)).enqueued).toBe(true);
+    expect(enqueueVerify).toHaveBeenCalledWith('FAC-1', expect.objectContaining({ afterAttachmentId: '3' }));
+    enqueueVerify.mockClear();
+    for (const status of ['pass', 'uncertain']) {
+      getState.mockResolvedValue({ status, verdict: { after: { attachmentId: '2' } } });
+      expect((await onIssueUpdated(doneEvent)).enqueued).toBe(false);
+    }
+    expect(enqueueVerify).not.toHaveBeenCalled();
+  });
+
   it('a rejected fix closed with the photo the reviewer judged keeps the decision, and its photos are indexed', async () => {
     getIssue.mockResolvedValue(issue(pair, 'done'));
     getState.mockResolvedValue({ status: 'override_fail', verdict: { after: { attachmentId: '2' } } });
