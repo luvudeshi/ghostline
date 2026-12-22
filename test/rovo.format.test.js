@@ -304,7 +304,7 @@ describe('explain-verdict narrative', () => {
     const { VISUAL_CHECK_UNAVAILABLE } = await import('../src/pipeline/verdict.js');
     const rule = 'The visual check was unavailable, so only the photo checks ran and the result defaults to Needs review.';
     for (const reason of [VISUAL_CHECK_UNAVAILABLE, 'AI analysis unavailable', 'AI analysis unavailable: down']) {
-      const st = state({ verdict: 'uncertain', confidence: 0, reasons: [reason, "The after photo has no capture time or location, so Ghostline can't date it"] });
+      const st = state({ verdict: 'uncertain', confidence: 0, reasons: [reason, "The after photo has no capture time, so Ghostline can't date it"] });
       expect(f.visualCheckUnavailable(st.verdict)).toBe(true);
       const e = f.explainVerdict('FAC-12', st);
       expect(e.decisionRule).toBe(rule);

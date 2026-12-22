@@ -146,6 +146,13 @@ describe('settings defaults and validation', () => {
     expect(errors.join(' ')).toMatch(/Unknown audit model/);
   });
 
+  it('holdNoCaptureTime is off by default, boolean only, and falls back to off on read', () => {
+    expect(withDefaults(null).enforcement.holdNoCaptureTime).toBe(false);
+    expect(normalizeSettings({ enforcement: { holdNoCaptureTime: true } }).settings.enforcement.holdNoCaptureTime).toBe(true);
+    expect(normalizeSettings({ enforcement: { holdNoCaptureTime: 'yes' } }).errors.join(' ')).toMatch(/holdNoCaptureTime must be true or false/);
+    expect(withDefaults({ enforcement: { holdNoCaptureTime: 'yes' } }).enforcement.holdNoCaptureTime).toBe(false);
+  });
+
   it('requires at least one project when not enforcing all', () => {
     const { errors } = normalizeSettings({ enforcement: { allProjects: false, projects: [] } });
     expect(errors[0]).toMatch(/at least one project/);

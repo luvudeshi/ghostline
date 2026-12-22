@@ -29,7 +29,7 @@ describe('combine() truth table', () => {
     const r = combine({ ...allYes, modelAvailable: false, flags: [flag(FLAGS.NO_EXIF)] });
     expect(r.verdict).toBe('uncertain');
     expect(r.reasons[0]).toBe('The visual check is unavailable right now, so a reviewer will decide');
-    expect(r.reasons).toContain("The after photo has no capture time or location, so Ghostline can't date it");
+    expect(r.reasons).toContain("The after photo has no capture time, so Ghostline can't date it");
   });
 
   it('rule 3: different place with decisive confidence fails', () => {
@@ -74,10 +74,25 @@ describe('combine() truth table', () => {
   it('rule 5 allows exactly one soft flag', () => {
     const one = combine({ ...allYes, flags: [flag(FLAGS.NO_EXIF)] });
     expect(one.verdict).toBe('pass');
-    expect(one.reasons).toContain("The after photo has no capture time or location, so Ghostline can't date it");
+    expect(one.reasons).toContain("The after photo has no capture time, so Ghostline can't date it");
     const two = combine({ ...allYes, flags: [flag(FLAGS.NO_EXIF), flag(FLAGS.GPS_MISMATCH, '300 m')] });
     expect(two.verdict).toBe('uncertain');
     expect(two.reasons).toContain('2 photo checks found something a reviewer should look at');
+  });
+
+  it('with the hold setting off, no capture time is one soft flag and can still pass (#490)', () => {
+    expect(combine({ ...allYes, flags: [flag(FLAGS.NO_EXIF)], holdNoCaptureTime: false }).verdict).toBe('pass');
+  });
+
+  it('with the hold setting on, no capture time goes to Needs review (#490)', () => {
+    const r = combine({ ...allYes, flags: [flag(FLAGS.NO_EXIF)], holdNoCaptureTime: true });
+    expect(r.verdict).toBe('uncertain');
+    expect(r.reasons).toContain("The after photo has no capture time, so Ghostline can't date it");
+    expect(r.reasons).toContain('A reviewer should confirm when the after photo was taken');
+  });
+
+  it('the hold setting leaves photos with a capture time alone', () => {
+    expect(combine({ ...allYes, flags: [], holdNoCaptureTime: true }).verdict).toBe('pass');
   });
 
   it('rule 5 respects the calibrated threshold', () => {

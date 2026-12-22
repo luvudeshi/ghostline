@@ -313,6 +313,7 @@ export async function verifyFix({
   afterImage = null,
   alignmentScore = null,
   captureSource = null,
+  holdNoCaptureTime = false, // #490: live checks only, from the admin setting; audits leave it off
   thresholds = null, // admin forensic thresholds (src/settings.js forensicThresholds); null = contract defaults
   onProgress = null,
   onCrops = null,
@@ -432,7 +433,7 @@ export async function verifyFix({
   }
   if (!hasApiKey()) {
     stopReason = UNANSWERED.MODEL_UNAVAILABLE;
-    return finish(combine({ flags, modelAvailable: false }));
+    return finish(combine({ flags, modelAvailable: false, holdNoCaptureTime }));
   }
 
   const useModel = (out) => {
@@ -639,6 +640,7 @@ export async function verifyFix({
       modelAvailable: true,
       claimApplicable,
       defectVisible,
+      holdNoCaptureTime,
     }),
   );
 }

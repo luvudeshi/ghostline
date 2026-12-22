@@ -474,6 +474,21 @@ export function EnforcementSection({ draft, setDraft, data, projects, projectsEr
       </Field>
 
       <Field
+        as="fieldset"
+        label="Photos with no capture time"
+        hint="Screenshots, edited photos and photos sent through a messaging app usually lose their capture time. Off: they can still be verified automatically (the missing time counts as one warning). On: a live check of an uploaded photo with no capture time waits in Needs review for a reviewer. Audits ignore this setting and give the same result either way."
+      >
+        <label className="scope__row">
+          <input
+            type="checkbox"
+            checked={e.holdNoCaptureTime === true}
+            onChange={(ev) => set({ holdNoCaptureTime: ev.target.checked })}
+          />
+          <span className="scope__name">Send photos with no capture time to review</span>
+        </label>
+      </Field>
+
+      <Field
         label="Exemption label"
         htmlFor="exemptLabel"
         error={errors.exemptLabel}

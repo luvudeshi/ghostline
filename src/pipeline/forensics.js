@@ -163,10 +163,12 @@ export function runForensics({
     }
   }
 
-  // 5. No provenance metadata at all on the after photo.
-  if (!after.capturedAt && !after.gps) {
+  // 5. No capture time on the after photo (#490). verdict.js never passes a photo with this flag. Panel camera
+  // photos and the sample after photo are stamped with a capture time when sent (capture.js, sampleAfter.js), so
+  // they carry one; an upload with its metadata stripped does not.
+  if (!after.capturedAt) {
     flags.push(
-      flag(FLAGS.NO_EXIF, "The after photo has no capture time or location, so Ghostline can't date it. Screenshots, edited photos and some uploads lose this."),
+      flag(FLAGS.NO_EXIF, "The after photo has no capture time, so Ghostline can't date it. Screenshots, edited photos and some uploads lose this."),
     );
   }
 

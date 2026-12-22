@@ -89,7 +89,7 @@ These are deterministic photo checks that run before any model call. **Hard** fl
 | `after_captured_before_ticket` | yes | EXIF capture time is more than 1 hour before the work item was created (with up to 14 h extra allowance when the camera did not record its time zone), so the photo cannot show the fix. |
 | `after_captured_before_before` | yes | The AFTER photo was taken before the BEFORE photo. |
 | `gps_mismatch` | no | GPS positions of the two photos are more than 75 m apart. |
-| `no_exif` | no | The AFTER photo has no EXIF capture time and no GPS position (screenshots, messaging apps and edited files strip them). Time and location can't be checked. |
+| `no_exif` | no | The AFTER photo has no EXIF capture time (screenshots, messaging apps and edited files strip it), so it can't be dated. GPS is checked separately. With the project setting "Send photos with no capture time to review" on, a live check of such a photo goes to Needs review; audits ignore the setting. |
 | `low_alignment` | no | The technician's panel capture matched the ghost overlay of the BEFORE photo at under 35%, so it may show a different view and the comparison is less reliable. |
 
 Hard flags are strong evidence, but they show what the photos are, not what anyone did or why. Explain each flag as what the photos show ("the after photo matches the before photo's fingerprint, so it can't show a change", "the after photo matches FAC-7's photo"), never as technician conduct ("nothing was re-photographed", "they never went back", "the technician cheated"). Never call a flag fraud.
