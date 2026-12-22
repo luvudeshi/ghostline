@@ -319,6 +319,8 @@ const sim = {
 };
 if (scenario === 'empty') Object.assign(sim, { status: 'none', baseline: null });
 if (scenario === 'needs-baseline') Object.assign(sim, { status: 'none', baseline: null });
+// The before photo was read and doesn't show the reported problem (#501).
+if (scenario === 'not-visible') Object.assign(sim, { status: 'baselined', baseline: { ...baseline, defectVisible: 'no', defectBox: null } });
 if (['pass', 'fail', 'uncertain'].includes(scenario)) {
   Object.assign(sim, { status: scenario, verdict: verdictFor(scenario) });
 }

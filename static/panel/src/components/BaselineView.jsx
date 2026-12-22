@@ -77,10 +77,15 @@ export function BaselineView({ state, photos, gate = null, onCapture, onVerifyAt
                 </div>
               </li>
             </ol>
+          ) : baseline?.defectVisible === 'no' ? (
+            <p>
+              <strong>{label}.</strong> The before photo doesn&rsquo;t show this problem, so Ghostline can&rsquo;t verify
+              the fix on its own: a reviewer will decide. The reporter can also replace it with a clearer photo.
+            </p>
           ) : (
             <p>
-              <strong>{label}.</strong> Ghostline couldn&rsquo;t pinpoint it in the photo, so it will compare the whole
-              scene.
+              <strong>{label}.</strong> Ghostline couldn&rsquo;t find the exact spot in the photo, so it will compare the
+              middle of the photo.
             </p>
           )}
           {baseline?.sceneDescription ? (

@@ -9,6 +9,8 @@
  *  4. defectResolved 'no' with confidence >= 60 -> FAIL.
  *  5. All answers 'yes', min(confidences) >= threshold and at most one soft flag -> PASS.
  *  6. Otherwise -> UNCERTAIN (human review queue).
+ *  A before photo that doesn't show the reported problem never gives a PASS (#501): "the problem is gone"
+ *  proves nothing when it was never there to see. Rules 1 to 4 still apply, then a reviewer decides.
  */
 import { ANSWER, THRESHOLDS, VERDICT } from '../contracts.js';
 
@@ -34,6 +36,9 @@ const FLAG_TEXT = {
 
 /** Reason shown when the visual check could not run (design system, panel errors table). */
 export const VISUAL_CHECK_UNAVAILABLE = 'The visual check is unavailable right now, so a reviewer will decide';
+
+/** Reason shown when the before photo doesn't show the reported problem (#501). */
+export const PROBLEM_NOT_IN_BEFORE = "The before photo doesn't show the reported problem, so a reviewer will decide";
 
 /** Certainty in words first, the number second (design system microcopy rule 5): "fairly sure, 81%". */
 export function certaintyText(pct) {
@@ -78,6 +83,8 @@ function normConfidence(c) {
  * @param {boolean} [args.modelAvailable]
  * @param {boolean} [args.claimApplicable] false when there is no resolution comment to check;
  *        the claim answer is then reported but not required for a PASS.
+ * @param {'yes'|'no'|'uncertain'|null} [args.defectVisible] whether the before photo shows the reported
+ *        problem (Baseline.defectVisible); only 'no' matters, records written before it was stored have none.
  * @returns {{verdict:'pass'|'fail'|'uncertain', confidence:number, reasons:string[]}}
  */
 export function combine({
@@ -91,6 +98,7 @@ export function combine({
   threshold = THRESHOLDS.PASS_MIN_CONFIDENCE,
   modelAvailable = true,
   claimApplicable = true,
+  defectVisible = null,
 } = {}) {
   const safeFlags = Array.isArray(flags) ? flags.filter(Boolean) : [];
   const hardFlags = safeFlags.filter((f) => f.hard);
@@ -139,6 +147,11 @@ export function combine({
       confidence: drC,
       reasons: [`The reported problem is still visible in the after photo (${certaintyText(drC)})`, ...softReasons],
     };
+  }
+
+  if (defectVisible === ANSWER.NO) {
+    const mismatch = cs === ANSWER.NO ? ["The after photo doesn't match the comment"] : [];
+    return { verdict: VERDICT.UNCERTAIN, confidence: Math.min(spC, drC), reasons: [PROBLEM_NOT_IN_BEFORE, ...mismatch, ...softReasons] };
   }
 
   const claimOk = claimApplicable ? cs === ANSWER.YES : cs !== ANSWER.NO;
