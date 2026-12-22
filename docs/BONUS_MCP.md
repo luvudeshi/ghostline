@@ -1,6 +1,6 @@
 # Bonus write-up: Best app with Atlassian MCP (primary) and Best Rovo Agents (secondary)
 
-<!-- Before submission (#19): replace `<VIDEO_TIMESTAMP>` with the time of the MCP segment in the final video, and re-check the sample numbers against the production deploy. -->
+<!-- Before submission (#19): replace `<VIDEO_TIMESTAMP>` with the time of the MCP segment in the final video. The sample numbers are checked against the production deploy: see "What a live run gave". -->
 
 ## One-line pitch
 Ghostline turns "is this repair really fixed?" into a tool that any agent can call. Nine proof-of-fix tools (eight active on the Jira-only install) are exposed through Atlassian's remote MCP server (`rovo:mcp`), together with an open-source `SKILL.md`. Claude Code, or any MCP client, can verify fixes, audit months of closed maintenance tickets and find recurring faults, with the user's own Jira permissions.
@@ -60,6 +60,8 @@ Five prompts, and what each should answer on fresh GHST sample data. Allow about
 
 - **Fixed** facts hold on any fresh sample load, whatever the visual check says. They are in bold below.
 - **Designed** facts need the visual check to agree with the sample's design: the 7, 7 and 2 split, every percentage, and each "still visible" result. If one differs on a live site, trust the tools: `explain-verdict` on that work item says why.
+
+**What a live run gave.** On a fresh production install on Dec 21, the audit split the 16 closed samples 6 verified, 9 not fixed and 1 the photos can't settle ([#65](https://github.com/luvudeshi/ghostline/issues/65#issuecomment-7924627320)). So expect the designed numbers below to be off by a work item or two, and the percentages with them.
 
 ### Before you start (about 5 minutes)
 
