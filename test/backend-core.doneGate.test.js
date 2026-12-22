@@ -21,7 +21,7 @@ import { capturerOf } from '../src/security/capturer.js';
 import { STATUS } from '../src/contracts.js';
 
 const VERIFYING_MSG = 'Ghostline: Done is blocked while Ghostline verifies the fix, which usually takes under a minute. Try again shortly.';
-const STALLED_MSG = "Ghostline: Done is blocked because the last verification didn't finish. Open the Ghostline panel and select Verify fix to try again.";
+const STALLED_MSG = "Ghostline: Done is blocked because the last verification didn't finish. Open the Ghostline panel and select Verify fix again.";
 const verdict = (over = {}) => ({ verdict: 'pass', confidence: 91, reasons: ['Leak no longer visible'], after: { attachmentId: '200' }, ...over });
 
 describe('decideGate', () => {
@@ -174,7 +174,7 @@ describe('doneGate handler', () => {
     const r = await doneGate({ issue: { key: 'FAC-1' } });
     expect(r.result).toBe(false);
     expect(r.errorMessage).toBe(
-      `Ghostline: Done is blocked because Ghostline couldn't check the after photo right now. Try again in a moment. In an emergency, a Jira admin can add the label "${EXEMPT_LABEL}" to skip the check.`,
+      `Ghostline: Done is blocked because Ghostline couldn't check the after photo right now. Try again in a moment. In an emergency, a project admin or Jira admin can add the label "${EXEMPT_LABEL}" to skip the check.`,
     );
     expect(r.errorMessage).not.toContain('boom'); // the raw error goes to the log, never into Jira's dialog
   });
@@ -405,8 +405,16 @@ describe('doneGate handler: who added the exempt label', () => {
   const assign = (author, from, to) => ({ author: { accountId: author }, items: [{ field: 'assignee', fieldId: 'assignee', from, to }] });
   const addExempt = (author) => ({ author: { accountId: author }, items: [{ field: 'labels', fieldId: 'labels', fromString: '', toString: EXEMPT_LABEL }] });
   /** Issue history, oldest first, as GET /rest/api/3/issue/{key}/changelog returns it. */
-  const history = (...values) => requestJiraRaw.mockResolvedValue({ ok: true, json: async () => ({ startAt: 0, total: values.length, values }) });
-  const exemptIssue = (assignee) => ({ key: 'FAC-1', fields: { labels: [EXEMPT_LABEL], attachment: [{ id: '100' }], assignee: assignee ? { accountId: assignee } : null } });
+  const history = (...values) =>
+    requestJiraRaw.mockImplementation(async (path, init) => {
+      if (String(path).endsWith('/permissions/check')) {
+        const b = JSON.parse(init.body);
+        const admin = b.accountId === REVIEWER;
+        return { ok: true, json: async () => ({ globalPermissions: [], projectPermissions: admin ? [{ permission: 'ADMINISTER_PROJECTS', issues: b.projectPermissions[0].issues }] : [] }) };
+      }
+      return { ok: true, json: async () => ({ startAt: 0, total: values.length, values }) };
+    });
+  const exemptIssue = (assignee) => ({ key: 'FAC-1', id: '10001', fields: { labels: [EXEMPT_LABEL], attachment: [{ id: '100' }], assignee: assignee ? { accountId: assignee } : null } });
   const SELF_EXEMPT = /added by the person whose fix is being checked/;
 
   beforeEach(() => {
@@ -429,7 +437,7 @@ describe('doneGate handler: who added the exempt label', () => {
     const r = await doneGate({ issue: { key: 'FAC-1' } });
     expect(r.result).toBe(false);
     expect(r.errorMessage).toMatch(SELF_EXEMPT);
-    expect(requestJiraRaw).toHaveBeenCalledTimes(1); // one history read
+    expect(requestJiraRaw).toHaveBeenCalledTimes(1); // one history read, no permission check for a self-exempt label
     expect(requestJiraRaw.mock.calls[0][0]).toBe('/rest/api/3/issue/FAC-1/changelog?startAt=0&maxResults=100');
   });
 
@@ -486,7 +494,7 @@ describe('doneGate handler: who added the exempt label', () => {
 
     it('a capture record that cannot be read never blocks the escape hatch', async () => {
       capturerOf.mockRejectedValue(new Error('KVS unavailable'));
-      history(addExempt(TECH));
+      history(addExempt(REVIEWER));
       expect(await doneGate({ issue: { key: 'FAC-1' } })).toEqual({ result: true });
     });
   });

@@ -29,14 +29,23 @@ const assign = (author, from, to) => ({ author: { accountId: author }, items: [{
 const labelChange = (author, fromString, toString) => ({ author: { accountId: author }, items: [{ field: 'labels', fieldId: 'labels', fromString, toString }] });
 /** History, oldest first; `total` lets a test say the history is longer than the page it returns. */
 const history = (values, total = values.length) =>
-  requestJiraRaw.mockImplementation(async (path) => {
+  requestJiraRaw.mockImplementation(async (path, init) => {
+    if (String(path).endsWith('/permissions/check')) return permissionAnswer(init);
     const startAt = Number(new URLSearchParams(String(path).split('?')[1]).get('startAt'));
     return { ok: true, json: async () => ({ startAt, total, values: startAt === 0 && total > values.length ? [] : values }) };
   });
+/** Accounts Jira would say are admins (the label adder must be one). Everyone but the technician by default. */
+let admins = new Set();
+const permissionAnswer = (init) => {
+  const b = JSON.parse(init.body);
+  const yes = admins.has(b.accountId);
+  return { ok: true, json: async () => ({ globalPermissions: [], projectPermissions: yes ? [{ permission: 'ADMINISTER_PROJECTS', issues: b.projectPermissions[0].issues }] : [] }) };
+};
 const issue = (labels, assignee = TECH) => ({ key: 'FAC-1', id: '10001', fields: { labels, attachment: [{ id: '100' }], assignee: assignee ? { accountId: assignee } : null } });
 
 beforeEach(() => {
   vi.clearAllMocks();
+  admins = new Set([REVIEWER, MANAGER]);
   getState.mockResolvedValue({ status: STATUS.BASELINED });
   readStateSeal.mockResolvedValue(null);
   getSettings.mockResolvedValue(null);
@@ -176,5 +185,88 @@ describe("Done gate: 'When Ghostline isn't sure: allow' needs an uncertain verdi
     const r = await doneGate({ issue: { key: 'FAC-1' } });
     expect(r.result).toBe(false);
     expect(readStateSeal).not.toHaveBeenCalled();
+  });
+});
+
+describe('Done gate: the exempt label counts only when an admin added it (#490)', () => {
+  const NOT_ADMIN = /only works when a project admin or Jira admin adds it/;
+  const UNCONFIRMED = /couldn't confirm that a project admin or Jira admin added/;
+  const OUTSIDER = 'acc-outsider';
+  const withPermissionAnswer = (answer) => {
+    const base = requestJiraRaw.getMockImplementation();
+    requestJiraRaw.mockImplementation(async (path, init) => (String(path).endsWith('/permissions/check') ? answer(init) : base(path, init)));
+  };
+
+  it('blocks a label added by someone who is neither a project admin nor a Jira admin', async () => {
+    getIssue.mockResolvedValue(issue([EXEMPT_LABEL]));
+    history([assign(MANAGER, null, TECH), labelChange(OUTSIDER, '', EXEMPT_LABEL)]);
+    const r = await doneGate({ issue: { key: 'FAC-1' } });
+    expect(r.result).toBe(false);
+    expect(r.errorMessage).toMatch(NOT_ADMIN);
+    expect(r.errorMessage).toContain(`"${EXEMPT_LABEL}"`);
+  });
+
+  it('asks Jira, as the app, about the adder on this work item, for both permissions', async () => {
+    getIssue.mockResolvedValue(issue([EXEMPT_LABEL]));
+    history([labelChange(REVIEWER, '', EXEMPT_LABEL)]);
+    expect(await doneGate({ issue: { key: 'FAC-1' } })).toEqual({ result: true });
+    const call = requestJiraRaw.mock.calls.find(([p]) => p === '/rest/api/3/permissions/check');
+    expect(call[1].method).toBe('POST');
+    expect(JSON.parse(call[1].body)).toEqual({
+      accountId: REVIEWER,
+      globalPermissions: ['ADMINISTER'],
+      projectPermissions: [{ permissions: ['ADMINISTER_PROJECTS'], issues: [10001] }],
+    });
+  });
+
+  it('a Jira admin (global ADMINISTER) counts', async () => {
+    getIssue.mockResolvedValue(issue([EXEMPT_LABEL]));
+    history([labelChange(OUTSIDER, '', EXEMPT_LABEL)]);
+    withPermissionAnswer(async () => ({ ok: true, json: async () => ({ globalPermissions: ['ADMINISTER'], projectPermissions: [] }) }));
+    expect(await doneGate({ issue: { key: 'FAC-1' } })).toEqual({ result: true });
+  });
+
+  it('security: ADMINISTER_PROJECTS on a different work item does not count', async () => {
+    getIssue.mockResolvedValue(issue([EXEMPT_LABEL]));
+    history([labelChange(OUTSIDER, '', EXEMPT_LABEL)]);
+    withPermissionAnswer(async () => ({ ok: true, json: async () => ({ globalPermissions: [], projectPermissions: [{ permission: 'ADMINISTER_PROJECTS', issues: [99999] }] }) }));
+    expect((await doneGate({ issue: { key: 'FAC-1' } })).errorMessage).toMatch(NOT_ADMIN);
+  });
+
+  it('fails closed when the permission check errors, is refused or answers nonsense', async () => {
+    getIssue.mockResolvedValue(issue([EXEMPT_LABEL]));
+    history([labelChange(REVIEWER, '', EXEMPT_LABEL)]);
+    for (const answer of [
+      async () => ({ ok: false, status: 403 }),
+      async () => {
+        throw new Error('network');
+      },
+      async () => ({ ok: true, json: async () => null }),
+    ]) {
+      withPermissionAnswer(answer);
+      const r = await doneGate({ issue: { key: 'FAC-1' } });
+      expect(r.result).toBe(false);
+      expect(r.errorMessage).toMatch(NOT_ADMIN);
+    }
+  });
+
+  it('fails closed when the work item has no usable id', async () => {
+    getIssue.mockResolvedValue({ key: 'FAC-1', fields: { labels: [EXEMPT_LABEL], attachment: [], assignee: { accountId: TECH } } });
+    history([labelChange(REVIEWER, '', EXEMPT_LABEL)]);
+    expect((await doneGate({ issue: { key: 'FAC-1' } })).errorMessage).toMatch(NOT_ADMIN);
+  });
+
+  it('fails closed when the history is unreadable, so the adder is unknown', async () => {
+    getIssue.mockResolvedValue(issue([EXEMPT_LABEL]));
+    requestJiraRaw.mockResolvedValue({ ok: false, status: 500 });
+    const r = await doneGate({ issue: { key: 'FAC-1' } });
+    expect(r.result).toBe(false);
+    expect(r.errorMessage).toMatch(UNCONFIRMED);
+  });
+
+  it('fails closed when the adder cannot be found in a long history', async () => {
+    getIssue.mockResolvedValue(issue([EXEMPT_LABEL]));
+    history([assign(MANAGER, null, TECH)], 700);
+    expect((await doneGate({ issue: { key: 'FAC-1' } })).errorMessage).toMatch(UNCONFIRMED);
   });
 });

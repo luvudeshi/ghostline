@@ -301,6 +301,12 @@ describe('security: the exempt label escape hatch', () => {
     world.jira.setLabelsAs(REVIEWER, issue.key, [...others, 'ghostline-exempt']);
     await drain();
     expect((await gate(issue.key)).result).toBe(true);
+    // #490: a person who is neither a project admin nor a Jira admin cannot add it either.
+    world.jira.deny(REVIEWER, 'ADMINISTER_PROJECTS');
+    world.jira.deny(REVIEWER, 'ADMINISTER');
+    const g2 = await gate(issue.key);
+    expect(g2.result).toBe(false);
+    expect(g2.errorMessage).toMatch(/only works when a project admin or Jira admin adds it/);
   }, scaled(60000));
 
   it('SEC-3b: whoever captured the after photo in the panel cannot exempt it either, though they were never the assignee (#338)', async () => {

@@ -19,6 +19,7 @@
  *   POST /rest/api/3/search/approximate-count
  *   POST /rest/api/3/issueLink
  *   GET  /rest/api/3/mypermissions
+ *   POST /rest/api/3/permissions/check                     (bulk check for one account; app-callable)
  *   GET  /rest/api/3/project/search
  *   GET  /rest/api/3/serverInfo, /rest/api/3/myself
  *   GET  /rest/api/3/status/{id|name}
@@ -883,6 +884,21 @@ export class FakeJira {
     }
 
     // ---- permissions ----
+    if (p === '/rest/api/3/permissions/check' && method === 'POST') {
+      const b = body();
+      if (!b.accountId) return jiraError(400, 'accountId is required.');
+      const out = { globalPermissions: (b.globalPermissions ?? []).filter((perm) => this.hasPermission(b.accountId, perm, null)), projectPermissions: [] };
+      for (const pp of b.projectPermissions ?? []) {
+        for (const perm of pp.permissions ?? []) {
+          const issues = (pp.issues ?? []).filter((id) => {
+            const i = this.issue(String(id));
+            return i && this.hasPermission(b.accountId, perm, i.fields.project.key);
+          });
+          out.projectPermissions.push({ permission: perm, issues, projects: [] });
+        }
+      }
+      return json(200, out);
+    }
     if (p === '/rest/api/3/mypermissions' && method === 'GET') {
       const perms = String(q.get('permissions') || '').split(',').filter(Boolean);
       if (!perms.length) return jiraError(400, 'The permissions query parameter is required.');
