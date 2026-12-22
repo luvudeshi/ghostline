@@ -102,6 +102,8 @@ describe('#157 the root-cause work item', () => {
     expect(root.fields.summary).toBe('Repeat failure: Panel cracked again');
     expect(root.fields.labels.sort()).toEqual(['ghostline-exempt', ROOT_CAUSE_LABEL]);
     expect(root.fields.reporter.accountId).toBe(TECH); // created as the person who clicked, not as the app
+    // The app's grant is written once the label is on, under the app's own account (#490).
+    expect(await world.kvs.get(`exemptgrant:${root.id}`)).toMatchObject({ appAccountId: 'ghostline-app-account', at: expect.any(String) });
     expect(linksOf(opened.issueKey).sort()).toEqual([first.key, second.key].sort());
     // Linked as the person who clicked as well: Jira's Link issues permission is theirs to pass, not the app's.
     expect(linkRequests(before).map((r) => [r.principal, r.accountId])).toEqual([['user', TECH], ['user', TECH]]);
@@ -510,6 +512,8 @@ describe('#157 the root-cause work item', () => {
     }
     expect(opened).toMatchObject({ created: true, linked: 2, warnings: ['labels'] });
     expect(world.jira.issue(opened.issueKey).fields.labels).toEqual([]);
+    // A failed label add leaves no grant behind (#490).
+    expect(await world.kvs.get(`exemptgrant:${world.jira.issue(opened.issueKey).id}`)).toBeUndefined();
     // Linked, but without its label the links do not find it: the key was kept instead.
     expect(await world.kvs.get(`rootcause:${d.key}`)).toMatchObject({ issueKey: opened.issueKey });
     expect((await panel('getRootCause', {}, d.key)).rootCause).toMatchObject({ issueKey: opened.issueKey });

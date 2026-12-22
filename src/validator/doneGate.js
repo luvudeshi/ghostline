@@ -22,7 +22,7 @@ import { isStaleVerifying, jobIsInFlight, JOB_STALE_MS } from '../jobs/status.js
 import { getSettings, applyGatePolicy, UNCERTAIN_POLICY } from '../settings.js';
 import { readStateSeal, sealMatches } from '../security/stateSeal.js';
 import { capturerOf } from '../security/capturer.js';
-import { hasExemptGrant } from '../security/exemptGrant.js';
+import { readExemptGrant } from '../security/exemptGrant.js';
 
 export const EXEMPT_LABEL = 'ghostline-exempt';
 const GATE_FIELDS = ['labels', 'attachment', 'assignee', 'creator'];
@@ -204,7 +204,7 @@ export async function exemptLabelHistory(issueKey, label) {
   const adder = (body) => {
     for (const h of [...(body?.values ?? [])].reverse()) {
       if ((h?.items ?? []).some((i) => isField(i, 'labels') && words(i.toString).includes(label) && !words(i.fromString).includes(label))) {
-        return { id: h?.author?.accountId ?? null, app: h?.author?.accountType === 'app' };
+        return { id: h?.author?.accountId ?? null, app: h?.author?.accountType === 'app', at: h?.created ?? null };
       }
     }
     return null;
@@ -222,7 +222,7 @@ export async function exemptLabelHistory(issueKey, label) {
   }
   if (!newest) {
     const a = adder(first);
-    return { addedBy: a?.id ?? null, addedByApp: a?.app ?? false, assignees, complete: false };
+    return { addedBy: a?.id ?? null, addedByApp: a?.app ?? false, addedAt: a?.at ?? null, assignees, complete: false };
   }
   let found = adder(newest);
   // Older pages, newest first, until the label's add is found or the first page (already read) is reached.
@@ -234,7 +234,7 @@ export async function exemptLabelHistory(issueKey, label) {
     found = adder(body);
     complete = start === 0;
   }
-  return { addedBy: found?.id ?? null, addedByApp: found?.app ?? false, assignees, complete };
+  return { addedBy: found?.id ?? null, addedByApp: found?.app ?? false, addedAt: found?.at ?? null, assignees, complete };
 }
 
 /** Old keys whose seal the gate looks up (a work item is rarely moved more than once or twice). */
@@ -397,9 +397,12 @@ async function checkGate(ref) {
     // #490: honoured only for a project admin or Jira admin. Unknown adder or an unanswered check blocks with retry guidance; only a confirmed non-admin gets the admin message.
     if (!addedBy) return refuse(adderUnconfirmedMessage(usedExempt));
     // Added by an app account (Ghostline's own, after a reviewer's click): never ask Jira about its permissions,
-    // honour it only when the app recorded that it granted this work item the label. Unreadable record: unknown.
+    // honour it only when the app recorded the grant under its own account id. Unreadable record: unknown.
     if (history?.addedByApp) {
-      const granted = await hasExemptGrant(issue.id).catch(() => false);
+      // Only Ghostline's own account counts (another app's label never does), and only an add made at or after the grant.
+      const grant = await readExemptGrant(issue.id).catch(() => null);
+      const addedAt = Date.parse(history.addedAt ?? '');
+      const granted = Boolean(grant?.appAccountId) && grant.appAccountId === addedBy && Number.isFinite(addedAt) && addedAt >= Date.parse(grant.at);
       return granted ? { result: true } : refuse(adderUnconfirmedMessage(usedExempt));
     }
     const admin = await isExemptAdmin(addedBy, issue.id);

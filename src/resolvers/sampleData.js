@@ -10,7 +10,7 @@ import api, { route } from '@forge/api';
 // "Reset live samples" (SAMPLE_RESOLVERS below). It imports this file back; it only uses it inside functions.
 import { handleSampleResetLive, handleSampleResetAllLive } from './sampleReset.js';
 import { kvs, WhereConditions } from '@forge/kvs';
-import { writeExemptGrant } from '../security/exemptGrant.js';
+import { writeExemptGrant, deleteExemptGrant } from '../security/exemptGrant.js';
 import { getIssue, getState, searchJql, addLabels, removeLabels, adfText } from '../pipeline/jira.js';
 import { uploadAttachment, toMeta } from '../pipeline/attachments.js';
 import { safe, UserError, userHasPermissions, decodeUpload } from './panel.js';
@@ -692,13 +692,16 @@ export async function handleSampleClose(req) {
   if (ghost?.verdict) throw new UserError(`${key} already has a Ghostline verdict, so the sample installer will not close it.`);
   if (issue.fields?.status?.statusCategory?.key === 'done') {
     if (labels.includes(EXEMPT_LABEL)) await removeLabels(key, [EXEMPT_LABEL]);
+    if (issue.id) await deleteExemptGrant(issue.id).catch(() => {});
     await indexClosedIssueWithin(SAMPLE_INDEX_MS, { issueKey: key }); // no-op once indexed
     const warning = await resolutionWarning(key);
     return { ok: true, alreadyDone: true, ...(warning ? { warning } : {}) };
   }
   // The app adds the label as its own account, which the gate honours only with the app's own record (#490).
-  if (issue.id) await writeExemptGrant(issue.id);
+  const grantAt = new Date().toISOString(); // before the label add, so its history entry is never older than the record
   if (!labels.includes(EXEMPT_LABEL)) await addLabels(key, [EXEMPT_LABEL]);
+  // Written only once the label is on; without the app's account id no record is made and the gate blocks.
+  if (issue.id) await writeExemptGrant(issue.id, grantAt);
   let result;
   try {
     result = await transitionWithResolution(api.asApp(), key);
@@ -709,6 +712,7 @@ export async function handleSampleClose(req) {
   } finally {
     // Never leave the escape hatch on: the audit and gate should treat it as an ordinary ticket.
     await removeLabels(key, [EXEMPT_LABEL]).catch((err) => console.warn(`[ghostline] could not remove ${EXEMPT_LABEL} from ${key}:`, err?.message));
+    if (issue.id) await deleteExemptGrant(issue.id).catch(() => {});
   }
   if (!result?.ok) throw new UserError(`Ghostline couldn't move ${key} to Done: ${result?.error || 'Jira gave no reason'}.`);
   // The app closed it, so the issue-updated trigger never sees it (ignoreSelf): hash its photos into

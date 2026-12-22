@@ -13,6 +13,7 @@ import { takeVerifyLock, releaseVerifyLock } from '../store/verifyLock.js';
 import { jobInFlight } from './issueCreated.js';
 import { indexClosedIssueWithin } from '../jobs/recurrenceSweep.js';
 import { retractEvidence } from '../graph/publish.js';
+import { deleteExemptGrant } from '../security/exemptGrant.js';
 
 /** Most time the trigger spends hashing a closed work item's photos. */
 export const INDEX_ON_CLOSE_MS = 20 * 1000;
@@ -23,6 +24,8 @@ export const INDEX_ON_CLOSE_MS = 20 * 1000;
 export const TRIGGER_BUDGET_MS = 22 * 1000;
 /** LABELS.VERIFIED in jobs/effects.js. Kept as a literal so the trigger doesn't load the effects module. */
 export const VERIFIED_LABEL = 'ghostline-verified';
+/** EXEMPT_LABEL in validator/doneGate.js, a literal for the same reason. */
+const EXEMPT_LABEL = 'ghostline-exempt';
 
 /** The status change item of an updated:issue changelog, if any. */
 export function statusChange(event) {
@@ -62,10 +65,18 @@ export async function reopenIfNeeded(ref, change, issueId = null) {
   return { enqueued: false, reason: 'reopened', issueKey: ref };
 }
 
+/** True when the changelog took the exempt label off the work item. */
+export function removedExemptLabel(event, label = EXEMPT_LABEL) {
+  const words = (v) => String(v ?? '').split(/\s+/).filter(Boolean);
+  return (event?.changelog?.items || []).some((i) => (i?.field === 'labels' || i?.fieldId === 'labels') && words(i.fromString).includes(label) && !words(i.toString).includes(label));
+}
+
 /** @returns {Promise<{enqueued:boolean, reason:string, issueKey?:string}>} never throws */
 export async function onIssueUpdated(event) {
   const startedAt = Date.now();
   try {
+    // The app's grant for the exempt label dies with the label, so a later add by anyone starts from no record (#490).
+    if (event?.issue?.id != null && removedExemptLabel(event)) await deleteExemptGrant(event.issue.id).catch((e) => console.warn(`[ghostline] exempt record not removed: ${e?.message || e}`));
     const change = statusChange(event);
     if (!change) return { enqueued: false, reason: 'no-status-change' };
     const ref = event?.issue?.key || event?.issue?.id;

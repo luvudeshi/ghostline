@@ -438,11 +438,15 @@ export async function handleOpenRootCause(req) {
     // the opener is not "the person whose fix is judged" when they take the item on.
     const exempt = await canReview({ projectKey }).catch(() => false);
     if (!exempt) warnings.push('exempt');
-    // The gate honours this label from the app's own account only with this app-written record.
-    if (exempt && created.id) await writeExemptGrant(created.id).catch((e) => console.warn(`[ghostline] root cause ${created.key}: exempt record not written: ${errMsg(e)}`));
+    const grantAt = new Date().toISOString(); // before the label add, so its history entry is never older than the record
     const wanted = [...(labelled ? [] : labels), ...(exempt ? [EXEMPT_LABEL] : [])];
     try {
       await addLabels(created.key, wanted);
+      // The gate honours the label from the app's own account only with this app-written record, written once the add succeeded.
+      if (exempt && created.id) {
+        const wrote = await writeExemptGrant(created.id, grantAt).catch((e) => (console.warn(`[ghostline] root cause ${created.key}: exempt record not written: ${errMsg(e)}`), false));
+        if (!wrote) warnings.push('exempt');
+      }
     } catch (e) {
       warnings.push('labels');
       console.warn(`[ghostline] root cause ${created.key}: labels not set: ${errMsg(e)}`);
