@@ -45,8 +45,8 @@ export const EXPECT_TEXT = {
   // A before photo nobody has read, in the issue-context view: that view never starts a read, so it is not
   // "Reading before photo", and the next step names the panel by its Jira title (#475).
   'panel:needs-baseline&ctx=1': [/Before photo not read yet/, /Open the Ghostline proof of fix panel on this work item to read the before photo\. This summary doesn't start the check\./],
-  // The top bar is "Marked Done" (not "Reported fixed"), and one line under the pair says how both rates are worked out.
-  'gadget:demo': [/Marked Done/, /Marked Done: \d+ of \d+ work items? opened or resolved in the last \d+ days\. Verified fixed: that rate times the share of checked Done work items that passed\./],
+  // The top bar is "Closed as Done" (not "Reported fixed"), and one line under the pair says how both rates are worked out.
+  'gadget:demo': [/Closed as Done/, /Closed as Done: \d+ of \d+ work items? opened or resolved in the last \d+ days, the share closed with a Done status\. Verified fixed: that rate times the share of checked Done work items that passed\./],
   'gadget:auditing': [/An audit of FAC is running\./],
   // Nothing recorded for 30 minutes: the page says so and offers Run again. Ten minutes: it is still running.
   'audit:stalled': [/This audit appears stalled: nothing has moved for over 20 minutes\./, /Run audit/],

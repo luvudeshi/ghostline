@@ -1445,7 +1445,7 @@ body {
   font: var(--gl-weight-semibold) var(--gl-size-16) / 20px var(--gl-family-display);
   letter-spacing: 0.02em;
 }
-/* at a low Marked Done rate the reported-end extension line rises through this label: the words sit over it, with
+/* at a low Closed as Done rate the reported-end extension line rises through this label: the words sit over it, with
    an ink halo so the line does not show between them */
 .fr__lead .pair__row--verified > .pair__label {
   position: relative;
@@ -1946,7 +1946,7 @@ select:focus-visible {
   top: 3px;
   bottom: 3px;
   left: 3px;
-  width: calc((100% - 6px) / 3);
+  width: calc((100% - 6px) / 4);
   border-radius: 7px;
   background: linear-gradient(135deg, var(--bp-ink), var(--bp-ink-2));
   box-shadow: 0 4px 12px color-mix(in srgb, var(--bp-ink) 35%, transparent), inset 0 0 0 1px rgba(143, 211, 234, 0.35);
@@ -1960,6 +1960,9 @@ select:focus-visible {
 }
 .seg-ctl:has(.seg-ctl__opt:nth-child(3).is-on)::before {
   transform: translateX(200%);
+}
+.seg-ctl:has(.seg-ctl__opt:nth-child(4).is-on)::before {
+  transform: translateX(300%);
 }
 .seg-ctl__opt {
   z-index: 1;
@@ -2160,7 +2163,7 @@ html[data-color-mode='dark'] .off__bar {
 .config__preview .pair--draft:has(> .dim) .ruler {
   margin-top: calc(var(--gl-dim-offset) + 30px + var(--gl-space-2));
 }
-/* edit mode at the gadget's narrowest (300px): the three periods fit the form with tighter segments ("180 days" was
+/* edit mode at the gadget's narrowest (300px): the four periods fit the form with tighter segments ("180 days" was
  * cut at the card's right edge) */
 @container gadget (max-width: 359px) {
   .seg-ctl__opt {

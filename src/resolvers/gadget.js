@@ -26,8 +26,8 @@ import { assertProjectAccess, handleListProjects, normalizeItem } from './audit.
 import { safe, UserError, userHasPermissions, userCanSeeAttachment } from './panel.js';
 import { createAccessCache, visibleIssueKeys, redactInvisibleKeys } from '../security/access.js';
 
-export const WINDOW_OPTIONS = [30, 90, 180];
-export const DEFAULT_WINDOW_DAYS = 90;
+export const WINDOW_OPTIONS = [30, 90, 180, 365];
+export const DEFAULT_WINDOW_DAYS = 180;
 export const MAX_WINDOW_DAYS = 365;
 /** searchJql caps at 1000 issues; beyond that counts come from the approximate-count endpoint. */
 export const SEARCH_CAP = 1000;

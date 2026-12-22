@@ -81,8 +81,8 @@ export function ConfigForm({ initial }) {
           <div className="seg-ctl">
             {WINDOW_OPTIONS.map((d) => (
               <label key={d} className={`seg-ctl__opt ${days === d ? 'is-on' : ''}`}>
-                <input type="radio" name="days" value={d} checked={days === d} onChange={() => setDays(d)} />
-                {d} days
+                <input type="radio" name="days" value={d} checked={days === d} aria-label={d === 365 ? '1 year' : `${d} days`} onChange={() => setDays(d)} />
+                {d === 365 ? '1y' : `${d}d`}
               </label>
             ))}
           </div>

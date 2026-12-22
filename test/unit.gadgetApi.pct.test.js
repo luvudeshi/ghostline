@@ -35,8 +35,8 @@ describe('gadget pct', () => {
   });
 
   it('offers 30, 90 and 180 day windows with 90 as the default', () => {
-    expect(WINDOW_OPTIONS).toEqual([30, 90, 180]);
+    expect(WINDOW_OPTIONS).toEqual([30, 90, 180, 365]);
     expect(WINDOW_OPTIONS).toContain(DEFAULT_DAYS);
-    expect(DEFAULT_DAYS).toBe(90);
+    expect(DEFAULT_DAYS).toBe(180);
   });
 });

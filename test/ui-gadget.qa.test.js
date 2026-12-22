@@ -138,13 +138,13 @@ describe('gadget config', () => {
 describe('gadget: the top bar is named for what it measures', () => {
   const draft = read('static/gadget/src/components/DraftPair.jsx');
 
-  it('calls the top bar "Marked Done", never "Reported fixed" (the audit page uses a different "reported" formula)', () => {
+  it('calls the top bar "Closed as Done", never "Reported fixed" (the audit page uses a different "reported" formula)', () => {
     for (const src of [view, draft]) {
       expect(src).not.toMatch(/Reported fixed/);
-      expect(src).toMatch(/<span className="pair__label">Marked Done<\/span>/);
+      expect(src).toMatch(/<span className="pair__label">Closed as Done<\/span>/);
     }
-    expect(view).toMatch(/aria-label="Marked Done compared with verified fixed"/);
-    expect(view).toMatch(/aria-label=\{`Marked Done \$\{pct\(reported\.rate\)\}, \$\{reported\.done\} of \$\{reported\.active\} work items`\}/);
+    expect(view).toMatch(/aria-label="Closed as Done compared with verified fixed"/);
+    expect(view).toMatch(/aria-label=\{`Closed as Done \$\{pct\(reported\.rate\)\}, \$\{reported\.done\} of \$\{reported\.active\} work items`\}/);
   });
 
   it('says how both rates are worked out in one muted line under the pair', () => {
@@ -154,7 +154,7 @@ describe('gadget: the top bar is named for what it measures', () => {
     expect(note).toMatch(/className="impact fr__formula"/);
     const text = note.slice(note.indexOf('>', note.indexOf('<p ')) + 1, note.indexOf('</p>')).replace(/\s+/g, ' ').trim();
     expect(text).toBe(
-      "Marked Done: {done} of {active} work {plural(active, 'item', 'items')} opened or resolved in the last {days} days. Verified fixed: that rate times the share of checked Done work items that passed.",
+      "Closed as Done: {done} of {active} work {plural(active, 'item', 'items')} opened or resolved in the last {days} days, the share closed with a Done status. Verified fixed: that rate times the share of checked Done work items that passed.",
     );
   });
 });
@@ -201,13 +201,21 @@ describe('gadget: hunt 3', () => {
     expect(css).not.toMatch(/@container draft \(max-width: 419px\) \{\s*\.state--setup/);
   });
 
-  it('the three periods fit the edit form at the gadget\'s narrowest without changing wider widths', () => {
+  it('the four periods fit the edit form at the gadget\'s narrowest without changing wider widths', () => {
     const narrow = at(/@container gadget \(max-width: 359px\) \{\s*\.seg-ctl__opt \{\s*padding: 0 var\(--gl-space-2\);\s*\}\s*\}/);
     expect(narrow).toBeGreaterThan(0);
     // after the blueprint .seg-ctl__opt rule (padding 0 var(--gl-space-4)) so it wins the cascade
     const wide = at(/\n\.seg-ctl__opt \{\n\s*z-index: 1;\n\s*justify-content: center;\n\s*padding: 0 var\(--gl-space-4\);/);
     expect(wide).toBeGreaterThan(0);
     expect(narrow).toBeGreaterThan(wide);
+  });
+
+  it('the period control is four short segments (30d 90d 180d 1y) with the full words as the accessible name, and the pill spans a quarter', () => {
+    const form = read('static/gadget/src/components/ConfigForm.jsx');
+    expect(form).toMatch(/aria-label=\{d === 365 \? '1 year' : `\$\{d\} days`\}/);
+    expect(form).toMatch(/\{d === 365 \? '1y' : `\$\{d\}d`\}/);
+    expect(css).toMatch(/\.seg-ctl::before \{[^}]*width: calc\(\(100% - 6px\) \/ 4\);/);
+    expect(css).toMatch(/\.seg-ctl:has\(\.seg-ctl__opt:nth-child\(4\)\.is-on\)::before \{\s*transform: translateX\(300%\);/);
   });
 
   it('a "Same photo" tile gets a corner tag like a reused photo and one taken before the report', () => {
@@ -223,7 +231,7 @@ describe('gadget: hunt 3', () => {
 });
 
 // Screenshot review (Dec 20), scenario lowrate: the narrow chip sat on the ruler because the +30px rule tied on
-// specificity with the +12px one above it and lost on order; the Marked Done extension line cut through "Verified fixed".
+// specificity with the +12px one above it and lost on order; the Closed as Done extension line cut through "Verified fixed".
 describe('gadget: a narrow gap at a low rate', () => {
   it('the narrow-chip ruler room comes after the general dimension rule it must override', () => {
     const general = css.indexOf('\n.fr__lead .pair:has(> .dim) .ruler,');

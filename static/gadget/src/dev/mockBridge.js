@@ -6,7 +6,7 @@
  *   as the resolver reports it: auditRun in that state, lastCompletedAudit null.
  *   http://localhost:5173/?mode=edit               config form (view.submit switches back to view mode)
  *   http://localhost:5173/?theme=dark              approximate Atlassian dark tokens
- *   http://localhost:5173/?scenario=demo&rate=0.1  Jira's reported (Marked Done) rate, 0.01 to 1 (default 0.95);
+ *   http://localhost:5173/?scenario=demo&rate=0.1  Jira's reported (Closed as Done) rate, 0.01 to 1 (default 0.95);
  *   scenario=lowrate is demo at 0.1, where the gap chip sits near the left end of the track
  */
 
@@ -15,7 +15,7 @@ const scenario = params.get('scenario') || 'demo';
 const rateParam = Number(params.get('rate'));
 const REPORTED_RATE = rateParam > 0 ? Math.min(1, Math.max(0.01, rateParam)) : scenario === 'lowrate' ? 0.1 : 0.95;
 let entryPoint = params.get('mode') === 'edit' ? 'edit' : undefined;
-let gadgetConfiguration = scenario === 'noconfig' ? {} : { projectKey: params.get('project') || 'FAC', days: Number(params.get('days')) || 90 };
+let gadgetConfiguration = scenario === 'noconfig' ? {} : { projectKey: params.get('project') || 'FAC', days: Number(params.get('days')) || 180 };
 
 import thumbFireDoor from './thumbs/history-05.jpg';
 import thumbCeiling from './thumbs/history-06.jpg';

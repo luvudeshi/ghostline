@@ -70,8 +70,8 @@ describe('gadget JQL', () => {
   });
 
   it('normalizes the window and lists covered months', () => {
-    expect(normalizeWindow(undefined)).toBe(90);
-    expect(normalizeWindow('abc')).toBe(90);
+    expect(normalizeWindow(undefined)).toBe(180);
+    expect(normalizeWindow('abc')).toBe(180);
     expect(normalizeWindow(9999)).toBe(365);
     expect(windowMonths(90, NOW)).toEqual(['2026-09', '2026-10', '2026-11', '2026-12']);
     expect(windowMonths(30, NOW)).toEqual(['2026-11', '2026-12']);
