@@ -28,7 +28,7 @@ const FLAG_TEXT = {
   after_captured_before_ticket: 'The after photo was taken before this work item was reported',
   after_captured_before_before: 'The after photo was taken earlier than the before photo',
   gps_mismatch: 'The after photo was taken far from where the before photo was taken',
-  no_exif: "The after photo has no capture time or location, so Ghostline can't date it",
+  no_exif: "The after photo has no capture time, so Ghostline can't date it",
   low_alignment: 'The after photo was taken from a noticeably different angle than the before photo',
 };
 

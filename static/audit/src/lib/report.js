@@ -48,7 +48,7 @@ export const FLAG_COPY = {
   },
   [FLAGS.NO_EXIF.code]: {
     label: 'No capture time',
-    explain: "The after photo has no capture time or location, so Ghostline can't date it.",
+    explain: "The after photo has no capture time, so Ghostline can't date it.",
   },
   [FLAGS.LOW_ALIGNMENT.code]: {
     label: 'Different angle',

@@ -62,7 +62,7 @@ describe('splitReasons (panel stamp and Why)', () => {
   it('fail on a hard photo check: the photo-check sentence leads, without repeating the flags in Why', () => {
     const flags = [
       { code: 'after_identical_to_before', hard: true, detail: 'The after photo is the same picture as the before photo.' },
-      { code: 'no_exif', hard: false, detail: "The after photo has no capture time or location, so Ghostline can't date it." },
+      { code: 'no_exif', hard: false, detail: "The after photo has no capture time, so Ghostline can't date it." },
     ];
     const v = combine({ flags });
     expect(v.verdict).toBe('fail');

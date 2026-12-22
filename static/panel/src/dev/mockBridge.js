@@ -158,7 +158,7 @@ const baseline = {
 };
 
 // Photo-check details as src/pipeline/forensics.js writes them (full sentences).
-const NO_EXIF_DETAIL = "The after photo has no capture time or location, so Ghostline can't date it. Screenshots, edited photos and some uploads lose this.";
+const NO_EXIF_DETAIL = "The after photo has no capture time, so Ghostline can't date it. Screenshots, edited photos and some uploads lose this.";
 const GPS_DETAIL = 'The after photo was taken 140 m from the before photo. Ghostline allows up to 100 m.';
 const ALIGNMENT_DETAIL = 'The camera photo lined up with the ghost of the before photo at 31%, below the 35% needed, so it may show a different view.';
 

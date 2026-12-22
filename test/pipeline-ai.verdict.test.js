@@ -29,7 +29,7 @@ describe('combine() truth table', () => {
     const r = combine({ ...allYes, modelAvailable: false, flags: [flag(FLAGS.NO_EXIF)] });
     expect(r.verdict).toBe('uncertain');
     expect(r.reasons[0]).toBe('The visual check is unavailable right now, so a reviewer will decide');
-    expect(r.reasons).toContain("The after photo has no capture time or location, so Ghostline can't date it");
+    expect(r.reasons).toContain("The after photo has no capture time, so Ghostline can't date it");
   });
 
   it('rule 3: different place with decisive confidence fails', () => {
@@ -82,7 +82,7 @@ describe('combine() truth table', () => {
   it('never passes automatically without a capture time (#490): Needs review', () => {
     const r = combine({ ...allYes, flags: [flag(FLAGS.NO_EXIF)] });
     expect(r.verdict).toBe('uncertain');
-    expect(r.reasons).toContain("The after photo has no capture time or location, so Ghostline can't date it");
+    expect(r.reasons).toContain("The after photo has no capture time, so Ghostline can't date it");
     expect(r.reasons).toContain('A reviewer should confirm when the after photo was taken');
   });
 

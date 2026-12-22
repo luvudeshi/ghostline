@@ -57,7 +57,7 @@ const FLAG_WORDS = {
   },
   no_exif: {
     label: 'No capture time',
-    sentence: "The after photo has no capture time or location, so Ghostline can't date it.",
+    sentence: "The after photo has no capture time, so Ghostline can't date it.",
   },
   low_alignment: {
     label: 'Different angle',

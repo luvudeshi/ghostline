@@ -168,7 +168,7 @@ export function runForensics({
   // they carry one; an upload with its metadata stripped does not.
   if (!after.capturedAt) {
     flags.push(
-      flag(FLAGS.NO_EXIF, "The after photo has no capture time or location, so Ghostline can't date it. Screenshots, edited photos and some uploads lose this."),
+      flag(FLAGS.NO_EXIF, "The after photo has no capture time, so Ghostline can't date it. Screenshots, edited photos and some uploads lose this."),
     );
   }
 
