@@ -917,8 +917,15 @@ const handlers = {
     if (batch) Object.assign(twg, { lastPublishedAt: at, lastIssueKey: null });
     return { ok: true, connected: true, total: batch, published: batch, skipped: 0, restricted, failed: 0, truncated, resumedFrom: done, errors: [] };
   },
-  async listProjects() {
-    return PROJECTS;
+  async listProjects({ withTruncated } = {}) {
+    // ?cut=1: a site with more projects than the list reads, so the page offers to open one by key.
+    const truncated = new URLSearchParams(window.location.search).get('cut') === '1';
+    return withTruncated ? { projects: PROJECTS, truncated } : PROJECTS;
+  },
+  async findProject({ projectKey }) {
+    const key = String(projectKey || '').toUpperCase();
+    if (key === 'FAR') return { key, name: 'Far Down The List' };
+    return PROJECTS.find((p) => p.key === key) || { error: `Project ${key} wasn't found, or you don't have access to it.` };
   },
   async startAudit({ projectKey, days = 180 }) {
     if (!projectKey) return { error: 'Pick a project first.' };

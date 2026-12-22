@@ -538,6 +538,28 @@ describe('audit resolver', () => {
     ]);
   });
 
+  it('listProjects says when the list was cut at 500 projects (#503 item 12)', async () => {
+    const pageOf = (start) => Array.from({ length: 50 }, (_, i) => ({ key: `P${start + i}`, name: `Project ${start + i}` }));
+    m.requestJira.mockImplementation(async (r) => jsonRes({ values: pageOf(Number(/startAt=(\d+)/.exec(r.value)[1])), isLast: false }));
+    const cut = await call('listProjects', { withTruncated: true });
+    expect(cut.projects).toHaveLength(500);
+    expect(cut.truncated).toBe(true);
+    // The last page read is the last there is: nothing was cut.
+    m.requestJira.mockImplementation(async (r) => jsonRes({ values: pageOf(0), isLast: r.value.includes('startAt=450') }));
+    expect(await call('listProjects', { withTruncated: true })).toMatchObject({ truncated: false });
+  });
+
+  it('findProject opens a project by key, and says when it is not there (#503 item 12)', async () => {
+    m.requestJira.mockResolvedValue(jsonRes({ id: '9', key: 'ZOO', name: 'Zoo upkeep' }));
+    expect(await call('findProject', { projectKey: ' zoo ' })).toEqual({ key: 'ZOO', name: 'Zoo upkeep' });
+    expect(m.requestJira.mock.calls.at(-1)[0].value).toBe('/rest/api/3/project/ZOO');
+    m.requestJira.mockResolvedValue({ ok: false, status: 404, json: async () => ({}) });
+    expect((await call('findProject', { projectKey: 'NOPE' })).error).toBe("Project NOPE wasn't found, or you don't have access to it.");
+    m.requestJira.mockClear();
+    expect((await call('findProject', { projectKey: '../x' })).error).toMatch(/project key/);
+    expect(m.requestJira).not.toHaveBeenCalled();
+  });
+
   it('startAudit checks project access', async () => {
     m.requestJira.mockResolvedValue(jsonRes({ permissions: { BROWSE_PROJECTS: { havePermission: false } } }));
     expect((await call('startAudit', { projectKey: 'FAC' })).error).toBe("Project FAC wasn't found, or you don't have access to it.");

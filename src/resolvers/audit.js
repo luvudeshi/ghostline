@@ -577,8 +577,10 @@ export async function applyReview({ issueKey, decision, note, reviewerAccountId,
 // Handlers
 // ---------------------------------------------------------------------------------------------
 
-export async function handleListProjects() {
+/** `{ projects, truncated }`: truncated when the user can see more projects than the 500 read here. */
+export async function projectPage() {
   const projects = [];
+  let truncated = true;
   let startAt = 0;
   for (let page = 0; page < 10; page++) {
     const params = new URLSearchParams({ startAt: String(startAt), maxResults: '50', orderBy: 'name' });
@@ -589,10 +591,34 @@ export async function handleListProjects() {
     const body = await res.json();
     const values = body?.values ?? [];
     projects.push(...values.map((p) => ({ key: p.key, name: p.name })));
-    if (body?.isLast !== false || values.length === 0) break;
+    if (body?.isLast !== false || values.length === 0) {
+      truncated = false;
+      break;
+    }
     startAt += values.length;
   }
-  return projects;
+  return { projects, truncated };
+}
+
+/** The project list; `{ withTruncated: true }` asks for `{ projects, truncated }` instead of the plain array. */
+export async function handleListProjects({ payload } = {}) {
+  const page = await projectPage();
+  return payload?.withTruncated ? page : page.projects;
+}
+
+/** One project by key, as the user: the pickers use it for a project past the end of the list. */
+export async function handleFindProject({ payload } = {}) {
+  let key;
+  try {
+    key = assertProjectKey(String(payload?.projectKey ?? '').trim());
+  } catch (e) {
+    throw new UserError(e.message);
+  }
+  const res = await api.asUser().requestJira(route`/rest/api/3/project/${key}`, { headers: { Accept: 'application/json' } });
+  if ([401, 403, 404].includes(res.status)) throw new UserError(`Project ${key} wasn't found, or you don't have access to it.`);
+  if (!res.ok) throw new Error(`Jira didn't return project ${key} (HTTP ${res.status}). Try again in a moment.`);
+  const p = await res.json();
+  return { key: p.key, name: p.name };
 }
 
 /** Audit windows the UI offers; any other request is snapped up to the next one (security review). */
@@ -786,6 +812,7 @@ export async function handleGetImage(req) {
 const Resolver = ResolverModule.default ?? ResolverModule;
 const resolver = new Resolver();
 resolver.define('listProjects', safe('listProjects', handleListProjects));
+resolver.define('findProject', safe('findProject', handleFindProject));
 resolver.define('startAudit', safe('startAudit', handleStartAudit));
 resolver.define('getAuditReport', safe('getAuditReport', handleGetAuditReport));
 resolver.define('getAuditItem', safe('getAuditItem', handleGetAuditItem));

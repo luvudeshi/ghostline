@@ -1,0 +1,18 @@
+/* The "open a project by its key" form, beside the project list in the masthead (dark ground). */
+.project-key {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gl-space-2);
+}
+
+.project-key__input {
+  width: 9rem;
+  padding: 0 var(--gl-space-2);
+  text-transform: uppercase;
+}
+
+.project-key__error {
+  flex: 1 1 100%;
+  color: #ffffff;
+}

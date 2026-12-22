@@ -304,7 +304,8 @@ The panel writes a minimal EXIF block into captures (DateTimeOriginal in UTC wit
 Audit page (`auditResolver`):
 | name | payload | returns |
 |---|---|---|
-| `listProjects` | – | `[{key, name}]` |
+| `listProjects` | `{ withTruncated? }` | `[{key, name}]`, at most 500; with `withTruncated: true` `{ projects, truncated }` (`truncated`: the user can see more projects than that) |
+| `findProject` | `{ projectKey }` | `{key, name}` read as the user, for a project past the end of the list; `{error}` when it doesn't exist or can't be browsed |
 | `startAudit` | `{ projectKey, days = 180 }` | `{ run }` (run also carries `batches`). A run that is still active is the answer instead of a second run (`activeRun`: running and started or last recorded a work item under 20 min ago, or queued under 5 min); the page keeps the results on screen when it is the run already shown |
 | `getAuditReport` | `{ projectKey }` | `{ run, items, summary:{ stillBrokenRate, byAssignee:[{name, total, fail}], reusedClusters:[[issueKey]], recurrences:[{issueKey, of}] } }`; each item also has `evidence: AuditItemEvidence\|null`, `claim: string\|null` (= `evidence.claim`; null for older rows) and `resolvedAt` (Jira resolution date ISO \| null; one cached JQL per run, best effort). A running run older than 20 min also carries `run.lastItemAt` (ISO: when it last recorded a work item; also on `startAudit`'s answer), so the page's stalled rule (`isRunStalled`) and `activeRun` go by the same time: "Run the audit again" is only offered once it would start a new run |
 | `getAuditItem` | `{ projectKey, issueKey, runId? }` (default: latest run) | `{ run, item }`: one item with `evidence` for the drill-down (`item: null` if not in the run) |
@@ -327,7 +328,7 @@ Dashboard gadget (`gadgetResolver`, src/resolvers/gadget.js):
 |---|---|---|
 | `getFixRate` | `{ projectKey, days? = 90 }` (days snapped to 1..365) | `{ projectKey, days, reported:{done, active, rate}, verified:{rate, passShare, judged, coverage, fromLive, fromAudit}, gapPts, breakdown:{verified, broken, review, unverified}, trend[], offenders[], worst[], auditRun, lastCompletedAudit, generatedAt }` |
 | `getWorstThumb` | `{ projectKey, issueKey }` | `{ thumb: null \| { dataUrl, width, height, box: {x1,y1,x2,y2} in 0..1 of the thumb \| null, mark: 'still-visible'\|'reported-area'\|null } }`: ~240 px JPEG crop of the item's after photo around the marked box |
-| `listProjects` | – | `[{key, name}]` (shared with the audit page) |
+| `listProjects`, `findProject` | as on the audit page | as on the audit page (shared handlers) |
 
 - Each Done work item counts once: its live `ghostlineStatus` (issue property) wins over the audit verdict.
 - Audit verdicts come from the newest run with `state:'done'`, overlaid with a newer run's items (a re-audit still running, or one that ended in `error`); a newer `skipped` never hides an older real verdict. `auditRun` is the newest run in any state (`queued|running|done|error`, the UI says "audit running" / "stopped early"), `lastCompletedAudit` (`{id, startedAt, finishedAt}` \| null) the newest finished one: "last audit <date>".

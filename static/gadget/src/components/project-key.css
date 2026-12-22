@@ -1,0 +1,22 @@
+/* The "find a project by its key" field in the gadget's config form, sized like its select. */
+.project-key {
+  display: flex;
+  gap: var(--gl-space-2);
+}
+
+.project-key__input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 40px;
+  padding: 0 var(--gl-space-2);
+  border: 1px solid var(--gl-border-bold);
+  border-radius: var(--gl-radius-control);
+  background: var(--gl-surface);
+  color: var(--gl-text);
+  text-transform: uppercase;
+}
+
+.project-key__input:focus-visible {
+  outline: var(--gl-focus-ring);
+  outline-offset: 1px;
+}

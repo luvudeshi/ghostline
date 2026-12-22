@@ -154,9 +154,17 @@ const handlers = {
     const w = DEMO_WORST.find((d) => issueKey === `${projectKey}-${d.n}`);
     return { thumb: w ? w.thumb : null };
   },
-  async listProjects() {
+  async listProjects({ withTruncated } = {}) {
     await sleep(250);
-    return PROJECTS;
+    // ?cut=1: a site with more projects than the list reads.
+    const truncated = new URLSearchParams(window.location.search).get('cut') === '1';
+    return withTruncated ? { projects: PROJECTS, truncated } : PROJECTS;
+  },
+  async findProject({ projectKey }) {
+    await sleep(250);
+    const key = String(projectKey || '').toUpperCase();
+    if (key === 'FAR') return { key, name: 'Far Down The List' };
+    return PROJECTS.find((p) => p.key === key) || { error: `Project ${key} wasn't found, or you don't have access to it.` };
   },
 };
 

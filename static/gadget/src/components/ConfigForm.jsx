@@ -3,6 +3,7 @@ import { view } from '@forge/bridge';
 import { api, WINDOW_OPTIONS, DEFAULT_DAYS } from '../api.js';
 import { GhostMark } from './GhostMark.jsx';
 import { DraftPair } from './DraftPair.jsx';
+import { ProjectKeyField } from './ProjectKeyField.jsx';
 
 // The sample data's project key: DEFAULT_SAMPLE_PROJECT in src/resolvers/sampleData.js.
 const SAMPLE_KEY = 'GHST';
@@ -11,6 +12,7 @@ const SAMPLE_KEY = 'GHST';
 export function ConfigForm({ initial }) {
   const [projects, setProjects] = useState(null);
   const [loadError, setLoadError] = useState(null);
+  const [cut, setCut] = useState(false); // the list stopped at 500 projects
   const [projectKey, setProjectKey] = useState(initial?.projectKey || '');
   const [days, setDays] = useState(WINDOW_OPTIONS.includes(Number(initial?.days)) ? Number(initial.days) : DEFAULT_DAYS);
   const [saving, setSaving] = useState(false);
@@ -18,8 +20,9 @@ export function ConfigForm({ initial }) {
 
   useEffect(() => {
     api
-      .listProjects()
-      .then((list) => {
+      .projectOptions(initial?.projectKey)
+      .then(({ projects: list, truncated }) => {
+        setCut(truncated);
         const valid = (list ?? []).filter((p) => p?.key);
         setProjects(valid);
         // The sample project first (judges load it from Get started), then the team's dev project, then the first.
@@ -75,6 +78,15 @@ export function ConfigForm({ initial }) {
             </select>
           )}
         </label>
+
+        {cut && (
+          <ProjectKeyField
+            onFound={(p) => {
+              setProjects((list) => (list.some((x) => x.key === p.key) ? list : [...list, p]));
+              setProjectKey(p.key);
+            }}
+          />
+        )}
 
         <fieldset className="field">
           <legend className="field__label">Period</legend>

@@ -22,9 +22,11 @@ async function call(name, payload = {}) {
 
 export const api = {
   listProjects: async () => {
-    const r = await call('listProjects');
-    return Array.isArray(r) ? r : r?.projects || [];
+    const r = await call('listProjects', { withTruncated: true });
+    return Array.isArray(r) ? { projects: r, truncated: false } : { projects: r?.projects || [], truncated: r?.truncated === true };
   },
+  /** One project by key ({key, name}); rejects when it doesn't exist or the user can't browse it. */
+  findProject: (projectKey) => call('findProject', { projectKey }),
   startAudit: (projectKey, days) => call('startAudit', { projectKey, days }),
   getAuditReport: (projectKey) => call('getAuditReport', { projectKey }),
   listReviewQueue: async (projectKey) => {
