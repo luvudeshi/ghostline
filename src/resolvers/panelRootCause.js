@@ -23,8 +23,10 @@
 //     finds it.
 //     The lock expires on its own (KVS TTL, CREATE_LOCK_MS) and is never deleted for being old; see
 //     takeCreateLock / releaseCreateLock for how a run that crashed is taken over safely.
-//   - The item also gets `ghostline-exempt`: it has no photo, so the Done gate must not ask an
-//     investigation item for one.
+//   - The item also gets `ghostline-exempt` (it has no photo, so the Done gate must not ask an
+//     investigation item for one), but only when the person who clicked is a reviewer (canReview: project
+//     admin or Jira admin): the Done gate honours the label only when an admin added it (#490). For anyone else the item is created without it and `warnings` says so, so the
+//     confirmation is honest that an admin must add the label before the item can be closed.
 //   - Nothing is copied out of a restricted work item. The new item can be read by everyone who can
 //     browse the project, so a visit that has an issue security level, or sits in another project, is
 //     a row that names nothing: its key is only on the link, which Jira shows to those allowed to see
@@ -36,6 +38,7 @@ import { kvs } from '@forge/kvs';
 import { addLabels, getIssue, getIssueAsUser, getState as readState } from '../pipeline/jira.js';
 import { siteBaseUrl } from '../pipeline/historyComment.js';
 import { cleanUserText } from '../rovo/untrusted.js';
+import { canReview } from '../security/access.js';
 import { EXEMPT_LABEL, errorText, pickIssueType, readJson } from './sampleData.js';
 import { definePanelResolver, issueKeyFromContext, recurrenceKeys, userHasPermissions, UserError } from './panel.js';
 import { loadHistory, MAX_VISITS } from './panelHistory.js';
@@ -429,8 +432,14 @@ export async function handleOpenRootCause(req) {
     if (!res.ok) throw new UserError(createRefusal(res.status, await errorText(res), projectKey));
     const created = (await readJson(res)) ?? {};
     if (!created.key) throw new UserError('Jira created the work item but did not say where. Look for "Repeat failure" in the project before trying again.');
+    // The Done gate honours the exempt label only when an admin added it (#490), so a click by anyone who
+    // is not a reviewer creates the item without it and says so. The app adds it for a reviewer's click, so
+    // the opener is not "the person whose fix is judged" when they take the item on.
+    const exempt = await canReview({ projectKey }).catch(() => false);
+    if (!exempt) warnings.push('exempt');
+    const wanted = [...(labelled ? [] : labels), ...(exempt ? [EXEMPT_LABEL] : [])];
     try {
-      await addLabels(created.key, labelled ? [EXEMPT_LABEL] : [...labels, EXEMPT_LABEL]);
+      await addLabels(created.key, wanted);
     } catch (e) {
       warnings.push('labels');
       console.warn(`[ghostline] root cause ${created.key}: labels not set: ${errMsg(e)}`);

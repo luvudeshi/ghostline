@@ -155,7 +155,7 @@ function Offer({ history, onCreated }) {
           {error}
         </p>
       ) : (
-        <p className="gl-caption">One work item for the cause, linked to these repairs. It needs no photo check.</p>
+        <p className="gl-caption">One work item for the cause, linked to these repairs. A project admin or Jira admin who creates it exempts it from the photo check; for anyone else, an admin must add the ghostline-exempt label.</p>
       )}
     </div>
   );

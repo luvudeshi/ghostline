@@ -144,13 +144,15 @@ const adderUnconfirmedMessage = (label) =>
   clip(`Ghostline: Done is blocked because Ghostline couldn't confirm that a project admin or Jira admin added the "${label}" label. Try again in a moment, or capture an after photo in the Ghostline panel.`);
 
 /**
- * True only when `accountId` holds ADMINISTER_PROJECTS on the work item's project or the global ADMINISTER
- * permission. Asked as the app (the validator has no user), through Jira's bulk permission check for that
- * account. Fails closed: any error, non-OK answer or unexpected shape is false.
+ * Whether `accountId` holds ADMINISTER_PROJECTS on the work item's project or the global ADMINISTER
+ * permission: 'admin', 'non-admin' (Jira answered and neither is held), or 'unknown' (no account, an error,
+ * a non-OK answer or an unexpected shape: Jira did not say). Asked as the app (the validator has no user),
+ * through Jira's bulk permission check for that account. Only 'admin' lets the label through.
+ * @returns {Promise<'admin'|'non-admin'|'unknown'>}
  */
 export async function isExemptAdmin(accountId, issueId) {
   const id = Number(issueId);
-  if (!accountId || !Number.isInteger(id)) return false;
+  if (!accountId || !Number.isInteger(id)) return 'unknown';
   try {
     const res = await requestJiraRaw(route`/rest/api/3/permissions/check`, {
       method: 'POST',
@@ -161,12 +163,15 @@ export async function isExemptAdmin(accountId, issueId) {
         projectPermissions: [{ permissions: ['ADMINISTER_PROJECTS'], issues: [id] }],
       }),
     });
-    if (!res?.ok) return false;
+    if (!res?.ok) return 'unknown';
     const body = await res.json();
-    if ((body?.globalPermissions ?? []).includes('ADMINISTER')) return true;
-    return (body?.projectPermissions ?? []).some((p) => p?.permission === 'ADMINISTER_PROJECTS' && (p?.issues ?? []).map(Number).includes(id));
+    const global = body?.globalPermissions;
+    const project = body?.projectPermissions;
+    if (Array.isArray(global) && global.includes('ADMINISTER')) return 'admin';
+    if (Array.isArray(project) && project.some((p) => p?.permission === 'ADMINISTER_PROJECTS' && (p?.issues ?? []).map(Number).includes(id))) return 'admin';
+    return Array.isArray(global) && Array.isArray(project) ? 'non-admin' : 'unknown';
   } catch {
-    return false;
+    return 'unknown';
   }
 }
 
@@ -385,10 +390,11 @@ async function checkGate(ref) {
     const addedBy = history ? (history.addedBy ?? (history.complete ? creator : null)) : null;
     const refuse = (errorMessage) => applyGatePolicy({ result: false, errorMessage }, { settings, issueKey: key, labels: plainLabels, state: policyState });
     if (addedBy && judged.has(addedBy)) return refuse(selfExemptMessage(usedExempt));
-    // #490: honoured only for a project admin or Jira admin. Unknown adder or a failed check blocks.
+    // #490: honoured only for a project admin or Jira admin. Unknown adder or an unanswered check blocks with retry guidance; only a confirmed non-admin gets the admin message.
     if (!addedBy) return refuse(adderUnconfirmedMessage(usedExempt));
     const admin = await isExemptAdmin(addedBy, issue.id);
-    if (!admin) return refuse(notAdminMessage(usedExempt));
+    if (admin === 'unknown') return refuse(adderUnconfirmedMessage(usedExempt));
+    if (admin !== 'admin') return refuse(notAdminMessage(usedExempt));
     return { result: true };
   } catch (e) {
     console.error(`[ghostline] done gate error for ${ref}: ${e?.message || e}`);

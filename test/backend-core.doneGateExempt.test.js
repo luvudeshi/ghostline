@@ -233,7 +233,7 @@ describe('Done gate: the exempt label counts only when an admin added it (#490)'
     expect((await doneGate({ issue: { key: 'FAC-1' } })).errorMessage).toMatch(NOT_ADMIN);
   });
 
-  it('fails closed when the permission check errors, is refused or answers nonsense', async () => {
+  it('an error, a refusal or a malformed answer is "unconfirmed" (retry guidance), never "only works when an admin adds it"', async () => {
     getIssue.mockResolvedValue(issue([EXEMPT_LABEL]));
     history([labelChange(REVIEWER, '', EXEMPT_LABEL)]);
     for (const answer of [
@@ -242,18 +242,26 @@ describe('Done gate: the exempt label counts only when an admin added it (#490)'
         throw new Error('network');
       },
       async () => ({ ok: true, json: async () => null }),
+      async () => ({ ok: true, json: async () => ({ globalPermissions: [] }) }),
     ]) {
       withPermissionAnswer(answer);
       const r = await doneGate({ issue: { key: 'FAC-1' } });
       expect(r.result).toBe(false);
-      expect(r.errorMessage).toMatch(NOT_ADMIN);
+      expect(r.errorMessage).toMatch(UNCONFIRMED);
+      expect(r.errorMessage).not.toMatch(NOT_ADMIN);
     }
   });
 
-  it('fails closed when the work item has no usable id', async () => {
-    getIssue.mockResolvedValue({ key: 'FAC-1', fields: { labels: [EXEMPT_LABEL], attachment: [], assignee: { accountId: TECH } } });
-    history([labelChange(REVIEWER, '', EXEMPT_LABEL)]);
-    expect((await doneGate({ issue: { key: 'FAC-1' } })).errorMessage).toMatch(NOT_ADMIN);
+  it('isExemptAdmin returns admin, non-admin or unknown', async () => {
+    const { isExemptAdmin } = await import('../src/validator/doneGate.js');
+    const answer = (body) => requestJiraRaw.mockResolvedValue({ ok: true, json: async () => body });
+    answer({ globalPermissions: ['ADMINISTER'], projectPermissions: [] });
+    expect(await isExemptAdmin('a', 10001)).toBe('admin');
+    answer({ globalPermissions: [], projectPermissions: [] });
+    expect(await isExemptAdmin('a', 10001)).toBe('non-admin');
+    answer({});
+    expect(await isExemptAdmin('a', 10001)).toBe('unknown');
+    expect(await isExemptAdmin('a', 'x')).toBe('unknown');
   });
 
   it('fails closed when the history is unreadable, so the adder is unknown', async () => {

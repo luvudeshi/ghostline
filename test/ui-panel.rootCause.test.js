@@ -106,6 +106,8 @@ describe('ui-panel rootCause after a create', () => {
     expect(warningsOf(null)).toEqual([]);
     for (const w of warningsOf({ warnings: ['links', 'labels'] })) expect(WARNING_TEXT[w]).toMatch(/\.$/);
     expect(WARNING_TEXT.labels).toContain('ghostline-exempt');
+    expect(warningsOf({ warnings: ['exempt', 'links'] })).toEqual(['links', 'exempt']);
+    expect(WARNING_TEXT.exempt).toContain('project admin or Jira admin');
   });
 });
 
@@ -113,7 +115,7 @@ describe('the offer caption (components/RootCause.jsx)', () => {
   it('says the work item is linked to the repairs shown, not to every visit (hidden ones are not linked)', async () => {
     const { readFileSync } = await import('node:fs');
     const src = readFileSync(new URL('../static/panel/src/components/RootCause.jsx', import.meta.url), 'utf8');
-    expect(src).toContain('One work item for the cause, linked to these repairs. It needs no photo check.');
+    expect(src).toContain('One work item for the cause, linked to these repairs. A project admin or Jira admin who creates it exempts it from the photo check; for anyone else, an admin must add the ghostline-exempt label.');
     expect(src).not.toContain('linked to every visit');
   });
 });

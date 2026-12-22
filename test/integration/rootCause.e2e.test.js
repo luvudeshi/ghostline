@@ -471,6 +471,22 @@ describe('#157 the root-cause work item', () => {
     await drain();
   }, scaled(60000));
 
+  it('#490: a click by someone who is not a project admin or Jira admin creates it without the exempt label, says so, and the Done gate asks an admin to add it', async () => {
+    const a = closedVisit('NOAD', { summary: 'Door closer snapped', reported: 20, closed: 18, comment: 'Fitted a new closer.' });
+    world.jira.deny(TECH, 'ADMINISTER_PROJECTS');
+    const d = cameBack('NOAD', 'Door closer snapped again', [a]);
+    await drain();
+
+    const opened = await panel('openRootCause', YES, d.key);
+    expect(opened).toMatchObject({ created: true, linked: 2, warnings: ['exempt'] });
+    expect(world.jira.issue(opened.issueKey).fields.labels).toEqual([ROOT_CAUSE_LABEL]);
+    // The Done gate would count the label as the clicker's own: an admin has to add it.
+    expect(await gate(opened.issueKey)).toMatchObject({ result: false });
+    world.jira.setLabelsAs(REVIEWER, opened.issueKey, [ROOT_CAUSE_LABEL, 'ghostline-exempt']);
+    expect(await gate(opened.issueKey)).toEqual({ result: true });
+    await drain();
+  }, scaled(60000));
+
   it('Jira will not label it: the key is kept, so a reload and a second click find the same work item', async () => {
     world.jira.addProject('NOLA', 'No labels at all', { labelsOnCreateScreen: false });
     const a = closedVisit('NOLA', { summary: 'Car park barrier stuck up', reported: 20, closed: 19, comment: 'Reset the barrier controller.' });
