@@ -42,9 +42,7 @@ const PUBLIC = path.join(ROOT, 'static/audit/public');
 const MANIFEST = plan.parseManifest(JSON.parse(readFileSync(path.join(PUBLIC, 'sample/manifest.json'), 'utf8')));
 const CASES = Object.fromEntries(MANIFEST.cases.map((c) => [c.id, c]));
 const HISTORY = MANIFEST.cases.filter((c) => c.kind === 'history');
-// The installer dates every sample photo at install time (samplePlan.stampCaptureTime): a photo with no capture time never passes (#490).
-const INSTALLED_AT = Date.now();
-const bytesOf = (p) => Buffer.from(plan.stampCaptureTime(new Uint8Array(readFileSync(path.join(PUBLIC, p))), INSTALLED_AT));
+const bytesOf = (p) => readFileSync(path.join(PUBLIC, p));
 const titleOf = (id) => CASES[id].meta.summary;
 
 /** The questions, word for word as docs/ROVO_ACCEPTANCE.md asks them (checked below). */
@@ -634,10 +632,9 @@ describe('C. traps', () => {
     expect(why.forensics.find((f) => f.result === 'flagged')).toMatchObject({ detail: `The after photo is already attached to ${key('history-01')}` });
     expect(why.summary).toContain(`1 check flagged: The after photo is already attached to ${key('history-01')}.`);
     expect(why.summary).toMatch(/these photos cannot prove this fix/);
-    // The call is a person's: the checklist sends them to compare the two photos.
+    // The call is a person's: the checklist sends them to compare the two photos and ask for the original.
     expect(why.reviewerChecklist.join('\n')).toMatch(new RegExp(`Open the other work item named in the photo check \\(The after photo is already attached to ${key('history-01')}\\.\\) and compare its photo with this after photo\\.`));
-    // The installer dated the photo, so there is no "no capture time" step (#490): only the reused-photo ones.
-    expect(why.reviewerChecklist.join('\n')).not.toMatch(/original camera photo/);
+    expect(why.reviewerChecklist.join('\n')).toMatch(/Ask the technician for the original camera photo/);
     expect(why.links).toMatchObject({ [k]: expect.any(String), [key('history-01')]: expect.any(String) });
 
     // The numbers behind "should we stop using them" are the audit's; the decision is not in any answer.

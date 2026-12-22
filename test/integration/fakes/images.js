@@ -10,7 +10,6 @@
  * crack, so the crop/box round-trip through src/pipeline/image.js is exercised for real.
  */
 import { Jimp, JimpMime } from 'jimp';
-import { buildExifSegment, insertExif } from '../../../static/panel/src/lib/jpeg.js';
 
 export const W = 640;
 export const H = 480;
@@ -57,9 +56,9 @@ export function crackBox(seed) {
 /**
  * @param {number} seed
  * @param {{crack?: boolean, quality?: number, shift?: number}} [opts]
- * @returns {Promise<Buffer>} JPEG bytes with a capture time of now (a phone photo; one with no capture time never passes, #490)
+ * @returns {Promise<Buffer>} JPEG bytes (no EXIF)
  */
-export async function scene(seed, { crack = false, quality = 90, shift = 0, dy = 0, light = 0, takenAt = new Date() } = {}) {
+export async function scene(seed, { crack = false, quality = 90, shift = 0, dy = 0, light = 0 } = {}) {
   const img = new Jimp({ width: W, height: H, color: 0xffffffff });
   const data = img.bitmap.data;
   const rand = prng(seed);
@@ -93,15 +92,13 @@ export async function scene(seed, { crack = false, quality = 90, shift = 0, dy =
       }
     }
   }
-  const jpeg = await img.getBuffer(JimpMime.jpeg, { quality });
-  return Buffer.from(insertExif(new Uint8Array(jpeg), buildExifSegment({ capturedAt: takenAt })));
+  return img.getBuffer(JimpMime.jpeg, { quality });
 }
 
 /** Photo set for one work item. */
 export async function photoSet(seed) {
   return {
-    // Taken 2 hours ago, so every after photo of the set is later than it, however the test orders its uploads.
-    before: await scene(seed, { crack: true, takenAt: new Date(Date.now() - 2 * 3600e3) }),
+    before: await scene(seed, { crack: true }),
     // The technician re-shoots from a slightly different spot, in different light.
     afterFixed: await scene(seed, { crack: false, quality: 85, shift: 18, dy: 10, light: 0.35 }),
     afterBroken: await scene(seed, { crack: true, quality: 80, shift: 18, dy: 10, light: 0.35 }),

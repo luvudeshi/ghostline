@@ -20,7 +20,7 @@ const MODEL_OPTIONS = [
 ];
 const DEFAULTS = {
   version: 1,
-  enforcement: { allProjects: true, projects: [], uncertainPolicy: 'block', exemptLabel: 'ghostline-exempt' },
+  enforcement: { allProjects: true, projects: [], uncertainPolicy: 'block', exemptLabel: 'ghostline-exempt', holdNoCaptureTime: false },
   thresholds: { passMinConfidence: 70, dhashIdentical: 4, dhashReused: 8, dhashRecurrence: 18, gpsMaxMeters: 75, monthlyBudgetUsd: 40, maxAuditItems: 150 },
   models: { live: null, audit: null }, // null = Forge variable / Ghostline default
   calibrationResets: {},

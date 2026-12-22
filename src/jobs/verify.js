@@ -433,6 +433,7 @@ async function verifyStages({ issueKey, afterAttachmentId, mode = 'live', auditR
       calibration: cal,
       model: await modelForMode(mode, modelFor), // admin setting > Forge variable > default
       ...(settings ? { thresholds: forensicThresholds(settings) } : {}),
+      holdNoCaptureTime: live && settings?.enforcement?.holdNoCaptureTime === true,
       beforeRef,
       ...(builtBefore?.image ? { beforeImage: builtBefore.image } : {}),
       afterRef,

@@ -7,7 +7,7 @@
  *  2. Model unavailable -> UNCERTAIN.
  *  3. samePlace 'no' with confidence >= 60 -> FAIL.
  *  4. defectResolved 'no' with confidence >= 60 -> FAIL.
- *  5. All answers 'yes', min(confidences) >= threshold, at most one soft flag and no `no_exif` flag -> PASS.
+ *  5. All answers 'yes', min(confidences) >= threshold, at most one soft flag (and no `no_exif` flag when `holdNoCaptureTime` is on) -> PASS.
  *  6. Otherwise -> UNCERTAIN (human review queue).
  */
 import { ANSWER, FLAGS, THRESHOLDS, VERDICT } from '../contracts.js';
@@ -91,13 +91,15 @@ export function combine({
   threshold = THRESHOLDS.PASS_MIN_CONFIDENCE,
   modelAvailable = true,
   claimApplicable = true,
+  holdNoCaptureTime = false,
 } = {}) {
   const safeFlags = Array.isArray(flags) ? flags.filter(Boolean) : [];
   const hardFlags = safeFlags.filter((f) => f.hard);
   const softFlags = safeFlags.filter((f) => !f.hard);
   const softReasons = softFlags.map(describeFlag);
-  // #490: an after photo with no capture time is never verified automatically; a reviewer decides.
-  const noCaptureTime = softFlags.some((f) => f.code === FLAGS.NO_EXIF.code);
+  // #490, opt-in project setting (live checks only): an after photo with no capture time is never verified
+  // automatically; a reviewer decides. Off by default, and audits never set it.
+  const noCaptureTime = holdNoCaptureTime && softFlags.some((f) => f.code === FLAGS.NO_EXIF.code);
   const thr = Number.isFinite(Number(threshold)) ? Number(threshold) : THRESHOLDS.PASS_MIN_CONFIDENCE;
 
   // 1. Deterministic evidence of fraud or a non-new photo: fail without asking the model.

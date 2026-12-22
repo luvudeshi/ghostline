@@ -121,7 +121,7 @@ async function main() {
           'The resolution comment says the gasket was replaced, but the joint looks unchanged.',
           'Third reason that should be dropped if there is no room left in the column at all.',
         ],
-        flags: [{ code: 'no_exif', hard: false, detail: 'The after photo has no capture time or GPS position.' }],
+        flags: [{ code: 'no_exif', hard: false, detail: "The after photo has no capture time, so Ghostline can't date it." }],
         model: 'claude-opus-5-5',
         createdAt: now,
       },
