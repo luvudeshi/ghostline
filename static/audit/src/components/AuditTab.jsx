@@ -24,6 +24,7 @@ import { AssigneeChart, Ruler } from './AssigneeChart.jsx';
 import { ItemDetail } from './ItemDetail.jsx';
 import { RecurrenceChains, ReusedClusters } from './Insights.jsx';
 import { PublishReportButton } from './PublishReportButton.jsx';
+import { reviewerSentence } from '../lib/reviewerCount.js';
 import { FindingWall, GhostWall } from './Wall.jsx';
 import { Thumb } from './ImagePair.jsx';
 import { Marks } from './Marks.jsx';
@@ -54,7 +55,7 @@ const drawnRuns = new Set();
  * `filter` / `onFilterChange`, `assignee` / `onAssigneeChange`. `revealList` changes when a deep link asks to show
  * the filtered list: the page scrolls to it once the report is in.
  */
-export function AuditTab({ projectKey, projectName, toast, onOpenReview, filter = 'all', onFilterChange, assignee = null, onAssigneeChange, revealList = 0, reloadToken = 0, onRunFinished }) {
+export function AuditTab({ projectKey, projectName, toast, onOpenReview, filter = 'all', onFilterChange, assignee = null, onAssigneeChange, revealList = 0, reloadToken = 0, onRunFinished, reviewQueue = null }) {
   const [report, setReport] = useState(null); // { run, items, summary }
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
@@ -463,7 +464,13 @@ export function AuditTab({ projectKey, projectName, toast, onOpenReview, filter 
                 {counts.uncertain > 0 && (
                   <>
                     {' '}
-                    {counts.uncertain === 1 ? '1 more needs a reviewer.' : `${counts.uncertain} more need a reviewer.`}{' '}
+                    {reviewerSentence({
+                      count: counts.uncertain,
+                      uncertainKeys: items.filter((it) => it.verdict === 'uncertain').map((it) => it.issueKey),
+                      queue: reviewQueue,
+                      projectKey,
+                      active,
+                    })}{' '}
                     <button type="button" className="link-btn" onClick={onOpenReview}>
                       Open review queue
                     </button>
