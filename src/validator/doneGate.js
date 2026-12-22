@@ -16,6 +16,7 @@
 // On any internal error, or past GATE_DEADLINE_MS, it fails CLOSED with a clear message.
 import { STATUS, GATE_ALLOWED_STATUSES } from '../contracts.js';
 import { getIssue, getState, requestJiraRaw, route } from '../pipeline/jira.js';
+import { AFTER_PREFIX, listImageAttachments } from '../pipeline/attachments.js';
 import { getJob } from '../store/kvs.js';
 import { isStaleVerifying, jobIsInFlight, JOB_STALE_MS } from '../jobs/status.js';
 import { getSettings, applyGatePolicy, UNCERTAIN_POLICY } from '../settings.js';
@@ -35,6 +36,23 @@ const UNSEALED_MESSAGE =
 const jobInFlight = (job, now) => jobIsInFlight(job, now, JOB_STALE_MS);
 
 const clip = (s) => (s.length > MAX_MESSAGE ? `${s.slice(0, MAX_MESSAGE - 1)}…` : s);
+/**
+ * A message around free text (a model reason or a reviewer's note). Only the free text is cut to fit
+ * MAX_MESSAGE, so the next step after it always reaches the technician.
+ */
+const messageAround = (before, text, after) => {
+  const room = MAX_MESSAGE - before.length - after.length;
+  return `${before}${text.length > room ? `${text.slice(0, room - 1).trimEnd()}…` : text}${after}`;
+};
+/**
+ * A reused-photo reason names the other work item. The validator can't tell who is asking, so the gate
+ * never names it; the panel does, for people who can see it.
+ */
+const withoutSourceKey = (reason) => reason.replace(/(after photo is already attached to) .*$/is, '$1 another work item.');
+/**
+ * An attached image that could be the before photo. A photo taken in the panel is always an after photo.
+ */
+const hasPhotoToRead = (issue) => listImageAttachments(issue).some((a) => !a.filename.toLowerCase().startsWith(AFTER_PREFIX));
 /** A verdict reason as a sentence: capitalized, ending in a period. */
 const sentence = (s) => {
   const t = typeof s === 'string' ? s.trim() : '';
@@ -44,10 +62,11 @@ const sentence = (s) => {
 
 /**
  * Pure decision function (exported for tests).
- * @param {{state:object|null, labels?:string[], attachmentIds?:string[], job?:object|null, now?:number}} input
+ * @param {{state:object|null, labels?:string[], attachmentIds?:string[], hasPhoto?:boolean, job?:object|null, now?:number}} input
+ *        `hasPhoto`: an image that could be the before photo is attached
  * @returns {{result:boolean, errorMessage?:string}}
  */
-export function decideGate({ state, labels = [], attachmentIds = [], job = null, now = Date.now() }) {
+export function decideGate({ state, labels = [], attachmentIds = [], hasPhoto = false, job = null, now = Date.now() }) {
   if (labels.includes(EXEMPT_LABEL)) return { result: true };
 
   const status = state?.status || STATUS.NONE;
@@ -88,11 +107,13 @@ export function decideGate({ state, labels = [], attachmentIds = [], job = null,
 
   switch (status) {
     case STATUS.FAIL: {
-      const reason = sentence(verdict?.reasons?.find(Boolean));
+      const reason = withoutSourceKey(sentence(verdict?.reasons?.find(Boolean)));
       return {
         result: false,
-        errorMessage: clip(
-          `Ghostline: Done is blocked because the after photo doesn't show the fix yet.${reason ? ` ${reason}` : ''} Open the Ghostline panel to capture a new after photo.`,
+        errorMessage: messageAround(
+          "Ghostline: Done is blocked because the after photo doesn't show the fix yet.",
+          reason ? ` ${reason}` : '',
+          ' Open the Ghostline panel to capture a new after photo.',
         ),
       };
     }
@@ -103,10 +124,14 @@ export function decideGate({ state, labels = [], attachmentIds = [], job = null,
       };
     }
     case STATUS.OVERRIDDEN_FAIL: {
-      const note = state?.review?.note ? `: "${state.review.note}"` : '';
+      const note = state?.review?.note ? String(state.review.note) : '';
       return {
         result: false,
-        errorMessage: clip(`Ghostline: Done is blocked because a reviewer rejected the fix${note}. Once the repair is done, open the Ghostline panel to capture a new after photo.`),
+        errorMessage: messageAround(
+          `Ghostline: Done is blocked because a reviewer rejected the fix${note ? ': "' : ''}`,
+          note,
+          `${note ? '"' : ''}. Once the repair is done, open the Ghostline panel to capture a new after photo.`,
+        ),
       };
     }
     case STATUS.BASELINED:
@@ -118,6 +143,13 @@ export function decideGate({ state, labels = [], attachmentIds = [], job = null,
           'Ghostline: Done is blocked because no after photo has been verified yet. Open the Ghostline panel to capture an after photo of the repair, or to verify one that is already attached.',
       };
     default:
+      if (hasPhoto) {
+        return {
+          result: false,
+          errorMessage:
+            "Ghostline: Done is blocked because Ghostline hasn't read the before photo yet. Open the Ghostline panel to read it, then capture an after photo of the repair.",
+        };
+      }
       return {
         result: false,
         errorMessage:
@@ -319,7 +351,7 @@ async function checkGate(ref) {
     const usedExempt = labels.find((l) => exemptLabels.has(l)) ?? null;
     const plainLabels = labels.filter((l) => !exemptLabels.has(l));
     // The verdict on its own merits (no escape hatch).
-    let decision = decideGate({ state, labels: plainLabels, attachmentIds, job });
+    let decision = decideGate({ state, labels: plainLabels, attachmentIds, hasPhoto: hasPhotoToRead(issue), job });
     if (decision.result && GATE_ALLOWED_STATUSES.includes(state?.status)) {
       // The issue property is user-writable: only trust a passing status the app itself wrote.
       const seal = await readSealFollowingMoves(key);
@@ -368,8 +400,8 @@ async function checkGate(ref) {
 // Status lozenge
 // ---------------------------------------------------------------------------------------------
 
-/** Pure: lozenge label/appearance for a state. */
-export function lozengeFor(state, job = null, now = Date.now()) {
+/** Pure: lozenge label/appearance for a state. `hasPhoto`: an image that could be the before photo is attached. */
+export function lozengeFor(state, job = null, now = Date.now(), { hasPhoto = false } = {}) {
   if (isStaleVerifying(state, job, now)) return { label: 'Verification stalled', type: 'moved' };
   const status = state?.status || STATUS.NONE;
   switch (status) {
@@ -388,7 +420,7 @@ export function lozengeFor(state, job = null, now = Date.now()) {
     case STATUS.BASELINED:
       return { label: 'Ready for after photo', type: 'new' };
     default:
-      return { label: 'No before photo', type: 'default' };
+      return { label: hasPhoto ? 'Before photo not read yet' : 'No before photo', type: 'default' };
   }
 }
 
@@ -413,6 +445,14 @@ export async function statusLozenge(payload) {
       const issue = await getIssue(ref, ['attachment']);
       const attachmentIds = (issue?.fields?.attachment ?? []).map((a) => String(a.id));
       if (issue && !decideGate({ state, attachmentIds, job }).result) value = { label: 'After photo removed', type: 'removed' };
+    } catch {
+      /* keep the status-only lozenge */
+    }
+  } else if (ref && (state?.status || STATUS.NONE) === STATUS.NONE) {
+    // A photo is attached but nobody has opened the panel yet: don't say it is missing.
+    try {
+      const issue = await getIssue(ref, ['attachment']);
+      value = lozengeFor(state, job, Date.now(), { hasPhoto: hasPhotoToRead(issue) });
     } catch {
       /* keep the status-only lozenge */
     }
