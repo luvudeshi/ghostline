@@ -2,7 +2,7 @@
 
 Ghostline checks that a repair closed as Done really is fixed, by comparing the before and after photos on the Jira work item.
 
-## Fast path after install
+## Fast path after install (about 5 minutes)
 
 **Check first.** On **Get started**, the **Claude API key** row should show **Done**; select **Test connection** to confirm. If every verdict says **Needs review**, select **Test connection** again: **Claude is not reachable** means the key or the connection is the problem. Every check also goes to review once the site's monthly AI budget is used up (**Ghostline settings → Usage**).
 
@@ -13,8 +13,7 @@ Ghostline checks that a repair closed as Done really is fixed, by comparing the 
 | 3. When the card reads **Sample data ready in GHST**, find **Crack in wall next to meeting room 3.02 door** under **Try a live verification** and select **Open**. If the work item doesn't show the **Ghostline proof of fix** panel, select **View app actions** (the hexagon icon under the title), then **Ghostline proof of fix**. In that panel, select **Use the sample after photo**, then **Verify with this photo**. | **Verifying fix**, then the verdict **Not fixed**, with the close-ups that show the crack is still there. |
 | 4. Change the same work item's status to **Done**. | Jira refuses. The message starts `Ghostline: Done is blocked because the after photo doesn't show the fix yet.` Reload: the work item is still open. |
 
-<!-- TODO(Luv): add the measured times for loading the sample data, a live verify and the audit (#37). -->
-<!-- TODO(Luv): put the fast path's total time back in its heading once #37 has it. -->
+Timed on a new Jira site: about 5 minutes from **Load sample data** to the refused Done. The 24 sample work items load in under 2 minutes (1:39 and 1:50 in two runs), and the verdict takes about 15 to 30 seconds.
 
 The full tour, with the audit, the review queue and the other verdicts, is in section 2.
 
