@@ -26,6 +26,9 @@
  * &truncated=812 (any scenario with a run): the run was capped at the admin's "most work items per audit" and
  *                left out the rest, like src/jobs/audit.js records it (run.truncatedFrom = eligible before the cap).
  *
+ * &scan=1000 (any scenario with a run): the search stopped at its limit, so older work items were not looked at.
+ * &more=1: more work items wait for review than the queue lists.
+ *
  * Route (the dashboard gadget's deep link, read through view.createHistory below; scenario/twg stay in the URL):
  *   ?scenario=done&project=FAC&assignee=Northside%20HVAC%20Ltd&status=broken   (status: broken | review | verified |
  *   flagged | reused | came-back | not-checked; tab: review | calibration)
@@ -587,6 +590,7 @@ function snapshot(sim) {
     // whose clock runs 25 minutes ahead reads it).
     ...(sim.lastItemMs ? { lastItemAt: new Date(sim.lastItemMs - (params.get('clock') === 'ahead' ? 25 * 60000 : 0)).toISOString() } : {}),
     ...(state !== 'queued' && Number(params.get('truncated')) > eligible ? { truncatedFrom: Number(params.get('truncated')) } : {}),
+    ...(state !== 'queued' && Number(params.get('scan')) > 0 ? { scanLimit: Number(params.get('scan')) } : {}),
   };
   return { run, items: done.map((i) => toWire(i, keys)), summary };
 }
@@ -942,7 +946,7 @@ const handlers = {
       if (sim.projectKey === 'FAC') continue;
       for (const i of sim.items.slice(0, progress(sim).processed)) if (i.verdict === 'uncertain' && !reviewQueue.has(i.issueKey)) reviewQueue.set(i.issueKey, i);
     }
-    return [...reviewQueue.values()]
+    const items = [...reviewQueue.values()]
       .filter((i) => !projectKey || i.issueKey.startsWith(`${projectKey}-`))
       .map((i) => ({
         ...toWire(i, new Set()),
@@ -965,6 +969,7 @@ const handlers = {
         remainingDefectBox: i.evidence.after.remainingDefectBox,
         afterSize: i.evidence.after.analysedSize,
       }));
+    return params.get('more') === '1' ? { items, more: true } : items;
   },
   async submitReview({ issueKey, decision, note }) {
     await delay(500);
