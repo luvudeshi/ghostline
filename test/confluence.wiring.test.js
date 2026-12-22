@@ -36,13 +36,20 @@ describe('Confluence publish wiring through src/index.js', () => {
 
     // With access but no space: nothing is published and the user is asked to choose.
     m.requestJira.mockResolvedValue(res({ permissions: { BROWSE_PROJECTS: { havePermission: true } } }));
+    const notReviewer = await call(auditResolver, 'publishReport', { projectKey: 'FAC', spaceKey: 'OPS' });
+    expect(notReviewer.error).toMatch(/needs the Administer Projects permission on FAC/);
+    const listRefused = await call(auditResolver, 'listConfluenceSpaces', { projectKey: 'FAC' });
+    expect(listRefused.error).toMatch(/needs the Administer Projects permission on FAC/);
+    expect(m.requestConfluence).not.toHaveBeenCalled();
+
+    m.requestJira.mockResolvedValue(res({ permissions: { BROWSE_PROJECTS: { havePermission: true }, ADMINISTER_PROJECTS: { havePermission: true } } }));
     const noSpace = await call(auditResolver, 'publishReport', { projectKey: 'FAC' });
     expect(noSpace.error).toMatch(/Select the Confluence space/);
     expect(m.requestConfluence).not.toHaveBeenCalled();
 
     // Confluence not connected: Forge throws -> a clear {error}, never an exception.
     m.requestConfluence.mockRejectedValue(new Error('Confluence is not connected'));
-    const spaces = await call(auditResolver, 'listConfluenceSpaces', {});
+    const spaces = await call(auditResolver, 'listConfluenceSpaces', { projectKey: 'FAC' });
     expect(spaces.error).toMatch(/couldn't reach Confluence/);
   });
 });

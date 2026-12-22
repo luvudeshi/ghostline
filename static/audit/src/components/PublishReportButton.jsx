@@ -59,20 +59,25 @@ function openUrl(url, e) {
  * Can this install reach Confluence? Asked once per page load (getConfluenceStatus): the app ships
  * Jira-only, so on most sites every Confluence call fails and the button must not be offered.
  */
-let statusPromise = null;
-function confluenceEnabled() {
-  if (!statusPromise) {
-    statusPromise = call('getConfluenceStatus', {})
-      .then((r) => r?.enabled !== false)
-      // An older backend without the resolver: keep the previous behaviour (offer the button).
-      .catch(() => true);
+const statusByProject = new Map();
+function confluenceStatus(projectKey) {
+  if (!statusByProject.has(projectKey)) {
+    statusByProject.set(
+      projectKey,
+      call('getConfluenceStatus', { projectKey })
+        .then((r) => ({ enabled: r?.enabled !== false, canPublish: r?.canPublish !== false }))
+        // An older backend without the resolver: keep the previous behaviour (offer the button).
+        .catch(() => ({ enabled: true, canPublish: true })),
+    );
   }
-  return statusPromise;
+  return statusByProject.get(projectKey);
 }
+
+const NEEDS_ADMIN = 'Publishing needs the Administer Projects permission';
 
 /** "Publish to Confluence" for the current audit: space picker → publish → link to the page. */
 export function PublishReportButton({ projectKey, disabled = false, toast }) {
-  const [available, setAvailable] = useState(null); // null = not known yet
+  const [status, setStatus] = useState(null); // null = not known yet
   const [open, setOpen] = useState(false);
   const [spaces, setSpaces] = useState(null); // null = not loaded
   const [choice, setChoice] = useState(''); // a space key, or OTHER
@@ -97,18 +102,19 @@ export function PublishReportButton({ projectKey, disabled = false, toast }) {
 
   useEffect(() => {
     let cancelled = false;
-    confluenceEnabled().then((ok) => !cancelled && setAvailable(ok));
+    setStatus(null);
+    confluenceStatus(projectKey).then((st) => !cancelled && setStatus(st));
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [projectKey]);
 
   // Load spaces the first time the popover opens.
   useEffect(() => {
     if (!open || spaces) return undefined;
     let cancelled = false;
     setLoadError(null);
-    call('listConfluenceSpaces', {})
+    call('listConfluenceSpaces', { projectKey })
       .then((r) => {
         if (cancelled) return;
         const list = Array.isArray(r?.spaces) ? r.spaces : [];
@@ -127,7 +133,7 @@ export function PublishReportButton({ projectKey, disabled = false, toast }) {
     return () => {
       cancelled = true;
     };
-  }, [open, spaces]);
+  }, [open, spaces, projectKey]);
 
   // Close on outside click / Escape.
   useEffect(() => {
@@ -168,7 +174,8 @@ export function PublishReportButton({ projectKey, disabled = false, toast }) {
   };
 
   // Confluence is not connected to this site (or not yet known): offer nothing rather than a dead button.
-  if (!available) return null;
+  if (!status?.enabled) return null;
+  const canPublish = status.canPublish;
 
   return (
     <div className="publish" ref={rootRef}>
@@ -178,9 +185,9 @@ export function PublishReportButton({ projectKey, disabled = false, toast }) {
         className="btn"
         aria-haspopup="dialog"
         aria-expanded={open}
-        disabled={disabled}
+        disabled={disabled || !canPublish}
         onClick={() => setOpen((o) => !o)}
-        title="Publish this audit as a Confluence page your ops director can read"
+        title={canPublish ? 'Publish this audit as a Confluence page your ops director can read' : NEEDS_ADMIN}
       >
         <svg className="publish__icon" viewBox="0 0 16 16" aria-hidden="true">
           <path d="M3 1.5h6.5L13 5v9.5H3z" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
@@ -188,6 +195,7 @@ export function PublishReportButton({ projectKey, disabled = false, toast }) {
         </svg>
         Publish to Confluence
       </button>
+      {!canPublish && <span className="muted small publish__why">{NEEDS_ADMIN}.</span>}
 
       {open && (
         <div className="publish__pop card" role="dialog" aria-label="Publish fix quality report">

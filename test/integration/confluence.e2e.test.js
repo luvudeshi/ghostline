@@ -91,7 +91,7 @@ describe('Confluence fix quality report e2e', () => {
     expect(report.summary.counts).toMatchObject({ pass: 3, fail: 2 });
     spaces();
 
-    const listed = await audit('listConfluenceSpaces', {});
+    const listed = await audit('listConfluenceSpaces', { projectKey: 'AUD' });
     expect(listed.error).toBeUndefined();
     expect(listed.spaces.map((s) => s.key)).toEqual(['OPS', `~${REVIEWER}`]); // RO not writable, HR invisible, Tom's personal space never offered
     expect(listed.spaces.find((s) => s.key === `~${REVIEWER}`)).toMatchObject({ mine: true, canCreatePage: true });

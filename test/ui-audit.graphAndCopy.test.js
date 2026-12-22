@@ -47,6 +47,15 @@ describe('audit copy says work item, and names the panel buttons', () => {
     expect(src).not.toMatch(/\btickets?\b/i);
   });
 
+  it('Publish to Confluence is disabled with a one-line reason for a non-reviewer', () => {
+    const src = read(`${COMPONENTS}/PublishReportButton.jsx`);
+    expect(src).toContain("call('getConfluenceStatus', { projectKey })");
+    expect(src).toContain('canPublish: r?.canPublish !== false');
+    expect(src).toContain('disabled={disabled || !canPublish}');
+    expect(src).toContain("const NEEDS_ADMIN = 'Publishing needs the Administer Projects permission';");
+    expect(src).toMatch(/\{!canPublish && <span[^>]*>\{NEEDS_ADMIN\}\.<\/span>\}/);
+  });
+
   it('sample data points at the real panel buttons (Capture after photo, Verify attached photo)', () => {
     const src = read(`${COMPONENTS}/SampleDataInstaller.jsx`);
     expect(src).toContain('after photo attached. Open it and select Verify attached photo in the Ghostline panel.');
