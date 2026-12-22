@@ -59,12 +59,14 @@ Verdicts come from a model reading the photos (the sample photos are generated f
 
 The Done gate is a workflow validator called **Ghostline proof-of-fix**. Use a Jira admin account and a workflow that only your test project uses. By default, Ghostline blocks Done in every project whose workflow has the rule. You can limit it to chosen projects under **Ghostline settings → Done gate**.
 
+Before you add the rule to a workflow your team already uses, two things to know. Every open work item in that workflow then needs a verified after photo (or the exempt label) to reach Done. And photos attached before Ghostline was installed aren't read until someone opens the Ghostline panel on that work item. On a work item the sample loader didn't create, open the panel with **View app actions** (the hexagon icon under the title), then **Ghostline proof of fix**.
+
 **Company-managed space**
 
 1. Open the space, select **More actions** next to its name, then **Space settings**.
 2. Open **Workflows** (in a service space, **Request management → Workflows**). Find the workflow used by your work type and select **Edit workflow**.
 3. Check **Used in** to see which spaces share the workflow.
-4. Select each transition that leads to **Done**. A transition shared by several statuses needs the rule only once.
+4. Select each transition that leads to **Done**. A transition shared by several statuses needs the rule only once. Check every way into Done, including a global **Any → Done**, **Resolve** or **Close** transition. Leave out transitions to closed statuses such as **Won't do** or **Duplicate**, or your team will need photos to close a duplicate.
 5. Under **Rules → Validate details**, select **Add validate details rule**, choose **Ghostline proof-of-fix**, select **Select**, then select **Add**. It needs no configuration.
 6. In a service space, keep **Customers can make this transition** cleared on that transition. Workflow rules don't run on customer transitions.
 7. Select **Update workflow** and wait for Jira's confirmation.
