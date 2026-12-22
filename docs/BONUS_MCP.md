@@ -63,7 +63,7 @@ Five prompts, and what each should answer on fresh GHST sample data. Allow about
 
 ### Before you start (about 5 minutes)
 
-1. **Data.** Fresh **Load sample data** (project `GHST`: 24 work items, 16 closed as Done). Then **Run audit** on the Ghostline Audit page and wait until it finishes, so prompt 1 answers at once. An audit takes a few minutes.
+1. **Data.** Fresh **Load sample data** (project `GHST`: 24 work items, 16 closed as Done). Then **Run audit** on the Ghostline Audit page and wait until it finishes, so prompt 1 answers at once. An audit takes a minute or two (about 90 seconds for the 16 sample work items).
 2. **Tools on.** The site admin step in [Setup](#setup-for-a-third-party-agent-claude-code), step 2. For prompt 5, the org admin also allows the `read_jira`, `search_jira` and `write_jira` permission groups on Atlassian's Rovo MCP server ([mcp/commands/README.md](../mcp/commands/README.md)).
 3. **Two servers.** Ghostline's, and Atlassian's own, which prompt 5 writes through:
    ```bash

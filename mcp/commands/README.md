@@ -16,7 +16,7 @@ claude mcp add --transport http atlassian https://mcp.atlassian.com/v2/mcp
 
 Then start Claude Code, run `/mcp`, and sign in to each server with Atlassian OAuth. Pick the site where Ghostline is installed both times.
 
-Before Ghostline's tools show up, a site admin must turn them on: admin.atlassian.com → **Apps → Sites →** *site* **→ Connected apps → Ghostline → Tools**. On the Atlassian server, the org admin must allow the `read_jira`, `search_jira` and `write_jira` permission groups (and `write_confluence` for the report page). Some of its tools, such as the issue link tools, are found at runtime through its `discover` tool; the command handles that.
+Before Ghostline's tools show up, a site admin must turn them on: admin.atlassian.com → **Apps → Sites →** *site* **→ Connected apps → Ghostline → View app details → Details**, then under **Tools** select **Enable tools** and check that **Expose tools to MCP-compatible apps** shows **Enabled**. On the Atlassian server, the org admin must allow the `read_jira`, `search_jira` and `write_jira` permission groups (and `write_confluence` for the report page). Some of its tools, such as the issue link tools, are found at runtime through its `discover` tool; the command handles that.
 
 ## Install the command
 

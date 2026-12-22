@@ -171,7 +171,7 @@ Workflow "Done" ────────▶ done-gate (reads property only)     
 
 ## 4. Why localize → crop → compare
 
-Vision-language models are good at describing a scene and weak at noticing **small changes** between two whole images. In the DiffSpot benchmark (2026), the best of 13 VLMs found only **40.7%** of fine-grained changes when given whole image pairs. <!-- TODO(human): add a link to the DiffSpot source, or drop this figure; it is not checked anywhere in the repo. --> Maintenance defects are exactly this kind of change: a hairline crack, a drip under a pump, a missing bolt. They often take up 1 to 5% of the frame.
+Vision-language models are good at describing a scene and weak at noticing **small changes** between two whole images. Maintenance defects are exactly this kind of change: a hairline crack, a drip under a pump, a missing bolt. They often take up 1 to 5% of the frame.
 
 Ghostline therefore never asks "is it fixed?" about two whole photos:
 1. **Localize.** At baseline, the model boxes the defect described in the ticket. At verify time, it boxes the matching region in the AFTER photo. Viewpoints differ, so this is a semantic correspondence, not a pixel offset.
