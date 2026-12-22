@@ -101,6 +101,7 @@ Ghostline is a Forge app for Jira. It turns the reporter's photo into a baseline
 ## What's next for Ghostline
 
 - Real customer photos at scale, and an accuracy report per defect type.
+- Work a photo can't show, such as an electrical fault or a noise. Today a project can leave the gate off or use the exempt label. Next, when the before photo doesn't show the problem, the check goes to a reviewer instead of passing on its own.
 - Publish audits to Confluence as a "Fix quality report" page (the code is in the repo, switched off because Confluence would have to be a second product on the install).
 - Field-service apps beyond Jira: the MCP server already lets other systems, such as invoicing or a maintenance system, ask "was this really fixed?" before they pay or close.
 - Marketplace listing after judging.
