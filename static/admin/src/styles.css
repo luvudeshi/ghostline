@@ -1352,6 +1352,10 @@ label.scope__row:hover {
     grid-column: auto;
   }
 }
+/* A row with only a checkbox and a label: the name takes the whole row (the 3-column grid squeezed it). */
+.scope__row.scope__row--single {
+  grid-template-columns: 16px minmax(0, 1fr);
+}
 
 .gate {
   display: inline-flex;

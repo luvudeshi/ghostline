@@ -186,7 +186,9 @@ export function combine({
   if (softFlags.length > MAX_SOFT_FLAGS_FOR_PASS) {
     reasons.push(`${softFlags.length} photo checks found something a reviewer should look at`);
   }
-  if (!reasons.length && noCaptureTime) reasons.push('A reviewer should confirm when the after photo was taken');
+  // Marked so an audit never reuses this live verdict: audits ignore the setting (see jobs/verify.js).
+  const heldByPolicy = !reasons.length && noCaptureTime;
+  if (heldByPolicy) reasons.push('A reviewer should confirm when the after photo was taken');
   if (!reasons.length) reasons.push("The photos don't show clearly whether the problem is fixed");
 
   // Confidence of an uncertain verdict: how sure we are about the answers we did get.
@@ -196,5 +198,5 @@ export function combine({
   if (claimApplicable && cs !== ANSWER.UNCERTAIN) known.push(csC);
   const confidence = known.length ? Math.min(...known) : 0;
 
-  return { verdict: VERDICT.UNCERTAIN, confidence, reasons: [...reasons, ...softReasons] };
+  return { verdict: VERDICT.UNCERTAIN, confidence, reasons: [...reasons, ...softReasons], ...(heldByPolicy ? { heldNoCaptureTime: true } : {}) };
 }

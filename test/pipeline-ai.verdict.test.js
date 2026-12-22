@@ -89,6 +89,11 @@ describe('combine() truth table', () => {
     expect(r.verdict).toBe('uncertain');
     expect(r.reasons).toContain("The after photo has no capture time, so Ghostline can't date it");
     expect(r.reasons).toContain('A reviewer should confirm when the after photo was taken');
+    expect(r.heldNoCaptureTime).toBe(true); // audits read this to judge the photo again without the setting
+  });
+
+  it('only a hold the setting alone caused is marked', () => {
+    expect(combine({ ...allYes, flags: [flag(FLAGS.NO_EXIF)], holdNoCaptureTime: true, defectResolved: 'no', resolvedConfidence: 90 }).heldNoCaptureTime).toBeUndefined();
   });
 
   it('the hold setting leaves photos with a capture time alone', () => {

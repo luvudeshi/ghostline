@@ -409,6 +409,7 @@ export async function verifyFix({
     defectResolved: result.defectResolved,
     claimSupported: result.claimSupported,
     reasons: [...combined.reasons, ...notes],
+    ...(combined.heldNoCaptureTime ? { heldNoCaptureTime: true } : {}),
     flags,
     afterRegionBox,
     remainingDefectBox,

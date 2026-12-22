@@ -79,4 +79,21 @@ describe('no capture time (#490), opt-in hold', () => {
     expect(on.verdict).toBe(off.verdict);
     expect(on.flags.map((f) => f.code)).toEqual(off.flags.map((f) => f.code));
   }, scaled(90000));
+
+  it('an audit of a work item a live check held for no capture time gives the same verdict as with the setting off', async () => {
+    await setHold(true);
+    const issue = await baselinedIssue('NC5', SAFE_SEEDS[5]);
+    world.jira.addCommentAs(issue.key, TECH, 'Replaced the cracked panel and sealed the edges.');
+    await uploadAfter(issue.key, (await photosFor(SAFE_SEEDS[5])).afterFixed);
+    await drain();
+    expect((await state(issue.key)).status).toBe('uncertain');
+    const f = world.jira.issue(issue.key).fields; // Done, resolved now
+    f.status = { ...f.status, name: 'Done', statusCategory: { id: 3, key: 'done', name: 'Done' } };
+    f.resolutiondate = new Date().toISOString();
+    world.jira.events.length = 0;
+    expect((await audit('startAudit', { projectKey: 'NC5', days: 180 })).error).toBeUndefined();
+    await drain();
+    const row = (await audit('getAuditReport', { projectKey: 'NC5' })).items.find((i) => i.issueKey === issue.key);
+    expect(row.verdict).toBe('pass');
+  }, scaled(90000));
 });
