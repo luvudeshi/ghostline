@@ -17,6 +17,7 @@ import { addTeamComment } from '../pipeline/teamComment.js';
 import { historyComment, siteBaseUrl } from '../pipeline/historyComment.js';
 import { markRestricted, nameable } from '../security/restricted.js';
 import { listImageAttachments, classifyPhotos } from '../pipeline/attachments.js';
+import { judgedAfterOf } from './status.js';
 import { downloadAttachmentDecodable } from '../pipeline/photoSource.js';
 import { normalize } from '../pipeline/image.js';
 import { dhash } from '../pipeline/hash.js';
@@ -65,13 +66,14 @@ export async function indexClosedIssue({ issueKey, issue: given, state: givenSta
     // Live-check work items (tools/live-check) never become a recurrence source.
     if (isLivecheckIssue(issue)) return { issueKey: key, indexed: [], skipped: 'livecheck' };
     const projectKey = issue.fields?.project?.key || projectOf(key);
+    const state = givenState !== undefined ? givenState : await getState(key).catch(() => null);
     const { before, after } = classifyPhotos({
       attachments: listImageAttachments(issue),
       reporterAccountId: issue.fields?.reporter?.accountId ?? null,
       issueCreated: issue.fields?.created ?? null,
+      judgedAfter: judgedAfterOf(state),
     });
     if (!after) return { issueKey: key, indexed: [], skipped: 'no-after-photo' };
-    const state = givenState !== undefined ? givenState : await getState(key).catch(() => null);
     const indexed = [];
     const errors = [];
     for (const [role, meta] of [

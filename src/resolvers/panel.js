@@ -19,7 +19,7 @@ import { getUploadRecord, putUploadRecord, deleteUploadRecord, UPLOAD_ID_RE, UPL
 import { recordCapturer } from '../security/capturer.js';
 import { enqueueBaseline, enqueueVerify } from '../jobs/enqueue.js';
 import { takeVerifyLock, releaseVerifyLock } from '../store/verifyLock.js';
-import { settledStatus, OVERRIDE_STATUSES } from '../jobs/status.js';
+import { judgedAfterOf, settledStatus, OVERRIDE_STATUSES } from '../jobs/status.js';
 import { canReview, visibleIssueKeys, redactInvisibleKeys, createAccessCache } from '../security/access.js';
 import { gateOn } from '../pipeline/gateStatus.js';
 import { getSettings, isEnforcedFor } from '../settings.js';
@@ -122,14 +122,18 @@ export async function loadImageDataUrl(attachmentId, maxEdge = 1024) {
   throw new UserError("This photo is too large to show here. Open it from the work item's attachments.");
 }
 
-/** Classifies the issue's photos into before/after (pure helper over the raw issue JSON). */
-export function photosForIssue(issue, preferredAfterId) {
+/**
+ * Classifies the issue's photos into before/after (pure helper over the raw issue JSON). `state`: the stored
+ * record, so a photo added in Jira after a Not fixed result counts as the newest after photo.
+ */
+export function photosForIssue(issue, preferredAfterId, state = null) {
   if (!issue) return { before: null, after: null };
   return classifyPhotos({
     attachments: listImageAttachments(issue),
     reporterAccountId: issue.fields?.reporter?.accountId ?? null,
     issueCreated: issue.fields?.created ?? null,
     preferredAfterId: preferredAfterId || undefined,
+    judgedAfter: judgedAfterOf(state),
   });
 }
 
@@ -691,18 +695,19 @@ export async function handleRequestVerify(req) {
   if (afterAttachmentId != null && !attachmentIdsOf(issue).includes(String(afterAttachmentId))) {
     throw new UserError('The after photo Ghostline checked is no longer attached. Capture a new after photo.');
   }
-  const { before, after } = photosForIssue(issue, afterAttachmentId ? String(afterAttachmentId) : undefined);
+  const running = jobInFlight(job) && job.kind === 'verify';
+  const state = running ? null : await readState(issueKey);
+  const { before, after } = photosForIssue(issue, afterAttachmentId ? String(afterAttachmentId) : undefined, state);
   if (!before) throw new UserError('This work item has no before photo yet. Attach a photo of the problem first.');
   if (!after) throw new UserError('There is no after photo yet. Select Capture after photo first.');
   if (afterAttachmentId && String(after.id) !== String(afterAttachmentId)) {
     throw new UserError("That file isn't a photo on this work item.");
   }
-  if (jobInFlight(job) && job.kind === 'verify') return { queued: true, alreadyQueued: true };
-  const state = await readState(issueKey);
+  if (running) return { queued: true, alreadyQueued: true };
   if (reviewerDecided(state, after.id)) {
     throw new UserError('A reviewer already decided on this after photo. Capture a new after photo to verify the fix again.');
   }
-  await assertMayVerify(issueKey, { state, after, newestAfterId: photosForIssue(issue).after?.id ?? null });
+  await assertMayVerify(issueKey, { state, after, newestAfterId: photosForIssue(issue, undefined, state).after?.id ?? null });
   const { alreadyQueued } = await queueVerify(issueKey, { afterAttachmentId: String(after.id) });
   return alreadyQueued ? { queued: true, alreadyQueued: true } : { queued: true };
 }

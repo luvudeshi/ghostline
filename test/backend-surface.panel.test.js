@@ -697,6 +697,18 @@ describe('requestVerify refusals', () => {
     expect(await call('requestVerify', {})).toEqual({ queued: true });
   });
 
+  it('after a Not fixed panel capture, the technician may verify a newer photo added in Jira (#503)', async () => {
+    m.jira.getIssue.mockResolvedValue(
+      issueWith([att('1', 'leak.jpg', '2026-12-01T10:01:00Z'), att('2', 'ghostline-after-1.jpg', '2026-12-04T10:00:00Z', 'tech'), att('3', 'IMG_9.jpg', '2026-12-05T10:00:00Z', 'tech')]),
+    );
+    grantOnly(['BROWSE_PROJECTS', 'EDIT_ISSUES']);
+    const judged = (status) => ({ status, verdict: { verdict: 'fail', model: 'claude-x', after: { attachmentId: '2' } } });
+    m.jira.getState.mockResolvedValue(judged('uncertain'));
+    expect((await call('requestVerify', { afterAttachmentId: '3' })).error).toMatch(/Only the newest after photo/);
+    m.jira.getState.mockResolvedValue(judged('fail'));
+    expect(await call('requestVerify', { afterAttachmentId: '3' })).toEqual({ queued: true });
+  });
+
   it('security: after a reopen, a photo taken before it cannot be verified by the technician', async () => {
     m.jira.getState.mockResolvedValue({ status: 'baselined', reopenedAt: '2026-12-10T00:00:00.000Z' });
     grantOnly(['BROWSE_PROJECTS', 'EDIT_ISSUES']);

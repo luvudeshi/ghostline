@@ -215,7 +215,7 @@ async function verifyFix(payload, inv) {
   await authorizeIssue(issueKey, inv);
   const [issue, current, job] = await Promise.all([getIssue(issueKey, PHOTO_FIELDS), getState(issueKey), getJob(issueKey)]);
   if (!issue) throw new ActionError(`Work item ${issueKey} was not found.`);
-  const { before, after } = photosForIssue(issue);
+  const { before, after } = photosForIssue(issue, undefined, current);
   // What this answer may report of the stored record (one seal read, src/rovo/trust.js). The decisions
   // below (already judged, reviewer decided) still read the record as stored, as before #303: a record
   // that fails the seal changes what is reported, never which checks run.
